@@ -658,12 +658,13 @@
         const meta = queued
           ? `<span class="hv-pill">Queued</span>`
           : `<span class="hv-rail-count"><b>${live.length}</b>${unit}${sections > 1 ? ` &middot; ${sections} sections` : ""}</span>
-             <a class="hv-rail-open" href="${first}">Open &rarr;&#xFE0E;</a>`;
-        return `<div class="hv-rail${queued ? " is-queued" : ""}" style="--tc:${m.color}" data-track="${tr}">
+             <span class="hv-rail-arrow" aria-hidden="true">&rarr;&#xFE0E;</span>`;
+        const tag = queued ? "div" : "a";
+        return `<${tag} class="hv-rail${queued ? " is-queued" : ""}" style="--tc:${m.color}" data-track="${tr}"${queued ? "" : ` href="${first}" aria-label="Open ${esc(m.name)} track"`}>
           <span class="hv-rail-idx">${idx}</span>
-          <div class="hv-rail-name">${queued ? `<span class="n">${esc(m.name)}</span>` : `<a href="${first}">${esc(m.name)}</a>`}<span class="hv-rail-scope">${esc(m.scope)}</span></div>
+          <div class="hv-rail-name"><span class="n">${esc(m.name)}</span><span class="hv-rail-scope">${esc(m.scope)}</span></div>
           <div class="hv-rail-meta">${meta}</div>
-        </div>`;
+        </${tag}>`;
       }).join("");
       rails.innerHTML = html;
 
