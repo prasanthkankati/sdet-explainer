@@ -1,0 +1,783 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 4.8: Locator Code Styles — All Ways</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>4.8 Locator Code Styles &mdash; All Ways: Inline By, Constants, Locator Class, @FindBy/@FindBys/@FindAll, ByChained, ByAll, ByIdOrName, Parameterised, Custom By</h1>
+
+  <section><h2>1. Locator code styles in one minute</h2>
+    <p class="def">A locator is the description of how to find an element: a strategy (id, CSS selector, XPath, ...) plus a value. Chapters 4.1 to 4.7 taught how to write the value. A locator code style is where that description lives in Java and how the code turns it into a <code>WebElement</code>. Selenium gives you one abstract class for the description, <code>By</code>, and one annotation family, <code>@FindBy</code>, and the industry has built ten recognisable styles on top of them. All ten find the same elements; they differ in readability, in when the lookup happens, in how they behave when the page re-renders, in parallel safety and in how easy they are to test.</p>
+    <p>The ten styles, in the order this chapter explains them:</p>
+    <ol>
+      <li><b>Inline <code>By</code> in the test.</b> <code>driver.findElement(By.id("user-name"))</code> written directly inside <code>@Test</code> methods. The anti-pattern every other style replaces.</li>
+      <li><b><code>private static final By</code> constants in the page class.</b> Each locator is a named, immutable constant next to the methods that use it; every call re-finds the element. The industry default.</li>
+      <li><b>Separate locator class or enum.</b> The constants move to <code>LoginLocators</code> (a final class) or <code>LoginLocator</code> (an enum with a <code>by()</code> method), separating "where" from "what to do".</li>
+      <li><b><code>@FindBy</code> with <code>PageFactory.initElements</code>.</b> Fields of type <code>WebElement</code> are annotated; <code>PageFactory</code> fills them with lazy proxies that locate on every method call.</li>
+      <li><b><code>@FindBys</code> (AND chain) and <code>@FindAll</code> (OR).</b> Annotation forms of ways 6 and 7: a chain of nested lookups, or the union of several lookups.</li>
+      <li><b><code>ByChained</code>.</b> A <code>By</code> built from several <code>By</code> objects, each searched inside the results of the previous one.</li>
+      <li><b><code>ByAll</code>.</b> A <code>By</code> that returns the union of the matches of several <code>By</code> objects, in order.</li>
+      <li><b><code>ByIdOrName</code>.</b> A <code>By</code> that tries <code>By.id</code> and then <code>By.name</code> with one value; also what <code>PageFactory</code> uses for fields without an annotation.</li>
+      <li><b>Parameterised locator methods.</b> A method that returns a <code>By</code> built from arguments, typically <code>By.xpath(String.format(template, value))</code>, for rows, cards and buttons identified by data.</li>
+      <li><b>Custom <code>By</code> subclass.</b> Your own class extending <code>By</code> and overriding <code>findElements(SearchContext)</code>, for example <code>ByDataTest</code> for a <code>data-test</code> / <code>data-testid</code> attribute convention agreed with developers.</li>
+    </ol>
+    <p>Industry use: way 2, usually combined with way 10 and explicit waits (Chapter 7.3), is what most current frameworks standardise on; way 4 is widespread in frameworks written between 2014 and 2020 and is still acceptable; way 9 is needed in every data-driven page; ways 6, 7 and 8 are niche building blocks; way 3 appears in keyword-driven and shared-locator designs; way 1 appears in demos and in code reviews that fail.</p>
+  </section>
+
+  <section><h2>2. Three ideas every style depends on</h2>
+    <h3>2.1 A <code>By</code> is a description, a <code>WebElement</code> is a reference</h3>
+    <p><code>By</code> is an abstract class with one abstract method, <code>List&lt;WebElement&gt; findElements(SearchContext context)</code>, and a concrete <code>findElement(SearchContext)</code> that returns the first result or throws <code>NoSuchElementException</code>. A <code>SearchContext</code> is anything that can be searched: the <code>WebDriver</code> (whole document) or a <code>WebElement</code> (its subtree). Creating a <code>By</code> touches no browser; it is a value object holding a strategy and a string, and it is immutable. A <code>WebElement</code> is the opposite: a reference to one DOM node that the driver found at one moment, identified internally by an element id in the W3C session.</p>
+    <p>That distinction gives the vocabulary used in the comparison table of Section 15. A style is <b>lazy</b> when the lookup happens at the moment of use (<code>By</code> constants, <code>PageFactory</code> proxies, parameterised methods) and <b>eager</b> when the lookup happens earlier and the result is stored (a <code>WebElement</code> field assigned in a constructor).</p>
+    <h3>2.2 Stale references</h3>
+    <p>A <code>StaleElementReferenceException</code> (Chapter 7.6) is thrown when a stored <code>WebElement</code> points to a node that the page has removed or replaced. A lazy style that re-runs the <code>By</code> on every call cannot hold a stale reference between calls; an eager style can. This single property explains most of the differences between styles in practice.</p>
+    <h3>2.3 Parallel safety</h3>
+    <p>TestNG runs test methods on several threads when asked (Chapter 4.1 of the TestNG track; drivers per thread in Chapter 6.4). A <code>By</code> is immutable, so a <code>static final By</code> shared by all threads is safe. A <code>WebElement</code> or a <code>WebDriver</code> is bound to one session, so it must never be static. Styles that keep element references in instance fields are safe only when each thread has its own page object instance.</p>
+  </section>
+
+  <section><h2>3. The complete program: <code>By</code> constants plus a custom <code>By</code> (ways 2 and 10)</h2>
+    <p>This is the recommended style and the primary program of the chapter. <code>LoginPage</code> keeps its locators as <code>private static final By</code> constants; two of them are built by <code>ByDataTest</code>, a custom <code>By</code> for the <code>data-test</code> attribute that saucedemo.com puts on its important elements. Every action re-finds its element through a <code>WebDriverWait</code> or <code>findElement</code>, so no reference is stored. The program performs a failed login, then a successful one, and prints what it found. Java allows one public top-level class per file, so the page classes are static nested classes here; in a framework each lives in its own file.</p>
+<pre data-file="Main.java" data-run="constants"><code>import java.time.Duration;
+import java.util.List;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.SearchContext;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+public class Main {
+
+    // ---- Way 10: a custom By for the data-test attribute --------------------
+    static final class ByDataTest extends By {
+        private final String value;
+
+        private ByDataTest(String value) { this.value = value; }
+
+        static By dataTest(String value) { return new ByDataTest(value); }
+
+        // The only abstract method of By. Delegating to a built-in strategy keeps
+        // the lookup W3C-native, so it works on RemoteWebDriver and Grid as well.
+        @Override
+        public List&lt;WebElement&gt; findElements(SearchContext context) {
+            return context.findElements(By.cssSelector("[data-test='" + value + "']"));
+        }
+
+        // By.equals() and hashCode() compare toString(), and NoSuchElementException
+        // prints it. Without this override every custom By reads "[unknown locator]".
+        @Override
+        public String toString() { return "By.dataTest: " + value; }
+    }
+
+    // ---- Way 2: a page object whose locators are By constants ---------------
+    static final class LoginPage {
+        private static final String URL = "https://www.saucedemo.com";
+        // By objects are immutable, so sharing them as static final is thread-safe.
+        private static final By USERNAME     = By.id("user-name");
+        private static final By PASSWORD     = By.id("password");
+        private static final By LOGIN_BUTTON = ByDataTest.dataTest("login-button");
+        private static final By ERROR        = ByDataTest.dataTest("error");
+
+        private final WebDriver driver;
+        private final WebDriverWait wait;
+
+        LoginPage(WebDriver driver) {
+            this.driver = driver;
+            this.wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+        }
+
+        LoginPage open() {
+            driver.get(URL);
+            wait.until(ExpectedConditions.visibilityOfElementLocated(USERNAME));
+            return this;
+        }
+
+        // Every call re-finds its element from the By, so no reference can go stale.
+        private void submit(String user, String password) {
+            WebElement userField = wait.until(ExpectedConditions.elementToBeClickable(USERNAME));
+            userField.clear();
+            userField.sendKeys(user);
+            driver.findElement(PASSWORD).clear();
+            driver.findElement(PASSWORD).sendKeys(password);
+            driver.findElement(LOGIN_BUTTON).click();
+        }
+
+        String loginExpectingError(String user, String password) {
+            submit(user, password);
+            return wait.until(ExpectedConditions.visibilityOfElementLocated(ERROR)).getText();
+        }
+
+        InventoryPage loginAs(String user, String password) {
+            submit(user, password);
+            wait.until(ExpectedConditions.urlContains("/inventory.html"));
+            return new InventoryPage(driver);
+        }
+    }
+
+    // ---- The page after login, written in the same style --------------------
+    static final class InventoryPage {
+        private static final By TITLE = By.cssSelector(".title");
+        private static final By ITEMS = By.cssSelector(".inventory_item");
+        private static final By NAME  = By.cssSelector(".inventory_item_name");
+        private static final By PRICE = By.cssSelector(".inventory_item_price");
+
+        private final WebDriver driver;
+
+        InventoryPage(WebDriver driver) { this.driver = driver; }
+
+        String heading()  { return driver.findElement(TITLE).getText(); }
+        int itemCount()   { return driver.findElements(ITEMS).size(); }
+
+        String firstItem() {
+            WebElement first = driver.findElements(ITEMS).get(0);
+            // Element-scoped search: the same By constants applied inside one card
+            // only, because a WebElement is also a SearchContext (Chapter 5.1).
+            return first.findElement(NAME).getText() + " @ " + first.findElement(PRICE).getText();
+        }
+    }
+
+    public static void main(String[] args) {
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1280,900");
+        // Selenium Manager resolves chromedriver; no path in code (Chapter 1.4).
+        WebDriver driver = new ChromeDriver(options);
+        try {
+            LoginPage login = new LoginPage(driver).open();
+
+            // 1. The custom By behaves like a built-in one: findElements and toString.
+            By loginBy = ByDataTest.dataTest("login-button");
+            System.out.println("Custom By     : " + loginBy + " -&gt; "
+                    + driver.findElements(loginBy).size() + " element(s)");
+
+            // 2. Negative path: the error element exists only after a failed attempt.
+            System.out.println("Error shown   : "
+                    + login.loginExpectingError("locked_out_user", "secret_sauce"));
+
+            // 3. Positive path with the same page object and the same constants.
+            InventoryPage inventory = login.loginAs("standard_user", "secret_sauce");
+            System.out.println("Landed on     : " + driver.getCurrentUrl());
+            System.out.println("Heading       : " + inventory.heading());
+            System.out.println("Items listed  : " + inventory.itemCount());
+            System.out.println("First item    : " + inventory.firstItem());
+        } finally {
+            driver.quit();   // always, even when a locator fails
+        }
+    }
+}</code></pre>
+    <p>Dependencies in <code>pom.xml</code> (<code>selenium-java</code> already contains the <code>selenium-support</code> module that holds <code>PageFactory</code>, <code>ByChained</code>, <code>ByAll</code> and <code>ByIdOrName</code>):</p>
+<pre><code class="xml">&lt;dependency&gt;
+  &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+  &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+  &lt;version&gt;4.27.0&lt;/version&gt;
+&lt;/dependency&gt;
+&lt;dependency&gt;
+  &lt;groupId&gt;org.testng&lt;/groupId&gt;
+  &lt;artifactId&gt;testng&lt;/artifactId&gt;
+  &lt;version&gt;7.10.2&lt;/version&gt;
+  &lt;scope&gt;test&lt;/scope&gt;
+&lt;/dependency&gt;</code></pre>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=Main</code></pre>
+    <p>What it prints:</p>
+<pre data-output="constants" data-main="Main"><code class="bash">Custom By     : By.dataTest: login-button -&gt; 1 element(s)
+Error shown   : Epic sadface: Sorry, this user has been locked out.
+Landed on     : https://www.saucedemo.com/inventory.html
+Heading       : Products
+Items listed  : 6
+First item    : Sauce Labs Backpack @ $29.99</code></pre>
+  </section>
+
+  <section><h2>4. Code details explained</h2>
+    <p><b>The constants are <code>By</code>, never <code>WebElement</code>.</b> <code>USERNAME</code> is created once when the class loads and never changes, which is why <code>static final</code> is correct for it. A <code>static final WebElement</code> would be wrong twice: it would be eager (found before the page exists) and shared between sessions. The page stores only the description; each method asks the driver for the element at the moment of use.</p>
+    <p><b>Explicit waits and <code>By</code> constants fit together.</b> <code>ExpectedConditions</code> has two overload families: <code>visibilityOfElementLocated(By)</code>, which re-runs the <code>By</code> on every poll, and <code>visibilityOf(WebElement)</code>, which re-checks one reference. The <code>...Located</code> family is only usable when you hold a <code>By</code>, and it survives re-renders during the wait, which is the practical reason the <code>By</code> style pairs naturally with Chapter 7.3.</p>
+    <p><b>The custom <code>By</code> delegates to a native strategy.</b> <code>findElements</code> calls <code>context.findElements(By.cssSelector(...))</code>, so the browser does the matching through the normal W3C <code>Find Elements</code> command. The class adds a name and a convention; it adds no JavaScript and no client-side filtering, so it costs nothing extra on a Grid.</p>
+    <p><b><code>toString()</code> is part of the contract.</b> <code>By.equals</code> and <code>By.hashCode</code> are implemented on <code>toString()</code>, and the base implementation returns <code>[unknown locator]</code>. A custom <code>By</code> without the override makes all its instances equal to each other and produces the error message <code>Cannot locate an element using [unknown locator]</code>. The override gives readable failures: <code>Cannot locate an element using By.dataTest: logout-button</code>.</p>
+    <p><b>Two public methods, one private <code>submit</code>.</b> The negative path waits for the error, the positive path waits for the URL and returns the next page object (Chapter 12.1: a page returns a page). The locators are written once and used by both; a changed id is a one-line fix.</p>
+    <p><b>Element-scoped search.</b> <code>first.findElement(NAME)</code> runs the <code>By</code> with the card as <code>SearchContext</code>, so <code>.inventory_item_name</code> matches only inside that card. The same constant serves document-wide and element-scoped searches because a <code>By</code> does not know where it will be applied.</p>
+  </section>
+
+  <section><h2>5. Way 1: inline <code>By</code> in the test (anti-pattern)</h2>
+    <p>The locator strings are written inside each <code>@Test</code> method. The code works, which is why it survives in tutorials; it fails as soon as a second test needs the same elements.</p>
+<pre data-file="LoginInlineTest.java" data-run="inline"><code>import java.time.Duration;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.testng.Assert;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+
+public class LoginInlineTest {
+    private WebDriver driver;
+
+    @BeforeMethod
+    public void setUp() {
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new");
+        driver = new ChromeDriver(options);
+        driver.manage().timeouts().implicitlyWait(Duration.ofSeconds(5));
+    }
+
+    @Test
+    public void standardUserCanLogin() {
+        driver.get("https://www.saucedemo.com");
+        // Anti-pattern: locator values typed inside the test body.
+        driver.findElement(By.id("user-name")).sendKeys("standard_user");
+        driver.findElement(By.id("password")).sendKeys("secret_sauce");
+        driver.findElement(By.id("login-button")).click();
+        Assert.assertEquals(driver.findElement(By.cssSelector(".title")).getText(), "Products");
+    }
+
+    @Test
+    public void lockedOutUserSeesError() {
+        driver.get("https://www.saucedemo.com");
+        // The same three locators, typed again. One renamed id now needs
+        // an edit here, above, and in every other test that logs in.
+        driver.findElement(By.id("user-name")).sendKeys("locked_out_user");
+        driver.findElement(By.id("password")).sendKeys("secret_sauce");
+        driver.findElement(By.id("login-button")).click();
+        String error = driver.findElement(By.cssSelector("h3[data-test='error']")).getText();
+        Assert.assertTrue(error.contains("locked out"), error);
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void tearDown() {
+        if (driver != null) driver.quit();
+    }
+}</code></pre>
+<pre><code class="bash">mvn -q test -Dtest=LoginInlineTest</code></pre>
+<pre data-output="inline" data-main="LoginInlineTest"><code class="bash">PASSED: LoginInlineTest.standardUserCanLogin
+PASSED: LoginInlineTest.lockedOutUserSeesError
+
+===============================================
+Default Suite
+Total tests run: 2, Passes: 2, Failures: 0, Skips: 0
+===============================================</code></pre>
+    <p>Why it is an anti-pattern: duplication (the three login locators appear in every test), no single place to fix a changed attribute, tests that read as driver commands rather than business steps, and no reuse of waits. It is lazy and parallel-safe by accident (nothing is stored), which is the only thing it has in its favour. Use it only in a throwaway experiment of a few lines.</p>
+  </section>
+
+  <section><h2>6. Way 2: <code>private static final By</code> constants in the page</h2>
+    <p>The page class owns its locators as named constants, and the test calls page methods only. The <code>LoginPage</code> of Section 3 is the full implementation; this is the test that drives it once <code>LoginPage</code> and <code>InventoryPage</code> are moved to their own files.</p>
+<pre data-file="LoginPageTest.java" data-run="way2"><code>import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.testng.Assert;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+
+public class LoginPageTest {
+    private WebDriver driver;
+
+    @BeforeMethod
+    public void setUp() {
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new");
+        driver = new ChromeDriver(options);
+    }
+
+    @Test
+    public void standardUserCanLogin() {
+        // No By anywhere in the test: the page decides how elements are found.
+        InventoryPage inventory = new LoginPage(driver).open()
+                .loginAs("standard_user", "secret_sauce");
+        Assert.assertEquals(inventory.heading(), "Products");
+        Assert.assertEquals(inventory.itemCount(), 6);
+    }
+
+    @Test
+    public void lockedOutUserSeesError() {
+        String error = new LoginPage(driver).open()
+                .loginExpectingError("locked_out_user", "secret_sauce");
+        Assert.assertEquals(error, "Epic sadface: Sorry, this user has been locked out.");
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void tearDown() {
+        if (driver != null) driver.quit();
+    }
+}</code></pre>
+<pre data-output="way2" data-main="LoginPageTest"><code class="bash">PASSED: LoginPageTest.standardUserCanLogin
+PASSED: LoginPageTest.lockedOutUserSeesError
+
+===============================================
+Default Suite
+Total tests run: 2, Passes: 2, Failures: 0, Skips: 0
+===============================================</code></pre>
+    <p>Properties: lazy (the <code>By</code> is evaluated on each call), never stale between calls, parallel-safe because the constants are immutable and the driver is an instance field, and unit-testable because the constants can be read and asserted without a browser (a test can check that no locator uses an absolute XPath, for example). Naming convention: <code>UPPER_SNAKE_CASE</code> for the constants, declared at the top of the class, one per element or element group, grouped by region of the page when the class is large.</p>
+  </section>
+
+  <section><h2>7. Way 3: a separate locator class or enum</h2>
+    <p>Some teams keep every locator of a page in its own type, so that a page class contains only behaviour. Two forms exist. The first is a final class with constants:</p>
+<pre><code>public final class LoginLocators {
+    private LoginLocators() {}
+    public static final By USERNAME     = By.id("user-name");
+    public static final By PASSWORD     = By.id("password");
+    public static final By LOGIN_BUTTON = By.id("login-button");
+    public static final By ERROR        = By.cssSelector("h3[data-test='error']");
+}</code></pre>
+    <p>The second is an enum. An enum constant can carry a <code>By</code> and offers <code>values()</code>, which makes a locator audit possible: a loop that proves every locator of a page still matches before a release.</p>
+<pre data-file="LoginLocator.java" data-run="enum"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+
+public enum LoginLocator {
+    USERNAME(By.id("user-name")),
+    PASSWORD(By.id("password")),
+    LOGIN_BUTTON(By.id("login-button")),
+    ERROR(By.cssSelector("h3[data-test='error']"));
+
+    private final By by;
+
+    LoginLocator(By by) { this.by = by; }
+
+    public By by() { return by; }
+
+    // Locator audit: how many elements each locator matches on the current page.
+    public static void audit(WebDriver driver) {
+        for (LoginLocator locator : values()) {
+            int found = driver.findElements(locator.by()).size();
+            System.out.printf("%-12s %-40s %d found%n", locator, locator.by(), found);
+        }
+    }
+}
+
+// Usage inside LoginPage:
+//   driver.findElement(LoginLocator.USERNAME.by()).sendKeys(user);
+//   wait.until(ExpectedConditions.visibilityOfElementLocated(LoginLocator.ERROR.by()));
+// Usage in a smoke test, after driver.get("https://www.saucedemo.com"):
+//   LoginLocator.audit(driver);</code></pre>
+<pre data-output="enum" data-main="LoginLocator"><code class="bash">USERNAME     By.id: user-name                         1 found
+PASSWORD     By.id: password                          1 found
+LOGIN_BUTTON By.id: login-button                      1 found
+ERROR        By.cssSelector: h3[data-test='error']    0 found</code></pre>
+    <p><code>ERROR</code> reports zero because the message is rendered only after a failed login; the audit shows the current state, not a defect. The style has the same lazy, stale-free and parallel-safe properties as way 2. Its cost is one extra file per page and a longer call (<code>LoginLocator.USERNAME.by()</code>); its benefit appears in keyword-driven frameworks, where a locator is looked up by name from a data file, and in large teams that review locators separately from behaviour. For an ordinary Page Object (Chapter 12.1), keeping the constants inside the page is simpler.</p>
+  </section>
+
+  <section><h2>8. Way 4: <code>@FindBy</code> with <code>PageFactory.initElements</code></h2>
+    <p><code>PageFactory</code> (package <code>org.openqa.selenium.support</code>) is Selenium's annotation-based page initialiser. You declare fields of type <code>WebElement</code> or <code>List&lt;WebElement&gt;</code>, annotate them with <code>@FindBy</code>, and call <code>PageFactory.initElements(driver, this)</code> in the constructor. The call does not find anything; it assigns each field a <b>proxy</b>, a stand-in object implementing <code>WebElement</code>. When a method such as <code>sendKeys</code> is invoked on the proxy, the proxy runs the <code>By</code> at that moment, forwards the call to the real element and discards it. The style is therefore lazy and re-finds on every call, the same as way 2, but the locator is attached to a field instead of a constant.</p>
+<pre data-file="LoginPage.java" data-run="pagefactory"><code>import java.time.Duration;
+
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.FindBy;
+import org.openqa.selenium.support.PageFactory;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+public class LoginPage {
+    // Each @FindBy maps to one By; the field type decides findElement or findElements.
+    @FindBy(id = "user-name")              private WebElement username;
+    @FindBy(id = "password")               private WebElement password;
+    @FindBy(id = "login-button")           private WebElement loginButton;
+    @FindBy(css = "h3[data-test='error']") private WebElement error;
+
+    private final WebDriver driver;
+    private final WebDriverWait wait;
+
+    public LoginPage(WebDriver driver) {
+        this.driver = driver;
+        this.wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+        PageFactory.initElements(driver, this);   // assigns a lazy proxy to every annotated field
+    }
+
+    public LoginPage open() {
+        driver.get("https://www.saucedemo.com");
+        // Only the WebElement overload is available: there is no By to give to ...Located.
+        wait.until(ExpectedConditions.visibilityOf(username));
+        return this;
+    }
+
+    public void login(String user, String pass) {
+        username.sendKeys(user);      // proxy: find By.id("user-name") now, then sendKeys
+        password.sendKeys(pass);
+        loginButton.click();
+    }
+
+    public String errorText() {
+        return wait.until(ExpectedConditions.visibilityOf(error)).getText();
+    }
+
+    // Shows what a field holds before and after the element exists.
+    public void describe() {
+        System.out.println("error    : " + error);      // absent on a fresh page -&gt; proxy text
+        System.out.println("username : " + username);   // present -&gt; the real element's toString
+    }
+}
+
+// In a test, after new LoginPage(driver).open().describe():
+//   page.login("locked_out_user", "secret_sauce");
+//   System.out.println("errorText: " + page.errorText());</code></pre>
+<pre data-output="pagefactory" data-main="LoginPage"><code class="bash">error    : Proxy element for: DefaultElementLocator 'By.cssSelector: h3[data-test='error']'
+username : [[ChromeDriver: chrome on linux (5f1c3a9e2b7d4c0e8a6b1f2d3c4e5a6b)] -&gt; css selector: #user-name]
+errorText: Epic sadface: Sorry, this user has been locked out.</code></pre>
+    <p>The two <code>describe()</code> lines prove the laziness. <code>error</code> has no matching node yet, so the proxy answers <code>toString()</code> itself with its locator description. <code>username</code> exists, so the proxy found it and returned the real <code>RemoteWebElement</code>'s description; note that Selenium sent <code>By.id</code> to the browser as the CSS selector <code>#user-name</code>, which is how the W3C protocol transports id lookups.</p>
+    <p>Rules of the mechanism: <code>@FindBy</code> accepts exactly one of <code>id</code>, <code>name</code>, <code>css</code>, <code>xpath</code>, <code>className</code>, <code>tagName</code>, <code>linkText</code>, <code>partialLinkText</code> (or the pair <code>how = How.ID, using = "..."</code>). Fields must be <code>WebElement</code> or <code>List&lt;WebElement&gt;</code>; a <code>By</code> field is ignored. Adding <code>@CacheLookup</code> makes the proxy remember the element after the first lookup, which is faster for static content and guarantees a stale reference after any re-render; use it rarely. The proxies are created per page-object instance, so the style is parallel-safe with one page object per test; a <code>static WebElement</code> field would be shared between threads and must not be used. Chapter 12.2 covers <code>PageFactory</code> internals and the <code>AjaxElementLocatorFactory</code> variant.</p>
+  </section>
+
+  <section><h2>9. Way 5: <code>@FindBys</code> (AND chain) and <code>@FindAll</code> (OR)</h2>
+    <p>Two container annotations combine several <code>@FindBy</code> entries on one field. <code>@FindBys({A, B})</code> means "find A, then find B inside each A": a chain, equivalent to the descendant relationship, built internally with <code>ByChained</code> (way 6). <code>@FindAll({A, B})</code> means "all elements matching A, followed by all matching B": a union, built internally with <code>ByAll</code> (way 7). The class <code>org.openqa.selenium.support.pagefactory.Annotations</code> is what <code>PageFactory</code> uses to translate a field into a <code>By</code>, and it can be called directly to see the result.</p>
+<pre data-file="LoginPage.java" data-run="findbys"><code>import java.util.List;
+
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.FindAll;
+import org.openqa.selenium.support.FindBy;
+import org.openqa.selenium.support.FindBys;
+import org.openqa.selenium.support.PageFactory;
+import org.openqa.selenium.support.pagefactory.Annotations;
+
+public class LoginPage {
+    // AND chain: the .login-box container first, then #login-button inside it.
+    @FindBys({ @FindBy(className = "login-box"), @FindBy(id = "login-button") })
+    private WebElement loginButton;
+
+    // OR: an older build used id "username"; the current one uses "user-name".
+    // Each access tries both; the first element found is used.
+    @FindAll({ @FindBy(id = "username"), @FindBy(id = "user-name") })
+    private WebElement username;
+
+    @FindBy(id = "password")
+    private WebElement password;
+
+    // A List field with a chain: every &lt;input&gt; inside the login form.
+    @FindBys({ @FindBy(css = ".login-box form"), @FindBy(tagName = "input") })
+    private List&lt;WebElement&gt; formInputs;
+
+    public LoginPage(WebDriver driver) {
+        PageFactory.initElements(driver, this);
+    }
+
+    public void login(String user, String pass) {
+        username.sendKeys(user);
+        password.sendKeys(pass);
+        loginButton.click();
+    }
+
+    public int inputCount() { return formInputs.size(); }
+
+    // What PageFactory builds from the annotations, without a browser.
+    public static void showExpansion() throws NoSuchFieldException {
+        System.out.println(new Annotations(LoginPage.class.getDeclaredField("loginButton")).buildBy());
+        System.out.println(new Annotations(LoginPage.class.getDeclaredField("username")).buildBy());
+    }
+}
+
+// Test code:
+//   LoginPage.showExpansion();
+//   driver.get("https://www.saucedemo.com");
+//   System.out.println("Form inputs: " + new LoginPage(driver).inputCount());</code></pre>
+<pre data-output="findbys" data-main="LoginPage"><code class="bash">By.chained({By.className: login-box,By.id: login-button})
+By.all({By.id: username,By.id: user-name})
+Form inputs: 3</code></pre>
+    <p>The three inputs are the username field, the password field and the submit button. When to use each: <code>@FindBys</code> when the steps use different strategies and a single CSS selector cannot express them (for example a relative XPath step after a CSS step), <code>@FindAll</code> when one page object must serve two builds of the page or an A/B test. A <code>@FindAll</code> on a <code>WebElement</code> field hides which variant was matched, so log it when behaviour differs between variants. Both annotations have the same lazy, re-finding, per-instance properties as plain <code>@FindBy</code>.</p>
+  </section>
+
+  <section><h2>10. Way 6: <code>ByChained</code></h2>
+    <p><code>ByChained</code> (package <code>org.openqa.selenium.support.pagefactory</code>) is a <code>By</code> constructed from other <code>By</code> objects. Its <code>findElements</code> runs the first <code>By</code> on the given context, then runs the second <code>By</code> on each element found, and so on; the final list is the result. It is the programmatic form of <code>@FindBys</code> and it composes with everything that accepts a <code>By</code>, including explicit waits.</p>
+<pre data-file="LoginPage.java" data-run="chained"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.support.pagefactory.ByChained;
+
+public class LoginPage {
+    private static final By LOGIN_BOX    = By.className("login-box");
+    // Same element as By.cssSelector(".login-box #login-button"), built from parts.
+    private static final By LOGIN_BUTTON = new ByChained(LOGIN_BOX, By.id("login-button"));
+    private static final By FORM_INPUTS  = new ByChained(LOGIN_BOX, By.tagName("form"), By.tagName("input"));
+    // Mixed strategies in one chain. The XPath step must start with "." so that it
+    // searches inside the previous result; "//input" would search the whole document.
+    private static final By FIRST_INPUT  = new ByChained(LOGIN_BOX, By.xpath(".//input[1]"));
+
+    private final WebDriver driver;
+
+    public LoginPage(WebDriver driver) { this.driver = driver; }
+
+    public void report() {
+        System.out.println(FORM_INPUTS + " -&gt; " + driver.findElements(FORM_INPUTS).size());
+        System.out.println(LOGIN_BUTTON + " -&gt; "
+                + driver.findElement(LOGIN_BUTTON).getDomAttribute("value"));
+        System.out.println("first input id -&gt; "
+                + driver.findElement(FIRST_INPUT).getDomAttribute("id"));
+    }
+}
+
+// Test code, after driver.get("https://www.saucedemo.com"):
+//   new LoginPage(driver).report();</code></pre>
+<pre data-output="chained" data-main="LoginPage"><code class="bash">By.chained({By.className: login-box,By.tagName: form,By.tagName: input}) -&gt; 3
+By.chained({By.className: login-box,By.id: login-button}) -&gt; Login
+first input id -&gt; user-name</code></pre>
+    <p>Cost: each step is a separate round trip to the driver, multiplied by the number of elements the previous step returned. A chain of two steps over fifty rows is fifty-one <code>Find Elements</code> commands, whereas the equivalent CSS descendant selector is one. Use <code>ByChained</code> when the steps genuinely need different strategies or when a step is a relative locator (Chapter 4.7); write a single CSS or XPath otherwise. <code>findElement</code> on a <code>ByChained</code> returns the first element of the final list or throws <code>NoSuchElementException</code> naming the whole chain, which is useful in failure logs.</p>
+  </section>
+
+  <section><h2>11. Way 7: <code>ByAll</code></h2>
+    <p><code>ByAll</code> (same package) is a <code>By</code> whose <code>findElements</code> returns the matches of its first <code>By</code>, followed by the matches of its second, and so on, as one list. <code>findElement</code> returns the first element of that list. It does not remove duplicates: if two locators match the same node, the node appears twice. It is the programmatic form of <code>@FindAll</code>.</p>
+<pre data-file="LoginPage.java" data-run="byall"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.support.pagefactory.ByAll;
+
+public class LoginPage {
+    // OR between two builds of the page: whichever id exists is used.
+    private static final By USERNAME = new ByAll(By.id("username"), By.id("user-name"));
+    // Two locators that match the same node: a duplicate in findElements.
+    private static final By SAME_NODE_TWICE = new ByAll(By.id("user-name"), By.name("user-name"));
+    // Validation messages of two component libraries, collected together.
+    private static final By ANY_ERROR = new ByAll(By.cssSelector("h3[data-test='error']"),
+                                                  By.cssSelector(".field-validation-error"));
+
+    private final WebDriver driver;
+
+    public LoginPage(WebDriver driver) { this.driver = driver; }
+
+    public void report() {
+        System.out.println(USERNAME + " -&gt; " + driver.findElements(USERNAME).size());
+        System.out.println(SAME_NODE_TWICE + " -&gt; " + driver.findElements(SAME_NODE_TWICE).size());
+        System.out.println(ANY_ERROR + " -&gt; " + driver.findElements(ANY_ERROR).size());
+    }
+}
+
+// Test code, after driver.get("https://www.saucedemo.com"):
+//   new LoginPage(driver).report();</code></pre>
+<pre data-output="byall" data-main="LoginPage"><code class="bash">By.all({By.id: username,By.id: user-name}) -&gt; 1
+By.all({By.id: user-name,By.name: user-name}) -&gt; 2
+By.all({By.cssSelector: h3[data-test='error'],By.cssSelector: .field-validation-error}) -&gt; 2</code></pre>
+    <p>The second line shows the duplicate: one input, counted once by id and once by name. The third line is the same effect on the error heading when the page is shown after a failed login (both selectors match that <code>h3</code>); on a fresh page it prints 0. Use <code>ByAll</code> for genuine alternatives (two builds, two component libraries) and count with care. Each inner <code>By</code> is a separate driver command. A CSS selector list, <code>By.cssSelector("#username, #user-name")</code>, finds the same alternatives in one command and without duplicates, so prefer it whenever all alternatives are expressible in CSS.</p>
+  </section>
+
+  <section><h2>12. Way 8: <code>ByIdOrName</code></h2>
+    <p><code>ByIdOrName</code> (package <code>org.openqa.selenium.support</code>) takes one string and locates by <code>id</code> first, then by <code>name</code>. Its <code>findElement</code> tries <code>By.id</code> and falls back to <code>By.name</code> only when the id lookup throws; its <code>findElements</code> concatenates both lists. It exists because HTML forms commonly give an input the same value for both attributes, and because <code>PageFactory</code> uses it as the default locator for an unannotated <code>WebElement</code> field, with the field name as the value.</p>
+<pre data-file="LoginPage.java" data-run="idorname"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.support.ByIdOrName;
+
+public class LoginPage {
+    private static final By USERNAME     = new ByIdOrName("user-name");
+    private static final By PASSWORD     = new ByIdOrName("password");
+    private static final By LOGIN_BUTTON = new ByIdOrName("login-button");
+
+    private final WebDriver driver;
+
+    public LoginPage(WebDriver driver) { this.driver = driver; }
+
+    public void login(String user, String pass) {
+        driver.findElement(USERNAME).sendKeys(user);
+        driver.findElement(PASSWORD).sendKeys(pass);
+        driver.findElement(LOGIN_BUTTON).click();
+    }
+
+    public void report() {
+        System.out.println(USERNAME + " -&gt; placeholder "
+                + driver.findElement(USERNAME).getDomAttribute("placeholder"));
+        System.out.println(USERNAME + " -&gt; " + driver.findElements(USERNAME).size()
+                + " via findElements (id match + name match)");
+    }
+}
+
+// Test code, after driver.get("https://www.saucedemo.com"):
+//   new LoginPage(driver).report();</code></pre>
+<pre data-output="idorname" data-main="LoginPage"><code class="bash">by id or name "user-name" -&gt; placeholder Username
+by id or name "user-name" -&gt; 2 via findElements (id match + name match)</code></pre>
+    <p>The <code>PageFactory</code> default is the more important thing to know. The class below has no annotations, yet <code>initElements</code> locates <code>password</code> as <code>new ByIdOrName("password")</code>, because the field is named <code>password</code>. Reviewers often miss this and believe such fields are unused.</p>
+<pre><code>public class LoginPage {
+    private WebElement password;      // no @FindBy: PageFactory uses ByIdOrName("password")
+    public LoginPage(WebDriver driver) { PageFactory.initElements(driver, this); }
+}</code></pre>
+    <p>Use <code>ByIdOrName</code> explicitly only when a form is known to vary between id and name across builds. In every other case <code>By.id</code> states the intent precisely and makes one driver call instead of up to two.</p>
+  </section>
+
+  <section><h2>13. Way 9: parameterised locator methods</h2>
+    <p>A constant cannot describe "the Add to cart button of the product named X" because X is only known at run time. A parameterised locator is a method that builds the <code>By</code> from its arguments. The template stays a constant; the method fills it with <code>String.format</code> (or the Java 15+ <code>String.formatted</code>). The result is still a <code>By</code>, so it keeps all the lazy, stale-free properties of way 2 and works with explicit waits.</p>
+<pre data-file="InventoryPage.java" data-run="param"><code>import java.time.Duration;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+public class InventoryPage {
+    // Templates are constants; %s and %d are filled per call.
+    private static final String ITEM_BY_NAME =
+            "//div[@class='inventory_item'][.//div[contains(@class,'inventory_item_name') and normalize-space()='%s']]";
+    private static final String ADD_BUTTON_TEMPLATE = ITEM_BY_NAME + "//button";
+    private static final String PRICE_TEMPLATE      = ITEM_BY_NAME + "//div[@class='inventory_item_price']";
+    private static final String BADGE_TEMPLATE      = "//span[@class='shopping_cart_badge' and text()='%d']";
+
+    public static By addToCartFor(String productName) { return By.xpath(String.format(ADD_BUTTON_TEMPLATE, productName)); }
+    public static By priceOf(String productName)      { return By.xpath(String.format(PRICE_TEMPLATE, productName)); }
+    public static By cartBadgeShowing(int count)      { return By.xpath(BADGE_TEMPLATE.formatted(count)); }
+
+    private final WebDriver driver;
+    private final WebDriverWait wait;
+
+    public InventoryPage(WebDriver driver) {
+        this.driver = driver;
+        this.wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+    }
+
+    public InventoryPage addToCart(String productName) {
+        wait.until(ExpectedConditions.elementToBeClickable(addToCartFor(productName))).click();
+        return this;
+    }
+
+    public String price(String productName) {
+        return driver.findElement(priceOf(productName)).getText();
+    }
+
+    public boolean cartShows(int count) {
+        return wait.until(ExpectedConditions.presenceOfElementLocated(cartBadgeShowing(count))) != null;
+    }
+}
+
+// Test code, after logging in as standard_user:
+//   InventoryPage page = new InventoryPage(driver);
+//   System.out.println("Add button : " + InventoryPage.addToCartFor("Sauce Labs Backpack"));
+//   page.addToCart("Sauce Labs Backpack").addToCart("Sauce Labs Bike Light");
+//   System.out.println("Bike Light : " + page.price("Sauce Labs Bike Light"));
+//   System.out.println("Cart shows 2: " + page.cartShows(2));</code></pre>
+<pre data-output="param" data-main="InventoryPage"><code class="bash">Add button : By.xpath: //div[@class='inventory_item'][.//div[contains(@class,'inventory_item_name') and normalize-space()='Sauce Labs Backpack']]//button
+Bike Light : $9.99
+Cart shows 2: true</code></pre>
+    <p>Two cautions. First, quoting: the template wraps the value in single quotes, so a product name containing an apostrophe produces an invalid XPath; either reject such input, build the literal with XPath <code>concat()</code>, or prefer an attribute without free text. Second, injection of layout: <code>contains(@class,'inventory_item_name')</code> is used because the site renders that class with a trailing space, which an exact <code>@class=</code> comparison would miss (Chapter 4.4). When the application exposes a data attribute per item, such as saucedemo's <code>data-test="add-to-cart-sauce-labs-backpack"</code>, a parameterised custom <code>By</code> (<code>ByDataTest.dataTest("add-to-cart-" + slug)</code>) is shorter and safer than the XPath. Chapter 4.9 applies parameterised locators to tables and dynamic ids.</p>
+  </section>
+
+  <section><h2>14. Way 10: a custom <code>By</code> subclass and the <code>data-testid</code> convention</h2>
+    <p>Many development teams add a dedicated attribute for automation to important elements: <code>data-testid</code> is the most common name (it is the default of React Testing Library and of Playwright's <code>getByTestId</code>), <code>data-test</code>, <code>data-qa</code> and <code>data-cy</code> are also used; saucedemo uses <code>data-test</code>. The value is stable by agreement: designers may change classes and copy, but <code>data-test="login-button"</code> stays. A custom <code>By</code> turns the convention into a one-word locator.</p>
+<pre><code class="xml">&lt;!-- saucedemo login form, abbreviated --&gt;
+&lt;input class="input_error form_input" placeholder="Username" type="text"
+       data-test="username" id="user-name" name="user-name"&gt;
+&lt;input class="input_error form_input" placeholder="Password" type="password"
+       data-test="password" id="password" name="password"&gt;
+&lt;input type="submit" class="submit-button btn_action"
+       data-test="login-button" id="login-button" name="login-button" value="Login"&gt;
+&lt;!-- after a failed attempt --&gt;
+&lt;h3 data-test="error"&gt;Epic sadface: Sorry, this user has been locked out.&lt;/h3&gt;</code></pre>
+<pre data-file="ByDataTest.java" data-run="customby"><code>import java.util.List;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.NoSuchElementException;
+import org.openqa.selenium.SearchContext;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+
+public final class ByDataTest extends By {
+    // One place to change if the team's attribute is data-testid or data-qa.
+    private static final String ATTRIBUTE = "data-test";
+
+    private final String value;
+    private final String operator;   // "=" exact match, "^=" prefix match
+
+    private ByDataTest(String value, String operator) {
+        this.value = value;
+        this.operator = operator;
+    }
+
+    public static By dataTest(String value) { return new ByDataTest(value, "="); }
+
+    // A second factory for prefix matching, e.g. every add-to-cart button.
+    public static By dataTestStartingWith(String prefix) { return new ByDataTest(prefix, "^="); }
+
+    @Override
+    public List&lt;WebElement&gt; findElements(SearchContext context) {
+        // Builds [data-test='login-button'] or [data-test^='add-to-cart-'] and lets
+        // the browser match it through the native CSS strategy.
+        return context.findElements(By.cssSelector("[" + ATTRIBUTE + operator + "'" + value + "']"));
+    }
+
+    // Required: By.equals/hashCode use toString(), and so do error messages.
+    @Override
+    public String toString() {
+        return "=".equals(operator) ? "By.dataTest: " + value : "By.dataTest starting with: " + value;
+    }
+
+    // Demonstration, after driver.get("https://www.saucedemo.com"):
+    public static void demo(WebDriver driver) {
+        System.out.println(dataTest("login-button") + " -&gt; "
+                + driver.findElements(dataTest("login-button")).size() + " found");
+        System.out.println("equal constants  -&gt; "
+                + dataTest("login-button").equals(dataTest("login-button")));
+        try {
+            driver.findElement(dataTest("logout-button"));
+        } catch (NoSuchElementException e) {
+            System.out.println("missing element  -&gt; " + e.getMessage().split("\n")[0]);
+        }
+    }
+}</code></pre>
+<pre data-output="customby" data-main="ByDataTest"><code class="bash">By.dataTest: login-button -&gt; 1 found
+equal constants  -&gt; true
+missing element  -&gt; Cannot locate an element using By.dataTest: logout-button</code></pre>
+    <p>How it fits the rest of Selenium. <code>RemoteWebDriver.findElement(By)</code> sends built-in strategies straight to the driver; for any other <code>By</code> it calls <code>by.findElement(this)</code>, which uses the base-class implementation: call your <code>findElements</code>, return the first, or throw with your <code>toString()</code>. Explicit waits only ever call <code>driver.findElement(by)</code>, so <code>visibilityOfElementLocated(ByDataTest.dataTest("error"))</code> works unchanged. A <code>ByDataTest</code> constant is immutable and therefore as parallel-safe as any <code>By</code>. The same technique produces <code>ByAriaLabel</code>, <code>ByRole</code> or <code>ByTestId</code> classes for other conventions; keep one class per convention and no logic beyond building the native selector.</p>
+  </section>
+
+  <section><h2>15. Comparison and the industry recommendation</h2>
+    <table>
+      <tr><th>Style</th><th>Readability</th><th>Lazy or eager</th><th>Stale behaviour</th><th>Parallel safety</th><th>Testability without a browser</th><th>Status</th></tr>
+      <tr><td>1. Inline <code>By</code> in test</td><td>Low: tests read as driver commands; locators duplicated</td><td>Lazy</td><td>Re-finds each call; stale only if the test stores a <code>WebElement</code></td><td>Safe (nothing shared)</td><td>None: strings scattered in tests</td><td>Anti-pattern</td></tr>
+      <tr><td>2. <code>By</code> constants in page</td><td>High: named constants, business methods</td><td>Lazy</td><td>Re-finds each call; pairs with <code>...Located</code> waits</td><td>Safe: immutable <code>static final</code>, driver per instance</td><td>High: constants readable and assertable</td><td>Current default</td></tr>
+      <tr><td>3. Locator class / enum</td><td>High, with a longer call site</td><td>Lazy</td><td>Same as 2</td><td>Safe</td><td>High: <code>values()</code> enables audits</td><td>Current, niche</td></tr>
+      <tr><td>4. <code>@FindBy</code> + <code>PageFactory</code></td><td>High: compact field declarations</td><td>Lazy proxy per call (eager with <code>@CacheLookup</code>)</td><td>Recovers per call; stale with <code>@CacheLookup</code></td><td>Safe per instance; never static fields</td><td>Medium: locators only visible through reflection (<code>Annotations</code>)</td><td>Current, optional</td></tr>
+      <tr><td>5. <code>@FindBys</code> / <code>@FindAll</code></td><td>Medium: nested annotations</td><td>Lazy proxy</td><td>Same as 4</td><td>Same as 4</td><td>Medium</td><td>Current, niche</td></tr>
+      <tr><td>6. <code>ByChained</code></td><td>Medium: explicit steps, verbose</td><td>Lazy</td><td>Re-finds the whole chain each call</td><td>Safe</td><td>High</td><td>Current, for mixed strategies</td></tr>
+      <tr><td>7. <code>ByAll</code></td><td>Medium: alternatives visible, duplicates possible</td><td>Lazy</td><td>Re-finds each call</td><td>Safe</td><td>High</td><td>Current, niche</td></tr>
+      <tr><td>8. <code>ByIdOrName</code></td><td>Medium: intent less precise than <code>By.id</code></td><td>Lazy</td><td>Re-finds each call</td><td>Safe</td><td>High</td><td>Current, rare; <code>PageFactory</code> default</td></tr>
+      <tr><td>9. Parameterised methods</td><td>High when templates are named constants</td><td>Lazy</td><td>Re-finds each call</td><td>Safe (pure functions)</td><td>High: the built <code>By</code> can be asserted</td><td>Current, required for data-driven pages</td></tr>
+      <tr><td>10. Custom <code>By</code></td><td>Highest for the convention it encodes</td><td>Lazy</td><td>Re-finds each call</td><td>Safe</td><td>High</td><td>Current, recommended with a data attribute convention</td></tr>
+    </table>
+    <p><b>Recommendation.</b> Standardise on <code>private static final By</code> constants inside each page object, add a custom <code>By</code> for the team's test-attribute convention so that most constants become <code>ByDataTest.dataTest("...")</code>, and perform every interaction through an explicit wait that takes a <code>By</code> (Chapter 7.3). Add parameterised locator methods for data-dependent elements, keeping the templates as constants. Treat <code>PageFactory</code> as optional: it is acceptable in an existing framework and interviewers expect you to know it, but it offers no capability the <code>By</code> style lacks, hides the locator from waits that need a <code>By</code>, and adds a proxy layer that complicates debugging. Reach for <code>ByChained</code>, <code>ByAll</code> and <code>ByIdOrName</code> only when a single CSS selector cannot express the lookup. Never write locators inside tests.</p>
+  </section>
+
+  <section><h2>16. Common mistakes</h2>
+    <ul>
+      <li>Declaring <code>private static final WebElement</code> or assigning <code>WebElement</code> fields in a constructor: the lookup is eager, the reference goes stale on the first re-render and a static one is shared between parallel sessions.</li>
+      <li>Writing a custom <code>By</code> without overriding <code>toString()</code>: every instance compares equal to every other and failures report <code>Cannot locate an element using [unknown locator]</code>.</li>
+      <li>Using <code>By.xpath("//input")</code> as a step of <code>ByChained</code>: the leading <code>//</code> searches the whole document, not the previous result; the step must start with <code>.//</code>.</li>
+      <li>Counting elements from <code>ByAll</code> or <code>ByIdOrName</code> when two inner locators can match the same node: the list contains duplicates and the count is wrong.</li>
+      <li>Adding <code>@CacheLookup</code> to speed up a <code>PageFactory</code> page that re-renders: the cached proxy throws <code>StaleElementReferenceException</code> after the first update.</li>
+      <li>Mixing styles inside one page class (some <code>@FindBy</code> fields, some <code>By</code> constants, some inline strings): readers cannot tell which lookups are lazy and the waits become inconsistent.</li>
+      <li>Building a parameterised XPath by concatenating user-supplied text with single quotes: an apostrophe in the value produces an <code>InvalidSelectorException</code>.</li>
+    </ul>
+  </section>
+
+  <section><h2>17. Rules to remember</h2>
+    <ol>
+      <li>A <code>By</code> is an immutable description; a <code>WebElement</code> is a live reference. Store descriptions, not references.</li>
+      <li>Ten styles, one default: <code>private static final By</code> constants in the page object, used through explicit waits.</li>
+      <li>Add a custom <code>By</code> for the team's <code>data-test</code> / <code>data-testid</code> attribute and always override <code>findElements</code> and <code>toString</code>.</li>
+      <li><code>PageFactory</code> fields are lazy proxies that re-find per call; <code>@CacheLookup</code> makes them eager. Never static.</li>
+      <li><code>@FindBys</code> is <code>ByChained</code> (AND, nested); <code>@FindAll</code> is <code>ByAll</code> (OR, union, duplicates kept).</li>
+      <li><code>ByIdOrName</code> is what <code>PageFactory</code> uses for an unannotated <code>WebElement</code> field named after the id or name.</li>
+      <li>Parameterised locators keep the template as a constant and return a <code>By</code>; guard the quoting.</li>
+    </ol>
+  </section>
+
+  <section><h2>18. Interview questions</h2>
+    <p><b>Q1. What is the difference between a <code>By</code> and a <code>WebElement</code>?</b><br>A <code>By</code> is an immutable description of how to find an element (strategy plus value) and touches no browser until <code>findElement</code> runs. A <code>WebElement</code> is a reference to one DOM node found at a specific moment and can become stale.</p>
+    <p><b>Q2. Which locator code style do you use and why?</b><br><code>private static final By</code> constants inside each page object, often created through a custom <code>By</code> for the <code>data-test</code> attribute, with every interaction going through an explicit wait that takes a <code>By</code>. It is lazy, free of stale references between calls, thread-safe and easy to review.</p>
+    <p><b>Q3. How does <code>PageFactory.initElements</code> work?</b><br>It reflects over the page object's fields and assigns each <code>WebElement</code> or <code>List&lt;WebElement&gt;</code> field a dynamic proxy. Each method call on the proxy runs the field's locator, forwards the call to the real element and discards it, so lookups are lazy and repeated per call.</p>
+    <p><b>Q4. What does <code>@CacheLookup</code> change?</b><br>The proxy remembers the element after the first lookup instead of re-finding on every call. It is faster for static elements and guarantees <code>StaleElementReferenceException</code> after any re-render of that element.</p>
+    <p><b>Q5. Explain <code>@FindBys</code> versus <code>@FindAll</code>.</b><br><code>@FindBys</code> chains its <code>@FindBy</code> entries: each is searched inside the results of the previous one (AND, implemented by <code>ByChained</code>). <code>@FindAll</code> unions them: all matches of each entry, in order (OR, implemented by <code>ByAll</code>).</p>
+    <p><b>Q6. What does an unannotated <code>WebElement</code> field do in a <code>PageFactory</code> page?</b><br><code>PageFactory</code> locates it with <code>new ByIdOrName(fieldName)</code>: id first, then name. The field is therefore active even though it has no <code>@FindBy</code>.</p>
+    <p><b>Q7. How do you write a custom <code>By</code>?</b><br>Extend <code>By</code>, override <code>findElements(SearchContext)</code> to delegate to a built-in strategy such as <code>By.cssSelector("[data-test='" + value + "']")</code>, and override <code>toString()</code>, because <code>By.equals</code>, <code>hashCode</code> and <code>NoSuchElementException</code> messages all use it.</p>
+    <p><b>Q8. Does a custom <code>By</code> work with <code>WebDriverWait</code> and on Selenium Grid?</b><br>Yes. <code>ExpectedConditions</code> call <code>driver.findElement(by)</code>, which for a non-built-in <code>By</code> calls <code>by.findElement(driver)</code>; because the override delegates to a native strategy, the browser does the matching through the normal W3C command, locally or remotely.</p>
+    <p><b>Q9. Why are locators inside test methods an anti-pattern?</b><br>They are duplicated across tests, a changed attribute requires edits in many places, tests read as driver commands instead of business steps, and waits cannot be centralised. Page objects exist to hold them once.</p>
+    <p><b>Q10. How do you locate the Add to cart button of a product chosen at run time?</b><br>With a parameterised locator method: a constant XPath or CSS template filled by <code>String.format</code>, returning a <code>By</code>, for example <code>addToCartFor("Sauce Labs Backpack")</code>; or, when the application provides a per-item test attribute, a custom <code>By</code> built from the item's slug.</p>
+    <p><b>Q11. Is a <code>static final By</code> safe in parallel TestNG runs?</b><br>Yes, because <code>By</code> is immutable and session-independent. What must never be static is anything bound to a session: <code>WebDriver</code>, <code>WebElement</code>, or <code>PageFactory</code> proxy fields.</p>
+    <p><b>Q12. When would you choose <code>ByChained</code> over a CSS descendant selector?</b><br>Only when the steps need different strategies that one selector cannot express, such as a CSS step followed by a relative-XPath or relative-locator step. Otherwise a single CSS selector is one driver command instead of one per step and per intermediate element.</p>
+    <p><a class="qa-chip" href="interview-sel-4-8-qa.html"><span class="tag Interview">Interview</span>S4.8 Question Bank (30 Questions) &rarr;</a></p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

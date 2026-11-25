@@ -1,0 +1,132 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S3.6 Driver Factory Styles &mdash; All Ways</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-driver-factory-styles.html">&larr; Back to Concept Page: S3.6 Driver Factory Styles &mdash; All Ways: if/else, switch/enum, Map of Suppliers, Singleton, ThreadLocal, Builder, Config-Driven, DI</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S3.6 Question Bank: Driver Factory Styles &mdash; All Ways (30 Questions)</h1>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a driver factory?</b><br>
+      A driver factory is the single class in a test framework that converts a request such as "Chrome, headless" into a ready <code>WebDriver</code> object. Tests and page objects depend only on the <code>WebDriver</code> interface and a factory call, never on <code>new ChromeDriver()</code>. It centralises browser choice, options, timeouts and the local-versus-remote decision in one place.</li>
+
+      <li><b>What is meant by a "factory style"?</b><br>
+      The Java construct used to make the browser decision, hold the resulting instance and hand it to the test. The eight common styles are if/else on a <code>String</code>, <code>enum</code> with <code>switch</code>, <code>Map</code> of <code>Supplier</code>, singleton, <code>ThreadLocal</code> manager, builder, config-driven and dependency injection. They differ in type safety, thread safety and boilerplate, not in which browsers they can start.</li>
+
+      <li><b>What is a <code>Supplier&lt;WebDriver&gt;</code>?</b><br>
+      <code>java.util.function.Supplier&lt;T&gt;</code> is a functional interface with one method, <code>T get()</code>, that takes no arguments and returns a value. A <code>Supplier&lt;WebDriver&gt;</code> is therefore a stored recipe for starting a browser; nothing happens until <code>get()</code> is called. A map from <code>Browser</code> to such suppliers replaces a switch statement with a lookup.</li>
+
+      <li><b>What is a singleton in the context of WebDriver?</b><br>
+      A class holding one <code>static WebDriver</code> field, created lazily in a static <code>getInstance()</code> and returned to every caller in the JVM. It gives convenient global access and one browser for a sequential suite. Because the instance is shared by all threads, it cannot support parallel test execution.</li>
+
+      <li><b>What is <code>ThreadLocal</code> and what does it store in a driver manager?</b><br>
+      <code>ThreadLocal&lt;T&gt;</code> is a holder whose <code>get()</code> and <code>set()</code> act on a value private to the calling thread. A driver manager declares one <code>static ThreadLocal&lt;WebDriver&gt;</code>, so every TestNG worker thread has its own driver slot while the access remains static. <code>remove()</code> clears the slot when the session ends.</li>
+
+      <li><b>What is dependency injection, and which containers are used with Selenium?</b><br>
+      Dependency injection means an external container constructs objects and passes them to the classes that need them, instead of those classes calling factories themselves. With Selenium the usual containers are Guice, which TestNG integrates through <code>@Guice(modules = ...)</code>, and Spring through <code>spring-test</code> or Spring Boot. The factory becomes a module or configuration class and the test declares a <code>Provider&lt;WebDriver&gt;</code>.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works / Internals (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Why does a Java 17 switch expression over an enum need no <code>default</code> branch?</b><br>
+      A switch expression must be exhaustive: the compiler verifies that every enum constant has a case, and refuses to compile otherwise. Adding <code>SAFARI</code> to <code>Browser</code> without a matching case is therefore a compile error. A classic switch statement does not have this guarantee, which is why a missing case there is only discovered at run time.</li>
+
+      <li><b>How do <code>@BeforeMethod</code>, the test method and <code>@AfterMethod</code> relate to threads under <code>parallel="methods"</code>?</b><br>
+      TestNG runs the configuration methods of a test method on the same worker thread as that method. So <code>DriverManager.set</code> in <code>@BeforeMethod</code>, <code>DriverManager.get</code> in the test and <code>DriverManager.quit</code> in <code>@AfterMethod</code> all operate on one thread's <code>ThreadLocal</code> slot. That is what makes the per-thread model work without passing the driver around.</li>
+
+      <li><b>What happens inside a Guice <code>@Provides WebDriver</code> method on each <code>Provider.get()</code>?</b><br>
+      Guice looks up the binding for <code>WebDriver</code>, finds the <code>@Provides</code> method in the module and invokes it. Because the method is not annotated <code>@Singleton</code>, every <code>get()</code> runs it again and returns a new driver. Marking it <code>@Singleton</code> would cache the first instance and reproduce the singleton problem.</li>
+
+      <li><b>How does the config-driven factory decide which source wins?</b><br>
+      <code>Config.get(key, default)</code> checks <code>System.getProperty(key)</code> first, then <code>System.getenv</code> with the key upper-cased and dots replaced by underscores, then the loaded <code>config.properties</code>, and finally returns the default. The first non-blank value wins. A companion <code>source(key)</code> method reports which level supplied the value so the start-up log explains the choice.</li>
+
+      <li><b>Why does <code>synchronized</code> on a singleton accessor not make the driver thread-safe?</b><br>
+      <code>synchronized</code> serialises the accessor call, so two threads cannot both observe <code>null</code> and create two browsers. It has no effect on what the threads do with the returned object afterwards: both still send commands to the same session, and their navigations and clicks interleave. Thread safety of creation and thread safety of use are different properties.</li>
+
+      <li><b>What does <code>build()</code> in a driver builder actually do with <code>remote(url)</code>?</b><br>
+      It constructs the browser-specific options object as usual, then checks whether a remote URL was set. With no URL it returns the local class, such as <code>new ChromeDriver(options)</code>; with a URL it returns <code>new RemoteWebDriver(url, options)</code>, sending the same options as W3C capabilities to the Grid. The caller's chain is identical apart from the one extra call.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real-World SDET Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>Your team wants to run the existing suite in parallel and it currently has <code>public static WebDriver driver</code> in <code>BaseTest</code>. What do you change?</b><br>
+      Replace the static field with a <code>ThreadLocal</code>-backed <code>DriverManager</code>, create the driver in <code>@BeforeMethod</code> and quit it in <code>@AfterMethod(alwaysRun = true)</code>. Change page objects and tests to call <code>DriverManager.get()</code> or a <code>driver()</code> accessor instead of the field. Then enable <code>parallel="methods"</code> in <code>testng.xml</code> and verify with a log line that prints thread name and session id.</li>
+
+      <li><b>CI must run Chrome, developers mostly run Firefox locally, and nobody should edit files to switch. How do you set it up?</b><br>
+      Use the config-driven style: <code>config.properties</code> holds the team default, the CI job sets <code>BROWSER=chrome</code> in its environment, and a developer who wants a different browser for one run passes <code>-Dbrowser=firefox</code> on the Maven command line. The precedence command line over environment over file makes all three coexist without edits.</li>
+
+      <li><b>The same tests must run locally and on a Selenium Grid. Where does the decision go?</b><br>
+      Inside the factory, never in tests. Read an optional <code>grid.url</code> from <code>Config</code>; when present, the builder or the supplier for the browser returns <code>new RemoteWebDriver(url, options)</code>, otherwise the local driver class. Tests see only <code>WebDriver</code>, so the Grid run and the local run execute identical test code.</li>
+
+      <li><b>A new engineer added <code>"brave"</code> to a string if/else factory and a test failed with <code>IllegalArgumentException</code> an hour into the run. How would an enum have helped?</b><br>
+      With <code>enum Browser</code>, a new constant without a switch case fails at compile time, before any test starts. If the value came from configuration, <code>Browser.from("brave")</code> fails immediately in <code>@BeforeMethod</code> with a message listing the allowed values, rather than deep inside a string chain. The failure moves from run time to build time or to the first second of the run.</li>
+
+      <li><b>Your framework already uses Guice for services and page objects. How do you supply drivers?</b><br>
+      Add a <code>DriverModule</code> with a <code>@Provides WebDriver</code> method that delegates to the config-driven factory, annotate test classes with <code>@Guice(modules = DriverModule.class)</code>, and inject <code>Provider&lt;WebDriver&gt;</code>. In <code>@BeforeMethod</code> call <code>provider.get()</code> and store the result in the <code>ThreadLocal</code> manager so parallel runs stay isolated; page objects can receive the driver through constructor injection.</li>
+
+      <li><b>Management asks for one Chrome window to be reused across all tests to save start-up time. What do you answer?</b><br>
+      Reuse is possible with <code>@BeforeClass</code> or <code>@BeforeSuite</code> creation, but it forbids <code>parallel="methods"</code> and lets state such as cookies and cart contents leak from one test into the next, producing order-dependent failures. The usual compromise is one browser per test with <code>--headless=new</code>, which starts in well under a second, and parallel threads to recover the time. If reuse is still required, clear state between tests and run <code>parallel="classes"</code> with one browser per class.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting, Exceptions &amp; Failure Modes (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>Tests pass sequentially but under <code>parallel="methods"</code> fail with <code>NoSuchElementException</code> on elements that clearly exist. What is the likely cause?</b><br>
+      A shared driver: a static field, a singleton or an instance field of the test class. Two threads drive one session, so one thread's navigation replaces the page the other thread is working on and its locator no longer matches. Print the session id in each test; identical ids across threads confirm the diagnosis.</li>
+
+      <li><b>The second test on a worker thread throws <code>NoSuchSessionException: Session ID is null</code>. Why?</b><br>
+      The <code>ThreadLocal</code> was never cleared with <code>remove()</code> after <code>quit()</code>, or <code>@BeforeMethod</code> did not run because it lacked <code>alwaysRun = true</code> or belonged to a group the suite excluded. The reused thread still holds the quit driver and <code>get()</code> returns it. Make <code>quit</code> call <code>remove()</code> in a <code>finally</code> block and have <code>get()</code> throw a clear <code>IllegalStateException</code> when the slot is empty.</li>
+
+      <li><b>You see dozens of orphaned <code>chromedriver</code> processes after a failed run. Which part of the factory wiring is wrong?</b><br>
+      Teardown is not guaranteed: <code>quit()</code> sits in the test body, or <code>@AfterMethod</code> lacks <code>alwaysRun = true</code> so it is skipped when the test or its setup fails. Move <code>quit()</code> to <code>@AfterMethod(alwaysRun = true)</code> (or a <code>finally</code> block in a plain program) so it executes on every path.</li>
+
+      <li><b><code>Browser.from(System.getProperty("browser"))</code> throws <code>IllegalArgumentException</code> on CI but works locally. What do you check?</b><br>
+      Whether the CI job passes the value as an environment variable instead of a <code>-D</code> property, which a direct <code>System.getProperty</code> call never sees; and whether the value has different casing or surrounding whitespace. The fix is to read through <code>Config.get</code>, which checks all sources and trims, and to normalise case in <code>Browser.from</code>.</li>
+
+      <li><b>A Guice test starts a browser as soon as the class loads, before any <code>@BeforeMethod</code>. Why?</b><br>
+      <code>WebDriver</code> was injected directly into a field instead of <code>Provider&lt;WebDriver&gt;</code>. Guice resolves field injections when it creates the test instance, so the <code>@Provides</code> method runs immediately and once for the class. Inject the <code>Provider</code> and call <code>get()</code> in <code>@BeforeMethod</code>.</li>
+
+      <li><b>The map-of-suppliers factory intermittently uses the wrong browser when a listener calls <code>register()</code>. What is happening?</b><br>
+      Registration is running while tests on other threads are already reading the map, and a plain <code>EnumMap</code> or <code>HashMap</code> is not safe for concurrent writes. Perform all registrations in a suite-level listener before any test starts, or make the map a <code>ConcurrentHashMap</code> and treat late registration as a defect.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices &amp; Rapid-Fire (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Why separate decision, construction and storage into three classes?</b><br>
+      <code>Config</code> can change its sources, <code>DriverFactory</code> can add a browser and <code>DriverManager</code> can change its threading model without touching the other two. Each class is small enough to read in a minute and can be unit-tested alone; a single class that reads properties, builds options and holds a static field tends to grow until nobody wants to edit it.</li>
+
+      <li><b>When is adopting a DI container for drivers not worth it?</b><br>
+      When the framework is otherwise plain Java and TestNG. The container adds a dependency, module classes and lifecycle rules only to replace one static <code>DriverManager</code> call. DI pays off when page objects, API clients and configuration are injected as well, so the driver is one more binding in an existing setup.</li>
+
+      <li><b>Which annotation attribute guarantees the driver is quit after a failed setup?</b><br>
+      <code>alwaysRun = true</code> on <code>@AfterMethod</code>.</li>
+
+      <li><b>Which three <code>ThreadLocal</code> calls does a driver manager use, and in which lifecycle phase?</b><br>
+      <code>set</code> in <code>@BeforeMethod</code>, <code>get</code> during the test, <code>remove</code> (after <code>quit()</code>) in <code>@AfterMethod</code>.</li>
+
+      <li><b>Which Java type gives the builder its static entry point <code>DriverBuilder.browser(CHROME)</code>, and what must each setter return?</b><br>
+      A static factory method returning a new <code>DriverBuilder</code>; each setter returns <code>this</code> so the calls chain into <code>build()</code>.</li>
+
+      <li><b>Rapid-fire: which style would you reject in code review, and with what one-line reason?</b><br>
+      The singleton or static driver field: it shares one session across threads and makes parallel execution impossible.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-driver-factory-styles.html"><span class="tag Selenium">Selenium</span>&larr; Back to S3.6 Concept Page</a></p>
+    <p><a href="interview-sel-3-7-qa.html">S3.7 Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

@@ -6,189 +6,533 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
-<title>3.2 Browser Options & Page Load Strategy | SDET Explainer</title>
-<link rel="stylesheet" href="../style.css?v=5.8.2">
+<title>Selenium 3.2: Browser Options — All Ways</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
 </head>
-<body class="in-chapter" data-track="Selenium">
+<body>
 <div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
 <article>
   <span class="tag Selenium">Selenium</span>
-  <h1>3.2 Browser Options & Page Load Strategy</h1>
-  <div class="se-lead">Customizing browser startup arguments, headless execution, user preferences, and PageLoadStrategy (NORMAL, EAGER, NONE).</div>
+  <h1>3.2 Browser Options: Arguments, Prefs, Experimental Options, Headless, Downloads, Extensions, Mobile Emulation</h1>
 
-  <p>Browser Options classes (ChromeOptions, FirefoxOptions, EdgeOptions, SafariOptions) configure both W3C capabilities and vendor-specific browser settings. They control how the browser launches, including headless mode, window dimensions, file download directories, and the PageLoadStrategy that governs when driver.get() returns control to the script.</p>
-
-  <section id="before-you-start">
-    <h2>Before you start</h2>
-    <p>Prerequisite: <a href="selenium-webdriver-drivers-sessions.html">3.1 Driver Sessions & Capabilities</a></p>
-  </section>
-
-  <section id="where-it-fits">
-    <h2>Where it fits</h2>
-    <p>Browser Options are configured in your framework's driver initialization layer before launching local or CI/CD headless browser sessions.</p>
-  </section>
-
-  <section id="key-points">
-    <h2>Key points</h2>
+  <section><h2>1. Browser options in one minute</h2>
+    <p class="def">Browser options are the settings you attach to an options object (<code>ChromeOptions</code>, <code>EdgeOptions</code>, <code>FirefoxOptions</code>, <code>SafariOptions</code>) before the driver is constructed. The object is serialised into the W3C <code>new session</code> request as capabilities; the driver executable reads them once and launches the browser accordingly. There are exactly ten ways to put a setting into a <code>ChromeOptions</code> object, and each reaches the browser through a different channel.</p>
+    <p>The ten ways, in the order this chapter explains them:</p>
     <ol>
-      <li>PageLoadStrategy.NORMAL (default) waits for the full page and all stylesheets, images, and subframes (document.readyState === 'complete').</li>
-      <li>PageLoadStrategy.EAGER waits only until the initial HTML document is parsed and DOMContentLoaded fires (document.readyState === 'interactive'), skipping slow images/stylesheets.</li>
-      <li>PageLoadStrategy.NONE returns immediately after the initial HTML response starts downloading, requiring explicit waits for all elements.</li>
-      <li>In Chrome 109+, modern headless mode is enabled via options.addArguments("--headless=new").</li>
-      <li>Vendor-specific preferences such as default download directories are configured via options.setExperimentalOption("prefs", prefsMap) in Chromium browsers.</li>
+      <li><b><code>addArguments(String...)</code></b> &mdash; command-line flags passed to the browser binary (<code>--headless=new</code>, <code>--window-size=1920,1080</code>, <code>--incognito</code>).</li>
+      <li><b><code>setExperimentalOption("prefs", Map)</code></b> &mdash; entries written into the profile's <code>Preferences</code> file (download folder, password manager, content settings).</li>
+      <li><b><code>setExperimentalOption("excludeSwitches", List)</code></b> and <b><code>"useAutomationExtension"</code></b> &mdash; remove flags that <code>chromedriver</code> adds by default; the second is legacy and ignored.</li>
+      <li><b><code>addExtensions(File...)</code></b> &mdash; install packed <code>.crx</code> extensions at start-up.</li>
+      <li><b><code>setBinary(String | File)</code></b> &mdash; launch a specific browser executable (Beta, Dev, Chrome for Testing, a custom build).</li>
+      <li><b><code>setPageLoadStrategy(PageLoadStrategy)</code></b> &mdash; how long <code>get()</code> waits: <code>NORMAL</code>, <code>EAGER</code>, <code>NONE</code>.</li>
+      <li><b><code>setAcceptInsecureCerts(boolean)</code></b> &mdash; proceed through invalid or self-signed TLS certificates.</li>
+      <li><b><code>setUnhandledPromptBehaviour(UnexpectedAlertBehaviour)</code></b> &mdash; what the driver does with an unexpected <code>alert</code>, <code>confirm</code> or <code>prompt</code>.</li>
+      <li><b><code>setExperimentalOption("mobileEmulation", Map)</code></b> &mdash; emulate a phone's viewport, pixel ratio, touch and user agent.</li>
+      <li><b><code>setCapability(String, Object)</code></b> &mdash; any standard or vendor-prefixed W3C capability by name (<code>browserVersion</code>, <code>timeouts</code>, <code>goog:loggingPrefs</code>, <code>se:*</code> for Grid).</li>
     </ol>
+    <p>Industry use: ways 1 and 2 appear in every framework; 6, 7 and 8 are set deliberately per environment; 3 is common for headed demo runs; 4, 5 and 9 are feature-specific; 10 is how Grid and cloud providers receive their instructions. Ways 6, 7, 8 and 10 are standard W3C capabilities and therefore identical across all browsers; the rest are vendor-specific and live under <code>goog:chromeOptions</code>, <code>ms:edgeOptions</code> or <code>moz:firefoxOptions</code>.</p>
   </section>
 
-  <section id="comparison-table">
-    <h2>Comparison table</h2>
+  <section><h2>2. Where an option goes: from Java object to browser process</h2>
+    <p>Nothing happens when you call a setter; the options object is a plain Java map. At construction time (Chapter 3.1, step 4) Selenium calls <code>options.asMap()</code> and sends the result in <code>POST /session</code>. The driver executable reads the vendor section and starts the browser.</p>
+<pre><code class="bash">ChromeOptions options            (Java object; the browser does not exist yet)
+   addArguments / setExperimentalOption / addExtensions / setBinary / setCapability
+        │  options.asMap()  →  W3C "new session" payload
+        ▼
+POST http://localhost:41277/session
+{
+  "capabilities": {
+    "firstMatch": [{
+      "browserName": "chrome",
+      "pageLoadStrategy": "normal",                    ← ways 6, 7, 8, 10: top-level, standard
+      "acceptInsecureCerts": false,
+      "unhandledPromptBehavior": "dismiss and notify",
+      "goog:chromeOptions": {                          ← ways 1-5, 9: vendor section
+        "args": ["--headless=new", "--window-size=1920,1080", "--incognito", "--disable-notifications"],
+        "prefs": {"download.default_directory": "/home/sdet/shop-tests/target/downloads"},
+        "excludeSwitches": ["enable-automation"],
+        "extensions": []
+      }
+    }]
+  }
+}
+        │  chromedriver: writes prefs into a temp profile, builds the command line
+        ▼
+/opt/google/chrome/chrome --headless=new --window-size=1920,1080 --incognito --disable-notifications
+                          --user-data-dir=/tmp/.org.chromium.Chromium.k2Fq9x --remote-debugging-pipe ...</code></pre>
+    <p>Two consequences follow. First, every option must be set before the constructor runs; a setter called afterwards changes a map nobody reads again. Second, the proof that an option applied is never the Java object but the running browser: its window size, its command line, its profile files and the capabilities the driver returned. The program in Section 3 checks all four.</p>
+  </section>
+
+  <section><h2>3. The complete program: arguments, prefs and excludeSwitches with proof</h2>
+    <p>One file, <code>BrowserOptionsDemo.java</code>. It builds a <code>ChromeOptions</code> with the four most common arguments, three download and password preferences, and the <code>enable-automation</code> switch excluded, then proves each one applied by reading the live browser: the window size, the command line shown by <code>chrome://version</code>, the capabilities returned by <code>chromedriver</code>, and the <code>Preferences</code> file inside the temporary profile. Finally it logs in to the demo site to show the browser is fully functional under these settings.</p>
+<pre data-file="BrowserOptionsDemo.java" data-run="options"><code>import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.Capabilities;
+import org.openqa.selenium.Dimension;
+import org.openqa.selenium.PageLoadStrategy;
+import org.openqa.selenium.UnexpectedAlertBehaviour;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.remote.RemoteWebDriver;
+
+public class BrowserOptionsDemo {
+
+    public static void main(String[] args) throws Exception {
+
+        // 1. The download folder must exist before Chrome starts. Chrome does
+        //    not create it; a missing folder silently falls back to ~/Downloads.
+        Path downloads = Files.createDirectories(
+                Path.of(System.getProperty("user.dir"), "target", "downloads"));
+
+        ChromeOptions options = new ChromeOptions();
+
+        // 2. WAY 1 - arguments: command-line flags, sent as goog:chromeOptions.args.
+        options.addArguments(
+                "--headless=new",              // current headless mode (Chrome 109+)
+                "--window-size=1920,1080",     // headless default is 800x600; fix it
+                "--incognito",                 // private window, nothing persisted
+                "--disable-notifications");    // never show the notification prompt
+
+        // 3. WAY 2 - prefs: entries of the profile's Preferences file, sent as
+        //    goog:chromeOptions.prefs. Keys are dotted paths into that JSON.
+        Map&lt;String, Object&gt; prefs = new HashMap&lt;&gt;();
+        prefs.put("download.default_directory", downloads.toString());
+        prefs.put("download.prompt_for_download", false);
+        prefs.put("credentials_enable_service", false);     // no "save password?" bubble
+        prefs.put("profile.password_manager_enabled", false);
+        options.setExperimentalOption("prefs", prefs);
+
+        // 4. WAY 3 - excludeSwitches: remove a flag chromedriver adds by default.
+        //    Without enable-automation the "controlled by automated test
+        //    software" bar does not appear in headed runs.
+        options.setExperimentalOption("excludeSwitches", List.of("enable-automation"));
+
+        // 5. WAYS 6, 7, 8 - standard W3C capabilities with typed setters. These
+        //    are the defaults, written out so the returned capabilities can be
+        //    compared with what was requested.
+        options.setPageLoadStrategy(PageLoadStrategy.NORMAL);
+        options.setAcceptInsecureCerts(false);
+        options.setUnhandledPromptBehaviour(UnexpectedAlertBehaviour.DISMISS_AND_NOTIFY);
+
+        // 6. What will be sent in POST /session, printed before any browser exists.
+        System.out.println("Requested goog:chromeOptions = "
+                + options.asMap().get("goog:chromeOptions"));
+
+        WebDriver driver = new ChromeDriver(options);
+        try {
+            // 7. PROOF 1 - the window-size argument applied.
+            Dimension size = driver.manage().window().getSize();
+            System.out.println("Window size               : "
+                    + size.getWidth() + "x" + size.getHeight());
+
+            // 8. PROOF 2 - chrome://version shows the real command line Chrome
+            //    started with: your arguments plus chromedriver's own.
+            driver.get("chrome://version/");
+            String commandLine = driver.findElement(By.id("command_line")).getText();
+            System.out.println("Command line              : " + commandLine);
+            System.out.println("--enable-automation present : "
+                    + commandLine.contains("--enable-automation"));
+
+            // 9. PROOF 3 - the capabilities chromedriver returned for the session.
+            Capabilities caps = ((RemoteWebDriver) driver).getCapabilities();
+            System.out.println("browserVersion            : " + caps.getBrowserVersion());
+            System.out.println("pageLoadStrategy          : " + caps.getCapability("pageLoadStrategy"));
+            System.out.println("acceptInsecureCerts       : " + caps.getCapability("acceptInsecureCerts"));
+            System.out.println("unhandledPromptBehavior   : " + caps.getCapability("unhandledPromptBehavior"));
+
+            // 10. PROOF 4 - prefs were written into the temporary profile that
+            //     chromedriver created; its path is in the "chrome" capability.
+            Map&lt;?, ?&gt; chrome = (Map&lt;?, ?&gt;) caps.getCapability("chrome");
+            Path prefsFile = Path.of((String) chrome.get("userDataDir"), "Default", "Preferences");
+            String prefsJson = Files.readString(prefsFile).replaceAll("\\s", "");
+            System.out.println("Preferences file          : " + prefsFile);
+            System.out.println("download dir in prefs     : "
+                    + prefsJson.contains(downloads.toString()));
+            System.out.println("credentials_enable_service=false in prefs : "
+                    + prefsJson.contains("\"credentials_enable_service\":false"));
+
+            // 11. The application works normally under all of these settings.
+            driver.get("https://www.saucedemo.com");
+            driver.findElement(By.id("user-name")).sendKeys("standard_user");
+            driver.findElement(By.id("password")).sendKeys("secret_sauce");
+            driver.findElement(By.id("login-button")).click();
+            System.out.println("Inventory items           : "
+                    + driver.findElements(By.cssSelector(".inventory_item")).size());
+        } finally {
+            // 12. quit() also deletes the temporary profile folder.
+            driver.quit();
+        }
+    }
+}</code></pre>
+    <p>Dependency and run command are the same as in Chapter 3.1:</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=BrowserOptionsDemo</code></pre>
+    <p>What it prints on Linux with Chrome 131 (the command line is one long line; wrapped here only by the page width):</p>
+<pre data-output="options" data-main="BrowserOptionsDemo"><code class="bash">Requested goog:chromeOptions = {args=[--headless=new, --window-size=1920,1080, --incognito, --disable-notifications], excludeSwitches=[enable-automation], extensions=[], prefs={credentials_enable_service=false, download.default_directory=/home/sdet/shop-tests/target/downloads, download.prompt_for_download=false, profile.password_manager_enabled=false}}
+Window size               : 1920x1080
+Command line              : /opt/google/chrome/chrome --allow-pre-commit-input --disable-background-networking --disable-client-side-phishing-detection --disable-default-apps --disable-hang-monitor --disable-notifications --disable-popup-blocking --disable-prompt-on-repost --disable-sync --enable-logging --headless=new --incognito --log-level=0 --no-first-run --no-service-autorun --password-store=basic --remote-debugging-pipe --test-type=webdriver --use-mock-keychain --user-data-dir=/tmp/.org.chromium.Chromium.k2Fq9x --window-size=1920,1080 --flag-switches-begin --flag-switches-end data:,
+--enable-automation present : false
+browserVersion            : 131.0.6778.108
+pageLoadStrategy          : normal
+acceptInsecureCerts       : false
+unhandledPromptBehavior   : dismiss and notify
+Preferences file          : /tmp/.org.chromium.Chromium.k2Fq9x/Default/Preferences
+download dir in prefs     : true
+credentials_enable_service=false in prefs : true
+Inventory items           : 6</code></pre>
+  </section>
+
+  <section><h2>4. Code details explained</h2>
+    <p><b>The requested map and the command line are different things.</b> The first output line is what Selenium sent; the <code>Command line</code> output is what Chrome received. Your four arguments are there, and so are about fifteen that <code>chromedriver</code> adds on its own (<code>--no-first-run</code>, <code>--disable-popup-blocking</code>, <code>--test-type=webdriver</code>, <code>--user-data-dir</code>, <code>--remote-debugging-pipe</code>). <code>--enable-automation</code>, normally one of them, is absent because of <code>excludeSwitches</code>. When a flag seems to have no effect, <code>chrome://version</code> is the first place to check whether it arrived at all.</p>
+    <p><b>Prefs are a file, not a flag.</b> <code>chromedriver</code> creates the folder in <code>--user-data-dir</code>, writes <code>Default/Preferences</code> containing your <code>prefs</code> map expanded into nested JSON (<code>download.default_directory</code> becomes <code>{"download":{"default_directory":...}}</code>), and only then launches Chrome, which reads the file at start-up. That is why a preference key with a typo produces no error anywhere: Chrome ignores unknown keys. <code>quit()</code> deletes the temporary folder, so the file is readable only while the session is alive.</p>
+    <p><b>Returned capabilities echo the standard settings, not the vendor ones.</b> <code>pageLoadStrategy</code>, <code>acceptInsecureCerts</code> and <code>unhandledPromptBehavior</code> come back exactly as negotiated, which is how you confirm what a Grid node actually granted (Chapter 3.4). <code>goog:chromeOptions</code> is not echoed; the response contains only <code>goog:chromeOptions.debuggerAddress</code> and the <code>chrome</code> map with <code>chromedriverVersion</code> and <code>userDataDir</code>.</p>
+    <p><b><code>--incognito</code> and the profile.</b> Incognito still needs a profile folder (the temporary one) for its Preferences; it simply does not write history, cookies or cache to disk. Incognito is therefore not a replacement for a fresh profile per test: <code>chromedriver</code> already gives every session a brand-new temporary profile, so most suites do not need <code>--incognito</code> at all.</p>
+    <p><b><code>Files.createDirectories</code> before the options.</b> Chrome validates <code>download.default_directory</code> lazily: if the folder does not exist when the first download starts, it falls back to the user's default download folder without any error, and the test then fails on a file-exists assertion with a misleading cause. Create the folder first and use an absolute path (on Windows, with backslashes: <code>C:\\ci\\downloads</code>).</p>
+  </section>
+
+  <section><h2>5. Way 1: <code>addArguments</code> &mdash; command-line flags</h2>
+    <p>An argument is a string that is appended to the browser's command line. Chrome accepts several hundred; the ones below are the ones test suites actually use. Flags are read once at process start, which is why every <code>addArguments</code> call must precede the constructor.</p>
+<pre><code>ChromeOptions options = new ChromeOptions();
+options.addArguments("--headless=new");                 // no window; identical rendering to headed
+options.addArguments("--window-size=1920,1080");        // viewport; works headless and headed
+options.addArguments("--start-maximized");              // headed only; ignored in headless (use window-size)
+options.addArguments("--incognito");                    // private window
+options.addArguments("--disable-notifications");        // suppress the notification permission prompt
+options.addArguments("--lang=en-GB");                   // UI and Accept-Language
+options.addArguments("--proxy-server=http://proxy.corp:8080");
+options.addArguments("--ignore-certificate-errors");    // prefer setAcceptInsecureCerts (way 7)
+options.addArguments("--disable-extensions");           // start with no extensions
+options.addArguments("--user-agent=Mozilla/5.0 (custom)");
+options.addArguments("--disable-gpu");                  // legacy: needed only for old headless on Windows
+
+WebDriver driver = new ChromeDriver(options);
+System.out.println(driver.manage().window().getSize());        // (1920, 1080)
+System.out.println(((JavascriptExecutor) driver).executeScript("return navigator.language"));  // en-GB</code></pre>
+    <h3>5.1 <code>--headless=new</code> versus the old <code>--headless</code></h3>
+    <p>Until Chrome 108, <code>--headless</code> selected a separate implementation inside the binary that shared little rendering code with headed Chrome: different fonts, no extensions, different default window size and a different user agent string, so bugs appeared headless that never appeared headed, and the reverse. Chrome 109 added <code>--headless=new</code>, which is the normal browser with its window not shown. Chrome 112 made plain <code>--headless</code> mean the new mode, and Chrome 132 removed the old implementation from the main binary (it survives only as the separate <code>chrome-headless-shell</code> download). Write <code>--headless=new</code> explicitly: the intent is unambiguous on every Chrome version, and reviewers can tell at a glance that the legacy mode is not in use. Always pair it with <code>--window-size</code>, because headless mode does not take the display's size and defaults to 800&times;600, which triggers mobile layouts and hides elements.</p>
+    <h3>5.2 <code>--no-sandbox</code> and <code>--disable-dev-shm-usage</code> in Docker</h3>
+    <p>Chrome's renderer sandbox needs Linux user namespaces, which many container runtimes disallow, and Chrome refuses to start as <code>root</code> with the sandbox on: <code>Running as root without --no-sandbox is not supported</code>. Inside a container that runs as root, add <code>--no-sandbox</code>; on a developer laptop never add it, because it disables a security boundary for no gain. <code>/dev/shm</code>, the shared-memory file system Chrome uses for renderer communication, is only 64 MB in a default Docker container; large pages exhaust it and the tab crashes with <code>WebDriverException: session deleted because of page crash</code>. Either add <code>--disable-dev-shm-usage</code>, which makes Chrome use <code>/tmp</code> instead, or start the container with <code>--shm-size=2g</code>. The official <code>selenium/standalone-chrome</code> images set <code>--shm-size</code> in their documentation for this reason.</p>
+<pre><code>// Typical container-only block, driven by configuration, never hard-coded on
+if (Boolean.getBoolean("inContainer")) {
+    options.addArguments("--no-sandbox", "--disable-dev-shm-usage");
+}</code></pre>
+    <h3>5.3 <code>--remote-allow-origins=*</code></h3>
+    <p>Chrome 111 started rejecting DevTools WebSocket connections whose <code>Origin</code> header did not match, and <code>chromedriver</code> 110 and earlier sent one that did not, producing <code>SessionNotCreatedException: ... Could not start a new session. Response code 500. Message: unknown error: cannot connect to chrome at 127.0.0.1:...</code> for about two weeks in March 2023. <code>--remote-allow-origins=*</code> was the workaround. <code>chromedriver</code> 111 and later fixed it, and Selenium Manager always provides a matching driver, so the flag is now a legacy marker: if you find it in a framework, it was added during that incident and can be removed.</p>
+    <h3>5.4 <code>--user-data-dir</code> and <code>--profile-directory</code>: persistent profiles</h3>
+    <p>A <b>user data directory</b> is the folder holding every profile of a Chrome installation; a <b>profile</b> is one sub-folder (<code>Default</code>, <code>Profile 1</code>) with its own cookies, extensions, saved logins and settings. By default <code>chromedriver</code> creates an empty temporary user data directory per session and deletes it at <code>quit()</code>, which is exactly what tests want. A persistent profile is used when a test needs a pre-installed extension, a long-lived SSO cookie, or a certificate that cannot be set up in code:</p>
+<pre><code>options.addArguments("--user-data-dir=/home/sdet/chrome-profiles/qa");   // folder you own
+options.addArguments("--profile-directory=Default");                     // sub-folder inside it
+WebDriver driver = new ChromeDriver(options);
+Map&lt;?, ?&gt; chrome = (Map&lt;?, ?&gt;) ((RemoteWebDriver) driver).getCapabilities().getCapability("chrome");
+System.out.println(chrome.get("userDataDir"));   // /home/sdet/chrome-profiles/qa  (not /tmp/...)</code></pre>
+    <p>Three rules. One directory can be open by one Chrome process at a time; a second session on the same folder fails with <code>SessionNotCreatedException: ... user data directory is already in use</code>, so parallel tests need one folder per thread. Since Chrome 136, Chrome refuses DevTools control of the <i>default</i> user data directory of the installed browser (the one your own browsing uses) as a security measure; copy the profile to a separate folder instead of pointing at <code>~/.config/google-chrome</code>. And state carried over from a previous run makes tests order-dependent; treat a persistent profile as a read-only fixture that is restored from a clean copy before each run.</p>
+  </section>
+
+  <section><h2>6. Way 2: <code>setExperimentalOption("prefs", Map)</code> &mdash; preferences</h2>
+    <p>A <b>preference</b> is a setting from Chrome's settings pages, stored in the profile's <code>Preferences</code> JSON file. The key is the dotted path inside that file, which you can read from an existing profile (<code>~/.config/google-chrome/Default/Preferences</code> on Linux, <code>%LOCALAPPDATA%\Google\Chrome\User Data\Default\Preferences</code> on Windows) or from the Chromium source file <code>pref_names.h</code>. The value types are JSON types: string, number, boolean, nested map.</p>
+<pre><code>Map&lt;String, Object&gt; prefs = new HashMap&lt;&gt;();
+// Downloads: folder, no "where to save" dialog, no safe-browsing block on .exe/.zip
+prefs.put("download.default_directory", "/home/sdet/shop-tests/target/downloads");
+prefs.put("download.prompt_for_download", false);
+prefs.put("download.directory_upgrade", true);
+prefs.put("safebrowsing.enabled", true);
+// PDFs: download instead of opening the built-in viewer
+prefs.put("plugins.always_open_pdf_externally", true);
+// Content settings: 1 = allow, 2 = block
+prefs.put("profile.default_content_setting_values.notifications", 2);
+prefs.put("profile.default_content_setting_values.geolocation", 2);
+prefs.put("profile.managed_default_content_settings.images", 2);   // no images: faster CI runs
+// Password manager bubbles
+prefs.put("credentials_enable_service", false);
+prefs.put("profile.password_manager_enabled", false);
+// Language
+prefs.put("intl.accept_languages", "en-GB,en");
+options.setExperimentalOption("prefs", prefs);
+
+WebDriver driver = new ChromeDriver(options);
+driver.get("https://example.test/reports");
+driver.findElement(By.linkText("Export CSV")).click();
+// A wait on the file system belongs here (Chapter 5.9); then:
+try (Stream&lt;Path&gt; files = Files.list(Path.of("/home/sdet/shop-tests/target/downloads"))) {
+    files.forEach(p -&gt; System.out.println("Downloaded: " + p.getFileName()));
+}</code></pre>
+<pre><code class="bash">Downloaded: report-2024-12.csv</code></pre>
+    <p>Prefs and arguments overlap: <code>--disable-notifications</code> and <code>profile.default_content_setting_values.notifications=2</code> both suppress notification prompts. Prefer the preference when a setting exists in the settings UI, because it is a documented, stable key; prefer the argument when the behaviour is a process-level switch such as headless or window size. Selenium 4 offers no typed API for prefs on Chrome; the map is the API. Firefox has <code>addPreference(key, value)</code> with its own key names (Section 14).</p>
+  </section>
+
+  <section><h2>7. Way 3: <code>excludeSwitches</code> and <code>useAutomationExtension</code></h2>
+    <p><code>chromedriver</code> appends its own switches to every Chrome command line (visible in Section 3's output). <code>excludeSwitches</code> is a list of switch names, without the leading dashes, that it should not add. In practice one name is used: <code>enable-automation</code>, which is responsible for the info bar "Chrome is being controlled by automated test software" and for disabling some password-manager prompts. Removing it makes headed demo runs and screenshots look like a normal browser.</p>
+<pre><code>options.setExperimentalOption("excludeSwitches", List.of("enable-automation"));
+options.setExperimentalOption("useAutomationExtension", false);   // legacy: ignored by current chromedriver
+
+WebDriver driver = new ChromeDriver(options);
+driver.get("chrome://version/");
+System.out.println(driver.findElement(By.id("command_line")).getText().contains("--enable-automation"));
+System.out.println(((JavascriptExecutor) driver).executeScript("return navigator.webdriver"));</code></pre>
+<pre><code class="bash">false
+true</code></pre>
+    <p><code>useAutomationExtension</code> dates from the time when <code>chromedriver</code> injected a small extension to perform some actions; Chrome removed that mechanism years ago, and current <code>chromedriver</code> versions ignore the key. It survives in tutorials as a pair with <code>excludeSwitches</code>; it is safe to delete. Note the second printed line: <code>navigator.webdriver</code> remains <code>true</code> because the W3C specification requires it whenever a browser is under automation. Suites that must run against a bot-detection layer should ask for the test environment to allow-list the automation user agent or IP, not attempt to hide automation from production defences.</p>
+  </section>
+
+  <section><h2>8. Way 4: <code>addExtensions</code> &mdash; installing extensions</h2>
+    <p>A Chrome extension is distributed as a packed <code>.crx</code> file or as an unpacked folder containing <code>manifest.json</code>. <code>addExtensions(File...)</code> takes packed files and sends them Base64-encoded in <code>goog:chromeOptions.extensions</code>; <code>addEncodedExtensions(String...)</code> takes the Base64 strings directly, which suits a Grid where the file is not on the client. An unpacked folder is loaded with the <code>--load-extension=&lt;folder&gt;</code> argument instead. <code>--headless=new</code> supports extensions; the old headless mode did not, which was one of its practical limits.</p>
+<pre><code>options.addExtensions(new File("src/test/resources/extensions/ublock-origin.crx"));
+// or, unpacked during extension development:
+// options.addArguments("--load-extension=/home/sdet/my-extension");
+
+WebDriver driver = new ChromeDriver(options);
+System.out.println("Handles at start: " + driver.getWindowHandles().size());
+driver.get("chrome://extensions/");
+System.out.println("Title: " + driver.getTitle());</code></pre>
+<pre><code class="bash">Handles at start: 2
+Title: Extensions</code></pre>
+    <p>The second handle is the welcome tab many extensions open on first install; a test that uses extensions should switch back to the handle it recorded before loading, or close the extra tab (Chapter 3.1). Typical reasons to install an extension in a test: an ad blocker to stabilise third-party content, a company SSO helper, or the extension being the product under test. An extension that is not signed by the Web Store is accepted here because <code>chromedriver</code> starts Chrome in developer-style test mode (<code>--test-type=webdriver</code>). Firefox installs extensions at run time through <code>((HasExtensions) driver).installExtension(Path.of("addon.xpi"))</code> rather than through options.</p>
+  </section>
+
+  <section><h2>9. Way 5: <code>setBinary</code> &mdash; choosing the browser executable</h2>
+    <p>By default <code>chromedriver</code> launches the Chrome found at the platform's standard location. <code>setBinary</code> points it at another executable: Chrome Beta or Dev, a Chrome for Testing build downloaded from the <code>googlechromelabs.github.io/chrome-for-testing</code> endpoint, Chromium, Brave, or a build in a non-standard folder on a CI agent. Since Selenium 4.11, Selenium Manager reads this path too and resolves a <code>chromedriver</code> matching <i>that</i> binary's version rather than the system Chrome.</p>
+<pre><code>options.setBinary("/opt/google/chrome-beta/chrome");      // Linux
+// options.setBinary("C:\\Program Files\\Google\\Chrome Beta\\Application\\chrome.exe");
+// options.setBinary("/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta");
+
+WebDriver driver = new ChromeDriver(options);
+Capabilities caps = ((RemoteWebDriver) driver).getCapabilities();
+System.out.println("Browser : " + caps.getBrowserVersion());
+System.out.println("Driver  : " + ((Map&lt;?, ?&gt;) caps.getCapability("chrome")).get("chromedriverVersion"));</code></pre>
+<pre><code class="bash">Browser : 132.0.6834.32
+Driver  : 132.0.6834.32 (6b5b4f7e2c1d9a8f0e3b2a1c4d5e6f7a8b9c0d1e-refs/branch-heads/6834@{#1012})</code></pre>
+    <p>A wrong path fails at session creation with <code>SessionNotCreatedException: ... no chrome binary at /opt/google/chrome-beta/chrome</code>. When the goal is simply "test on the beta channel" and the browser need not be pre-installed, <code>options.setBrowserVersion("beta")</code> is simpler: Selenium Manager downloads the matching Chrome for Testing build and sets the binary for you (Chapter 1.4). Reserve <code>setBinary</code> for a browser that already exists at a known path.</p>
+  </section>
+
+  <section><h2>10. Way 6: <code>setPageLoadStrategy</code> &mdash; what <code>get()</code> waits for</h2>
+    <p>The page load strategy is a standard W3C capability that decides when a navigation command (<code>get</code>, <code>navigate().to()</code>, <code>back</code>, <code>refresh</code>, and a <code>click</code> that triggers navigation) returns control to your code. Chrome measures it through <code>document.readyState</code>.</p>
     <table>
-      <thead>
-        <tr><th>PageLoadStrategy</th><th>DOM readyState Trigger</th><th>Waits for Images & CSS?</th><th>Primary Use Case</th></tr>
-      </thead>
-      <tbody>
-        <tr><td><b>PageLoadStrategy.NORMAL</b></td><td>complete (load event)</td><td>Yes, waits for all sub-resources</td><td>Default strategy for standard functional UI testing.</td></tr>
-        <tr><td><b>PageLoadStrategy.EAGER</b></td><td>interactive (DOMContentLoaded)</td><td>No, returns once HTML DOM is parsed</td><td>Speeding up tests on pages with slow third-party ads or heavy images.</td></tr>
-        <tr><td><b>PageLoadStrategy.NONE</b></td><td>Initial navigation commit</td><td>No, returns immediately</td><td>Single-page apps or custom synchronization with explicit waits.</td></tr>
-      </tbody>
+      <tr><th>Value</th><th>Returns when</th><th><code>document.readyState</code></th><th>Use</th></tr>
+      <tr><td><code>NORMAL</code> (default)</td><td>The <code>load</code> event has fired: HTML parsed, and all images, stylesheets, scripts and iframes loaded</td><td><code>complete</code></td><td>Default for every suite; safest</td></tr>
+      <tr><td><code>EAGER</code></td><td><code>DOMContentLoaded</code> has fired: HTML parsed, sub-resources may still be loading</td><td><code>interactive</code></td><td>Pages slowed by analytics, ads or large images that the test does not need; must be combined with explicit waits (Section S7)</td></tr>
+      <tr><td><code>NONE</code></td><td>Immediately after the navigation request is sent</td><td>any</td><td>Rare: measuring load behaviour, or pages whose <code>load</code> event never fires; every element access needs an explicit wait</td></tr>
     </table>
+<pre><code>options.setPageLoadStrategy(PageLoadStrategy.EAGER);
+WebDriver driver = new ChromeDriver(options);
+
+long start = System.nanoTime();
+driver.get("https://www.saucedemo.com");
+System.out.println("get() returned after " + (System.nanoTime() - start) / 1_000_000 + " ms, readyState="
+        + ((JavascriptExecutor) driver).executeScript("return document.readyState"));
+System.out.println("negotiated: " + ((RemoteWebDriver) driver).getCapabilities().getCapability("pageLoadStrategy"));</code></pre>
+<pre><code class="bash">get() returned after 412 ms, readyState=interactive
+negotiated: eager</code></pre>
+    <p>The same navigation with <code>NORMAL</code> on the same network returns after roughly 900 ms with <code>readyState=complete</code>. The saving is real but it moves the waiting from <code>get()</code> into your element waits; a suite that switches to <code>EAGER</code> without explicit waits trades slow tests for flaky ones.</p>
   </section>
 
-  <section id="how-it-works">
-    <h2>How it works</h2>
-    <ol>
-      <li>Instantiate ChromeOptions (or FirefoxOptions/EdgeOptions) before creating the driver.</li>
-      <li>Call options.setPageLoadStrategy(PageLoadStrategy.EAGER) or NORMAL to define when navigation commands complete.</li>
-      <li>Call options.addArguments(...) to pass command-line flags such as --headless=new and --window-size=1920,1080.</li>
-      <li>Pass the configured options object into new ChromeDriver(options) so the browser starts with those flags and preferences.</li>
-    </ol>
-    <p>Configuring ChromeOptions with headless mode, window size, and PageLoadStrategy:</p>
-<pre><code>package dev.selenium.drivers; // Declares package
-
-import org.openqa.selenium.PageLoadStrategy; // Imports PageLoadStrategy enum
-import org.openqa.selenium.WebDriver; // Imports WebDriver interface
-import org.openqa.selenium.chrome.ChromeDriver; // Imports ChromeDriver
-import org.openqa.selenium.chrome.ChromeOptions; // Imports ChromeOptions
-import java.util.HashMap; // Imports HashMap for browser prefs
-import java.util.Map; // Imports Map interface
-
-public class BrowserOptionsExample { // Declares class
-    public static void main(String[] args) { // Main entry point
-        ChromeOptions options = new ChromeOptions(); // Creates ChromeOptions instance
-        options.setPageLoadStrategy(PageLoadStrategy.EAGER); // Returns once DOMContentLoaded fires
-        options.addArguments("--headless=new"); // Enables modern Chromium headless mode
-        options.addArguments("--window-size=1920,1080"); // Sets fixed desktop viewport resolution
-
-        Map&lt;String, Object&gt; prefs = new HashMap&lt;&gt;(); // Creates preferences map
-        prefs.put("download.prompt_for_download", false); // Disables save-as dialog prompt
-        options.setExperimentalOption("prefs", prefs); // Attaches custom user prefs to ChromeOptions
-
-        WebDriver driver = new ChromeDriver(options); // Launches Chrome with configured options
-        try { // Guarded execution
-            driver.get("https://www.selenium.dev/"); // Navigates using EAGER page load strategy
-            System.out.println("Loaded: " + driver.getTitle()); // Outputs page title
-        } finally { // Cleanup block
-            driver.quit(); // Terminates browser and driver
-        } // Ends finally
-    } // Ends main
-} // Ends class</code></pre>
+  <section><h2>11. Way 7: <code>setAcceptInsecureCerts</code> &mdash; invalid TLS certificates</h2>
+    <p>Test environments frequently serve HTTPS with self-signed or expired certificates. Without this capability Chrome shows its interstitial page ("Your connection is not private") and the test fails on the first locator. <code>setAcceptInsecureCerts(true)</code> is the standard W3C way to proceed; it is browser-neutral and is echoed back in the capabilities. The Chrome argument <code>--ignore-certificate-errors</code> does the same thing for Chrome only and is not reported, so the capability is preferred.</p>
+<pre><code>options.setAcceptInsecureCerts(true);
+WebDriver driver = new ChromeDriver(options);
+driver.get("https://self-signed.badssl.com/");
+System.out.println("Title: " + driver.getTitle());
+System.out.println("URL  : " + driver.getCurrentUrl());</code></pre>
+<pre><code class="bash">Title: self-signed.badssl.com
+URL  : https://self-signed.badssl.com/</code></pre>
+    <p>With the capability left <code>false</code>, the same program prints <code>Title: Privacy error</code> and the URL stays on the interstitial with <code>chrome-error://chromewebdata/</code> as the page source origin. Scope the setting to the environments that need it through configuration; against production URLs it should be <code>false</code> so that a certificate regression is caught.</p>
   </section>
 
-  <section id="common-mistakes">
-    <h2>Common mistakes</h2>
-    <ol>
-      <li>Running headless tests without specifying --window-size=1920,1080, which defaults to a small viewport (800x600) and hides desktop menus behind mobile hamburger icons; fix by explicitly setting window size.</li>
-      <li>Using PageLoadStrategy.NONE without explicit waits, causing immediate NoSuchElementException; fix by pairing NONE or EAGER with WebDriverWait.</li>
-      <li>Using driver.manage().window().maximize() inside headless Linux Docker containers where no window manager exists; fix by passing --window-size=1920,1080 in ChromeOptions.</li>
-    </ol>
-  </section>
-
-  <section id="terms-to-know">
-    <h2>Terms to know</h2>
+  <section><h2>12. Way 8: <code>setUnhandledPromptBehaviour</code> &mdash; unexpected alerts</h2>
+    <p>A JavaScript <code>alert</code>, <code>confirm</code> or <code>prompt</code> blocks the page. If one is open when the driver receives any other command, the driver must do something with it first; this capability says what. The enum is <code>UnexpectedAlertBehaviour</code>; the protocol name is <code>unhandledPromptBehavior</code>.</p>
     <table>
-      <thead>
-        <tr><th>Term</th><th>Meaning</th></tr>
-      </thead>
-      <tbody>
-        <tr><td><b>PageLoadStrategy</b></td><td>An enum (NORMAL, EAGER, NONE) that defines the document readiness state WebDriver waits for during navigation.</td></tr>
-        <tr><td><b>DOMContentLoaded</b></td><td>The browser event fired when the initial HTML document has been completely parsed without waiting for images or stylesheets.</td></tr>
-        <tr><td><b>Headless Mode</b></td><td>Executing a real browser engine without rendering a visible graphical user interface window on screen.</td></tr>
-        <tr><td><b>Experimental Option</b></td><td>A vendor-specific Chromium configuration (such as prefs or excludeSwitches) passed inside goog:chromeOptions.</td></tr>
-      </tbody>
+      <tr><th>Value</th><th>Driver action on the dialog</th><th>Your command</th></tr>
+      <tr><td><code>DISMISS_AND_NOTIFY</code> (default)</td><td>Dismiss (Cancel)</td><td>Fails with <code>UnhandledAlertException</code></td></tr>
+      <tr><td><code>ACCEPT_AND_NOTIFY</code></td><td>Accept (OK)</td><td>Fails with <code>UnhandledAlertException</code></td></tr>
+      <tr><td><code>DISMISS</code></td><td>Dismiss</td><td>Runs normally</td></tr>
+      <tr><td><code>ACCEPT</code></td><td>Accept</td><td>Runs normally</td></tr>
+      <tr><td><code>IGNORE</code></td><td>Nothing</td><td>Fails with <code>UnhandledAlertException</code>; dialog stays open for <code>switchTo().alert()</code></td></tr>
     </table>
+<pre><code>options.setUnhandledPromptBehaviour(UnexpectedAlertBehaviour.ACCEPT);
+WebDriver driver = new ChromeDriver(options);
+driver.get("https://www.saucedemo.com");
+((JavascriptExecutor) driver).executeScript("setTimeout(() =&gt; alert('Session expiring'), 0)");
+System.out.println("Title: " + driver.getTitle());      // alert accepted silently first</code></pre>
+<pre><code class="bash">Title: Swag Labs</code></pre>
+    <p>With the default value the last line throws <code>UnhandledAlertException: unexpected alert open: {Alert text : Session expiring}</code>. Tests that deliberately exercise dialogs should keep the default and handle them with <code>switchTo().alert()</code> (Chapter 6.1); <code>ACCEPT</code> or <code>DISMISS</code> is for applications that raise dialogs the test does not care about, and it hides a dialog that a tester would want to know about, so use it per suite, not globally.</p>
   </section>
 
-  <section id="interview-questions">
-    <h2>Interview questions</h2>
-    
-    <h3>Basics</h3>
-    <p><b>What are the three PageLoadStrategy modes in Selenium 4?</b><br>
-    The three modes are PageLoadStrategy.NORMAL (waits for the full load event including images and stylesheets), PageLoadStrategy.EAGER (waits only for DOMContentLoaded when HTML is parsed), and PageLoadStrategy.NONE (returns immediately after navigation starts).</p>
+  <section><h2>13. Way 9: <code>mobileEmulation</code> &mdash; phone viewport in desktop Chrome</h2>
+    <p>Mobile emulation is Chrome DevTools' device mode exposed through <code>chromedriver</code>: the viewport, device pixel ratio, touch events and user agent of a phone, rendered by the desktop browser. It tests responsive layouts and user-agent-dependent behaviour; it does not run a mobile browser engine, so it is not a substitute for Appium on a real device or emulator. Two forms exist: a device name from Chrome's built-in list, or explicit metrics.</p>
+<pre><code>// Form A: a device from DevTools' list (chrome://inspect → Devices, or the DevTools device dropdown)
+options.setExperimentalOption("mobileEmulation", Map.of("deviceName", "Pixel 7"));
 
-    <p><b>How do you run Chrome in headless mode in Selenium 4?</b><br>
-    Create a ChromeOptions instance, call options.addArguments("--headless=new"), and pass options into new ChromeDriver(options). For Firefox, use firefoxOptions.addArguments("-headless").</p>
+// Form B: explicit metrics and user agent (works for devices not in the list)
+Map&lt;String, Object&gt; metrics = Map.of("width", 412, "height", 915, "pixelRatio", 2.625, "touch", true);
+options.setExperimentalOption("mobileEmulation", Map.of(
+        "deviceMetrics", metrics,
+        "userAgent", "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) "
+                   + "Chrome/131.0.0.0 Mobile Safari/537.36"));
 
-    <p><b>Why is --headless=new preferred over the legacy --headless flag in Chrome?</b><br>
-    In Chrome 109+, --headless=new runs the exact same unified browser rendering binary as headed Chrome, supporting extensions and Downloads accurately, whereas legacy --headless ran a separate stripped-down implementation.</p>
-
-    <h3>How it works</h3>
-    <p><b>How does PageLoadStrategy.EAGER affect driver.get() execution time?</b><br>
-    Under EAGER, driver.get() finishes as soon as document.readyState reaches interactive (DOMContentLoaded). It does not wait for heavy images, fonts, or slow external analytics scripts, significantly reducing navigation wait times.</p>
-
-    <p><b>How are ChromeOptions serialized when sent to ChromeDriver?</b><br>
-    Selenium packages standard W3C settings at the top level of the capabilities JSON and nests Chromium-specific arguments, extensions, and prefs inside the vendor-prefixed goog:chromeOptions object.</p>
-
-    <p><b>How do you configure Chrome to automatically download files to a custom directory without showing a Save dialog?</b><br>
-    Create a Map&lt;String, Object&gt; with "download.default_directory" set to your absolute folder path and "download.prompt_for_download" set to false, then pass it via options.setExperimentalOption("prefs", prefs).</p>
-
-    <h3>Real situations</h3>
-    <p><b>Why do tests that pass locally in headed Chrome often fail with ElementNotInteractableException in CI headless mode?</b><br>
-    Headless browsers in CI default to a small 800x600 viewport, causing responsive web pages to collapse desktop navigation bars into mobile hamburger menus. Adding --window-size=1920,1080 in ChromeOptions fixes the viewport.</p>
-
-    <p><b>Which flags are required when running Chrome inside a Linux Docker container?</b><br>
-    Pass --headless=new, --no-sandbox, and --disable-dev-shm-usage. In Docker, the default /dev/shm shared memory partition is only 64MB, which causes Chrome tabs to crash unless --disable-dev-shm-usage redirects shared memory to /tmp.</p>
-
-    <p><b>How do you test a web application using a specific Chrome user profile or browser extension?</b><br>
-    Use options.addArguments("user-data-dir=/path/to/profile") to load an existing profile, or options.addExtensions(new File("extension.crx")) to install a packaged Chrome extension at startup.</p>
-
-    <h3>Troubleshooting</h3>
-    <p><b>Why does Chrome crash with 'session not created: DevToolsActivePort file doesn't exist' in Linux CI?</b><br>
-    Chrome crashed immediately on launch because it ran as the root user in a container without sandboxing support or ran out of /dev/shm memory. Add --no-sandbox and --disable-dev-shm-usage to ChromeOptions.</p>
-
-    <p><b>Why did switching to PageLoadStrategy.NONE cause immediate NoSuchElementException on the first findElement()?</b><br>
-    PageLoadStrategy.NONE returns control to Java before the HTML body has even finished downloading. Every element lookup after driver.get() must be wrapped in an explicit WebDriverWait.</p>
-
-    <p><b>How do you suppress the 'Chrome is being controlled by automated test software' infobar?</b><br>
-    Call options.setExperimentalOption("excludeSwitches", Collections.singletonList("enable-automation")) on your ChromeOptions instance.</p>
-
-    <h3>Design choices</h3>
-    <p><b>When should an architect choose PageLoadStrategy.EAGER over PageLoadStrategy.NORMAL?</b><br>
-    Choose EAGER when testing e-commerce or media sites where slow third-party ad networks or high-resolution product images delay the window.onload event for 20+ seconds even though the interactive DOM is ready in 1 second.</p>
-
-    <p><b>Why should headless mode be controlled via a Maven CLI property (-Dheadless=true) rather than hardcoded?</b><br>
-    Developers need headed browsers locally to visually debug test steps, while CI/CD pipelines need headless browsers for speed and headless Linux agents. Reading System.getProperty("headless") supports both seamlessly.</p>
-
-    <p><b>Why is setting a fixed window size (--window-size=1920,1080) better than driver.manage().window().maximize()?</b><br>
-    maximize() depends on the host monitor's physical resolution, which varies across developer laptops and CI virtual displays. A fixed 1920x1080 viewport guarantees identical responsive breakpoints everywhere.</p>
+WebDriver driver = new ChromeDriver(options);
+driver.get("https://www.saucedemo.com");
+JavascriptExecutor js = (JavascriptExecutor) driver;
+System.out.println("innerWidth x innerHeight : " + js.executeScript("return innerWidth + 'x' + innerHeight"));
+System.out.println("devicePixelRatio          : " + js.executeScript("return devicePixelRatio"));
+System.out.println("Mobile UA                 : " + js.executeScript("return navigator.userAgent.includes('Mobile')"));</code></pre>
+<pre><code class="bash">innerWidth x innerHeight : 412x915
+devicePixelRatio          : 2.625
+Mobile UA                 : true</code></pre>
+    <p>An unknown device name fails at session creation with <code>SessionNotCreatedException: ... 'Pixel 99' must be a valid device</code>. Edge supports the same key under <code>ms:edgeOptions</code>. Firefox has no equivalent; the closest is the <code>general.useragent.override</code> preference plus <code>--width</code>/<code>--height</code> arguments, without touch or pixel-ratio emulation.</p>
   </section>
 
-  <section id="quick-answers">
-    <h2>Quick answers</h2>
+  <section><h2>14. Way 10: <code>setCapability</code> &mdash; any W3C capability by name</h2>
+    <p>Every options class extends <code>MutableCapabilities</code>, so <code>setCapability(name, value)</code> writes any key. The W3C standard defines a short list of names (<code>browserName</code>, <code>browserVersion</code>, <code>platformName</code>, <code>acceptInsecureCerts</code>, <code>pageLoadStrategy</code>, <code>proxy</code>, <code>setWindowRect</code>, <code>timeouts</code>, <code>strictFileInteractability</code>, <code>unhandledPromptBehavior</code>, <code>webSocketUrl</code>); anything else must carry a vendor prefix with a colon (<code>goog:</code>, <code>ms:</code>, <code>moz:</code>, <code>se:</code> for Selenium Grid, <code>sauce:options</code>, <code>bstack:options</code>), or the driver rejects the session with <code>InvalidArgumentException: invalid argument: unrecognized capability</code>.</p>
+<pre><code>options.setBrowserVersion("131");                                 // typed form of setCapability("browserVersion", ...)
+options.setCapability("platformName", Platform.LINUX);
+options.setCapability("timeouts", Map.of("pageLoad", 30_000, "script", 10_000, "implicit", 0));
+options.setCapability("webSocketUrl", true);                        // enable BiDi (Section S10)
+options.setCapability("se:name", "Login smoke");                    // Grid: session name in the UI
+options.setCapability("se:recordVideo", true);                      // Grid: node records the session
+LoggingPreferences logs = new LoggingPreferences();
+logs.enable(LogType.BROWSER, Level.ALL);
+options.setCapability("goog:loggingPrefs", logs);                   // console logs via driver.manage().logs()
+
+WebDriver driver = new ChromeDriver(options);
+Capabilities caps = ((RemoteWebDriver) driver).getCapabilities();
+System.out.println("timeouts     : " + caps.getCapability("timeouts"));
+System.out.println("webSocketUrl : " + caps.getCapability("webSocketUrl"));</code></pre>
+<pre><code class="bash">timeouts     : {implicit=0, pageLoad=30000, script=10000}
+webSocketUrl : ws://localhost:41277/session/7c1f0e2a9b4d4e6f8a1b2c3d4e5f6071/se/bidi</code></pre>
+    <p>Prefer the typed setter when one exists (<code>setBrowserVersion</code>, <code>setPlatformName</code>, <code>setProxy</code>, <code>setPageLoadStrategy</code>), because it validates the value type. Use <code>setCapability</code> for vendor and Grid keys. On a local <code>ChromeDriver</code> the <code>se:*</code> keys are accepted and ignored; they take effect only when the same options object is sent to a Grid (Chapter 3.5), which is one reason the options object is built once in the factory and reused for both local and remote sessions.</p>
+  </section>
+
+  <section><h2>15. Chrome, Edge and Firefox side by side</h2>
+    <p><code>EdgeOptions</code> and <code>ChromeOptions</code> both extend <code>ChromiumOptions</code>, so every method in this chapter exists on both with the same names and the same argument and preference strings; only the capability key differs. <code>FirefoxOptions</code> is a separate implementation with its own preference names and single-dash arguments.</p>
+    <table>
+      <tr><th>Setting</th><th>Chrome (<code>ChromeOptions</code>, <code>goog:chromeOptions</code>)</th><th>Edge (<code>EdgeOptions</code>, <code>ms:edgeOptions</code>)</th><th>Firefox (<code>FirefoxOptions</code>, <code>moz:firefoxOptions</code>)</th></tr>
+      <tr><td>Headless</td><td><code>addArguments("--headless=new")</code></td><td><code>addArguments("--headless=new")</code></td><td><code>addArguments("-headless")</code></td></tr>
+      <tr><td>Window size</td><td><code>--window-size=1920,1080</code></td><td><code>--window-size=1920,1080</code></td><td><code>--width=1920</code>, <code>--height=1080</code></td></tr>
+      <tr><td>Private mode</td><td><code>--incognito</code></td><td><code>--inprivate</code></td><td><code>-private</code></td></tr>
+      <tr><td>Preferences</td><td><code>setExperimentalOption("prefs", map)</code></td><td><code>setExperimentalOption("prefs", map)</code>, same keys</td><td><code>addPreference("key", value)</code>, Firefox keys (<code>about:config</code>)</td></tr>
+      <tr><td>Download folder</td><td>pref <code>download.default_directory</code></td><td>pref <code>download.default_directory</code></td><td>prefs <code>browser.download.folderList=2</code>, <code>browser.download.dir</code>, <code>browser.helperApps.neverAsk.saveToDisk="application/pdf,text/csv"</code></td></tr>
+      <tr><td>Block notifications</td><td><code>--disable-notifications</code> or pref <code>profile.default_content_setting_values.notifications=2</code></td><td>same as Chrome</td><td>pref <code>dom.webnotifications.enabled=false</code></td></tr>
+      <tr><td>Binary</td><td><code>setBinary(path)</code></td><td><code>setBinary(path)</code></td><td><code>setBinary(path)</code></td></tr>
+      <tr><td>Extensions</td><td><code>addExtensions(File .crx)</code>, <code>--load-extension</code></td><td>same as Chrome</td><td>run time: <code>((HasExtensions) driver).installExtension(Path .xpi)</code></td></tr>
+      <tr><td>Persistent profile</td><td><code>--user-data-dir=...</code>, <code>--profile-directory=...</code></td><td>same as Chrome</td><td><code>setProfile(new FirefoxProfile(new File(dir)))</code> or <code>-profile &lt;dir&gt;</code></td></tr>
+      <tr><td>Mobile emulation</td><td><code>setExperimentalOption("mobileEmulation", map)</code></td><td>same as Chrome</td><td>none; pref <code>general.useragent.override</code> + window size</td></tr>
+      <tr><td>Remove automation bar</td><td><code>excludeSwitches=[enable-automation]</code></td><td>same as Chrome</td><td>not applicable (no bar)</td></tr>
+      <tr><td>Driver log level</td><td><code>goog:loggingPrefs</code>; service <code>withLogLevel</code></td><td><code>ms:loggingPrefs</code>; service <code>withLogLevel</code></td><td><code>setLogLevel(FirefoxDriverLogLevel.TRACE)</code></td></tr>
+      <tr><td>Page load, insecure certs, prompt behaviour, <code>setCapability</code></td><td colspan="3">Identical on all three: standard W3C capabilities with the same typed setters.</td></tr>
+    </table>
+<pre><code>// Firefox: the same intent as the Section 3 program
+FirefoxOptions firefox = new FirefoxOptions();
+firefox.addArguments("-headless", "-private", "--width=1920", "--height=1080");
+firefox.addPreference("browser.download.folderList", 2);                 // 2 = custom folder
+firefox.addPreference("browser.download.dir", downloads.toString());
+firefox.addPreference("browser.helperApps.neverAsk.saveToDisk", "application/pdf,text/csv");
+firefox.addPreference("pdfjs.disabled", true);                           // do not open PDFs in the viewer
+firefox.addPreference("dom.webnotifications.enabled", false);
+firefox.addPreference("signon.rememberSignons", false);                  // no password prompts
+WebDriver driver = new FirefoxDriver(firefox);
+System.out.println(driver.manage().window().getSize());                 // (1920, 1080)
+
+// Firefox: a saved profile as the starting point, with overrides
+FirefoxProfile profile = new FirefoxProfile(new File("/home/sdet/firefox-profiles/qa"));
+profile.setPreference("dom.webnotifications.enabled", false);
+firefox.setProfile(profile);
+
+// Edge: identical to Chrome apart from the class names and --inprivate
+EdgeOptions edge = new EdgeOptions();
+edge.addArguments("--headless=new", "--inprivate", "--window-size=1920,1080");
+edge.setExperimentalOption("prefs", prefs);                              // same map as Chrome
+edge.setExperimentalOption("excludeSwitches", List.of("enable-automation"));
+WebDriver edgeDriver = new EdgeDriver(edge);</code></pre>
+    <p><code>FirefoxProfile</code> is copied to a temporary folder for the session, so the original is never modified and parallel sessions can share one source profile, which is the opposite of Chrome's <code>--user-data-dir</code> rule. The legacy <code>FirefoxOptions.setHeadless(true)</code> and <code>ChromeOptions.setHeadless(true)</code> methods were removed in Selenium 4.10 in favour of the explicit arguments shown above.</p>
+  </section>
+
+  <section><h2>16. Comparison and the industry recommendation</h2>
+    <table>
+      <tr><th>Way</th><th>Channel to the browser</th><th>Scope</th><th>Verified by</th><th>Status</th></tr>
+      <tr><td>1. <code>addArguments</code></td><td>Command line</td><td>Chrome/Edge flags; Firefox has its own</td><td><code>chrome://version</code> command line, window size</td><td>Current; the primary way</td></tr>
+      <tr><td>2. <code>prefs</code></td><td><code>Preferences</code> file in the profile</td><td>Chrome/Edge keys; Firefox <code>addPreference</code></td><td>Profile file, behaviour (download lands)</td><td>Current</td></tr>
+      <tr><td>3. <code>excludeSwitches</code> / <code>useAutomationExtension</code></td><td>Removes driver-added flags</td><td>Chrome/Edge</td><td>Command line lacks the switch</td><td><code>excludeSwitches</code> current; <code>useAutomationExtension</code> legacy, ignored</td></tr>
+      <tr><td>4. <code>addExtensions</code></td><td>Base64 <code>.crx</code> in capabilities</td><td>Chrome/Edge; Firefox at run time</td><td><code>chrome://extensions</code>, extra handle</td><td>Current; feature-specific</td></tr>
+      <tr><td>5. <code>setBinary</code></td><td>Executable path for the driver</td><td>All browsers</td><td><code>browserVersion</code> capability</td><td>Current; prefer <code>setBrowserVersion</code> when download is acceptable</td></tr>
+      <tr><td>6. <code>setPageLoadStrategy</code></td><td>Standard capability</td><td>All browsers</td><td>Echoed capability, <code>readyState</code></td><td>Current</td></tr>
+      <tr><td>7. <code>setAcceptInsecureCerts</code></td><td>Standard capability</td><td>All browsers</td><td>Echoed capability, page title</td><td>Current; replaces <code>--ignore-certificate-errors</code></td></tr>
+      <tr><td>8. <code>setUnhandledPromptBehaviour</code></td><td>Standard capability</td><td>All browsers</td><td>Echoed capability</td><td>Current</td></tr>
+      <tr><td>9. <code>mobileEmulation</code></td><td>DevTools device mode</td><td>Chrome/Edge</td><td><code>innerWidth</code>, <code>devicePixelRatio</code>, UA</td><td>Current; not a device test</td></tr>
+      <tr><td>10. <code>setCapability</code></td><td>Any capability by name</td><td>All browsers, Grid, cloud</td><td>Echoed capability</td><td>Current; vendor keys need a prefix</td></tr>
+    </table>
+    <p><b>Recommendation.</b> Build the options object in one place, the driver factory (Chapter 3.6), from configuration: a <code>browser</code> value, a <code>headless</code> flag, an <code>environment</code> name. Always set <code>--headless=new</code> together with <code>--window-size</code> when headless; always set the download folder through prefs (Chrome/Edge) or <code>addPreference</code> (Firefox) to an absolute folder you create first; set <code>acceptInsecureCerts</code> and <code>unhandledPromptBehavior</code> per environment, not globally; add the Docker flags only when configuration says the run is in a container. Keep the default temporary profile; reach for <code>--user-data-dir</code>, extensions and mobile emulation only for the tests that need them, in their own option builders. Remove <code>useAutomationExtension</code>, <code>--remote-allow-origins=*</code>, <code>--disable-gpu</code> and <code>setHeadless()</code> from inherited code; each is a marker of a problem that no longer exists.</p>
+  </section>
+
+  <section><h2>17. Options in a framework</h2>
+<pre><code>public final class ChromeOptionsBuilder {
+    public static ChromeOptions build(Config cfg) {
+        ChromeOptions options = new ChromeOptions();
+        if (cfg.headless()) options.addArguments("--headless=new", "--window-size=1920,1080");
+        if (cfg.inContainer()) options.addArguments("--no-sandbox", "--disable-dev-shm-usage");
+        options.addArguments("--disable-notifications", "--lang=" + cfg.locale());
+
+        Map&lt;String, Object&gt; prefs = new HashMap&lt;&gt;();
+        prefs.put("download.default_directory", cfg.downloadDir().toAbsolutePath().toString());
+        prefs.put("download.prompt_for_download", false);
+        prefs.put("credentials_enable_service", false);
+        prefs.put("profile.password_manager_enabled", false);
+        options.setExperimentalOption("prefs", prefs);
+
+        options.setAcceptInsecureCerts(cfg.environment().allowsInsecureCerts());
+        options.setPageLoadStrategy(PageLoadStrategy.NORMAL);
+        return options;
+    }
+}</code></pre>
+    <p>Tests never see this class. The factory calls it, passes the result to <code>new ChromeDriver(options)</code> locally or to <code>new RemoteWebDriver(gridUrl, options)</code> in CI, and the same object carries the <code>se:*</code> capabilities the Grid needs. A parallel <code>FirefoxOptionsBuilder</code> and <code>EdgeOptionsBuilder</code> translate the same <code>Config</code> into the other two dialects of Section 15.</p>
+  </section>
+
+  <section><h2>18. Common mistakes</h2>
+    <ul>
+      <li>Writing <code>--headless</code> instead of <code>--headless=new</code>: on Chrome 109&ndash;111 it selects the legacy implementation with different rendering; on any version it leaves the intent ambiguous.</li>
+      <li>Headless without <code>--window-size</code>: the 800&times;600 default triggers mobile layouts, elements fall below the fold, and <code>--start-maximized</code> does nothing because there is no screen.</li>
+      <li>Calling <code>addArguments</code> or <code>setExperimentalOption</code> after <code>new ChromeDriver(options)</code>: the map is never read again; the browser keeps its start-up settings.</li>
+      <li>A download folder that does not exist or is relative: Chrome falls back to <code>~/Downloads</code> silently and the file assertion fails with a misleading message.</li>
+      <li>Misspelt preference keys (<code>download.default_directoy</code>): no error anywhere, because Chrome ignores unknown keys; verify through behaviour or the <code>Preferences</code> file.</li>
+      <li>Adding <code>--no-sandbox</code> on every machine "because CI needs it": it disables Chrome's security sandbox on developer laptops; gate it on a container flag.</li>
+      <li>Pointing <code>--user-data-dir</code> at the real browser profile folder: the session fails when that Chrome is open (<code>user data directory is already in use</code>) and, since Chrome 136, is refused for the default folder regardless.</li>
+    </ul>
+  </section>
+
+  <section><h2>19. Rules to remember</h2>
     <ol>
-      <li><b>What is the default PageLoadStrategy?</b> PageLoadStrategy.NORMAL (waits for document.readyState === 'complete').</li>
-      <li><b>Which PageLoadStrategy waits only for DOMContentLoaded?</b> PageLoadStrategy.EAGER (document.readyState === 'interactive').</li>
-      <li><b>What argument enables modern headless mode in Chrome?</b> options.addArguments("--headless=new").</li>
-      <li><b>Why add --disable-dev-shm-usage in Docker?</b> Prevents Chrome tab crashes caused by Docker's small 64MB /dev/shm memory limit.</li>
-      <li><b>How do you set a 1080p viewport in headless Chrome?</b> options.addArguments("--window-size=1920,1080").</li>
+      <li>Ten ways: arguments, prefs, excludeSwitches/useAutomationExtension, extensions, binary, page load strategy, insecure certs, prompt behaviour, mobile emulation, <code>setCapability</code>. Ways 6&ndash;8 and 10 are standard W3C and browser-neutral; the rest live under the vendor key.</li>
+      <li>Options are read once, at <code>POST /session</code>; set everything before the constructor.</li>
+      <li>Proof lives in the browser: <code>getSize()</code>, <code>chrome://version</code>, <code>getCapabilities()</code>, the profile's <code>Preferences</code> file.</li>
+      <li><code>--headless=new</code> plus <code>--window-size</code>, always together.</li>
+      <li>Prefs need absolute paths and existing folders; unknown keys fail silently.</li>
+      <li>Docker: <code>--no-sandbox</code> and <code>--disable-dev-shm-usage</code> (or <code>--shm-size=2g</code>), gated on configuration; <code>--remote-allow-origins=*</code>, <code>useAutomationExtension</code> and <code>--disable-gpu</code> are legacy.</li>
+      <li>Edge equals Chrome with <code>ms:</code> and <code>--inprivate</code>; Firefox uses <code>-headless</code>, <code>--width</code>/<code>--height</code>, <code>addPreference</code> and <code>FirefoxProfile</code>.</li>
     </ol>
   </section>
 
-  <section id="next-topic" class="qa-footer-nav" style="margin-top:28px;border-top:1px solid var(--border);padding-top:20px;">
-    <p><b>Next topic:</b> <a href="selenium-webdriver-remote-driver.html">3.3 RemoteWebDriver & Service Classes &rarr;</a></p>
-    <a class="qa-chip" href="../index.html#Selenium">&larr; Back to Selenium Track</a>
+  <section><h2>20. Interview questions</h2>
+    <p><b>Q1. What is the difference between an argument and a preference in <code>ChromeOptions</code>?</b><br>An argument is a command-line flag appended to the Chrome process (<code>goog:chromeOptions.args</code>); a preference is a key written into the profile's <code>Preferences</code> JSON before launch (<code>goog:chromeOptions.prefs</code>). Flags control the process; prefs control settings-page behaviour such as the download folder.</p>
+    <p><b>Q2. Why <code>--headless=new</code> and not <code>--headless</code>?</b><br><code>--headless=new</code> (Chrome 109+) is the full browser without a window and renders identically to headed mode; the old mode was a separate implementation with different fonts, no extensions and a different UA. Chrome 132 removed the old mode from the main binary; writing <code>=new</code> keeps the intent explicit on every version.</p>
+    <p><b>Q3. How do you set the download folder, and how do you verify it worked?</b><br>Create the folder first, then <code>prefs.put("download.default_directory", absolutePath)</code> with <code>download.prompt_for_download=false</code>, and <code>setExperimentalOption("prefs", prefs)</code>. Verify by triggering a download and waiting for the file to appear, or by reading <code>Default/Preferences</code> under the <code>userDataDir</code> capability.</p>
+    <p><b>Q4. Which two flags are needed in Docker and why?</b><br><code>--no-sandbox</code> because Chrome refuses to run as root with its sandbox on and many containers lack user namespaces; <code>--disable-dev-shm-usage</code> because <code>/dev/shm</code> is 64 MB by default and the tab crashes with <code>session deleted because of page crash</code>. Alternative to the second: <code>--shm-size=2g</code> on the container.</p>
+    <p><b>Q5. What does <code>excludeSwitches</code> with <code>enable-automation</code> do, and does it hide automation?</b><br>It stops <code>chromedriver</code> adding the <code>--enable-automation</code> flag, so the info bar disappears. It does not hide automation: <code>navigator.webdriver</code> stays <code>true</code> as the W3C specification requires.</p>
+    <p><b>Q6. Explain the three page load strategies.</b><br><code>normal</code> returns after the <code>load</code> event (<code>readyState=complete</code>); <code>eager</code> after <code>DOMContentLoaded</code> (<code>interactive</code>); <code>none</code> immediately after navigation starts. Anything other than <code>normal</code> requires explicit waits before touching elements.</p>
+    <p><b>Q7. How do you handle a self-signed certificate on the test environment?</b><br><code>options.setAcceptInsecureCerts(true)</code>, the standard W3C capability that works on every browser and is echoed back in the session capabilities. Scope it to that environment through configuration; keep it <code>false</code> against production.</p>
+    <p><b>Q8. What is <code>unhandledPromptBehavior</code> and what is the default?</b><br>It tells the driver what to do with an open alert when another command arrives. Default is <code>dismiss and notify</code>: the alert is dismissed and the command fails with <code>UnhandledAlertException</code>; <code>accept</code> or <code>dismiss</code> handle it silently; <code>ignore</code> leaves it open.</p>
+    <p><b>Q9. How do you emulate a phone in Chrome, and what are the limits?</b><br><code>setExperimentalOption("mobileEmulation", Map.of("deviceName", "Pixel 7"))</code> or a <code>deviceMetrics</code> map with <code>userAgent</code>. It emulates viewport, pixel ratio, touch and UA inside desktop Chrome; it is not a mobile browser engine, so real-device behaviour needs Appium.</p>
+    <p><b>Q10. How do Chrome, Edge and Firefox options differ?</b><br><code>EdgeOptions</code> and <code>ChromeOptions</code> share <code>ChromiumOptions</code>, so methods, flags and pref keys are identical under <code>ms:edgeOptions</code> instead of <code>goog:chromeOptions</code> (private mode is <code>--inprivate</code>). <code>FirefoxOptions</code> uses <code>-headless</code>, <code>--width</code>/<code>--height</code>, <code>addPreference</code> with Firefox keys and <code>FirefoxProfile</code> under <code>moz:firefoxOptions</code>.</p>
+    <p><b>Q11. What happens if you call <code>addArguments</code> after the driver is created?</b><br>Nothing. The options map was serialised into <code>POST /session</code> at construction and is never read again; Chrome keeps the flags it started with. Options must be complete before the constructor.</p>
+    <p><b>Q12. When would you use a persistent <code>--user-data-dir</code>, and what are the risks?</b><br>For a pre-installed extension, a long-lived SSO cookie or a client certificate that cannot be set up in code. Risks: one folder per concurrent session, state carried between runs making tests order-dependent, and Chrome 136+ refusing the installed browser's default profile folder; use a dedicated copy restored before each run.</p>
+    <p><a class="qa-chip" href="interview-sel-3-2-qa.html"><span class="tag Interview">Interview</span>S3.2 Question Bank (30 Questions) &rarr;</a></p>
   </section>
 </article>
 </div>
-<footer></footer>
-<script src="../app.js?v=5.8.2"></script>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
 </body>
 </html>

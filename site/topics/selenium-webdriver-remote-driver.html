@@ -6,184 +6,369 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
-<title>3.3 RemoteWebDriver & Service Classes | SDET Explainer</title>
-<link rel="stylesheet" href="../style.css?v=5.8.2">
+<title>Selenium 3.5: RemoteWebDriver</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
 </head>
-<body class="in-chapter" data-track="Selenium">
+<body>
 <div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
 <article>
   <span class="tag Selenium">Selenium</span>
-  <h1>3.3 RemoteWebDriver & Service Classes</h1>
-  <div class="se-lead">Running tests on remote Selenium Grid servers with RemoteWebDriver and customizing local driver binaries with DriverService.</div>
+  <h1>3.5 RemoteWebDriver: URL + Options, Augmenter, Local vs Remote, Cloud Providers</h1>
 
-  <p>While ChromeDriver and FirefoxDriver launch browsers on the same machine where your Java code runs, RemoteWebDriver executes tests against a browser running on a remote Selenium Grid hub, Docker container, or cloud provider. For local runs requiring custom driver ports or verbose driver logs, Selenium provides DriverService classes such as ChromeDriverService.</p>
-
-  <section id="before-you-start">
-    <h2>Before you start</h2>
-    <p>Prerequisite: <a href="selenium-webdriver-drivers-options.html">3.2 Browser Options & Page Load Strategy</a></p>
+  <section><h2>1. RemoteWebDriver in one minute</h2>
+    <p class="def"><code>RemoteWebDriver</code> is the class in <code>org.openqa.selenium.remote</code> that implements the <code>WebDriver</code> interface by sending every command as an HTTP request to a WebDriver server at a URL you supply. It does not start a driver executable and it does not need a browser on the machine where the Java code runs; the browser runs wherever that server is. The server can be a Selenium Grid, a cloud provider's hub, or a bare <code>chromedriver</code> process started by hand.</p>
+    <p>Every local driver class is a thin layer on top of it: <code>ChromeDriver</code>, <code>FirefoxDriver</code> and <code>EdgeDriver</code> all extend <code>RemoteWebDriver</code> and add exactly one responsibility, starting the driver process (Chapter 1.4) and pointing the inherited HTTP client at its port. Once the session exists, a local and a remote driver execute the same protocol commands (Chapter 1.2). That is why a test written against the <code>WebDriver</code> interface runs unchanged on a laptop, a Grid and a cloud.</p>
+    <p>What this chapter covers, in order: starting a server to talk to; the complete program; the differences between a local and a remote session; the extra capabilities a Grid returns (<code>se:cdp</code>, <code>se:vnc</code>); screenshots and the history of <code>Augmenter</code>; file uploads with <code>LocalFileDetector</code>; HTTP timeouts with <code>ClientConfig</code>; the <code>RemoteWebDriverBuilder</code>; and the capability pattern that BrowserStack, Sauce Labs and LambdaTest share.</p>
   </section>
 
-  <section id="where-it-fits">
-    <h2>Where it fits</h2>
-    <p>RemoteWebDriver is used in your DriverFactory whenever tests target a Selenium Grid or cloud infrastructure instead of the local desktop.</p>
+  <section><h2>2. A server to connect to</h2>
+    <p>A remote session needs a WebDriver server listening on a URL. Selenium Grid in <i>standalone</i> mode is one process that accepts sessions and runs browsers on the same machine; it is the simplest server and listens on port 4444. Two ways to start it:</p>
+<pre><code class="bash"># Option A: the server jar. Needs Java 17+ and Chrome installed on this machine.
+#           The jar resolves chromedriver with Selenium Manager, like a local driver does.
+java -jar selenium-server-4.27.0.jar standalone
+
+# Option B: the official Docker image. Chrome, chromedriver and a VNC server are inside.
+#           Port 4444 is the Grid, port 7900 is a browser-based VNC viewer (password: secret).
+docker run -d -p 4444:4444 -p 7900:7900 --shm-size=2g selenium/standalone-chrome:4.27.0</code></pre>
+    <p>Confirm the server is ready before running any test. <code>GET /status</code> is part of the WebDriver protocol, so the same check works for every server, including clouds:</p>
+<pre><code class="bash">curl -s http://localhost:4444/status
+# {"value":{"ready":true,"message":"Selenium Grid ready.","nodes":[{ ... "maxSessions":1, "slots":[ ... "browserName":"chrome" ... ]}]}}</code></pre>
+    <p>The Grid also serves a web page at <code>http://localhost:4444/ui</code> that lists nodes, free slots and running sessions. With the Docker image, <code>http://localhost:7900</code> shows the browser screen live. The program below uses <code>--headless=new</code> because CI does; remove that argument to watch the session through the VNC page.</p>
   </section>
 
-  <section id="key-points">
-    <h2>Key points</h2>
-    <ol>
-      <li>RemoteWebDriver takes two constructor arguments: the remote Grid URL (new URL("http://grid-host:4444")) and a Capabilities/Options object.</li>
-      <li>Local file uploads on a RemoteWebDriver require calling ((RemoteWebDriver) driver).setFileDetector(new LocalFileDetector()) so Selenium transfers the local file over the network to the remote node.</li>
-      <li>ChromeDriverService.Builder configures local driver executable port, environment variables, and diagnostic log output files.</li>
-      <li>ClientConfig configures HTTP client connection timeouts and read timeouts between the Java client and the remote Grid server.</li>
-      <li>Selenium 4 provides a builder pattern RemoteWebDriver.builder().address(gridUrl).oneOf(options).build() for clean remote session construction.</li>
-    </ol>
+  <section><h2>3. A complete program</h2>
+    <p>One file, <code>RemoteGridScript.java</code>, in the Maven project from Chapter 2.2. It opens a session on the Grid, prints the capabilities the Grid returned, logs in to <a href="https://www.saucedemo.com">saucedemo.com</a>, saves a screenshot on the client machine, then uploads a file through the Grid. saucedemo has no file input, so the upload step uses the upload page of <a href="https://the-internet.herokuapp.com/upload">the-internet.herokuapp.com</a>.</p>
+<pre data-file="RemoteGridScript.java" data-run="remote-grid-script"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.Capabilities;
+import org.openqa.selenium.OutputType;
+import org.openqa.selenium.TakesScreenshot;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.remote.LocalFileDetector;
+import org.openqa.selenium.remote.RemoteWebDriver;
+
+import java.io.File;
+import java.net.URI;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+
+public class RemoteGridScript {
+
+    public static void main(String[] args) throws Exception {
+
+        // 1. Options are built exactly as for a local ChromeDriver. They are
+        //    serialised to W3C capabilities and sent to the Grid, which picks
+        //    a node whose slot can satisfy them. "se:name" is a Grid-specific
+        //    capability that labels the session in the Grid UI.
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1280,900");
+        options.setCapability("se:name", "3.5 remote smoke");
+
+        // 2. The server address. Nothing starts on this machine: no Selenium
+        //    Manager, no chromedriver. The constructor only sends
+        //    POST http://localhost:4444/session and keeps the returned id.
+        //    URI.create(...).toURL() replaces new URL(String), which the JDK
+        //    deprecated in Java 20.
+        URL gridUrl = URI.create("http://localhost:4444").toURL();
+        WebDriver driver = new RemoteWebDriver(gridUrl, options);
+
+        try {
+            // 3. Capabilities the Grid returned for this session. The se:* keys
+            //    exist only on a Grid; a local ChromeDriver never has them.
+            RemoteWebDriver remote = (RemoteWebDriver) driver;
+            Capabilities caps = remote.getCapabilities();
+            System.out.println("Session id     : " + remote.getSessionId());
+            String[] keys = {"browserName", "browserVersion", "platformName",
+                             "se:cdp", "se:cdpVersion", "se:vnc", "se:vncEnabled"};
+            for (String key : keys) {
+                System.out.printf("%-15s: %s%n", key, caps.getCapability(key));
+            }
+
+            // 4. Ordinary commands. Each one is an HTTP round trip to the Grid,
+            //    which forwards it to the node that owns the session.
+            driver.get("https://www.saucedemo.com/");
+            driver.findElement(By.id("user-name")).sendKeys("standard_user");
+            driver.findElement(By.id("password")).sendKeys("secret_sauce");
+            driver.findElement(By.id("login-button")).click();
+            int products = driver.findElements(By.cssSelector(".inventory_item")).size();
+            System.out.println("Products shown : " + products);
+
+            // 5. Screenshot. The node encodes the PNG as base64 inside the HTTP
+            //    response, so the file is written on THIS machine, not on the
+            //    node. No Augmenter is needed: RemoteWebDriver implements
+            //    TakesScreenshot directly.
+            File png = ((TakesScreenshot) driver).getScreenshotAs(OutputType.FILE);
+            Path saved = Files.copy(png.toPath(), Path.of("target/remote-inventory.png"),
+                                    StandardCopyOption.REPLACE_EXISTING);
+            System.out.println("Screenshot     : " + saved.toAbsolutePath()
+                               + " (" + Files.size(saved) + " bytes)");
+
+            // 6. File upload. sendKeys(path) on a remote session would send a
+            //    path that exists only here. LocalFileDetector makes the client
+            //    push the file to the node first and then send the node-side
+            //    path, so the browser can read it.
+            remote.setFileDetector(new LocalFileDetector());
+            Path upload = Files.createTempFile("remote-upload-", ".txt");
+            Files.writeString(upload, "uploaded through the Grid");
+            driver.get("https://the-internet.herokuapp.com/upload");
+            driver.findElement(By.id("file-upload")).sendKeys(upload.toAbsolutePath().toString());
+            driver.findElement(By.id("file-submit")).click();
+            System.out.println("Uploaded       : " + driver.findElement(By.id("uploaded-files")).getText());
+
+        } finally {
+            // 7. quit() sends DELETE /session/{id}. The node closes the browser
+            //    and the Grid frees the slot. Without it the slot stays taken
+            //    until the Grid's session timeout (300 s by default).
+            driver.quit();
+            System.out.println("Session closed");
+        }
+    }
+}</code></pre>
+    <p>No extra dependency is needed: <code>RemoteWebDriver</code> lives in <code>selenium-remote-driver</code>, which <code>selenium-java</code> already brings in.</p>
+<pre><code class="xml">&lt;dependency&gt;
+  &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+  &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+  &lt;version&gt;4.27.0&lt;/version&gt;
+&lt;/dependency&gt;</code></pre>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=RemoteGridScript</code></pre>
+    <p>What it prints against the Docker image (about seven seconds; the two <code>se:vnc</code> lines print <code>null</code> and <code>null</code> when the server is the plain jar, because the jar has no VNC server):</p>
+<pre data-output="remote-grid-script" data-main="RemoteGridScript"><code class="bash">Session id     : 7d4e2f9a0b1c3d5e6f7a8b9c0d1e2f3a
+browserName    : chrome
+browserVersion : 131.0.6778.85
+platformName   : linux
+se:cdp         : ws://localhost:4444/session/7d4e2f9a0b1c3d5e6f7a8b9c0d1e2f3a/se/cdp
+se:cdpVersion  : 131.0.6778.85
+se:vnc         : ws://localhost:4444/session/7d4e2f9a0b1c3d5e6f7a8b9c0d1e2f3a/se/vnc
+se:vncEnabled  : true
+Products shown : 6
+Screenshot     : /home/sdet/shop-tests/target/remote-inventory.png (58214 bytes)
+Uploaded       : remote-upload-8573019283746152.txt
+Session closed</code></pre>
   </section>
 
-  <section id="comparison-table">
-    <h2>Comparison table</h2>
+  <section><h2>4. Code details explained</h2>
     <table>
-      <thead>
-        <tr><th>Class</th><th>Execution Target</th><th>Starts Local Driver Process?</th><th>Primary Use Case</th></tr>
-      </thead>
-      <tbody>
-        <tr><td><b>ChromeDriver / FirefoxDriver</b></td><td>Local machine only</td><td>Yes, via DriverService + Selenium Manager</td><td>Local test development and single-machine CI jobs.</td></tr>
-        <tr><td><b>RemoteWebDriver</b></td><td>Remote Grid Hub / Cloud / Docker</td><td>No, sends HTTP requests to remote URL</td><td>Distributed cross-browser parallel execution on Selenium Grid.</td></tr>
-        <tr><td><b>ChromeDriverService</b></td><td>Local driver binary wrapper</td><td>Yes, manages chromedriver OS process</td><td>Capturing verbose driver logs or binding a specific local port.</td></tr>
-      </tbody>
+      <tr><th>Line</th><th>In Java</th><th>On the Grid and the node</th></tr>
+      <tr><td><code>new RemoteWebDriver(gridUrl, options)</code></td><td>Creates an <code>HttpCommandExecutor</code> for the URL and sends <code>POST /session</code> with <code>{"capabilities":{"firstMatch":[{"browserName":"chrome","goog:chromeOptions":{...},"se:name":"..."}]}}</code>. Blocks until the response arrives.</td><td>The Grid matches the request to a free Chrome slot, the node starts <code>chromedriver</code> and Chrome, and the Grid returns the session id plus the merged capabilities. On a busy Grid the request queues until a slot frees.</td></tr>
+      <tr><td><code>remote.getCapabilities()</code></td><td>Returns the <code>Capabilities</code> object stored from the create-session response. No network call.</td><td>Nothing; the values were captured at session start.</td></tr>
+      <tr><td><code>driver.get(...)</code>, <code>findElement</code>, <code>click</code></td><td>Identical calls to the local program of Chapter 2.5; each is one HTTP request to <code>http://localhost:4444/session/{id}/...</code>.</td><td>The Grid router forwards the request to the node that owns the session; the node forwards it to its <code>chromedriver</code>. Two extra hops compared with local.</td></tr>
+      <tr><td><code>getScreenshotAs(OutputType.FILE)</code></td><td>Sends <code>GET /session/{id}/screenshot</code>, decodes the base64 string in the response and writes it to a temporary file in the client's <code>java.io.tmpdir</code>. <code>Files.copy</code> moves it to a permanent name.</td><td>The node captures the viewport and returns it inside the JSON response. Nothing is written on the node.</td></tr>
+      <tr><td><code>setFileDetector(new LocalFileDetector())</code></td><td>Replaces the default <code>UselessFileDetector</code>. From now on, every <code>sendKeys</code> whose text is an existing local file path is preceded by <code>POST /session/{id}/se/file</code> carrying the file zipped and base64-encoded.</td><td>The node unpacks the file into a temporary folder and returns that path; the client then sends the normal <code>sendKeys</code> with the node-side path.</td></tr>
+      <tr><td><code>driver.quit()</code></td><td>Sends <code>DELETE /session/{id}</code>.</td><td>Chrome and <code>chromedriver</code> exit on the node; the Grid marks the slot free. Unlike a local driver there is no process on the client to wait for.</td></tr>
+    </table>
+    <p><b>Why <code>driver</code> is still typed <code>WebDriver</code>.</b> Only three calls in the program need the concrete class: <code>getCapabilities()</code>, <code>getSessionId()</code> and <code>setFileDetector()</code>. The program casts once into a second variable, <code>remote</code>, for those calls and uses the interface for everything else. A driver factory (Chapter 3.6) performs those three calls inside the factory and hands tests a plain <code>WebDriver</code>, so the tests cannot tell local from remote.</p>
+    <p><b>Why <code>throws Exception</code> on <code>main</code>.</b> <code>Files.copy</code>, <code>Files.createTempFile</code> and <code>toURL()</code> declare checked exceptions. In a TestNG class the same code lives in a method that declares them or wraps them; a <code>main()</code> demonstration keeps the signature simple.</p>
+  </section>
+
+  <section><h2>5. Local versus remote: what actually changes</h2>
+    <p>The protocol is identical, so the differences are all about where things are: processes, files, and the network between the two machines.</p>
+    <table>
+      <tr><th>Aspect</th><th><code>new ChromeDriver(options)</code></th><th><code>new RemoteWebDriver(url, options)</code></th></tr>
+      <tr><td>Process started on the client</td><td>Selenium Manager resolves <code>chromedriver</code>, starts it on a free port, then creates the session.</td><td>None. The client only opens an HTTP connection; the server must already be running or <code>new RemoteWebDriver</code> fails with <code>UnreachableBrowserException</code> wrapping <code>ConnectException</code>.</td></tr>
+      <tr><td>Browser installation</td><td>Must exist on the client (or be downloaded by Selenium Manager).</td><td>Must exist on the node. The client needs only the JDK and the Selenium jars.</td></tr>
+      <tr><td>Latency per command</td><td>Loopback: typically 1&ndash;5 ms of transport.</td><td>LAN Grid: 10&ndash;50 ms; cloud provider: 100&ndash;300 ms. A test that issues 400 commands adds roughly a minute on a cloud. Fewer, larger commands (<code>findElements</code> once instead of <code>findElement</code> in a loop, JavaScript that returns several values) matter remotely.</td></tr>
+      <tr><td>File paths in <code>sendKeys</code></td><td>The browser reads the client file directly.</td><td>The path means nothing on the node unless <code>LocalFileDetector</code> is set (Section 8).</td></tr>
+      <tr><td>Downloads</td><td>Land in the client's download folder or the folder set in Chapter 3.2.</td><td>Land on the node. Grid 4 can hand them back: start the Grid with <code>--enable-managed-downloads true</code>, set capability <code>se:downloadsEnabled</code> to <code>true</code>, then call <code>((HasDownloads) driver).getDownloadableFiles()</code> and <code>downloadFile(name, targetDir)</code> (Selenium 4.14+). Otherwise the file is unreachable from the test.</td></tr>
+      <tr><td>Screenshots, page source, logs</td><td>Returned in the response.</td><td>Also returned in the response; they travel as base64 and arrive on the client. This is the one &ldquo;file&rdquo; that works the same way.</td></tr>
+      <tr><td>Capabilities returned</td><td>Browser and driver keys only (<code>browserName</code>, <code>browserVersion</code>, <code>goog:chromeOptions</code>, <code>chrome.chromedriverVersion</code>).</td><td>The same plus Grid keys prefixed <code>se:</code> (Section 6).</td></tr>
+      <tr><td>Cost of a forgotten <code>quit()</code></td><td>A leaked process on one laptop.</td><td>A Grid slot held for up to the session timeout (300 s default), which blocks the next test in the queue. On a cloud, billable minutes.</td></tr>
+      <tr><td>Time zone, locale, fonts, screen size</td><td>The laptop's.</td><td>The node's. Date pickers, number formatting and layout can differ; set them explicitly through options or capabilities instead of assuming them.</td></tr>
     </table>
   </section>
 
-  <section id="how-it-works">
-    <h2>How it works</h2>
-    <ol>
-      <li>Construct a ChromeOptions or FirefoxOptions object defining the target browser and platform requirements.</li>
-      <li>Instantiate RemoteWebDriver with the Selenium Grid Router URL (default port 4444) and the options object.</li>
-      <li>If the test uploads files from the test runner machine, attach a LocalFileDetector to the RemoteWebDriver instance.</li>
-      <li>All subsequent findElement(), click(), and get() calls are transmitted over HTTP to the remote Grid node and executed on the remote browser.</li>
-    </ol>
-    <p>Connecting to Selenium Grid with RemoteWebDriver and LocalFileDetector:</p>
-<pre><code>package dev.selenium.drivers; // Declares package
-
-import org.openqa.selenium.chrome.ChromeOptions; // Imports ChromeOptions
-import org.openqa.selenium.remote.LocalFileDetector; // Imports LocalFileDetector for remote uploads
-import org.openqa.selenium.remote.RemoteWebDriver; // Imports RemoteWebDriver
-import java.net.URI; // Imports URI class
-import java.net.URL; // Imports URL class
-
-public class RemoteDriverExample { // Declares class
-    public static void main(String[] args) throws Exception { // Main method
-        URL gridUrl = URI.create("http://localhost:4444").toURL(); // Defines Selenium Grid 4 Router URL
-        ChromeOptions options = new ChromeOptions(); // Configures requested browser capabilities
-        options.addArguments("--headless=new"); // Requests headless Chrome on the remote node
-
-        RemoteWebDriver driver = new RemoteWebDriver(gridUrl, options); // Starts remote session on Grid
-        try { // Guarded execution block
-            driver.setFileDetector(new LocalFileDetector()); // Enables transferring local files to remote node
-            driver.get("https://www.selenium.dev/"); // Navigates on the remote browser instance
-            System.out.println("Remote Title: " + driver.getTitle()); // Prints title from remote session
-        } finally { // Teardown block
-            driver.quit(); // Releases remote Grid slot and closes browser
-        } // Ends finally
-    } // Ends main
-} // Ends class</code></pre>
-  </section>
-
-  <section id="common-mistakes">
-    <h2>Common mistakes</h2>
-    <ol>
-      <li>Uploading a file with sendKeys("/local/path/file.pdf") on RemoteWebDriver without setting LocalFileDetector, causing InvalidArgumentException because the file path does not exist on the remote container; fix by calling driver.setFileDetector(new LocalFileDetector()).</li>
-      <li>Using the legacy Selenium 3 URL path http://localhost:4444/wd/hub when not needed (Selenium 4 Grid accepts http://localhost:4444 directly, though /wd/hub remains supported for backward compatibility).</li>
-      <li>Forgetting to call driver.quit() on RemoteWebDriver, which leaves the remote Grid node slot locked until the Grid session-timeout (default 300s) expires.</li>
-    </ol>
-  </section>
-
-  <section id="terms-to-know">
-    <h2>Terms to know</h2>
+  <section><h2>6. Capabilities the Grid returns: se:cdp, se:vnc and friends</h2>
+    <p>A capability is a key&ndash;value pair in the session's JSON description. The W3C specification defines a fixed set (<code>browserName</code>, <code>browserVersion</code>, <code>platformName</code>, <code>pageLoadStrategy</code>, <code>timeouts</code>, <code>proxy</code>, <code>acceptInsecureCerts</code>, <code>unhandledPromptBehavior</code>, <code>strictFileInteractability</code>, <code>setWindowRect</code>) and requires every other key to carry a vendor prefix: <code>goog:</code> for Chrome, <code>moz:</code> for Firefox, <code>ms:</code> for Edge, <code>se:</code> for Selenium Grid, <code>bstack:</code>, <code>sauce:</code> and <code>LT:</code> for the clouds. The keys the program printed:</p>
     <table>
-      <thead>
-        <tr><th>Term</th><th>Meaning</th></tr>
-      </thead>
-      <tbody>
-        <tr><td><b>RemoteWebDriver</b></td><td>The WebDriver implementation that sends W3C commands over HTTP to a remote Selenium Grid or cloud server.</td></tr>
-        <tr><td><b>LocalFileDetector</b></td><td>A utility that zips and transmits a file from the local test runner machine to a remote WebDriver node during file upload.</td></tr>
-        <tr><td><b>ChromeDriverService</b></td><td>The class that manages the lifecycle, port, and log output of the local chromedriver executable process.</td></tr>
-        <tr><td><b>ClientConfig</b></td><td>A Selenium 4 configuration class used to customize HTTP connection and read timeouts for RemoteWebDriver.</td></tr>
-      </tbody>
+      <tr><th>Key</th><th>Meaning</th><th>Who uses it</th></tr>
+      <tr><td><code>se:cdp</code></td><td>A WebSocket URL on the Grid (<code>ws://localhost:4444/session/{id}/se/cdp</code>) that the Grid proxies to Chrome's DevTools socket on the node.</td><td><code>Augmenter</code> reads it to give a remote driver <code>HasDevTools</code> (Section 7). Without it, DevTools features such as network interception are unavailable remotely.</td></tr>
+      <tr><td><code>se:cdpVersion</code></td><td>The browser version the DevTools protocol should match.</td><td>Selenium picks the <code>selenium-devtools-vNNN</code> module from it.</td></tr>
+      <tr><td><code>se:vnc</code></td><td>A WebSocket URL for the node's VNC server, proxied through the Grid.</td><td>The Grid UI's &ldquo;Sessions&rdquo; tab opens a live view of the browser from it. Present only when the node runs a VNC server, as the Docker images do.</td></tr>
+      <tr><td><code>se:vncEnabled</code></td><td><code>true</code> when the node advertised VNC.</td><td>The Grid UI decides whether to show the camera icon.</td></tr>
+      <tr><td><code>se:bidi</code> / <code>se:bidiEnabled</code></td><td>WebSocket URL for the WebDriver BiDi protocol, when the session was created with <code>webSocketUrl: true</code>.</td><td>The BiDi-based features of Selenium 4.</td></tr>
+      <tr><td><code>se:name</code></td><td>A label you send; the Grid echoes it and shows it in the UI.</td><td>Engineers finding their session among fifty others.</td></tr>
+      <tr><td><code>se:downloadsEnabled</code>, <code>se:recordVideo</code>, <code>se:screenResolution</code>, <code>se:timeZone</code></td><td>Requests you send to a Grid or Docker node: managed downloads, video recording, node screen size, node time zone.</td><td>The node's entry script and the Grid's download endpoint.</td></tr>
     </table>
+    <p>Reading capabilities in a test is useful for exactly one thing: logging which browser version and platform really ran, because the version you asked for (<code>latest</code>, or none) and the version you got can differ. A factory typically logs <code>browserName</code>, <code>browserVersion</code> and <code>platformName</code> once per session.</p>
   </section>
 
-  <section id="interview-questions">
-    <h2>Interview questions</h2>
-    
-    <h3>Basics</h3>
-    <p><b>What is the difference between ChromeDriver and RemoteWebDriver?</b><br>
-    ChromeDriver starts and controls a Chrome browser on the local machine where the Java code executes. RemoteWebDriver sends W3C WebDriver HTTP requests over the network to a Selenium Grid or cloud server that hosts the browser on a separate machine or container.</p>
+  <section><h2>7. Screenshots and Augmenter: history and when it is still needed</h2>
+    <p><code>Augmenter</code> is a class in <code>org.openqa.selenium.remote</code> whose <code>augment(WebDriver)</code> method wraps a <code>RemoteWebDriver</code> in a proxy that additionally implements interfaces chosen by looking at the session's capabilities. It exists because <code>RemoteWebDriver</code> is generic: it cannot implement a Chrome-only or Firefox-only interface by default, since the browser is not known at compile time.</p>
+    <h3>7.1 The screenshot history</h3>
+    <p>In early Selenium 2 (2011), <code>RemoteWebDriver</code> did not implement <code>TakesScreenshot</code>. Casting a remote driver to it threw <code>ClassCastException</code>, and the documented fix was <code>driver = new Augmenter().augment(driver)</code>, after which the proxy implemented <code>TakesScreenshot</code> if the capability <code>takesScreenshot</code> was true. That fix was copied into thousands of tutorials and is still copied today. It has been unnecessary for more than a decade: <code>RemoteWebDriver</code> implements <code>TakesScreenshot</code> directly, and the program in Section 3 casts without any augmentation. Code that still augments before a screenshot is legacy; it does no harm, but it signals that the author learned Selenium from an old source.</p>
+    <h3>7.2 Where Augmenter is still required in 4.x</h3>
+    <p>Augmentation is still the only way to reach browser-specific or protocol-specific interfaces on a remote session. The default <code>Augmenter</code> in 4.27 adds, when the capabilities allow it: <code>HasDevTools</code> and <code>HasBiDi</code> (from <code>se:cdp</code> / <code>se:bidi</code>), <code>HasLogEvents</code>, <code>HasAuthentication</code>; for Chrome and Edge <code>HasCdp</code>, <code>HasCasting</code>, <code>HasNetworkConditions</code>, <code>HasPermissions</code>, <code>HasLaunchApp</code>; for Firefox <code>HasContext</code>, <code>HasExtensions</code>, <code>HasFullPageScreenshot</code>. The most common need is DevTools:</p>
+<pre><code>WebDriver driver = new RemoteWebDriver(gridUrl, options);
 
-    <p><b>What is the default port for a Selenium Grid server?</b><br>
-    Selenium Grid listens on port 4444 by default (for example, http://localhost:4444).</p>
+// Plain RemoteWebDriver: this cast throws ClassCastException.
+// HasDevTools devTools = (HasDevTools) driver;
 
-    <p><b>What is the purpose of ChromeDriverService in Selenium?</b><br>
-    ChromeDriverService manages the local chromedriver OS process, allowing you to configure a custom port, redirect verbose driver logs to a file, or pass environment variables to the driver binary.</p>
+// Augmented proxy: HasDevTools is present because the Grid returned se:cdp.
+WebDriver augmented = new Augmenter().augment(driver);
+DevTools devTools = ((HasDevTools) augmented).getDevTools();
+devTools.createSession();
+devTools.send(Network.enable(Optional.empty(), Optional.empty(), Optional.empty()));
+devTools.addListener(Network.requestWillBeSent(),
+        req -&gt; System.out.println("Request: " + req.getRequest().getUrl()));
 
-    <h3>How it works</h3>
-    <p><b>How does file upload work differently on RemoteWebDriver compared to a local ChromeDriver?</b><br>
-    Locally, input.sendKeys("/path/file.png") passes the file path directly to the local browser. On RemoteWebDriver, the browser runs on a different machine, so calling driver.setFileDetector(new LocalFileDetector()) instructs Selenium to base64-zip and upload the file to the remote node's temporary directory first.</p>
-
-    <p><b>How do you enable verbose chromedriver logs in Java to debug a browser launch issue?</b><br>
-    Build a service with new ChromeDriverService.Builder().withVerbose(true).withLogFile(new File("chromedriver.log")).build() and pass both service and options into new ChromeDriver(service, options).</p>
-
-    <p><b>How do you customize the HTTP read timeout between RemoteWebDriver and a slow Grid server?</b><br>
-    Create a ClientConfig with ClientConfig.defaultConfig().readTimeout(Duration.ofMinutes(3)) and pass it to RemoteWebDriver.builder().address(gridUrl).oneOf(options).config(clientConfig).build().</p>
-
-    <h3>Real situations</h3>
-    <p><b>How do you design a DriverFactory that switches between local browsers and Selenium Grid using a single configuration parameter?</b><br>
-    Read a property such as System.getProperty("execution.env", "local"). If it equals "remote", return new RemoteWebDriver(gridUrl, options); otherwise return new ChromeDriver(options). Both return a WebDriver interface.</p>
-
-    <p><b>What happens on Selenium Grid if a test crashes and never calls driver.quit()?</b><br>
-    The remote browser session remains open and occupies a concurrency slot on the Grid Node until the Grid's --session-timeout (default 300 seconds) automatically reaps the idle session.</p>
-
-    <p><b>How do you take a screenshot when using RemoteWebDriver?</b><br>
-    RemoteWebDriver implements the TakesScreenshot interface directly in Selenium 4, so ((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES) captures the screenshot over the wire and returns the bytes to the client.</p>
-
-    <h3>Troubleshooting</h3>
-    <p><b>Why does RemoteWebDriver throw SessionNotCreatedException: Could not start a new session. Possible causes are invalid address of the remote server?</b><br>
-    This wraps a ConnectException or HttpConnectTimeoutException, meaning the Grid server at the specified URL/port is either not running or blocked by a firewall/Docker network bridge.</p>
-
-    <p><b>Why did a file upload test pass locally but fail on Selenium Grid with InvalidArgumentException: File not found?</b><br>
-    LocalFileDetector was not set on the RemoteWebDriver instance, so the remote container looked for the developer's local file path on its own container filesystem. Call driver.setFileDetector(new LocalFileDetector()).</p>
-
-    <p><b>Why does RemoteWebDriver throw TimeoutException: java.net.http.HttpTimeoutException: request timed out?</b><br>
-    A single WebDriver command took longer than the Java HTTP client's default read timeout (3 minutes). Optimize the slow page or increase ClientConfig.readTimeout().</p>
-
-    <h3>Design choices</h3>
-    <p><b>Why should test classes reference WebDriver instead of RemoteWebDriver?</b><br>
-    Referencing the WebDriver interface decouples test logic from whether the browser runs locally or remotely. When RemoteWebDriver-specific features like SessionId are needed, cast inside a helper utility.</p>
-
-    <p><b>Why does ChromeDriverService start a random free port by default using usingAnyFreePort()?</b><br>
-    Binding a random ephemeral port allows multiple ChromeDriver instances to run in parallel on the same machine without port conflict errors.</p>
-
-    <p><b>When is RemoteWebDriver.builder() preferred over new RemoteWebDriver(url, options)?</b><br>
-    RemoteWebDriver.builder() is preferred when configuring advanced client settings like custom HTTP ClientConfig timeouts or credential authenticators cleanly without constructor overload clutter.</p>
+augmented.get("https://www.saucedemo.com/");   // use the augmented object from here on
+// prints: Request: https://www.saucedemo.com/
+//         Request: https://www.saucedemo.com/static/js/main.3b7a5e5d.js   ... and so on</code></pre>
+    <p>Three facts about the proxy. It is a different object, so you must use the returned reference, not the original. Calling <code>quit()</code> on either ends the same session. And the <code>RemoteWebDriverBuilder</code> of Section 10 augments automatically, which is one of the reasons it is the recommended constructor: a driver built with it already answers <code>instanceof HasDevTools</code> when the capability is there.</p>
   </section>
 
-  <section id="quick-answers">
-    <h2>Quick answers</h2>
+  <section><h2>8. File uploads: LocalFileDetector</h2>
+    <p>A file detector is an object the remote driver consults before every <code>sendKeys</code>: given the text to type, it answers whether that text is a path to a local file. <code>RemoteWebDriver</code> starts with <code>UselessFileDetector</code>, which always answers no, so the path string is typed into the <code>&lt;input type="file"&gt;</code> on the node, where no such file exists, and the browser reports <code>invalid argument: File not found</code>. <code>LocalFileDetector</code> answers yes when <code>new File(text).exists()</code> on the client; the driver then uploads the file through the Selenium-specific endpoint <code>POST /session/{id}/se/file</code> (the file zipped and base64-encoded in the JSON body), receives the temporary path where the node stored it, and types that path instead.</p>
+<pre><code>// Set once per session, right after creation, in the factory:
+((RemoteWebDriver) driver).setFileDetector(new LocalFileDetector());
+
+// Then upload exactly as locally:
+driver.findElement(By.id("file-upload")).sendKeys("/home/sdet/data/invoice.pdf");</code></pre>
+    <p>Rules that follow from the mechanism: the path must be absolute and must exist on the client at the moment of <code>sendKeys</code>; the limit is whatever the server accepts in one request (tens of megabytes are fine, gigabytes are not); and a local <code>ChromeDriver</code> ignores the detector entirely, so setting it unconditionally in a factory is safe. Cloud providers all support the endpoint. Downloads are the opposite direction and have no detector; see Section 5.</p>
+  </section>
+
+  <section><h2>9. HTTP timeouts: ClientConfig</h2>
+    <p><code>ClientConfig</code>, in <code>org.openqa.selenium.remote.http</code>, holds the settings of the HTTP client that carries the commands: base URL, connection timeout, read timeout, proxy, credentials and HTTP version. These timeouts are about the <i>transport</i>; the browser-side timeouts (page load, script, implicit) are a separate mechanism covered in Chapter 3.7.</p>
+<pre><code>ClientConfig config = ClientConfig.defaultConfig()
+        .baseUrl(gridUrl)
+        .connectionTimeout(Duration.ofSeconds(10))   // default 10 s: time to open the TCP connection
+        .readTimeout(Duration.ofMinutes(6))          // default 3 min: time to wait for ONE command's response
+        .authenticateAs(new UsernameAndPassword("user", "key"));   // Basic auth, used by clouds
+
+// Classic constructor: pass an executor built from the config.
+WebDriver driver = new RemoteWebDriver(new HttpCommandExecutor(config), options);
+
+// Builder (Section 10): the same config in one call.
+WebDriver driver2 = RemoteWebDriver.builder().config(config).oneOf(options).build();</code></pre>
+    <p><b>Connection timeout</b> matters when the Grid host is down or firewalled: without it the constructor would block for the operating system's connect timeout, which can exceed two minutes. Ten seconds is a sensible default. <b>Read timeout</b> is the maximum time the client waits for a single command's response. Its interaction with the page load timeout is a classic trap: the default read timeout is 3 minutes while the default page load timeout is 5 minutes, so a page that never finishes loading is reported by the HTTP layer as <code>TimeoutException: java.util.concurrent.TimeoutException</code> after 180 s, not by the browser as a page-load <code>TimeoutException</code> after 300 s. Either lower the page load timeout below the read timeout (the normal choice) or raise the read timeout above it.</p>
+    <p>The same <code>ClientConfig</code> also sets an outbound HTTP proxy with <code>.proxy(java.net.Proxy)</code> when the Grid or cloud is only reachable through a corporate proxy; this is a different thing from the browser proxy capability, which routes the <i>browser's</i> traffic on the node.</p>
+  </section>
+
+  <section><h2>10. RemoteWebDriverBuilder: the modern way</h2>
+    <p><code>RemoteWebDriver.builder()</code> returns a <code>RemoteWebDriverBuilder</code>, a fluent builder added in Selenium 4 that assembles the session request from parts and returns a <code>WebDriver</code>. It is the constructor the Selenium team recommends for remote sessions because it does four things the plain constructor does not.</p>
+<pre><code>WebDriver driver = RemoteWebDriver.builder()
+        .address("http://localhost:4444")          // String, URI or URL
+        .oneOf(options)                            // the browser you want; replaces any earlier list
+        .setCapability("se:name", "builder demo")  // top-level capability merged into every alternative
+        .config(config)                            // optional ClientConfig from Section 9
+        .build();                                  // sends POST /session and returns an augmented driver</code></pre>
     <ol>
-      <li><b>Which class connects to a Selenium Grid?</b> RemoteWebDriver connects to a remote Grid URL with browser Options.</li>
-      <li><b>What is required to upload local files on a remote Grid?</b> Call driver.setFileDetector(new LocalFileDetector()) on RemoteWebDriver.</li>
-      <li><b>What is the default Selenium Grid port?</b> Port 4444 (http://localhost:4444).</li>
-      <li><b>Which class customizes local chromedriver logs and port?</b> ChromeDriverService via new ChromeDriverService.Builder().</li>
-      <li><b>Does RemoteWebDriver implement TakesScreenshot?</b> Yes, RemoteWebDriver implements TakesScreenshot directly in Selenium 4.</li>
+      <li><b>Alternatives.</b> <code>oneOf(options)</code> sets the list of acceptable browsers to one entry; <code>addAlternative(otherOptions)</code> appends another. The request's <code>firstMatch</code> array then carries all of them and the Grid uses the first it can satisfy. The plain constructor can send only one.</li>
+      <li><b>Validation.</b> <code>build()</code> rejects a non-prefixed unknown capability name with <code>IllegalArgumentException</code> before any network call, which catches typos like <code>browserversion</code>.</li>
+      <li><b>Automatic augmentation.</b> The returned driver is already wrapped by an <code>Augmenter</code>, so <code>HasDevTools</code> and the other interfaces of Section 7 are present when the capabilities allow. <code>augmentUsing(Augmenter)</code> swaps in a customised one.</li>
+      <li><b>Local fallback.</b> With no <code>address()</code>, the builder looks up a <code>DriverService</code> for the options through Java's <code>ServiceLoader</code> and starts a local browser. One builder call therefore serves both modes when the address comes from configuration: <code>if (gridUrl != null) builder.address(gridUrl);</code>.</li>
+    </ol>
+    <p><code>authenticateAs(new UsernameAndPassword(user, key))</code> is also available directly on the builder, which is the clean way to pass cloud credentials when the vendor accepts HTTP Basic authentication. The <code>setFileDetector</code> call still has to be made afterwards on the <code>RemoteWebDriver</code>; because the builder returns an augmented proxy, obtain it with <code>((HasCapabilities) driver)</code> for capabilities and cast to <code>RemoteWebDriver</code> only where the interface is not enough.</p>
+  </section>
+
+  <section><h2>11. Cloud providers: the vendor-options pattern</h2>
+    <p>BrowserStack, Sauce Labs and LambdaTest run a WebDriver server at a public URL and sell browser sessions on their machines. From Java they are nothing more than <code>RemoteWebDriver</code> pointed at their URL, plus one vendor-prefixed capability whose value is a map of vendor settings: credentials, operating system, session and build names, logging and tunnelling switches. The W3C rule that non-standard keys need a prefix is what makes the three look alike.</p>
+    <table>
+      <tr><th>Provider</th><th>Hub URL</th><th>Vendor capability</th><th>Credential keys inside it</th><th>Mark result from the test</th></tr>
+      <tr><td>BrowserStack</td><td><code>https://hub.browserstack.com/wd/hub</code></td><td><code>bstack:options</code></td><td><code>userName</code>, <code>accessKey</code></td><td><code>executeScript("browserstack_executor: {\"action\":\"setSessionStatus\",\"arguments\":{\"status\":\"passed\"}}")</code></td></tr>
+      <tr><td>Sauce Labs</td><td><code>https://ondemand.us-west-1.saucelabs.com/wd/hub</code> (region-specific)</td><td><code>sauce:options</code></td><td><code>username</code>, <code>accessKey</code></td><td><code>executeScript("sauce:job-result=passed")</code></td></tr>
+      <tr><td>LambdaTest</td><td><code>https://hub.lambdatest.com/wd/hub</code></td><td><code>LT:Options</code></td><td><code>user</code>, <code>accessKey</code></td><td><code>executeScript("lambda-status=passed")</code></td></tr>
+    </table>
+    <p>BrowserStack as the worked example. Credentials come from environment variables so they never appear in source control; <code>browserVersion</code> and <code>browserName</code> are standard W3C keys set through <code>ChromeOptions</code>, while operating system and naming go into the vendor map:</p>
+<pre><code>Map&lt;String, Object&gt; bstack = new HashMap&lt;&gt;();
+bstack.put("userName",    System.getenv("BROWSERSTACK_USERNAME"));
+bstack.put("accessKey",   System.getenv("BROWSERSTACK_ACCESS_KEY"));
+bstack.put("os",          "Windows");
+bstack.put("osVersion",   "11");
+bstack.put("projectName", "Swag Labs");
+bstack.put("buildName",   "release-42");       // groups sessions in the dashboard
+bstack.put("sessionName", "login smoke");
+bstack.put("local",       "false");            // "true" + BrowserStack Local tunnel for internal URLs
+
+ChromeOptions options = new ChromeOptions();
+options.setBrowserVersion("latest");
+options.setCapability("bstack:options", bstack);
+
+WebDriver driver = RemoteWebDriver.builder()
+        .address("https://hub.browserstack.com/wd/hub")
+        .oneOf(options)
+        .build();
+try {
+    driver.get("https://www.saucedemo.com/");
+    driver.findElement(By.id("user-name")).sendKeys("standard_user");
+    driver.findElement(By.id("password")).sendKeys("secret_sauce");
+    driver.findElement(By.id("login-button")).click();
+    boolean ok = driver.findElement(By.className("title")).getText().equals("Products");
+
+    // The provider does not know whether your assertions passed; tell it.
+    String status = ok ? "passed" : "failed";
+    ((JavascriptExecutor) driver).executeScript(
+        "browserstack_executor: {\"action\": \"setSessionStatus\", "
+        + "\"arguments\": {\"status\": \"" + status + "\", \"reason\": \"Products page check\"}}");
+} finally {
+    driver.quit();      // on a cloud this also stops the billing clock for the session
+}</code></pre>
+    <p>The same shape for the other two, showing only the vendor map:</p>
+<pre><code>// Sauce Labs
+Map&lt;String, Object&gt; sauce = new HashMap&lt;&gt;();
+sauce.put("username",  System.getenv("SAUCE_USERNAME"));
+sauce.put("accessKey", System.getenv("SAUCE_ACCESS_KEY"));
+sauce.put("build", "release-42");
+sauce.put("name",  "login smoke");
+options.setPlatformName("Windows 11");          // standard key; Sauce reads it
+options.setCapability("sauce:options", sauce);
+
+// LambdaTest
+Map&lt;String, Object&gt; lt = new HashMap&lt;&gt;();
+lt.put("user",      System.getenv("LT_USERNAME"));
+lt.put("accessKey", System.getenv("LT_ACCESS_KEY"));
+lt.put("platformName", "Windows 11");
+lt.put("build", "release-42");
+lt.put("name",  "login smoke");
+options.setCapability("LT:Options", lt);</code></pre>
+    <p>What changes operationally on a cloud, beyond the capability map. Latency is 100&ndash;300 ms per command, so suites that were fast locally slow down visibly, and parallelism (Chapter 2.6, Chapter 3.6) is how teams keep wall-clock time acceptable. Providers end a session that sends no command for 90 seconds (the idle timeout) and cap total duration, typically at 30 minutes; long <code>Thread.sleep</code> or debugger pauses kill the session. Applications on an internal network are reached through the vendor's tunnel client (BrowserStack Local, Sauce Connect, LambdaTest Tunnel) switched on by a key in the vendor map. Finally, every vendor publishes a capability generator that produces this exact map for a chosen OS and browser; use it rather than guessing key names, because the keys are vendor-defined and not validated by Selenium.</p>
+    <p>Industry recommendation: one driver factory that reads <code>grid.url</code> (empty for local), builds options for the requested browser, adds the vendor map only when the URL is a cloud, uses <code>RemoteWebDriver.builder()</code> when a URL is present, sets <code>LocalFileDetector</code> on remote sessions, and logs the returned <code>browserVersion</code>. Tests see <code>WebDriver</code> and nothing else.</p>
+  </section>
+
+  <section><h2>12. Common mistakes</h2>
+    <ul>
+      <li>Running the program before the server is up: <code>new RemoteWebDriver</code> fails with <code>UnreachableBrowserException: Could not start a new session ... Connection refused</code>. Check <code>curl http://localhost:4444/status</code> first.</li>
+      <li>Appending <code>/wd/hub</code> to a Grid 4 URL out of habit. Grid 4 accepts both <code>http://host:4444</code> and <code>http://host:4444/wd/hub</code>, but clouds and Grid 3 require the suffix and some reverse proxies forward only one of them; use exactly the URL the server documents.</li>
+      <li>Uploading a file without <code>LocalFileDetector</code>: the node reports <code>invalid argument: File not found</code> because the client path was typed literally.</li>
+      <li>Wrapping every screenshot in <code>new Augmenter().augment(driver)</code>: unnecessary since Selenium 2; keep <code>Augmenter</code> for <code>HasDevTools</code> and other optional interfaces only, and use the returned proxy.</li>
+      <li>Expecting downloaded files in the client's download folder: they are on the node. Use Grid managed downloads or verify the download through the application instead.</li>
+      <li>Leaving the default 3-minute read timeout with a 5-minute page load timeout: a hanging page surfaces as an HTTP timeout from the client instead of the page-load <code>TimeoutException</code>, which confuses the failure analysis.</li>
+      <li>Hard-coding <code>accessKey</code> in a vendor map committed to Git. Read credentials from environment variables or the CI secret store.</li>
+    </ul>
+  </section>
+
+  <section><h2>13. Rules to remember</h2>
+    <ol>
+      <li><code>RemoteWebDriver</code> starts nothing; it sends HTTP to a server that already exists. Every local driver is a <code>RemoteWebDriver</code> plus a started process.</li>
+      <li>Options are built identically for local and remote; they become W3C capabilities either way. Vendor-specific keys must be prefixed (<code>goog:</code>, <code>se:</code>, <code>bstack:</code>).</li>
+      <li>Prefer <code>RemoteWebDriver.builder().address(url).oneOf(options).build()</code>: validated, alternatives supported, augmented, and it falls back to local when no address is given.</li>
+      <li>Screenshots and page source come back to the client; downloads stay on the node; uploads need <code>LocalFileDetector</code>.</li>
+      <li><code>Augmenter</code> is for optional interfaces such as <code>HasDevTools</code>, never for <code>TakesScreenshot</code>; always use the proxy it returns.</li>
+      <li><code>ClientConfig</code> governs the HTTP transport (connect 10 s, read 3 min by default); keep the page load timeout below the read timeout.</li>
+      <li>Always <code>quit()</code>: on a Grid a forgotten session blocks a slot; on a cloud it costs money.</li>
     </ol>
   </section>
 
-  <section id="next-topic" class="qa-footer-nav" style="margin-top:28px;border-top:1px solid var(--border);padding-top:20px;">
-    <p><b>Next topic:</b> <a href="selenium-webdriver-elements-locators.html">4.1 Locators (All 8 Traditional Strategies) &rarr;</a></p>
-    <a class="qa-chip" href="../index.html#Selenium">&larr; Back to Selenium Track</a>
+  <section><h2>14. Interview questions</h2>
+    <p><b>Q1. What is <code>RemoteWebDriver</code> and how does it differ from <code>ChromeDriver</code>?</b><br>It is the <code>WebDriver</code> implementation that sends commands over HTTP to a server at a given URL. <code>ChromeDriver</code> extends it and additionally resolves and starts the <code>chromedriver</code> process; after session creation the two behave identically.</p>
+    <p><b>Q2. Which two arguments does the classic constructor take?</b><br>A <code>URL</code> of the server and a <code>Capabilities</code> object, normally a <code>ChromeOptions</code>, <code>FirefoxOptions</code> or <code>EdgeOptions</code> instance, which is serialised to W3C capabilities in the <code>POST /session</code> request.</p>
+    <p><b>Q3. What is the modern alternative to that constructor?</b><br><code>RemoteWebDriver.builder().address(url).oneOf(options).build()</code>. It validates capability names, supports several alternative option sets through <code>addAlternative</code>, accepts a <code>ClientConfig</code>, authenticates, and returns an already augmented driver.</p>
+    <p><b>Q4. What does <code>se:cdp</code> contain and why would you read it?</b><br>A WebSocket URL on the Grid that proxies Chrome's DevTools socket for that session. <code>Augmenter</code> uses it to provide <code>HasDevTools</code> on a remote driver; you read it yourself only to confirm DevTools is available on that Grid.</p>
+    <p><b>Q5. Do you need <code>Augmenter</code> to take a screenshot remotely?</b><br>No. <code>RemoteWebDriver</code> has implemented <code>TakesScreenshot</code> since early Selenium 2. The augment-before-screenshot pattern is legacy. <code>Augmenter</code> is still needed for <code>HasDevTools</code>, <code>HasBiDi</code>, <code>HasFullPageScreenshot</code> and similar optional interfaces.</p>
+    <p><b>Q6. Why does a file upload fail on a Grid when it works locally, and what is the fix?</b><br><code>sendKeys</code> sends the client's path, which does not exist on the node. Call <code>setFileDetector(new LocalFileDetector())</code> on the <code>RemoteWebDriver</code>; the client then uploads the file via <code>POST /session/{id}/se/file</code> and types the node-side path.</p>
+    <p><b>Q7. Where does a downloaded file end up in a remote session?</b><br>On the node. Grid 4 with <code>--enable-managed-downloads true</code> and the <code>se:downloadsEnabled</code> capability lets the client list and fetch it through <code>HasDownloads</code>; otherwise the test must verify the download some other way.</p>
+    <p><b>Q8. What does <code>ClientConfig</code> control and what are the defaults?</b><br>The HTTP transport: base URL, connection timeout (10 s), read timeout (3 min), proxy, credentials. It does not control browser-side timeouts; those are set through <code>driver.manage().timeouts()</code>.</p>
+    <p><b>Q9. A page hangs and you get a <code>java.util.concurrent.TimeoutException</code> after three minutes instead of a page-load timeout. Why?</b><br>The HTTP read timeout (3 min) fired before the page load timeout (5 min default). Set the page load timeout lower than the read timeout, or raise the read timeout.</p>
+    <p><b>Q10. How do BrowserStack, Sauce Labs and LambdaTest differ from a Grid in code?</b><br>Only in the URL and one vendor-prefixed capability (<code>bstack:options</code>, <code>sauce:options</code>, <code>LT:Options</code>) whose map carries credentials, OS and naming. The driver class and all test code stay the same.</p>
+    <p><b>Q11. What are the practical differences between a local and a remote session?</b><br>No process is started on the client; the browser, its files and its downloads are on the node; each command crosses the network, adding tens to hundreds of milliseconds; uploads need a file detector; screenshots still arrive on the client; a forgotten <code>quit()</code> holds a slot.</p>
+    <p><b>Q12. Why is the variable typed <code>WebDriver</code> even though you need <code>setFileDetector</code>?</b><br>Only a few setup calls need the concrete class; the factory performs them once and returns the interface, so tests and page objects are independent of whether the session is local, Grid or cloud.</p>
+    <p><a class="qa-chip" href="interview-sel-3-5-qa.html"><span class="tag Interview">Interview</span>S3.5 Question Bank (30 Questions) &rarr;</a></p>
   </section>
 </article>
 </div>
-<footer></footer>
-<script src="../app.js?v=5.8.2"></script>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
 </body>
 </html>

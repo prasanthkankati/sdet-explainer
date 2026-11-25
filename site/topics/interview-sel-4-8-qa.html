@@ -1,0 +1,132 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S4.8 Locator Code Styles &mdash; All Ways</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-locator-code-styles.html">&larr; Back to Concept Page: S4.8 Locator Code Styles &mdash; All Ways: Inline By, Constants, Locator Class, @FindBy/@FindBys/@FindAll, ByChained, ByAll, ByIdOrName, Parameterised, Custom By</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S4.8 Question Bank: Locator Code Styles &mdash; All Ways (30 Questions)</h1>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a locator code style, as distinct from a locator strategy?</b><br>
+      A locator strategy is how the browser matches an element (id, CSS selector, XPath and the other five of Chapter 4.1). A locator code style is where that description lives in Java and how the code turns it into a <code>WebElement</code>: inline in tests, as <code>By</code> constants, as <code>@FindBy</code> fields, as parameterised methods, and so on. All styles can use any strategy; they differ in readability, timing of the lookup, stale behaviour, parallel safety and testability.</li>
+
+      <li><b>What is the <code>By</code> class?</b><br>
+      <code>org.openqa.selenium.By</code> is an abstract class with one abstract method, <code>List&lt;WebElement&gt; findElements(SearchContext)</code>, and a concrete <code>findElement(SearchContext)</code> that returns the first match or throws <code>NoSuchElementException</code>. Its static factories (<code>By.id</code>, <code>By.cssSelector</code>, <code>By.xpath</code>, ...) return immutable instances. Creating a <code>By</code> never contacts the browser.</li>
+
+      <li><b>What is a <code>SearchContext</code>?</b><br>
+      The interface that declares <code>findElement(By)</code> and <code>findElements(By)</code>. Both <code>WebDriver</code> and <code>WebElement</code> implement it, so a <code>By</code> can be applied to the whole document or to one element's subtree. A page object exploits this by reusing the same <code>By</code> constant inside a product card or table row.</li>
+
+      <li><b>What does "lazy" versus "eager" mean for a locator style?</b><br>
+      Lazy means the DOM lookup happens at the moment of use: <code>driver.findElement(CONSTANT)</code>, a <code>PageFactory</code> proxy method call, or a parameterised method's result being passed to a wait. Eager means the element is found earlier and the <code>WebElement</code> is stored, for example in a constructor or with <code>@CacheLookup</code>. Lazy styles cannot hold a stale reference between calls; eager styles can.</li>
+
+      <li><b>What is <code>PageFactory</code>?</b><br>
+      A class in <code>org.openqa.selenium.support</code> whose <code>initElements(driver, pageObject)</code> method inspects the page object's fields and assigns a dynamic proxy to each <code>WebElement</code> or <code>List&lt;WebElement&gt;</code> field, using the field's <code>@FindBy</code>, <code>@FindBys</code> or <code>@FindAll</code> annotation to build the <code>By</code>. The proxy locates the element on every method call unless <code>@CacheLookup</code> is present.</li>
+
+      <li><b>What is a custom <code>By</code> and when is it used?</b><br>
+      A subclass of <code>By</code> that overrides <code>findElements(SearchContext)</code> and <code>toString()</code>. It encodes a team convention, typically a test attribute such as <code>data-test</code> or <code>data-testid</code>, so that a locator reads <code>ByDataTest.dataTest("login-button")</code>. It delegates to a built-in strategy internally and therefore behaves like any other <code>By</code> in waits, page objects and on Grid.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works / Internals (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>What exactly happens when a method is called on a <code>PageFactory</code> proxy field?</b><br>
+      The proxy's invocation handler asks its <code>ElementLocator</code> (by default <code>DefaultElementLocator</code>) for the element, which calls <code>driver.findElement(by)</code>; the handler then invokes the requested method on that fresh element and returns the result. With <code>@CacheLookup</code> the locator stores the element after the first successful lookup and reuses it. <code>toString()</code> on a proxy whose element does not exist returns <code>Proxy element for: DefaultElementLocator 'By.id: ...'</code> instead of throwing.</li>
+
+      <li><b>How does <code>ByChained.findElements</code> work?</b><br>
+      It applies its first <code>By</code> to the given <code>SearchContext</code>, then applies the second <code>By</code> to each element in that result, collecting all matches, and repeats for each further <code>By</code>. The final list is returned; <code>findElement</code> returns its first entry or throws. Each step is a separate driver command per element of the previous step, so a chain over many rows is far more expensive than one CSS descendant selector.</li>
+
+      <li><b>How does <code>ByAll.findElements</code> work, and does it de-duplicate?</b><br>
+      It runs each inner <code>By</code> on the same context and concatenates the result lists in locator order. It does not remove duplicates, so a node matched by two inner locators appears twice; <code>new ByAll(By.id("user-name"), By.name("user-name"))</code> returns two entries for one input on saucedemo. <code>findElement</code> returns the first element of the concatenated list.</li>
+
+      <li><b>What does <code>ByIdOrName</code> do, and where does Selenium use it implicitly?</b><br>
+      <code>findElement</code> tries <code>By.id(value)</code> and, only if that throws <code>NoSuchElementException</code>, tries <code>By.name(value)</code>; <code>findElements</code> concatenates both lists. <code>PageFactory</code> uses <code>new ByIdOrName(field.getName())</code> for any <code>WebElement</code> field that has no annotation, so a field named <code>password</code> is located without any <code>@FindBy</code>.</li>
+
+      <li><b>Why must a custom <code>By</code> override <code>toString()</code>?</b><br>
+      <code>By.equals</code> and <code>By.hashCode</code> are implemented by comparing <code>toString()</code>, and the base implementation returns <code>[unknown locator]</code>. Without the override, every instance of the custom class is equal to every other, and a failed lookup reports <code>Cannot locate an element using [unknown locator]</code>, which is useless in a log.</li>
+
+      <li><b>How does a custom <code>By</code> reach the browser if the W3C protocol only knows a fixed set of strategies?</b><br>
+      <code>RemoteWebDriver.findElement(By)</code> sends built-in strategies directly as protocol commands; for any other <code>By</code> it calls <code>by.findElement(driver)</code>. The base implementation calls your <code>findElements</code>, which in a well-written custom <code>By</code> delegates to <code>context.findElements(By.cssSelector(...))</code>, a native command. The browser does the matching; the custom class only builds the selector and names it.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real-World SDET Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>Developers renamed the login button id and 40 tests failed. What does that tell you about the locator style, and what do you change?</b><br>
+      The locator was duplicated, which points to inline <code>By</code> in tests or copy-pasted constants across classes. Move the three login locators into a single <code>LoginPage</code> as <code>private static final By</code> constants and have every test call <code>login(user, pass)</code>; then agree a <code>data-test</code> attribute with the developers so that future renames of ids and classes do not touch automation.</li>
+
+      <li><b>Your team has a <code>PageFactory</code> framework and wants to add explicit waits by locator. What is the obstacle and how do you handle it?</b><br>
+      <code>@FindBy</code> fields hold proxies, not <code>By</code> objects, so the <code>...Located(By)</code> family of <code>ExpectedConditions</code> cannot be used directly. Options: use the <code>WebElement</code> overloads (<code>visibilityOf(element)</code>), which still re-find through the proxy on each poll; recover the <code>By</code> with <code>new Annotations(field).buildBy()</code> in a helper; or migrate the page to <code>By</code> constants, which is the usual long-term choice.</li>
+
+      <li><b>You need to click Add to cart for a product chosen from a data provider. How do you write the locator?</b><br>
+      With a parameterised locator method in <code>InventoryPage</code>: a constant template such as <code>//div[@class='inventory_item'][.//div[contains(@class,'inventory_item_name') and normalize-space()='%s']]//button</code> filled with <code>String.format</code>, returning a <code>By</code> that is passed to <code>elementToBeClickable</code>. If the application exposes per-item attributes like <code>data-test="add-to-cart-sauce-labs-backpack"</code>, prefer <code>ByDataTest.dataTest("add-to-cart-" + slug)</code>.</li>
+
+      <li><b>The same page object must work against the current build and a redesigned build where the username id changed. Which style do you use?</b><br>
+      For a short transition, <code>new ByAll(By.id("username"), By.id("user-name"))</code> or <code>@FindAll</code> with two <code>@FindBy</code> entries, so the page serves both builds. Log which alternative matched when behaviour differs. Remove the obsolete alternative as soon as the old build is retired, because dual locators hide regressions.</li>
+
+      <li><b>A reviewer asks you to prove that no locator in a page uses an absolute XPath. How can the locator style help?</b><br>
+      With <code>By</code> constants or an enum, the locators are plain data: a unit test (no browser) can read the constants by reflection or iterate <code>LoginLocator.values()</code> and assert that no <code>toString()</code> starts with <code>By.xpath: /html</code>. With <code>PageFactory</code> the same check needs <code>Annotations.buildBy()</code> on each field; with inline locators it is impossible.</li>
+
+      <li><b>You run TestNG with <code>parallel="methods"</code> and page objects. What must be true of the locator fields?</b><br>
+      <code>By</code> constants may be <code>static final</code> because <code>By</code> is immutable and not bound to a session. Anything session-bound must be per instance: the <code>WebDriver</code> (from a <code>ThreadLocal</code>, Chapter 6.4), <code>PageFactory</code> proxy fields, and any <code>WebElement</code>. A page object must be created per test method, never shared through a static field.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting, Exceptions &amp; Failure Modes (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>A <code>PageFactory</code> page throws <code>StaleElementReferenceException</code> only on one field. What is the likely cause?</b><br>
+      That field carries <code>@CacheLookup</code>, so its proxy kept the first element it found, and the application re-rendered that part of the DOM. Remove the annotation so the proxy re-locates on every call, or re-create the page object after the re-render.</li>
+
+      <li><b><code>new ByChained(By.cssSelector(".login-box"), By.xpath("//input"))</code> returns inputs from outside the login box. Why?</b><br>
+      An XPath beginning with <code>//</code> is absolute: it searches from the document root even when executed on an element. The second step must be <code>.//input</code>, where the leading dot anchors the search at the context element. The same rule applies to element-scoped <code>findElement</code> calls in any style.</li>
+
+      <li><b>Your custom <code>By</code> throws <code>Cannot locate an element using [unknown locator]</code>. What is missing?</b><br>
+      The <code>toString()</code> override. The base <code>By.toString()</code> returns <code>[unknown locator]</code>, which is used in the exception message and in <code>equals</code>/<code>hashCode</code>. Add an override such as <code>return "By.dataTest: " + value;</code>.</li>
+
+      <li><b>A count assertion using <code>ByAll</code> reports 2 where the page shows one element. What happened?</b><br>
+      Two of the inner locators matched the same node and <code>ByAll</code> concatenates without de-duplication. Either replace the alternatives with one CSS selector list (<code>By.cssSelector("#username, #user-name")</code>), which returns each node once, or make the inner locators mutually exclusive.</li>
+
+      <li><b>A parameterised XPath fails with <code>InvalidSelectorException</code> for one product only. Why?</b><br>
+      The product name contains an apostrophe and the template wraps the value in single quotes, which terminates the XPath string literal early. Build the literal with XPath <code>concat()</code>, switch to a CSS attribute selector with double quotes, or locate by a data attribute instead of visible text.</li>
+
+      <li><b>A <code>PageFactory</code> page has a <code>By</code> field annotated with <code>@FindBy</code> and it stays <code>null</code>. Why?</b><br>
+      <code>PageFactory</code>'s default field decorator only handles fields whose type is <code>WebElement</code> or <code>List&lt;WebElement&gt;</code>; a <code>By</code> field is ignored and keeps its default value. Declare the field as a <code>By</code> constant yourself or change its type to <code>WebElement</code>.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices &amp; Rapid-Fire (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Why do current frameworks prefer <code>By</code> constants over <code>PageFactory</code>?</b><br>
+      Constants are plain, debuggable values that work with every <code>ExpectedConditions</code> overload, can be asserted without a browser, and add no proxy layer; <code>PageFactory</code> offers no capability they lack. <code>PageFactory</code> remains acceptable in existing code and is expected knowledge in interviews.</li>
+
+      <li><b>What is the <code>data-testid</code> convention and why does it make locators stable?</b><br>
+      Developers add a dedicated attribute (<code>data-testid</code>, <code>data-test</code>, <code>data-qa</code>, <code>data-cy</code>) whose only consumer is automation, so styling and copy changes never alter it. A custom <code>By</code> such as <code>ByDataTest</code> turns it into a one-word locator; saucedemo uses <code>data-test</code>.</li>
+
+      <li><b>Which annotation is the AND chain and which is the OR union?</b><br>
+      <code>@FindBys</code> is the AND chain (<code>ByChained</code>); <code>@FindAll</code> is the OR union (<code>ByAll</code>).</li>
+
+      <li><b>Which <code>By</code> does <code>PageFactory</code> use for a field with no annotation?</b><br>
+      <code>new ByIdOrName(fieldName)</code>.</li>
+
+      <li><b>Which two methods must a custom <code>By</code> override?</b><br>
+      <code>findElements(SearchContext)</code> (abstract) and <code>toString()</code> (used by <code>equals</code>, <code>hashCode</code> and error messages).</li>
+
+      <li><b>Is <code>private static final By</code> thread-safe, and is <code>private static WebElement</code>?</b><br>
+      The <code>By</code> is thread-safe because it is immutable and session-independent; the static <code>WebElement</code> is not, because it belongs to one session and would be shared across parallel tests.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-locator-code-styles.html"><span class="tag Selenium">Selenium</span>&larr; Back to S4.8 Concept Page</a></p>
+    <p><a href="interview-sel-4-9-qa.html">S4.9 Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

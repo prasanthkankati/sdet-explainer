@@ -1,0 +1,132 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S3.7 Timeouts &amp; Page Load Strategy</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-timeouts-page-load-strategy.html">&larr; Back to Concept Page: S3.7 Timeouts &amp; Page Load Strategy: pageLoadTimeout, scriptTimeout, implicitlyWait, normal/eager/none</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S3.7 Question Bank: Timeouts &amp; Page Load Strategy (30 Questions)</h1>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What are the three WebDriver session timeouts?</b><br>
+      Page load (how long a navigation may take, default 300 000 ms), script (how long an <code>executeAsyncScript</code> callback may take, default 30 000 ms) and implicit (how long element location retries before failing, default 0). They are defined by the W3C specification, stored in the driver, and set through <code>driver.manage().timeouts()</code>.</li>
+
+      <li><b>What is the page load strategy?</b><br>
+      A capability named <code>pageLoadStrategy</code> that defines when a navigation command is considered finished: <code>normal</code> at <code>document.readyState == "complete"</code>, <code>eager</code> at <code>"interactive"</code>, <code>none</code> immediately after the navigation starts. In Java it is set with <code>options.setPageLoadStrategy(PageLoadStrategy.X)</code>.</li>
+
+      <li><b>What is <code>document.readyState</code>?</b><br>
+      A browser property describing the loading state of the current document: <code>loading</code> while HTML is parsed, <code>interactive</code> once the DOM is built and <code>DOMContentLoaded</code> has fired, <code>complete</code> once all sub-resources have loaded and the <code>load</code> event has fired. The strategies are defined in terms of these values.</li>
+
+      <li><b>What is an implicit wait?</b><br>
+      A session-wide duration during which <code>findElement</code> retries until a matching element is present in the DOM, and <code>findElements</code> retries until at least one matches. It checks presence only, not visibility or interactability, and it persists until changed.</li>
+
+      <li><b>What is the difference between <code>executeScript</code> and <code>executeAsyncScript</code> with respect to timeouts?</b><br>
+      <code>executeScript</code> returns when the script's last statement completes and is not bounded by any session timeout. <code>executeAsyncScript</code> passes a callback as the last argument and waits for it to be called; if that does not happen within the script timeout, <code>ScriptTimeoutException</code> is thrown.</li>
+
+      <li><b>What is the Duration API in Selenium 4?</b><br>
+      All timeout methods take <code>java.time.Duration</code>: <code>implicitlyWait(Duration)</code>, <code>pageLoadTimeout(Duration)</code>, <code>scriptTimeout(Duration)</code>, <code>new WebDriverWait(driver, Duration)</code>. The Selenium 3 overloads with <code>(long, TimeUnit)</code> are deprecated and should not appear in new code.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works / Internals (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>How is a timeout change transmitted to the browser?</b><br>
+      <code>driver.manage().timeouts().pageLoadTimeout(Duration.ofSeconds(30))</code> sends <code>POST /session/{id}/timeouts</code> with <code>{"pageLoad": 30000}</code>. The driver stores it in the session and applies it to every later navigation. The getters send <code>GET /session/{id}/timeouts</code> and convert the millisecond values back to <code>Duration</code>.</li>
+
+      <li><b>How does the driver implement the page load strategy during <code>get()</code>?</b><br>
+      After starting the navigation it watches the new document's <code>readyState</code>. With <code>normal</code> it answers when the state is <code>complete</code>; with <code>eager</code> when it is <code>interactive</code> or <code>complete</code>; with <code>none</code> it answers as soon as the navigation has begun. If the awaited state does not arrive within the page load timeout, it answers with the <code>timeout</code> error.</li>
+
+      <li><b>Which commands are governed by the page load timeout and strategy?</b><br>
+      <code>get()</code>, <code>navigate().to()</code>, <code>back()</code>, <code>forward()</code>, <code>refresh()</code>, and any interaction such as <code>click()</code> or <code>submit()</code> that triggers a navigation, because the driver waits for the resulting page load before returning from that command as well.</li>
+
+      <li><b>What exactly does the implicit wait loop do inside the driver?</b><br>
+      On <code>findElement</code> the driver runs the locator; if nothing matches and the implicit timeout has not elapsed, it waits briefly and runs it again, returning the first match. On <code>findElements</code> it does the same until at least one match exists or the time is up, then returns whatever it found, possibly an empty list.</li>
+
+      <li><b>How can all timeouts and the strategy be set before the session starts?</b><br>
+      Through the options object: <code>setPageLoadTimeout</code>, <code>setScriptTimeout</code>, <code>setImplicitWaitTimeout</code> and <code>setPageLoadStrategy</code>. They are serialised into the new-session request as the <code>timeouts</code> capability (milliseconds) and the <code>pageLoadStrategy</code> capability, saving three HTTP calls after creation.</li>
+
+      <li><b>Why is the page still usable after a <code>TimeoutException</code> from <code>get()</code>?</b><br>
+      The timeout interrupts the driver's wait, not the browser's loading. Whatever has been parsed and rendered stays; <code>readyState</code> is typically <code>interactive</code> and <code>getTitle()</code> works. The session is not invalidated, so later commands run against the partially loaded document.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real-World SDET Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>Every test on a marketing site spends 20&ndash;30 s in <code>get()</code> because of ad and analytics scripts. What do you change?</b><br>
+      Measure first: time <code>get()</code> with <code>normal</code> and <code>eager</code> and read <code>readyState</code>. If <code>eager</code> returns the DOM you need in a fraction of the time, set <code>PageLoadStrategy.EAGER</code> in the factory and make sure every page object waits explicitly for its first element, since <code>load</code>-time scripts may not have run yet.</li>
+
+      <li><b>A React application: <code>get()</code> returns quickly but the first <code>findElement</code> fails. Which timeout fixes it?</b><br>
+      None of the session timeouts directly. The DOM reached <code>complete</code> with an empty root and the framework rendered later; an explicit <code>WebDriverWait</code> for the first meaningful element is the fix. An implicit wait would also delay the failure, but it is global and conflicts with explicit waits, so it is not the recommended solution.</li>
+
+      <li><b>Your CI job sometimes stalls for exactly five minutes on one test. What is happening and what do you set?</b><br>
+      A page is not reaching <code>complete</code> and the default 300 s page load timeout is expiring. Set <code>pageLoadTimeout</code> to 30&ndash;60 s in the factory so the failure is reported in under a minute, and investigate the resource that never finishes (a blocked third-party host is typical).</li>
+
+      <li><b>You must wait for an application event that only JavaScript can observe, such as a <code>fetch</code> finishing. How do you do it safely?</b><br>
+      Use <code>executeAsyncScript</code> with the callback pattern: <code>var done = arguments[arguments.length - 1]; fetch(url).then(r =&gt; done(r.status)).catch(e =&gt; done('error'))</code>, with <code>scriptTimeout</code> set to a sensible bound such as 10 s so a hung request produces <code>ScriptTimeoutException</code> rather than an indefinite stall.</li>
+
+      <li><b>A test asserts that an error banner is not displayed, and it takes ten seconds even when correct. Why?</b><br>
+      Someone set a 10 s implicit wait. <code>findElements</code> for the absent banner polls the whole implicit duration before returning an empty list. Set implicit to zero in the factory and express the check as an explicit wait for invisibility with a short timeout, or a direct <code>findElements(...).isEmpty()</code>.</li>
+
+      <li><b>You are asked to add page-load performance numbers to the test report. Which strategy and technique?</b><br>
+      Use <code>normal</code> so that <code>get()</code> returns at <code>load</code>, and read the browser's own timing with <code>executeScript("return performance.getEntriesByType('navigation')[0].loadEventEnd")</code> rather than wall-clock time in Java, which includes driver round trips. <code>none</code> is only useful if you intend to poll <code>readyState</code> yourself.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting, Exceptions &amp; Failure Modes (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b><code>org.openqa.selenium.TimeoutException: timeout: Timed out receiving message from renderer: 30.000</code>. Which timeout fired?</b><br>
+      The page load timeout, set to 30 s, during a navigation in Chrome. The renderer did not report the awaited <code>readyState</code> in time. The session is still alive; the test should normally fail here and attach a screenshot of the partial page.</li>
+
+      <li><b><code>ScriptTimeoutException: script timeout</code> appears although the script is a one-line <code>return</code>. Why?</b><br>
+      The one-liner was passed to <code>executeAsyncScript</code>, which never returns a value directly; it waits for the callback, which the script never called. Either switch to <code>executeScript</code> or call <code>arguments[arguments.length - 1](value)</code>.</li>
+
+      <li><b>With strategy <code>none</code>, <code>click()</code> after <code>get()</code> throws <code>StaleElementReferenceException</code> or clicks the old page. Explain.</b><br>
+      <code>get()</code> returned before the new document replaced the old one, so <code>findElement</code> located an element in the outgoing page. Add an explicit wait for an element unique to the new page before interacting, or do not use <code>none</code> as a suite default.</li>
+
+      <li><b>On a Grid, a hanging page produced <code>TimeoutException: java.util.concurrent.TimeoutException</code> after three minutes. Which layer failed?</b><br>
+      The HTTP client in the Java process: its read timeout (3 min default in <code>ClientConfig</code>) expired while waiting for the <code>get()</code> response, before the 5-minute page load timeout. Lower the page load timeout below the read timeout so the driver reports the failure.</li>
+
+      <li><b>Tests became slow and flaky after a colleague added <code>implicitlyWait(Duration.ofSeconds(15))</code> to <code>BaseTest</code>. What is the mechanism?</b><br>
+      Every <code>WebDriverWait</code> condition calls <code>findElement</code>, which now blocks up to 15 s inside the driver per poll. Waits for presence can take up to explicit plus implicit time; waits for invisibility or absence take at least the implicit time per poll. Remove the implicit wait and rely on explicit waits.</li>
+
+      <li><b>A test changed <code>implicitlyWait</code> for one tricky step, and later tests in the same class became slow. Why?</b><br>
+      Timeouts are session state. If the class shares one driver across methods, the changed value persists. Either restore it after the step or, better, do not touch session timeouts in tests at all; use a local explicit wait for the tricky step.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices &amp; Rapid-Fire (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Where should timeouts be configured in a framework, and why there?</b><br>
+      In the driver factory, as capabilities on the options (<code>setPageLoadTimeout</code>, <code>setScriptTimeout</code>, <code>setImplicitWaitTimeout(Duration.ZERO)</code>). One place, applied before the session exists, identical for local and remote, and impossible for individual tests to forget.</li>
+
+      <li><b>What is the standard combination of waits in a professional suite?</b><br>
+      Implicit 0, page load 30&ndash;60 s, script 10&ndash;30 s, explicit <code>WebDriverWait</code> of 10&ndash;15 s at every synchronisation point, <code>normal</code> strategy unless measurements justify <code>eager</code>.</li>
+
+      <li><b>Default values: page load, script, implicit?</b><br>
+      300 s, 30 s, 0.</li>
+
+      <li><b>Which <code>readyState</code> value does <code>eager</code> wait for?</b><br>
+      <code>interactive</code> (the <code>DOMContentLoaded</code> point); <code>complete</code> also satisfies it.</li>
+
+      <li><b>Which Selenium 4 methods read the current timeouts back?</b><br>
+      <code>getImplicitWaitTimeout()</code>, <code>getPageLoadTimeout()</code>, <code>getScriptTimeout()</code> on <code>driver.manage().timeouts()</code>; each returns a <code>Duration</code>.</li>
+
+      <li><b>Is <code>ScriptTimeoutException</code> related to <code>TimeoutException</code>?</b><br>
+      Yes, it is a subclass, so a <code>catch (TimeoutException e)</code> also catches script timeouts; catch the specific type first when you need to tell them apart.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-timeouts-page-load-strategy.html"><span class="tag Selenium">Selenium</span>&larr; Back to S3.7 Concept Page</a></p>
+    <p><a href="interview-sel-3-8-qa.html">S3.8 Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

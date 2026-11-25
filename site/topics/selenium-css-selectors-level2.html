@@ -1,0 +1,384 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 4.3: CSS Selectors Level 2</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>4.3 CSS Selectors Level 2: ^= $= *= ~= |=, Combinators, :nth-child, :nth-of-type, :not(), :has()</h1>
+
+  <section><h2>1. CSS Level 2 in one minute</h2>
+    <p class="def">A CSS selector is a pattern string that the browser matches against the elements of the page. Chapter 4.2 used the four basic forms: tag, <code>#id</code>, <code>.class</code> and <code>[attr=value]</code>. This chapter adds the three families that make CSS a complete locator language for test automation: <b>attribute operators</b> (match part of an attribute value), <b>combinators</b> (describe the position of one element relative to another), and <b>pseudo-classes</b> (match an element by its position among siblings, by what it does not match, by what it contains, or by its state).</p>
+    <p>The twelve patterns, in the order this chapter explains them:</p>
+    <ol>
+      <li><b>Prefix match <code>[attr^='value']</code>.</b> Attribute value starts with the text. <code>a[href^='https://']</code>.</li>
+      <li><b>Suffix match <code>[attr$='value']</code>.</b> Attribute value ends with the text. <code>a[id$='_title_link']</code>.</li>
+      <li><b>Substring match <code>[attr*='value']</code>.</b> Attribute value contains the text anywhere. <code>[class*='inventory_item']</code>. Two relatives, <code>~=</code> (whole-word match) and <code>|=</code> (hyphen-prefix match), are covered in the same section.</li>
+      <li><b>Descendant combinator (space) <code>A B</code>.</b> <code>B</code> anywhere inside <code>A</code>. <code>.inventory_item .inventory_item_price</code>.</li>
+      <li><b>Child combinator <code>A &gt; B</code>.</b> <code>B</code> directly inside <code>A</code>. <code>.inventory_item_label &gt; a</code>.</li>
+      <li><b>Adjacent sibling combinator <code>A + B</code>.</b> <code>B</code> immediately after <code>A</code> under the same parent. <code>.inventory_item_price + button</code>.</li>
+      <li><b>General sibling combinator <code>A ~ B</code>.</b> Every <code>B</code> after <code>A</code> under the same parent. <code>option:first-child ~ option</code>.</li>
+      <li><b><code>:nth-child(n)</code>.</b> The element that is the n-th child of its parent, counting every element. <code>.inventory_item:nth-child(2)</code>.</li>
+      <li><b><code>:nth-of-type(n)</code>.</b> The element that is the n-th child <i>of its own tag name</i>. <code>.pricebar &gt; button:nth-of-type(1)</code>.</li>
+      <li><b><code>:first-child</code> / <code>:last-child</code>.</b> Shorthands for the first and last child. <code>.inventory_item:last-child</code>.</li>
+      <li><b><code>:not(selector)</code>.</b> Elements that do not match the inner selector. <code>button.btn_inventory:not(.btn_secondary)</code>.</li>
+      <li><b><code>:has(selector)</code>.</b> Elements that contain a match for the inner selector (a parent selector). <code>.inventory_item:has(img[alt='Sauce Labs Backpack'])</code>. Chrome 105+, Edge 105+, Safari 15.4+, Firefox 121+.</li>
+    </ol>
+    <p>A thirteenth group, the state pseudo-classes <code>:checked</code>, <code>:disabled</code> and <code>:enabled</code>, is explained in Section 10 because form chapters (Chapter 5.5, Chapter 5.6) depend on it. Industry use: patterns 1 to 5 and 11 appear in almost every page object; 6 to 10 appear in table and list handling; 12 replaced many XPath expressions after 2023 because it was the only thing CSS could not do before.</p>
+  </section>
+
+  <section><h2>2. How Selenium evaluates a CSS selector</h2>
+    <p><code>By.cssSelector("...")</code> sends the string unchanged to the driver in the W3C <code>Find Elements</code> command with <code>using: "css selector"</code> (Chapter 4.1). The driver asks the browser to run the equivalent of <code>document.querySelectorAll(selector)</code>. Three consequences follow. First, matching is done by the browser's own CSS engine, so the set of supported patterns is the browser's, not Selenium's: <code>:has()</code> works in Chrome 131 because Chrome 131 supports it, and Selenium adds nothing. Second, a selector the engine cannot parse makes the browser throw a <code>SyntaxError</code>, which Selenium rethrows as <code>InvalidSelectorException</code> before any element is searched. Third, what you type into the DevTools console as <code>$$("selector")</code> returns exactly the elements Selenium will return, in the same document order, so the console is the place to verify a selector before putting it in code.</p>
+    <p>Document order matters because <code>findElement</code> returns the first match in that order and <code>findElements</code> returns all matches in that order. Every count and text printed by the program below follows from it.</p>
+  </section>
+
+  <section><h2>3. The complete program</h2>
+    <p>One file, <code>CssLevel2Demo.java</code>. It logs in to <a href="https://www.saucedemo.com">saucedemo.com</a>, clicks the first <b>Add to cart</b> button so that the page contains both a <code>btn_primary</code> and a <code>btn_secondary</code> button, and then runs every pattern through one helper that prints the match count and the text of the first three matches. Newlines inside a text are shown as <code> | </code>, empty texts as <code>(no text)</code>, and long texts are cut at 32 characters.</p>
+<pre data-file="CssLevel2Demo.java" data-run="css-l2"><code>import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.InvalidSelectorException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+
+public class CssLevel2Demo {
+
+    public static void main(String[] args) {
+
+        // 1. Headless Chrome; Selenium Manager resolves chromedriver (Chapter 1.4).
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1280,900");
+        WebDriver driver = new ChromeDriver(options);
+        driver.manage().timeouts().implicitlyWait(Duration.ofSeconds(2));
+
+        try {
+            // 2. Log in and reach the inventory page. Six products are listed
+            //    in name order: Backpack, Bike Light, Bolt T-Shirt, Fleece
+            //    Jacket, Onesie, T-Shirt (Red).
+            driver.get("https://www.saucedemo.com");
+            driver.findElement(By.id("user-name")).sendKeys("standard_user");
+            driver.findElement(By.id("password")).sendKeys("secret_sauce");
+            driver.findElement(By.id("login-button")).click();
+            System.out.println("Heading: " + driver.findElement(By.cssSelector(".title")).getText());
+
+            // 3. Click the first "Add to cart". That button becomes
+            //    class="btn btn_secondary btn_small btn_inventory" with text
+            //    "Remove", which gives :not() something to exclude.
+            driver.findElement(By.cssSelector("button.btn_inventory")).click();
+            System.out.println("Cart badge: "
+                    + driver.findElement(By.cssSelector(".shopping_cart_badge")).getText());
+
+            // 4. Attribute operators.
+            show(driver, 1, "a[href^='https://']");
+            show(driver, 2, "a[id$='_title_link']");
+            show(driver, 3, "[class*='inventory_item']");
+
+            // 5. Combinators.
+            show(driver, 4, ".inventory_item .inventory_item_price");
+            show(driver, 5, ".inventory_item_label &gt; a");
+            show(driver, 6, ".inventory_item_price + button");
+            show(driver, 7, ".product_sort_container option:first-child ~ option");
+
+            // 6. Structural pseudo-classes. Pattern 9 is printed twice to show
+            //    why :nth-child(1) finds nothing where :nth-of-type(1) finds six.
+            show(driver, 8, ".inventory_item:nth-child(2) .inventory_item_name");
+            show(driver, 9, ".pricebar &gt; button:nth-child(1)");
+            show(driver, 9, ".pricebar &gt; button:nth-of-type(1)");
+            show(driver, 10, ".inventory_item:first-child .inventory_item_name");
+            show(driver, 10, ".inventory_item:last-child .inventory_item_name");
+
+            // 7. Negation and containment.
+            show(driver, 11, "button.btn_inventory:not(.btn_secondary)");
+            show(driver, 12, ".inventory_item:has(img[alt='Sauce Labs Backpack']) .inventory_item_price");
+
+            // 8. State pseudo-classes (Section 10).
+            show(driver, 13, ".product_sort_container option:checked");
+            show(driver, 13, "button:disabled");
+
+            // 9. A selector the CSS engine cannot parse fails before any search.
+            try {
+                driver.findElements(By.cssSelector("button:nth-child(2"));
+            } catch (InvalidSelectorException e) {
+                System.out.println("InvalidSelectorException: " + e.getMessage().split("\n")[0]);
+            }
+        } finally {
+            // 10. Always end the session, even if a step above throws.
+            driver.quit();
+        }
+    }
+
+    // Finds all matches for one selector and prints count plus up to 3 texts.
+    static void show(WebDriver driver, int pattern, String css) {
+        List&lt;WebElement&gt; found = driver.findElements(By.cssSelector(css));
+        List&lt;String&gt; texts = new ArrayList&lt;&gt;();
+        for (int i = 0; i &lt; Math.min(3, found.size()); i++) {
+            String t = found.get(i).getText().replace("\n", " | ").trim();
+            if (t.isEmpty()) t = "(no text)";
+            if (t.length() &gt; 32) t = t.substring(0, 32) + "...";
+            texts.add(t);
+        }
+        System.out.printf("%2d  %s%n    count=%d  texts=%s%n", pattern, css, found.size(), texts);
+    }
+}</code></pre>
+    <p>Run it from the project folder:</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=CssLevel2Demo</code></pre>
+    <p>What it prints with Chrome 131:</p>
+<pre data-output="css-l2" data-main="CssLevel2Demo"><code class="bash">Heading: Products
+Cart badge: 1
+ 1  a[href^='https://']
+    count=3  texts=[Twitter, Facebook, LinkedIn]
+ 2  a[id$='_title_link']
+    count=12  texts=[(no text), Sauce Labs Backpack, (no text)]
+ 3  [class*='inventory_item']
+    count=54  texts=[Sauce Labs Backpack | carry.allT..., (no text), (no text)]
+ 4  .inventory_item .inventory_item_price
+    count=6  texts=[$29.99, $9.99, $15.99]
+ 5  .inventory_item_label > a
+    count=6  texts=[Sauce Labs Backpack, Sauce Labs Bike Light, Sauce Labs Bolt T-Shirt]
+ 6  .inventory_item_price + button
+    count=6  texts=[Remove, Add to cart, Add to cart]
+ 7  .product_sort_container option:first-child ~ option
+    count=3  texts=[Name (Z to A), Price (low to high), Price (high to low)]
+ 8  .inventory_item:nth-child(2) .inventory_item_name
+    count=1  texts=[Sauce Labs Bike Light]
+ 9  .pricebar > button:nth-child(1)
+    count=0  texts=[]
+ 9  .pricebar > button:nth-of-type(1)
+    count=6  texts=[Remove, Add to cart, Add to cart]
+10  .inventory_item:first-child .inventory_item_name
+    count=1  texts=[Sauce Labs Backpack]
+10  .inventory_item:last-child .inventory_item_name
+    count=1  texts=[Test.allTheThings() T-Shirt (Red)]
+11  button.btn_inventory:not(.btn_secondary)
+    count=5  texts=[Add to cart, Add to cart, Add to cart]
+12  .inventory_item:has(img[alt='Sauce Labs Backpack']) .inventory_item_price
+    count=1  texts=[$29.99]
+13  .product_sort_container option:checked
+    count=1  texts=[Name (A to Z)]
+13  button:disabled
+    count=0  texts=[]
+InvalidSelectorException: invalid selector: An invalid or illegal selector was specified</code></pre>
+  </section>
+
+  <section><h2>4. Code details explained</h2>
+    <p><b>The helper uses <code>findElements</code>, never <code>findElement</code>.</b> <code>findElements</code> returns an empty <code>List</code> when nothing matches, which lets the program print <code>count=0</code> for patterns 9 and 13 instead of dying with <code>NoSuchElementException</code>. Chapter 5.1 covers the two methods in depth; for selector exploration the plural form is always the right one.</p>
+    <p><b>Implicit wait is set to two seconds on purpose.</b> An implicit wait (Chapter 6.1) also applies to <code>findElements</code>: when a selector matches nothing, the driver keeps polling for the full wait before returning the empty list. Each zero-count pattern therefore costs two seconds. With the default ten seconds the program would be slow and a learner would think the selector was hanging.</p>
+    <p><b>Pattern 2 prints <code>(no text)</code> for the first match.</b> Each product has two anchors with the same id <code>item_4_title_link</code>: one wraps the image, one wraps the name. The image anchor contains no text node, so <code>getText()</code> returns an empty string. The site's duplicate ids are a real defect worth knowing: <code>By.id("item_4_title_link")</code> returns the image link, which is why page objects use <code>.inventory_item_label a[id$='_title_link']</code> to reach the name link.</p>
+    <p><b>Pattern 3 counts 54.</b> Each of the six products contributes nine elements whose <code>class</code> contains <code>inventory_item</code>: the item container, the image wrapper <code>div</code>, the <code>img</code>, the description, the label, the name, the description text, the price and the <code>btn_inventory</code> button. The first match is the whole item container, whose text is the name, description, price and button joined by newlines; the helper shows the first 32 characters.</p>
+    <p><b>Pattern 9 shows the single most common structural mistake.</b> Inside <code>.pricebar</code> the children are <code>&lt;div class="inventory_item_price"&gt;</code> then <code>&lt;button&gt;</code>. The button is the second child, so <code>button:nth-child(1)</code> matches nothing. <code>button:nth-of-type(1)</code> counts only <code>button</code> siblings, and the button is the first of those, so it matches in all six products.</p>
+    <p><b>Pattern 11 counts 5, not 6.</b> Step 3 clicked the first button, and the page re-rendered it with <code>btn_secondary</code> instead of <code>btn_primary</code>. <code>:not(.btn_secondary)</code> excludes it. The same selector before the click would count 6.</p>
+    <p><b>The invalid selector message is short.</b> For CSS, chromedriver reports <code>invalid selector: An invalid or illegal selector was specified</code> and the rest of the message names the selector. The exception is thrown by the <code>findElements</code> call itself; there is no element to inspect and no wait is applied. Chapter 4.4 shows the longer message XPath produces.</p>
+  </section>
+
+  <section><h2>5. Patterns 1&ndash;3: attribute operators <code>^=</code>, <code>$=</code>, <code>*=</code>, <code>~=</code>, <code>|=</code></h2>
+    <p>An attribute selector is written in square brackets. <code>[attr]</code> matches any element that has the attribute; <code>[attr='value']</code> (Chapter 4.2) matches the exact value. Five more operators compare only part of the value. The value should always be quoted; CSS allows unquoted values that are valid identifiers, but a value such as <code>https://</code> or <code>item_4</code> is not an identifier and an unquoted form throws <code>InvalidSelectorException</code>.</p>
+    <table>
+      <tr><th>Operator</th><th>Matches when the attribute value</th><th>Example on the inventory page</th><th>Matches</th></tr>
+      <tr><td><code>^=</code></td><td>starts with the text</td><td><code>a[href^='https://']</code></td><td>3 footer links: Twitter, Facebook, LinkedIn</td></tr>
+      <tr><td><code>$=</code></td><td>ends with the text</td><td><code>a[id$='_title_link']</code></td><td>12 product anchors (2 per product)</td></tr>
+      <tr><td><code>*=</code></td><td>contains the text anywhere</td><td><code>[class*='inventory_item']</code></td><td>54 elements</td></tr>
+      <tr><td><code>~=</code></td><td>is a whitespace-separated list and one whole word equals the text</td><td><code>button[class~='btn_primary']</code></td><td>5 Add to cart buttons (after one click)</td></tr>
+      <tr><td><code>|=</code></td><td>equals the text, or starts with the text followed by a hyphen</td><td><code>html[lang|='en']</code></td><td>1 (matches <code>en</code>, <code>en-US</code>, <code>en-GB</code>)</td></tr>
+    </table>
+    <h3>5.1 Prefix <code>^=</code></h3>
+    <p>Used for attribute values whose beginning is stable and whose end is generated: <code>a[href^='https://']</code> separates external links from the site's internal <code>href="#"</code> links; <code>button[id^='add-to-cart-']</code> matches every add button regardless of the product name that follows.</p>
+<pre><code>List&lt;WebElement&gt; external = driver.findElements(By.cssSelector("a[href^='https://']"));
+System.out.println(external.size());                 // 3
+System.out.println(external.get(0).getText());       // Twitter</code></pre>
+    <h3>5.2 Suffix <code>$=</code></h3>
+    <p>Used when the stable part is at the end, which is common with framework-generated ids such as <code>ctl00_main_txtUser</code> or saucedemo's <code>item_4_title_link</code>. Note the site uses underscores in ids and hyphens in <code>data-test</code> values, so <code>[id$='-link']</code> matches nothing while <code>[data-test$='-link']</code> matches 13 (12 title links plus <code>shopping-cart-link</code>).</p>
+<pre><code>List&lt;WebElement&gt; links = driver.findElements(By.cssSelector("a[id$='_title_link']"));
+System.out.println(links.size());                    // 12
+System.out.println(links.get(1).getText());          // Sauce Labs Backpack</code></pre>
+    <h3>5.3 Substring <code>*=</code> and word <code>~=</code></h3>
+    <p><code>*=</code> is the loosest operator and is the CSS equivalent of XPath's <code>contains()</code>. It is also the most dangerous one: <code>[class*='btn']</code> matches <code>btn_inventory</code>, <code>btn_primary</code> and any future class containing those letters. <code>~=</code> matches a whole token in a space-separated list, which is exactly how the <code>class</code> attribute is structured; <code>[class~='btn_primary']</code> and <code>.btn_primary</code> are therefore identical, and the class shorthand is what you should write. <code>~=</code> remains useful for other space-separated attributes such as <code>rel</code> or <code>aria-labelledby</code>.</p>
+<pre><code>System.out.println(driver.findElements(By.cssSelector("[class*='inventory_item']")).size());   // 54
+System.out.println(driver.findElements(By.cssSelector("[class~='btn_primary']")).size());      // 5
+System.out.println(driver.findElements(By.cssSelector("[class*='btn_primary']")).size());      // 5 today, fragile
+System.out.println(driver.findElements(By.cssSelector("html[lang|='en']")).size());            // 1</code></pre>
+    <p><code>|=</code> exists for language codes and is rarely useful in test code; it is listed because interviewers ask for all five operators.</p>
+  </section>
+
+  <section><h2>6. Patterns 4&ndash;7: combinators</h2>
+    <p>A combinator is the character between two simple selectors that states how the matched elements are related in the document tree. The element returned is always the one described by the <b>rightmost</b> part; everything to its left is a condition on its ancestors or preceding siblings. The relevant fragment of one product on the inventory page is:</p>
+<pre><code class="xml">&lt;div class="inventory_item"&gt;
+  &lt;div class="inventory_item_img"&gt;
+    &lt;a href="#" id="item_4_title_link"&gt;&lt;img class="inventory_item_img" alt="Sauce Labs Backpack" src="..."&gt;&lt;/a&gt;
+  &lt;/div&gt;
+  &lt;div class="inventory_item_description"&gt;
+    &lt;div class="inventory_item_label"&gt;
+      &lt;a href="#" id="item_4_title_link"&gt;&lt;div class="inventory_item_name "&gt;Sauce Labs Backpack&lt;/div&gt;&lt;/a&gt;
+      &lt;div class="inventory_item_desc"&gt;carry.allTheThings() with the sleek, ...&lt;/div&gt;
+    &lt;/div&gt;
+    &lt;div class="pricebar"&gt;
+      &lt;div class="inventory_item_price"&gt;$29.99&lt;/div&gt;
+      &lt;button class="btn btn_primary btn_small btn_inventory" id="add-to-cart-sauce-labs-backpack"&gt;Add to cart&lt;/button&gt;
+    &lt;/div&gt;
+  &lt;/div&gt;
+&lt;/div&gt;</code></pre>
+    <h3>6.1 Descendant combinator: space</h3>
+    <p><code>A B</code> matches every <code>B</code> at any depth below an <code>A</code>. <code>.inventory_item .inventory_item_price</code> matches the six price <code>div</code>s although they are three levels down. This is the combinator you use most, and the one you scope with element-level <code>findElement</code> in Chapter 5.1: <code>item.findElement(By.cssSelector(".inventory_item_price"))</code> is the same relation expressed in Java.</p>
+<pre><code>List&lt;WebElement&gt; prices = driver.findElements(By.cssSelector(".inventory_item .inventory_item_price"));
+System.out.println(prices.size() + " " + prices.get(0).getText());   // 6 $29.99</code></pre>
+    <h3>6.2 Child combinator: <code>&gt;</code></h3>
+    <p><code>A &gt; B</code> matches only a <code>B</code> whose parent is <code>A</code>. <code>.inventory_item_label &gt; a</code> matches the six name links and not the six image links, because the image links sit under <code>.inventory_item_img</code>. Use <code>&gt;</code> when the same tag occurs at several depths and you want one level only; it is also faster for the engine because it stops after one step up.</p>
+<pre><code>List&lt;WebElement&gt; nameLinks = driver.findElements(By.cssSelector(".inventory_item_label &gt; a"));
+System.out.println(nameLinks.size() + " " + nameLinks.get(0).getText());   // 6 Sauce Labs Backpack</code></pre>
+    <h3>6.3 Adjacent sibling combinator: <code>+</code></h3>
+    <p><code>A + B</code> matches a <code>B</code> that is the very next element sibling after <code>A</code>. <code>.inventory_item_price + button</code> matches the button that follows each price. This is how you reach a control from its label in forms where the label has a stable text and the input does not: <code>label[for='remember'] + input</code>.</p>
+<pre><code>List&lt;WebElement&gt; buttons = driver.findElements(By.cssSelector(".inventory_item_price + button"));
+System.out.println(buttons.size() + " " + buttons.get(1).getText());   // 6 Add to cart</code></pre>
+    <h3>6.4 General sibling combinator: <code>~</code></h3>
+    <p><code>A ~ B</code> matches every <code>B</code> that comes after <code>A</code> under the same parent, adjacent or not. In the sort <code>&lt;select&gt;</code> the four <code>&lt;option&gt;</code> elements are siblings, so <code>option:first-child ~ option</code> returns the three options after the first. CSS has no combinator for <i>preceding</i> siblings or for parents; before <code>:has()</code> those required XPath axes (Chapter 4.5).</p>
+<pre><code>List&lt;WebElement&gt; rest = driver.findElements(
+        By.cssSelector(".product_sort_container option:first-child ~ option"));
+System.out.println(rest.size() + " " + rest.get(0).getText());   // 3 Name (Z to A)</code></pre>
+  </section>
+
+  <section><h2>7. Patterns 8&ndash;10: <code>:nth-child</code>, <code>:nth-of-type</code>, <code>:first-child</code>, <code>:last-child</code></h2>
+    <p>A pseudo-class is a keyword after a colon that filters elements by a property the markup does not state as an attribute. The structural pseudo-classes filter by position among sibling elements. Positions are 1-based, and text nodes are never counted.</p>
+    <h3>7.1 <code>:nth-child(n)</code></h3>
+    <p>Matches an element that is the n-th element child of its parent, whatever the tags of the other children. The six <code>.inventory_item</code> elements are the only children of <code>.inventory_list</code>, so <code>.inventory_item:nth-child(2)</code> is the Bike Light. The argument also accepts formulas: <code>:nth-child(odd)</code>, <code>:nth-child(even)</code>, <code>:nth-child(2n+1)</code>, and since Chrome 111 <code>:nth-child(n of .inventory_item)</code>. The formula forms are how striped table rows are selected.</p>
+<pre><code>WebElement second = driver.findElement(By.cssSelector(".inventory_item:nth-child(2) .inventory_item_name"));
+System.out.println(second.getText());   // Sauce Labs Bike Light</code></pre>
+    <h3>7.2 <code>:nth-of-type(n)</code></h3>
+    <p>Matches an element that is the n-th child among siblings with the <b>same tag name</b>. The difference from <code>:nth-child</code> is only visible when siblings have mixed tags, and <code>.pricebar</code> is exactly that case: a <code>div</code> then a <code>button</code>. <code>button:nth-child(1)</code> fails because the button is child number 2; <code>button:nth-of-type(1)</code> succeeds because it is the first button. When a test author "cannot understand why nth-child finds nothing", mixed siblings are the cause nine times out of ten.</p>
+<pre><code>System.out.println(driver.findElements(By.cssSelector(".pricebar &gt; button:nth-child(1)")).size());    // 0
+System.out.println(driver.findElements(By.cssSelector(".pricebar &gt; button:nth-of-type(1)")).size());  // 6</code></pre>
+    <h3>7.3 <code>:first-child</code>, <code>:last-child</code>, <code>:first-of-type</code>, <code>:last-of-type</code></h3>
+    <p><code>:first-child</code> is <code>:nth-child(1)</code> and <code>:last-child</code> is <code>:nth-last-child(1)</code>; the <code>-of-type</code> variants follow the same rule as Section 7.2. <code>:last-child</code> is the CSS answer to XPath's <code>[last()]</code> (Chapter 4.4), with one difference: XPath's <code>[last()]</code> applies to the result set of the step, while <code>:last-child</code> is a property of the element among its siblings. Both give the Red T-Shirt here because all six items share one parent.</p>
+<pre><code>System.out.println(driver.findElement(By.cssSelector(".inventory_item:first-child .inventory_item_name")).getText());
+// Sauce Labs Backpack
+System.out.println(driver.findElement(By.cssSelector(".inventory_item:last-child .inventory_item_name")).getText());
+// Test.allTheThings() T-Shirt (Red)</code></pre>
+    <p>Position-based selectors are acceptable for verifying order (sorting tests) and for anonymous table cells. They are the wrong tool for picking a specific product, because inserting one product shifts every index; for that use the product's own attributes (<code>button[id='add-to-cart-sauce-labs-backpack']</code>) or <code>:has()</code>.</p>
+  </section>
+
+  <section><h2>8. Pattern 11: <code>:not(selector)</code></h2>
+    <p><code>:not()</code> takes a selector list and matches elements that match none of it. On saucedemo an add button has classes <code>btn btn_primary btn_small btn_inventory</code>; after it is clicked the same position is re-rendered as <code>btn btn_secondary btn_small btn_inventory</code> with the text <b>Remove</b>. <code>button.btn_inventory:not(.btn_secondary)</code> therefore means "product buttons that are still in the add state". Since Chrome 88 the argument may be a complex selector, for example <code>.inventory_item:not(:has(.btn_secondary))</code> for "products not yet in the cart".</p>
+<pre><code>List&lt;WebElement&gt; addable = driver.findElements(By.cssSelector("button.btn_inventory:not(.btn_secondary)"));
+System.out.println(addable.size());                                  // 5 after one click
+List&lt;WebElement&gt; removable = driver.findElements(By.cssSelector("button.btn_inventory.btn_secondary"));
+System.out.println(removable.size() + " " + removable.get(0).getText());   // 1 Remove</code></pre>
+    <p>Two rules. Prefer a positive selector when one exists: <code>.btn_primary</code> says the same as <code>:not(.btn_secondary)</code> here and reads better. Use <code>:not()</code> when the positive state has no marker, which is common with <code>disabled</code>, <code>hidden</code> and <code>aria-selected</code> attributes: <code>li.tab:not([aria-selected='true'])</code>.</p>
+  </section>
+
+  <section><h2>9. Pattern 12: <code>:has(selector)</code></h2>
+    <p><code>A:has(B)</code> matches an <code>A</code> that contains at least one <code>B</code>. It is the relational pseudo-class that CSS lacked for twenty years: every earlier pattern selects downward or sideways, while <code>:has()</code> selects an ancestor from a descendant. The question "which product card contains the Backpack image?" is answered by <code>.inventory_item:has(img[alt='Sauce Labs Backpack'])</code>, and the price inside that card by appending a descendant step. The inner selector is relative to the candidate element and may itself use combinators: <code>.inventory_item:has(&gt; .inventory_item_img img)</code>.</p>
+<pre><code>WebElement price = driver.findElement(By.cssSelector(
+        ".inventory_item:has(img[alt='Sauce Labs Backpack']) .inventory_item_price"));
+System.out.println(price.getText());                                              // $29.99
+System.out.println(driver.findElements(By.cssSelector("a:has(img)")).size());    // 6 image links
+System.out.println(driver.findElements(By.cssSelector(
+        ".inventory_item:has(.btn_secondary) .inventory_item_name")).get(0).getText());   // Sauce Labs Backpack</code></pre>
+    <p><b>Support note.</b> <code>:has()</code> shipped in Chrome and Edge 105 (August 2022), Safari 15.4 (March 2022) and Firefox 121 (December 2023). Selenium 4 does not parse CSS; it forwards the string, so any Selenium 4 version works with a supporting browser and no Selenium version helps with a non-supporting one. On an older browser the engine rejects the selector and Selenium throws <code>InvalidSelectorException</code>. Because text matching is still impossible in CSS, <code>:has()</code> does not replace XPath's <code>text()</code> or <code>contains(text(), ...)</code> (Chapter 4.4); it replaces the <code>ancestor::</code> and <code>..</code> steps (Chapter 4.5) for structural relationships.</p>
+  </section>
+
+  <section><h2>10. State pseudo-classes: <code>:checked</code>, <code>:disabled</code>, <code>:enabled</code></h2>
+    <p>State pseudo-classes match form controls by their current state rather than by markup position. <code>:checked</code> matches a checked checkbox or radio and a selected <code>&lt;option&gt;</code>; <code>:disabled</code> matches a control with the <code>disabled</code> attribute (or inside a disabled <code>&lt;fieldset&gt;</code>); <code>:enabled</code> is its complement for form controls. saucedemo has no checkboxes, so the program uses the sort <code>&lt;select&gt;</code>, whose selected option is the only <code>:checked</code> element on the page. The counts are state-dependent: after choosing <b>Price (low to high)</b>, <code>option:checked</code> returns that option instead.</p>
+<pre><code>System.out.println(driver.findElement(By.cssSelector(".product_sort_container option:checked")).getText());
+// Name (A to Z)
+System.out.println(driver.findElements(By.cssSelector("button:disabled")).size());   // 0
+System.out.println(driver.findElements(By.cssSelector("input:enabled")).size());     // 0 on the inventory page</code></pre>
+    <p>These selectors read the live DOM state, which <code>WebElement.isSelected()</code> and <code>isEnabled()</code> also do. Use the pseudo-class when you want the matching elements as a set (<code>input[type='checkbox']:checked</code> to count selected rows); use the methods when you already hold the element. Chapter 5.6 builds on this.</p>
+  </section>
+
+  <section><h2>11. CSS vs XPath equivalence table</h2>
+    <p>Every pattern in this chapter has an XPath 1.0 equivalent, which matters when you read older frameworks or need the two capabilities CSS lacks: text matching and upward navigation without <code>:has()</code>. Chapter 4.4 and Chapter 4.5 explain the right-hand column.</p>
+    <table>
+      <tr><th>Need</th><th>CSS</th><th>XPath</th></tr>
+      <tr><td>Attribute starts with</td><td><code>a[href^='https://']</code></td><td><code>//a[starts-with(@href,'https://')]</code></td></tr>
+      <tr><td>Attribute ends with</td><td><code>a[id$='_title_link']</code></td><td><code>//a[substring(@id, string-length(@id) - 10) = '_title_link']</code> (no <code>ends-with</code> in XPath 1.0)</td></tr>
+      <tr><td>Attribute contains</td><td><code>[class*='inventory_item']</code></td><td><code>//*[contains(@class,'inventory_item')]</code></td></tr>
+      <tr><td>Whole class word</td><td><code>.btn_primary</code> / <code>[class~='btn_primary']</code></td><td><code>//*[contains(concat(' ', normalize-space(@class), ' '), ' btn_primary ')]</code></td></tr>
+      <tr><td>Descendant</td><td><code>.inventory_item .inventory_item_price</code></td><td><code>//div[@class='inventory_item']//div[@class='inventory_item_price']</code></td></tr>
+      <tr><td>Direct child</td><td><code>.inventory_item_label &gt; a</code></td><td><code>//div[@class='inventory_item_label']/a</code></td></tr>
+      <tr><td>Next sibling</td><td><code>.inventory_item_price + button</code></td><td><code>//div[@class='inventory_item_price']/following-sibling::button[1]</code></td></tr>
+      <tr><td>All following siblings</td><td><code>option:first-child ~ option</code></td><td><code>//option[1]/following-sibling::option</code></td></tr>
+      <tr><td>n-th child (any tag)</td><td><code>.inventory_item:nth-child(2)</code></td><td><code>//div[@class='inventory_list']/*[2]</code></td></tr>
+      <tr><td>n-th of same tag</td><td><code>.pricebar &gt; button:nth-of-type(1)</code></td><td><code>//div[@class='pricebar']/button[1]</code></td></tr>
+      <tr><td>Last</td><td><code>.inventory_item:last-child</code></td><td><code>(//div[@class='inventory_item'])[last()]</code></td></tr>
+      <tr><td>Negation</td><td><code>button.btn_inventory:not(.btn_secondary)</code></td><td><code>//button[contains(@class,'btn_inventory') and not(contains(@class,'btn_secondary'))]</code></td></tr>
+      <tr><td>Parent of a match</td><td><code>.inventory_item:has(img[alt='Sauce Labs Backpack'])</code></td><td><code>//img[@alt='Sauce Labs Backpack']/ancestor::div[@class='inventory_item']</code></td></tr>
+      <tr><td>Selected / disabled</td><td><code>option:checked</code>, <code>button:disabled</code></td><td><code>//option[@selected]</code>, <code>//button[@disabled]</code> (attribute, not live state)</td></tr>
+      <tr><td>Exact visible text</td><td>not possible</td><td><code>//div[normalize-space()='Sauce Labs Backpack']</code></td></tr>
+    </table>
+  </section>
+
+  <section><h2>12. Comparison and the industry recommendation</h2>
+    <table>
+      <tr><th>Pattern</th><th>Stability when the page changes</th><th>Readability</th><th>Typical use</th><th>Verdict</th></tr>
+      <tr><td>1. <code>^=</code></td><td>High if the prefix is a naming convention</td><td>Good</td><td>Generated ids with fixed prefix; external links</td><td>Use freely</td></tr>
+      <tr><td>2. <code>$=</code></td><td>High if the suffix is a naming convention</td><td>Good</td><td>Framework-prefixed ids</td><td>Use freely</td></tr>
+      <tr><td>3. <code>*=</code> (<code>~=</code>, <code>|=</code>)</td><td>Low: matches unintended values</td><td>Good</td><td>Last resort for partially stable values</td><td>Use with a tag and a second condition</td></tr>
+      <tr><td>4. Descendant</td><td>High</td><td>Good</td><td>Scoping inside a container</td><td>Default combinator</td></tr>
+      <tr><td>5. Child <code>&gt;</code></td><td>Medium: breaks if a wrapper is inserted</td><td>Good</td><td>Same tag at several depths</td><td>Use when depth matters</td></tr>
+      <tr><td>6. <code>+</code></td><td>Medium</td><td>Fair</td><td>Label to control</td><td>Use when no attribute exists</td></tr>
+      <tr><td>7. <code>~</code></td><td>Medium</td><td>Fair</td><td>Options or rows after a marker</td><td>Occasional</td></tr>
+      <tr><td>8. <code>:nth-child</code></td><td>Low: index shifts</td><td>Fair</td><td>Order checks, striped rows</td><td>Only for order-related assertions</td></tr>
+      <tr><td>9. <code>:nth-of-type</code></td><td>Low to medium</td><td>Fair</td><td>Table columns (<code>td:nth-of-type(3)</code>)</td><td>Prefer over <code>:nth-child</code> for cells</td></tr>
+      <tr><td>10. <code>:first-child</code> / <code>:last-child</code></td><td>Medium</td><td>Good</td><td>First row, last message</td><td>Use freely</td></tr>
+      <tr><td>11. <code>:not()</code></td><td>High</td><td>Good</td><td>Excluding a state</td><td>Use when no positive marker exists</td></tr>
+      <tr><td>12. <code>:has()</code></td><td>High</td><td>Good</td><td>Card or row containing a known child</td><td>Use; replaces most parent-axis XPath</td></tr>
+    </table>
+    <p><b>Recommendation.</b> Build every locator from the most specific stable attribute first (<code>id</code>, <code>data-test</code>, <code>name</code>), add a tag name for readability, and reach for the patterns of this chapter only to express a relationship that the attributes alone cannot: a descendant inside a container (4), the control next to a label (6), the card that holds a known child (12), or the state of a control (11, 10). Use <code>*=</code> only together with a tag and a second attribute. Keep positional patterns (8 to 10) for assertions about order, never to identify a business object. Verify every selector with <code>$$()</code> in DevTools and confirm the count is exactly what you expect before it goes into a page object; a count of 2 where you expected 1 is a future flaky test.</p>
+  </section>
+
+  <section><h2>13. Common mistakes</h2>
+    <ul>
+      <li>Writing <code>td:nth-child(3)</code> for the third column and getting nothing because a hidden <code>&lt;th&gt;</code> or <code>&lt;input&gt;</code> sibling shifts the count; <code>:nth-of-type(3)</code> was needed.</li>
+      <li>Leaving the attribute value unquoted, as in <code>a[href^=https://]</code>, which throws <code>InvalidSelectorException</code> because <code>https://</code> is not a CSS identifier.</li>
+      <li>Using <code>[class*='btn']</code> as a shortcut and silently matching <code>btn_secondary</code>, <code>btn_inventory</code> and the header buttons; a count check in <code>$$()</code> would have shown 20 matches instead of 6.</li>
+      <li>Expecting <code>:nth-child</code> to count only matching elements: <code>.inventory_item:nth-child(2)</code> means "second child that is also <code>.inventory_item</code>", not "second <code>.inventory_item</code>".</li>
+      <li>Relying on <code>:has()</code> in a suite that also runs on Firefox older than 121 or on a locked-down enterprise browser, and reporting the resulting <code>InvalidSelectorException</code> as a Selenium bug.</li>
+      <li>Trying to match text with CSS (<code>button:contains('Add to cart')</code>): <code>:contains</code> was a jQuery extension and has never been valid in browsers.</li>
+      <li>Chaining <code>&gt;</code> through five levels copied from DevTools: one inserted wrapper <code>div</code> breaks the whole chain, where a single descendant combinator would have survived.</li>
+    </ul>
+  </section>
+
+  <section><h2>14. Rules to remember</h2>
+    <ol>
+      <li>Five attribute operators: <code>^=</code> starts, <code>$=</code> ends, <code>*=</code> contains, <code>~=</code> whole word, <code>|=</code> hyphen prefix. Always quote the value.</li>
+      <li>Four combinators: space (descendant), <code>&gt;</code> (child), <code>+</code> (next sibling), <code>~</code> (all following siblings). The rightmost part is what you get back.</li>
+      <li><code>:nth-child</code> counts every element sibling; <code>:nth-of-type</code> counts siblings with the same tag. Mixed siblings are why one works and the other does not.</li>
+      <li><code>:first-child</code> and <code>:last-child</code> are properties of an element among its siblings, not of the result list.</li>
+      <li><code>:not()</code> excludes; <code>:has()</code> selects an ancestor by its content (Chrome 105+, Firefox 121+). CSS still cannot match text.</li>
+      <li>Selenium forwards the selector to the browser engine; <code>$$("selector")</code> in DevTools returns exactly what <code>findElements</code> will return.</li>
+      <li>Attribute first, relationship second, position last. Check the match count before the selector enters a page object.</li>
+    </ol>
+  </section>
+
+  <section><h2>15. Interview questions</h2>
+    <p><b>Q1. What is the difference between <code>[class*='btn']</code>, <code>[class~='btn']</code> and <code>.btn</code>?</b><br><code>*=</code> matches the substring anywhere, so it also matches <code>btn_primary</code>. <code>~=</code> matches a whole whitespace-separated word, which for the <code>class</code> attribute is exactly what <code>.btn</code> means; the two are equivalent and the shorthand is preferred.</p>
+    <p><b>Q2. Why does <code>button:nth-child(1)</code> fail inside <code>.pricebar</code> on saucedemo while <code>button:nth-of-type(1)</code> works?</b><br>The first child of <code>.pricebar</code> is the price <code>div</code>; the button is child 2. <code>:nth-child</code> counts all element siblings, <code>:nth-of-type</code> only siblings with the same tag, and the button is the first <code>button</code>.</p>
+    <p><b>Q3. Which element does <code>A &gt; B + C</code> return?</b><br>The <code>C</code>: a selector returns the element described by its rightmost compound part. <code>B</code> must be its immediately preceding sibling and <code>A</code> the parent of <code>B</code>.</p>
+    <p><b>Q4. Can CSS select a parent element?</b><br>Only with <code>:has()</code>: <code>.inventory_item:has(img[alt='Sauce Labs Backpack'])</code> returns the card that contains the image. Before Chrome 105 and Firefox 121 this required XPath (<code>ancestor::</code> or <code>..</code>).</p>
+    <p><b>Q5. How does Selenium support <code>:has()</code>? Did it need a new Selenium version?</b><br>No. Selenium sends the CSS string to the driver, which runs the browser's <code>querySelectorAll</code>. Support depends only on the browser; an unsupporting browser rejects the selector and Selenium throws <code>InvalidSelectorException</code>.</p>
+    <p><b>Q6. Write a CSS selector for the price of the product named Sauce Labs Backpack.</b><br>Text cannot be matched in CSS, so use a stable attribute of the same card: <code>.inventory_item:has(img[alt='Sauce Labs Backpack']) .inventory_item_price</code>, or <code>.inventory_item:has(#add-to-cart-sauce-labs-backpack) .inventory_item_price</code>.</p>
+    <p><b>Q7. When is <code>:nth-child</code> acceptable in a page object?</b><br>For assertions about order (the first row after sorting, striped rows) and for anonymous table cells. Not for identifying a specific business object, because inserting one element shifts every index.</p>
+    <p><b>Q8. How do you select all Add to cart buttons that have not been clicked?</b><br><code>button.btn_inventory:not(.btn_secondary)</code>, or positively <code>button.btn_inventory.btn_primary</code>; the positive form is preferred when a marker class exists.</p>
+    <p><b>Q9. What happens if you write <code>a[href^=https://]</code> without quotes?</b><br>The CSS parser rejects it because <code>https://</code> is not a valid identifier, and <code>findElements</code> throws <code>InvalidSelectorException</code> before searching. Quote attribute values always.</p>
+    <p><b>Q10. XPath has <code>starts-with</code> and <code>contains</code>. What about <code>ends-with</code>?</b><br>XPath 1.0, which browsers implement, has no <code>ends-with</code>; the workaround is <code>substring(@id, string-length(@id) - string-length('_link') + 1) = '_link'</code>. CSS has <code>$=</code> directly, which is one reason CSS is preferred for attribute matching.</p>
+    <p><b>Q11. How do you verify a CSS selector before putting it into code?</b><br>Run <code>$$("selector")</code> in the DevTools console and check the length and the elements; it uses the same <code>querySelectorAll</code> the driver uses, so the result equals what <code>findElements</code> returns.</p>
+    <p><b>Q12. What is the difference between <code>A ~ B</code> and <code>A + B</code>?</b><br><code>+</code> matches only the <code>B</code> immediately following <code>A</code>; <code>~</code> matches every <code>B</code> that follows <code>A</code> under the same parent at any distance. Neither can look backwards.</p>
+    <p><a class="qa-chip" href="interview-sel-4-3-qa.html"><span class="tag Interview">Interview</span>S4.3 Question Bank (30 Questions) &rarr;</a></p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

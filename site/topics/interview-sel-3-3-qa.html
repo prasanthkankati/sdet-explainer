@@ -1,0 +1,132 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S3.3 Driver Service Classes</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-driver-service-classes.html">&larr; Back to Concept Page: S3.3 Driver Service Classes: Builder, Port, Logs, Executable &amp; Timeouts</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S3.3 Question Bank: Driver Service Classes (30 Questions)</h1>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a driver service in Selenium?</b><br>
+      It is the object that owns the operating-system process of the driver executable: the file to run, the TCP port, the command-line arguments, the log destination, the environment variables and the start-up timeout. All concrete services (<code>ChromeDriverService</code>, <code>GeckoDriverService</code>, <code>EdgeDriverService</code>, <code>SafariDriverService</code>) extend <code>org.openqa.selenium.remote.service.DriverService</code>. Every local driver instance has one, even when you never create it.</li>
+
+      <li><b>What does the nested <code>Builder</code> do?</b><br>
+      It collects settings through chained methods (<code>usingPort</code>, <code>withLogFile</code>, <code>withLogLevel</code>, <code>withTimeout</code>, <code>usingDriverExecutable</code>, <code>withEnvironment</code>) and <code>build()</code> turns them into a service object with a fixed port and argument list. Nothing is launched by the builder; the process starts only on <code>start()</code> or on the first command of a driver that uses the service.</li>
+
+      <li><b>What is the difference between <code>usingAnyFreePort()</code> and <code>usingPort(int)</code>?</b><br>
+      <code>usingAnyFreePort()</code> asks <code>PortProber</code> for an unused port when <code>build()</code> runs and is the default; <code>usingPort(9515)</code> fixes the number and passes <code>--port=9515</code> to the executable. A fixed port serves exactly one process, so parallel runs need a distinct port per service.</li>
+
+      <li><b>What does <code>withLogLevel(ChromiumDriverLogLevel.INFO)</code> record?</b><br>
+      One <code>COMMAND</code> block with the full JSON parameters and one <code>RESPONSE</code> block for every WebDriver command, prefixed by timestamp and session id. The levels are <code>ALL</code>, <code>DEBUG</code>, <code>INFO</code>, <code>WARNING</code>, <code>SEVERE</code>, <code>OFF</code>; the driver's own default is <code>WARNING</code>, and <code>ALL</code> adds the DevTools traffic between driver and browser.</li>
+
+      <li><b>What does <code>withTimeout(Duration)</code> limit?</b><br>
+      Only the time <code>start()</code> waits between launching the process and its first successful answer on <code>GET /status</code>; the default is 20 seconds. It has no effect on page loads, scripts or element waits, which are the timeouts of Chapter 3.7.</li>
+
+      <li><b>What do <code>getUrl()</code> and <code>isRunning()</code> return?</b><br>
+      <code>getUrl()</code> returns the <code>java.net.URL</code> of the driver endpoint, <code>http://localhost:&lt;port&gt;</code>, available as soon as the service is built because the port is fixed then. <code>isRunning()</code> returns <code>true</code> while the launched process is alive and <code>false</code> before <code>start()</code>, after <code>stop()</code>, or after the process has died.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works / Internals (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Step through what happens inside <code>new ChromeDriver(service, options)</code>.</b><br>
+      The constructor wraps the service in a <code>DriverCommandExecutor</code>. When the <code>new session</code> command is issued, the executor calls <code>service.start()</code>, which resolves the executable via <code>DriverFinder</code> (explicit file, else system property, else Selenium Manager), launches it with the built arguments and polls <code>/status</code>. The <code>POST /session</code> request with the options as capabilities then creates the browser session.</li>
+
+      <li><b>Who stops a service that you created and passed to <code>ChromeDriver</code>?</b><br>
+      <code>driver.quit()</code>. The executor recognises the <code>quit</code> command, sends <code>DELETE /session</code>, and then calls <code>service.stop()</code> unconditionally. The driver does not track whether it or you started the process, which is why sharing a service between <code>ChromeDriver</code> objects fails.</li>
+
+      <li><b>Why does the same service object reuse the same port after a stop and restart?</b><br>
+      Because the port is selected once in <code>build()</code> and baked into the argument list (<code>--port=N</code>). <code>start()</code> and <code>stop()</code> only launch and destroy the process with those fixed arguments, so every start of the same object binds the same port.</li>
+
+      <li><b>How can one <code>chromedriver</code> process serve several sessions, and how does the log show it?</b><br>
+      The driver is an HTTP server that keeps a session table; each <code>POST /session</code> creates an independent browser with its own profile directory. In the log every line carries the session id in brackets, so two sessions appear as interleaved <code>COMMAND</code> blocks with different ids and the same process start banner.</li>
+
+      <li><b>What is the difference between <code>withLogFile</code> and <code>withLogOutput</code> at the process level?</b><br>
+      <code>withLogFile</code> passes <code>--log-path=&lt;file&gt;</code>, so the driver opens and writes the file itself and <code>--append-log</code> / <code>--readable-timestamp</code> apply to it. <code>withLogOutput</code> leaves the driver writing to stdout and stderr and has Java copy that stream to the given <code>OutputStream</code>. Setting both leaves the later call in effect.</li>
+
+      <li><b>How do system properties interact with the builder?</b><br>
+      When a builder value is not set, the service reads the matching property: <code>webdriver.chrome.driver</code>, <code>webdriver.chrome.logfile</code>, <code>webdriver.chrome.loglevel</code>, <code>webdriver.chrome.appendLog</code>, <code>webdriver.chrome.readableTimestamp</code> (Edge: <code>webdriver.edge.*</code>; Firefox: <code>webdriver.gecko.driver</code>, <code>webdriver.firefox.logfile</code>, <code>webdriver.firefox.logLevel</code>). Explicit builder calls take precedence; <code>createDefaultService()</code> is the property-only path.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real-World SDET Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>Your team wants the driver log attached to every failed test. How do you implement it?</b><br>
+      In <code>@BeforeMethod</code> build a <code>ChromeDriverService</code> with <code>withLogFile(new File("target/driver-logs/" + method.getName() + ".log"))</code> and <code>withLogLevel(INFO)</code>, create the driver with that service, and in a TestNG listener's <code>onTestFailure</code> attach the file to the report. <code>quit()</code> in <code>@AfterMethod(alwaysRun = true)</code> closes the process and flushes the file.</li>
+
+      <li><b>The security team allows <code>chromedriver</code> to listen only on ports 9515&ndash;9530. The suite runs 8 threads. What do you do?</b><br>
+      Allocate a port per thread from the range in the driver factory, for example <code>usingPort(9515 + threadIndex)</code> with an <code>AtomicInteger</code> or a <code>ThreadLocal</code> index, and fail fast if more than 16 services are requested. Never hard-code a single <code>usingPort(9515)</code>; the second process would exit with <code>IPv4 port not available</code>.</li>
+
+      <li><b>Tests on a new CI node fail at driver start-up with a timeout, although the same build passes elsewhere. First checks?</b><br>
+      Turn on a log file or <code>withLogOutput(System.out)</code> and run the executable by hand on the node; a crash on launch (missing shared libraries, wrong CPU architecture, no execute permission) looks like a timeout to Java. Only if the process genuinely starts slowly do you raise <code>withTimeout</code> to 60 seconds.</li>
+
+      <li><b>Chrome must run headed under Xvfb on a Linux agent. Where does <code>DISPLAY</code> go?</b><br>
+      Into the service: <code>withEnvironment(Map.of("DISPLAY", ":99"))</code>. The driver process inherits it and passes its environment to the Chrome it launches, so both find the virtual display. Setting it only in the JVM works too but ties the whole build to one display.</li>
+
+      <li><b>A suite of 600 very short API-plus-UI checks spends measurable time starting <code>chromedriver</code>. Options?</b><br>
+      Start one service per thread at suite start, create each session with <code>new RemoteWebDriver(service.getUrl(), options)</code>, quit sessions per test and stop the service in <code>@AfterSuite</code>. Measure first: a process launch costs roughly a quarter of a second, so the saving is only worth the lost isolation for genuinely short tests.</li>
+
+      <li><b>Driver logs are filling the CI disk. What changed and what is the fix?</b><br>
+      Someone set <code>ChromiumDriverLogLevel.ALL</code> (or legacy <code>withVerbose(true)</code>), which writes every DevTools message. Return to <code>INFO</code>, write files under <code>target/</code> so <code>mvn clean</code> removes them, and keep logs only for failed tests by deleting the file in <code>onTestSuccess</code>.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting, Exceptions &amp; Failure Modes (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>Two <code>ChromeDriver</code> objects share one started service; after the first <code>quit()</code> the second throws <code>WebDriverException: The driver server has unexpectedly died!</code>. Why?</b><br>
+      <code>quit()</code> on any <code>ChromeDriver</code> calls <code>service.stop()</code>, which destroys the shared process, so the second session's next HTTP request gets a connection refused. Use <code>RemoteWebDriver(service.getUrl(), options)</code> for sessions that share a process and stop the service yourself.</li>
+
+      <li><b>What does <code>Timed out waiting for driver server to start</code> mean?</b><br>
+      <code>start()</code> launched the process but <code>GET /status</code> never answered within <code>withTimeout</code>. The usual cause is an immediate crash: a port already in use, an executable for another operating system or architecture, a container missing libraries, or an antivirus quarantine. Read the driver's output before raising the timeout.</li>
+
+      <li><b>What happens when <code>usingPort</code> names a port that is already bound?</b><br>
+      <code>chromedriver</code> prints <code>IPv4 port not available. Exiting...</code> and exits; Java sees no <code>/status</code> answer and throws <code>WebDriverException</code> after the timeout. The fix is <code>usingAnyFreePort()</code> or a per-process port allocation.</li>
+
+      <li><b><code>usingDriverExecutable(new File("/opt/drivers/chromedriver"))</code> fails before any browser opens. What are the likely messages?</b><br>
+      <code>The driver executable does not exist: /opt/drivers/chromedriver</code> when the path is wrong, or <code>The driver is not executable</code> when the file lacks execute permission (<code>chmod +x</code> on Linux and macOS). If the file exists but is the wrong major version, the session fails later with <code>SessionNotCreatedException: This version of ChromeDriver only supports Chrome version ...</code>.</li>
+
+      <li><b>Your log file is overwritten on every run and you lose the previous evidence. Which setting is missing?</b><br>
+      <code>withAppendLog(true)</code>, which passes <code>--append-log</code>. Without it the driver truncates the file at each start. In per-test logging the usual practice is a new file name per test instead of appending.</li>
+
+      <li><b>After <code>service.stop()</code> you call <code>service.start()</code> again and it works, but after the JVM crashed the port stays busy. Why?</b><br>
+      <code>stop()</code> destroys the process cleanly, so restart is normal. A crashed JVM never calls <code>stop()</code>, so the orphaned <code>chromedriver</code> keeps the port and must be killed by hand or by a CI clean-up step; <code>usingAnyFreePort()</code> sidesteps the busy-port symptom but not the orphan.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices &amp; Rapid-Fire (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Where in a framework does the service builder belong, and what configures it?</b><br>
+      In the driver factory (Chapter 3.6), driven by configuration: an optional executable path, a port range or any-free-port flag, a log directory and level, and a start-up timeout. Tests and page objects see only the <code>WebDriver</code> interface.</li>
+
+      <li><b>One session per service or many sessions per service: which is the default and why?</b><br>
+      One per service. It gives complete isolation (a driver crash affects one test), a natural one-log-per-test layout and a single <code>quit()</code> for clean-up. Sharing a process is an optimisation for very short tests and requires the <code>RemoteWebDriver</code> pattern.</li>
+
+      <li><b>Which Firefox builder methods have no Chrome equivalent?</b><br>
+      <code>withLogLevel(FirefoxDriverLogLevel)</code> with levels TRACE to FATAL, <code>withTruncatedLogs(boolean)</code> (<code>--log-no-truncate</code>), <code>withAllowHosts(String)</code> and <code>withProfileRoot(File)</code>.</li>
+
+      <li><b>Which builder method must never be committed permanently, and why?</b><br>
+      <code>withBuildCheckDisabled(true)</code>: it suppresses the driver-browser version check, hiding mismatches that Selenium Manager would otherwise resolve automatically.</li>
+
+      <li><b>Does <code>DriverService</code> work with try-with-resources?</b><br>
+      Yes. It implements <code>Closeable</code>, and <code>close()</code> calls <code>stop()</code>, so <code>try (ChromeDriverService service = builder.build()) { service.start(); ... }</code> stops the process on exit.</li>
+
+      <li><b>Which method prints the endpoint a <code>RemoteWebDriver</code> should connect to on a locally started service?</b><br>
+      <code>service.getUrl()</code>, for example <code>http://localhost:42391</code>.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-driver-service-classes.html"><span class="tag Selenium">Selenium</span>&larr; Back to S3.3 Concept Page</a></p>
+    <p><a href="interview-sel-3-4-qa.html">S3.4 Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

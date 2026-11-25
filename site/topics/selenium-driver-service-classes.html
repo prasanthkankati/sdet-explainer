@@ -1,0 +1,437 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 3.3: Driver Service Classes</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>3.3 Driver Service Classes: Builder, Port, Logs, Executable &amp; Timeouts</h1>
+
+  <section><h2>1. Driver services in one minute</h2>
+    <p class="def">A driver service is the Selenium object that owns the driver executable's operating-system process: which file to run, which TCP port it listens on, where its log is written, how detailed that log is, which environment variables the process sees, and how long Selenium waits for it to answer after launch. Each browser has one class &mdash; <code>ChromeDriverService</code>, <code>GeckoDriverService</code>, <code>EdgeDriverService</code>, <code>SafariDriverService</code> &mdash; all extending <code>org.openqa.selenium.remote.service.DriverService</code>, and each has a nested <code>Builder</code>. Every driver instance has a service: <code>new ChromeDriver(options)</code> simply creates a default one that you never see.</p>
+    <p>What the service controls and what this chapter covers, in order:</p>
+    <ol>
+      <li><b>Executable</b> &mdash; <code>usingDriverExecutable(File)</code>; omitted, Selenium Manager resolves it (Chapter 1.4).</li>
+      <li><b>Port</b> &mdash; <code>usingAnyFreePort()</code> (default) or <code>usingPort(9515)</code>.</li>
+      <li><b>Logs</b> &mdash; <code>withLogFile(File)</code> or <code>withLogOutput(OutputStream)</code>, plus <code>withLogLevel(...)</code>, <code>withAppendLog(true)</code>, <code>withReadableTimestamp(true)</code>.</li>
+      <li><b>Start-up timeout</b> &mdash; <code>withTimeout(Duration)</code>; default 20 seconds.</li>
+      <li><b>Process environment</b> &mdash; <code>withEnvironment(Map)</code>, <code>withBuildCheckDisabled(true)</code>, <code>withAllowedListIps(...)</code>.</li>
+      <li><b>Lifecycle</b> &mdash; <code>start()</code>, <code>stop()</code>, <code>isRunning()</code>, <code>getUrl()</code>; implicit when the driver constructor starts the service, explicit when you do.</li>
+      <li><b>Sessions per process</b> &mdash; one <code>ChromeDriver</code> per service (the normal case) versus several sessions on one started service through <code>RemoteWebDriver</code>.</li>
+      <li><b>Firefox, Edge and Safari equivalents</b>, and where frameworks use services at all.</li>
+    </ol>
+    <p>Industry use: most tests never touch a service class, because the default is correct. Frameworks build one when they need a fixed port (firewalls, Docker port mapping), a driver log per test attached to failure reports, a longer start-up timeout on slow CI agents, a security-approved executable path, or environment variables such as <code>DISPLAY</code> for the driver process.</p>
+  </section>
+
+  <section><h2>2. A complete program</h2>
+    <p>One file, <code>ServiceDemo.java</code>, in the Maven project of Chapter 2.2. It builds a <code>ChromeDriverService</code> with a log file, then shows the two lifecycles: Part A lets <code>ChromeDriver</code> start and stop the service around one session; Part B starts the service by hand and runs two sessions on the same <code>chromedriver</code> process through <code>RemoteWebDriver</code>. At the end it reads the log file to prove that both parts, and both sessions, went through one file.</p>
+<pre data-file="ServiceDemo.java" data-run="service-demo"><code>import java.io.File;
+import java.nio.file.Files;
+import java.time.Duration;
+import java.util.List;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeDriverService;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.chromium.ChromiumDriverLogLevel;
+import org.openqa.selenium.remote.RemoteWebDriver;
+
+public class ServiceDemo {
+    public static void main(String[] args) throws Exception {
+
+        // 1. Describe the chromedriver process. The builder only records settings.
+        //    build() chooses the free port and resolves the executable (Selenium
+        //    Manager, because usingDriverExecutable is not called). No process yet.
+        File logFile = new File("target/chromedriver.log");
+        logFile.getParentFile().mkdirs();
+        ChromeDriverService service = new ChromeDriverService.Builder()
+                .usingAnyFreePort()                          // or .usingPort(9515)
+                .withLogFile(logFile)                        // driver log goes to this file
+                .withLogLevel(ChromiumDriverLogLevel.INFO)   // every command and response
+                .withAppendLog(true)                         // keep earlier runs in the file
+                .withReadableTimestamp(true)                 // dates instead of epoch seconds
+                .withTimeout(Duration.ofSeconds(20))         // start-up limit (default 20 s)
+                .build();
+        System.out.println("Built. running = " + service.isRunning());
+
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1280,900");
+
+        // 2. PART A - one session per service. The ChromeDriver constructor starts
+        //    the service if it is not running, and quit() stops it again.
+        WebDriver driver = new ChromeDriver(service, options);
+        try {
+            System.out.println("Part A url = " + service.getUrl()
+                    + ", running = " + service.isRunning());
+            driver.get("https://www.saucedemo.com");
+            driver.findElement(By.id("user-name")).sendKeys("standard_user");
+            driver.findElement(By.id("password")).sendKeys("secret_sauce");
+            driver.findElement(By.id("login-button")).click();
+            System.out.println("Part A heading = "
+                    + driver.findElement(By.cssSelector(".title")).getText());
+        } finally {
+            driver.quit();   // DELETE /session, then service.stop(): process gone
+        }
+        System.out.println("After quit, running = " + service.isRunning());
+
+        // 3. PART B - many sessions per service. Start the process yourself and
+        //    point RemoteWebDriver at its URL. RemoteWebDriver knows nothing about
+        //    the service, so its quit() ends only its own session. The process is
+        //    stopped by you, in finally, which also ends any session still open.
+        service.start();                                     // blocks until GET /status answers
+        System.out.println("Part B url = " + service.getUrl()
+                + ", running = " + service.isRunning());
+        try {
+            WebDriver first  = new RemoteWebDriver(service.getUrl(), options);
+            WebDriver second = new RemoteWebDriver(service.getUrl(), options);
+            System.out.println("Session 1 = " + ((RemoteWebDriver) first).getSessionId());
+            System.out.println("Session 2 = " + ((RemoteWebDriver) second).getSessionId());
+
+            first.get("https://www.saucedemo.com");
+            second.get("https://www.saucedemo.com/inventory.html");  // not logged in
+            System.out.println("Session 1 title = " + first.getTitle());
+            System.out.println("Session 2 url   = " + second.getCurrentUrl());
+
+            first.quit();
+            System.out.println("After session 1 quit, running = " + service.isRunning());
+            second.quit();
+        } finally {
+            service.stop();                                  // ends the process
+        }
+        System.out.println("After stop, running = " + service.isRunning());
+
+        // 4. The log file holds both parts: three InitSession commands, the last
+        //    two carrying different session ids on the same process.
+        List&lt;String&gt; lines = Files.readAllLines(logFile.toPath());
+        System.out.println("Log lines = " + lines.size());
+        lines.stream()
+             .filter(l -&gt; l.contains("COMMAND InitSession") || l.contains("COMMAND Navigate"))
+             .forEach(l -&gt; System.out.println("  " + l));
+    }
+}</code></pre>
+    <p>The only dependency in <code>pom.xml</code>:</p>
+<pre><code class="xml">&lt;dependency&gt;
+  &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+  &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+  &lt;version&gt;4.27.0&lt;/version&gt;
+&lt;/dependency&gt;</code></pre>
+    <p>Run it from the project folder:</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=ServiceDemo</code></pre>
+    <p>What it prints on a Linux machine with Chrome 131 (the port number and session ids differ on every run):</p>
+<pre data-output="service-demo" data-main="ServiceDemo"><code class="bash">Built. running = false
+Part A url = http://localhost:42391, running = true
+Part A heading = Products
+After quit, running = false
+Part B url = http://localhost:42391, running = true
+Session 1 = c6f0a4d2e1b3f5a7c9d1e3f5a7b9c1d3
+Session 2 = 9b2e4d6f8a0c2e4f6a8b0c2d4e6f8a0b
+Session 1 title = Swag Labs
+Session 2 url   = https://www.saucedemo.com/
+After session 1 quit, running = true
+After stop, running = false
+Log lines = 418
+  [12-02-2024 10:21:33.671][INFO]: [4a7d9c1e3f5b7d9f1a3c5e7b9d1f3a5c] COMMAND InitSession {
+  [12-02-2024 10:21:34.955][INFO]: [4a7d9c1e3f5b7d9f1a3c5e7b9d1f3a5c] COMMAND Navigate {
+  [12-02-2024 10:21:37.210][INFO]: [c6f0a4d2e1b3f5a7c9d1e3f5a7b9c1d3] COMMAND InitSession {
+  [12-02-2024 10:21:37.244][INFO]: [9b2e4d6f8a0c2e4f6a8b0c2d4e6f8a0b] COMMAND InitSession {
+  [12-02-2024 10:21:38.602][INFO]: [c6f0a4d2e1b3f5a7c9d1e3f5a7b9c1d3] COMMAND Navigate {
+  [12-02-2024 10:21:38.611][INFO]: [9b2e4d6f8a0c2e4f6a8b0c2d4e6f8a0b] COMMAND Navigate {</code></pre>
+  </section>
+
+  <section><h2>3. Code details explained</h2>
+    <p><b><code>build()</code> decides, <code>start()</code> launches.</b> The builder methods store values in fields. <code>build()</code> does three things: if no port was fixed it asks <code>PortProber</code> for a free one; if no executable was given it records that resolution is needed; it assembles the command-line arguments (<code>--port=42391 --log-path=target/chromedriver.log --log-level=INFO --append-log --readable-timestamp</code>). That is why <code>isRunning()</code> is <code>false</code> after <code>build()</code> and why Part A and Part B show the same port: the port is chosen once, at build time, and reused by every <code>start()</code> of this service object.</p>
+    <p><b>Part A: the constructor starts, <code>quit()</code> stops.</b> <code>new ChromeDriver(service, options)</code> sends the <code>new session</code> command through a <code>DriverCommandExecutor</code> that wraps the service. Before that first command the executor calls <code>service.start()</code>, which resolves the executable through <code>DriverFinder</code> (Chapter 1.4), launches the process and polls <code>http://localhost:42391/status</code> until it answers or the timeout expires. When the executor later sees the <code>quit</code> command it calls <code>service.stop()</code> after the session is deleted. Hence <code>running = true</code> during the session and <code>false</code> after <code>quit()</code>. A <code>ChromeDriver</code> always behaves this way, whether you created the service or not.</p>
+    <p><b>Part B: <code>RemoteWebDriver</code> does not know the service exists.</b> <code>new RemoteWebDriver(URL, Capabilities)</code> is the class from Chapter 3.5 that talks to any WebDriver endpoint by URL. Here the URL is the local service. Its <code>quit()</code> sends <code>DELETE /session/{id}</code> and nothing else, so after <code>first.quit()</code> the process is still <code>running = true</code> and the second session keeps working. The process ends only at <code>service.stop()</code> in the <code>finally</code> block. Section 6 explains why this, and not two <code>ChromeDriver</code> objects, is the correct way to share a process.</p>
+    <p><b><code>service.start()</code> is idempotent and blocking.</b> Calling it on a running service returns immediately. On a stopped one it launches the process and blocks for up to <code>withTimeout</code> while waiting for the <code>/status</code> endpoint; the default 20 seconds is enough on laptops and is the value to raise on overloaded CI agents.</p>
+    <p><b>The log file proves the architecture.</b> Three <code>InitSession</code> lines appear, one per session; the last two carry different session ids but were written by one process, and their <code>Navigate</code> commands are nine milliseconds apart because both sessions ran in the same Java thread one after the other. <code>withAppendLog(true)</code> is what kept Part A's lines when Part B restarted the process; without it the restart would have truncated the file.</p>
+  </section>
+
+  <section><h2>4. The Builder, method by method</h2>
+    <p>Every builder method either adds a command-line flag to the driver executable or changes how Java supervises the process. The table lists the Chrome builder; Edge is identical and Firefox differs only in the logging methods (Section 7).</p>
+    <table>
+      <tr><th>Builder method</th><th>Effect on the process</th><th>Default</th></tr>
+      <tr><td><code>usingDriverExecutable(File)</code></td><td>Runs exactly this file. Overrides the <code>webdriver.chrome.driver</code> property and Selenium Manager for this service. Must exist and be executable, otherwise construction fails with <code>The driver executable does not exist</code>.</td><td>Not set: Selenium Manager resolves</td></tr>
+      <tr><td><code>usingPort(int)</code></td><td>Passes <code>--port=N</code>. If the port is taken, <code>chromedriver</code> exits with <code>IPv4 port not available. Exiting...</code> and Java throws <code>WebDriverException</code>.</td><td>&mdash;</td></tr>
+      <tr><td><code>usingAnyFreePort()</code></td><td>Asks the operating system for a free port at <code>build()</code> time.</td><td>Yes</td></tr>
+      <tr><td><code>withLogFile(File)</code></td><td>Passes <code>--log-path=&lt;file&gt;</code>; the driver writes its log itself.</td><td>No file; output discarded</td></tr>
+      <tr><td><code>withLogOutput(OutputStream)</code></td><td>Java copies the process's standard output and error to the stream, for example <code>System.out</code>. The last of <code>withLogFile</code> / <code>withLogOutput</code> wins.</td><td>Not set</td></tr>
+      <tr><td><code>withLogLevel(ChromiumDriverLogLevel)</code></td><td>Passes <code>--log-level=</code> <code>ALL</code>, <code>DEBUG</code>, <code>INFO</code>, <code>WARNING</code>, <code>SEVERE</code> or <code>OFF</code>. <code>INFO</code> records every command and response; <code>ALL</code> adds the DevTools traffic between driver and browser.</td><td>Driver default (<code>WARNING</code>)</td></tr>
+      <tr><td><code>withAppendLog(boolean)</code></td><td>Passes <code>--append-log</code>: do not truncate the log file on start.</td><td><code>false</code></td></tr>
+      <tr><td><code>withReadableTimestamp(boolean)</code></td><td>Passes <code>--readable-timestamp</code>: <code>[12-02-2024 10:21:33.671]</code> instead of <code>[1733134893.671]</code>.</td><td><code>false</code></td></tr>
+      <tr><td><code>withTimeout(Duration)</code></td><td>How long <code>start()</code> waits for <code>GET /status</code> to answer before throwing <code>WebDriverException: Timed out waiting for driver server to start</code>. Not a driver flag.</td><td>20 seconds</td></tr>
+      <tr><td><code>withEnvironment(Map&lt;String,String&gt;)</code></td><td>Environment variables for the driver process (and the browser it launches): <code>DISPLAY</code>, <code>LANG</code>, <code>TMPDIR</code>, proxy variables.</td><td>Inherits the JVM's environment</td></tr>
+      <tr><td><code>withBuildCheckDisabled(boolean)</code></td><td>Passes <code>--disable-build-check</code>: start even when driver and browser major versions differ. Temporary use only.</td><td><code>false</code></td></tr>
+      <tr><td><code>withAllowedListIps(String)</code></td><td>Passes <code>--allowed-ips=</code>: which remote addresses may connect. Needed when the driver runs in a container and tests connect from outside.</td><td>Local connections only</td></tr>
+      <tr><td><code>withVerbose(boolean)</code>, <code>withSilent(boolean)</code></td><td>Legacy: equivalent to <code>ALL</code> and <code>OFF</code>. Deprecated in favour of <code>withLogLevel</code>.</td><td>&mdash;</td></tr>
+    </table>
+
+    <h3>4.1 The executable</h3>
+    <p>Chapter 1.4 covered the five ways to find the driver file; the service is way 5. Without <code>usingDriverExecutable</code>, <code>start()</code> asks <code>DriverFinder</code> for the path and gets the Selenium Manager result, so a builder that only configures logs or ports keeps automatic resolution. Read a path from configuration when you must set one:</p>
+<pre><code>String path = System.getProperty("driver.path", System.getenv("DRIVER_PATH"));
+ChromeDriverService.Builder builder = new ChromeDriverService.Builder().usingAnyFreePort();
+if (path != null &amp;&amp; !path.isBlank()) {
+    builder.usingDriverExecutable(new File(path));   // approved binary location
+}
+ChromeDriverService service = builder.build();</code></pre>
+
+    <h3>4.2 The port</h3>
+    <p><code>chromedriver</code> and <code>msedgedriver</code> default to port 9515 and <code>geckodriver</code> to 4444 when started by hand, but Selenium always passes an explicit <code>--port</code>. <code>usingAnyFreePort()</code> prevents two parallel test JVMs from colliding and is the correct default. <code>usingPort(int)</code> exists for environments that permit only known ports; in a parallel run every service then needs its own number, for example <code>9515 + threadIndex</code>, because one port serves one process. <code>getUrl()</code> returns the resulting <code>http://localhost:&lt;port&gt;</code> as a <code>java.net.URL</code>.</p>
+
+    <h3>4.3 The log</h3>
+    <p>By default Selenium 4 discards the driver's output, which is why a plain <code>new ChromeDriver()</code> prints nothing about <code>chromedriver</code>. <code>withLogFile</code> makes the driver write its own file; <code>withLogOutput(System.out)</code> makes Java copy the process output to the console. At <code>INFO</code> the file contains one <code>COMMAND</code> block with the full JSON parameters and one <code>RESPONSE</code> block per WebDriver command, which makes it the primary evidence when a test fails for a reason the stack trace does not show. The equivalent system properties, read when no builder value is set, are <code>webdriver.chrome.logfile</code>, <code>webdriver.chrome.loglevel</code>, <code>webdriver.chrome.appendLog</code> and <code>webdriver.chrome.readableTimestamp</code> (Edge: <code>webdriver.edge.*</code>). A typical extract:</p>
+<pre><code class="bash">[12-02-2024 10:21:33.102][INFO]: Starting ChromeDriver 131.0.6778.108 (3b014839fbc4fb688b2f4af0b4f2ef5a7b2f4a0b-refs/branch-heads/6778@{#2393}) on port 42391
+[12-02-2024 10:21:33.102][INFO]: Please see https://chromedriver.chromium.org/security-considerations for suggestions on keeping ChromeDriver safe.
+[12-02-2024 10:21:33.671][INFO]: [4a7d9c1e3f5b7d9f1a3c5e7b9d1f3a5c] COMMAND InitSession {
+   "capabilities": {
+      "firstMatch": [ {
+         "browserName": "chrome",
+         "goog:chromeOptions": {
+            "args": [ "--headless=new", "--window-size=1280,900" ],
+            "extensions": [  ]
+         }
+      } ]
+   }
+}
+[12-02-2024 10:21:34.902][INFO]: [4a7d9c1e3f5b7d9f1a3c5e7b9d1f3a5c] RESPONSE InitSession {
+   "capabilities": {
+      "acceptInsecureCerts": false,
+      "browserName": "chrome",
+      "browserVersion": "131.0.6778.108",
+      ...
+   },
+   "sessionId": "4a7d9c1e3f5b7d9f1a3c5e7b9d1f3a5c"
+}
+[12-02-2024 10:21:34.955][INFO]: [4a7d9c1e3f5b7d9f1a3c5e7b9d1f3a5c] COMMAND Navigate {
+   "url": "https://www.saucedemo.com"
+}
+[12-02-2024 10:21:36.133][INFO]: [4a7d9c1e3f5b7d9f1a3c5e7b9d1f3a5c] RESPONSE Navigate
+[12-02-2024 10:21:36.140][INFO]: [4a7d9c1e3f5b7d9f1a3c5e7b9d1f3a5c] COMMAND FindElement {
+   "using": "css selector",
+   "value": "#user-name"
+}</code></pre>
+    <p>The <code>InitSession</code> block is the exact capability payload of Chapter 3.4, and the <code>FindElement</code> block shows <code>By.id</code> arriving as a CSS selector (Chapter 2.5). <code>ALL</code> adds <code>[DEBUG]: DevTools WebSocket Command</code> lines for every message to the browser; use it for driver bugs, not for routine runs, because a single login produces several thousand lines.</p>
+
+    <h3>4.4 The start-up timeout</h3>
+    <p><code>withTimeout</code> bounds only the time between launching the process and its first successful <code>GET /status</code>. It has nothing to do with page loads or element waits (Chapter 3.7, Section S7). Raise it on CI agents that are slow to start processes, for example to 60 seconds; a failure after the limit reads <code>org.openqa.selenium.WebDriverException: Timed out waiting for driver server to start</code> and usually means the executable crashed immediately (wrong architecture, missing shared libraries in a container, blocked port) rather than that it was slow.</p>
+  </section>
+
+  <section><h2>5. The service lifecycle: implicit and explicit</h2>
+    <p>Two lifecycles exist and the program used both.</p>
+    <table>
+      <tr><th></th><th>Implicit (driver-managed)</th><th>Explicit (you manage)</th></tr>
+      <tr><td>Create</td><td><code>new ChromeDriver(options)</code> builds a default service; <code>new ChromeDriver(service, options)</code> uses yours</td><td><code>service.start()</code> before any driver</td></tr>
+      <tr><td>Start</td><td>Inside the constructor, before <code>new session</code></td><td><code>start()</code>; idempotent</td></tr>
+      <tr><td>Stop</td><td>Inside <code>driver.quit()</code>, after <code>DELETE /session</code></td><td><code>service.stop()</code>, or <code>close()</code> because <code>DriverService</code> implements <code>Closeable</code></td></tr>
+      <tr><td>Sessions</td><td>One</td><td>Any number via <code>new RemoteWebDriver(service.getUrl(), options)</code></td></tr>
+      <tr><td>Query</td><td colspan="2"><code>isRunning()</code> and <code>getUrl()</code> work in both</td></tr>
+    </table>
+    <p><code>ChromeDriverService.createDefaultService()</code> returns what the no-argument constructor would have built, which is useful when you want the default plus a look at <code>getUrl()</code>. <code>stop()</code> on an already stopped service is a no-op, so calling it in <code>finally</code> is always safe. If the process dies on its own &mdash; killed by the operating system, crashed &mdash; the next command fails with <code>WebDriverException: The driver server has unexpectedly died!</code> and <code>isRunning()</code> returns <code>false</code>.</p>
+  </section>
+
+  <section><h2>6. One session per service versus many sessions per service</h2>
+    <p>A <code>chromedriver</code> process can hold many sessions at once; each session is an independent browser with its own profile directory, cookies and windows. It is therefore possible to construct several <code>ChromeDriver</code> objects on one started service:</p>
+<pre><code>ChromeDriverService service = new ChromeDriverService.Builder().usingAnyFreePort().build();
+service.start();
+WebDriver a = new ChromeDriver(service, options);   // reuses the running process
+WebDriver b = new ChromeDriver(service, options);   // same process, second session
+System.out.println(a.getTitle().isEmpty() &amp;&amp; b.getTitle().isEmpty());   // both work
+
+a.quit();                                           // deletes session a AND calls service.stop()
+System.out.println("running = " + service.isRunning());
+b.getTitle();                                       // session b was on the stopped process</code></pre>
+<pre><code class="bash">true
+running = false
+Exception in thread "main" org.openqa.selenium.WebDriverException: The driver server has unexpectedly died!
+Build info: version: '4.27.0', revision: 'd6e718d134'
+System info: os.name: 'Linux', java.version: '17.0.13'
+Driver info: org.openqa.selenium.chrome.ChromeDriver
+Command: [9b2e4d6f8a0c2e4f6a8b0c2d4e6f8a0b, getTitle {}]
+        at ...</code></pre>
+    <p>The failure is by design: every <code>ChromeDriver</code> assumes it owns its service, so the first <code>quit()</code> stops the shared process and every other session on it dies. The pattern that works is the one in Part B of the program: start the service once, create each session with <code>RemoteWebDriver(service.getUrl(), options)</code>, quit sessions independently, and stop the service last. <code>RemoteWebDriver</code> loses nothing for a local Chrome: it is the superclass of <code>ChromeDriver</code>, and Chapter 3.5 shows how <code>Augmenter</code> restores the Chrome-specific interfaces when a cast is needed.</p>
+    <table>
+      <tr><th></th><th>One <code>ChromeDriver</code> per service</th><th>Many <code>RemoteWebDriver</code> on one service</th></tr>
+      <tr><td>Processes</td><td>One <code>chromedriver</code> per test</td><td>One <code>chromedriver</code> for many tests</td></tr>
+      <tr><td>Isolation</td><td>Complete: a driver crash affects one test</td><td>A driver crash ends every open session</td></tr>
+      <tr><td>Start cost</td><td>Process launch (100&ndash;300 ms) plus browser launch per test</td><td>Browser launch per test only</td></tr>
+      <tr><td>Logs</td><td>One file per test is natural</td><td>One file for all sessions; filter by session id</td></tr>
+      <tr><td>Clean-up</td><td><code>driver.quit()</code> does everything</td><td><code>quit()</code> per session, <code>service.stop()</code> once</td></tr>
+      <tr><td>Use</td><td>Default for every framework</td><td>Suites of hundreds of very short tests on one machine; otherwise rarely worth it</td></tr>
+    </table>
+  </section>
+
+  <section><h2>7. GeckoDriverService, EdgeDriverService and SafariDriverService</h2>
+    <h3>7.1 Firefox: <code>GeckoDriverService</code></h3>
+    <p><code>geckodriver</code> logs to its standard error stream with its own level names, so the Firefox builder takes <code>FirefoxDriverLogLevel</code> (<code>TRACE</code>, <code>DEBUG</code>, <code>CONFIG</code>, <code>INFO</code>, <code>WARN</code>, <code>ERROR</code>, <code>FATAL</code>; passed as <code>--log &lt;level&gt;</code>) and has <code>withTruncatedLogs(false)</code>, which passes <code>--log-no-truncate</code> so long command payloads are written in full. <code>withAllowHosts(String)</code> and <code>withProfileRoot(File)</code> are Firefox-only; port, executable, timeout, environment and log file are inherited from <code>DriverService.Builder</code>. The system properties are <code>webdriver.gecko.driver</code>, <code>webdriver.firefox.logfile</code> and <code>webdriver.firefox.logLevel</code>.</p>
+<pre><code>import org.openqa.selenium.firefox.FirefoxDriver;
+import org.openqa.selenium.firefox.FirefoxDriverLogLevel;
+import org.openqa.selenium.firefox.FirefoxOptions;
+import org.openqa.selenium.firefox.GeckoDriverService;
+
+GeckoDriverService service = new GeckoDriverService.Builder()
+        .usingAnyFreePort()
+        .withLogFile(new File("target/geckodriver.log"))
+        .withLogLevel(FirefoxDriverLogLevel.DEBUG)   // commands and responses
+        .withTruncatedLogs(false)                    // full payloads
+        .withTimeout(Duration.ofSeconds(30))
+        .build();
+FirefoxOptions options = new FirefoxOptions();
+options.addArguments("-headless");
+WebDriver driver = new FirefoxDriver(service, options);
+try {
+    driver.get("https://www.saucedemo.com");
+    System.out.println(driver.getTitle());
+} finally {
+    driver.quit();
+}</code></pre>
+<pre><code class="bash">Swag Labs
+
+# target/geckodriver.log (extract)
+1733135721345	geckodriver	INFO	Listening on 127.0.0.1:35687
+1733135721890	mozrunner::runner	INFO	Running command: "/usr/bin/firefox" "--marionette" "-headless" "--remote-debugging-port" "44011" "-no-remote" "-profile" "/tmp/rust_mozprofileXk2p1Q"
+1733135723120	Marionette	INFO	Marionette enabled
+1733135723880	Marionette	INFO	Listening on port 45317
+1733135723901	webdriver::server	DEBUG	-&gt; POST /session/5d1f8c2a-7b3e-4f0a-9c6d-2e8b1a4f7c35/url {"url":"https://www.saucedemo.com"}
+1733135725233	webdriver::server	DEBUG	&lt;- 200 OK {"value":null}</code></pre>
+
+    <h3>7.2 Edge: <code>EdgeDriverService</code></h3>
+    <p><code>msedgedriver</code> is built from the same Chromium code as <code>chromedriver</code>, so <code>EdgeDriverService.Builder</code> has the identical methods: <code>withLogLevel(ChromiumDriverLogLevel)</code>, <code>withAppendLog</code>, <code>withReadableTimestamp</code>, <code>withAllowedListIps</code>, <code>withBuildCheckDisabled</code>. Properties: <code>webdriver.edge.driver</code>, <code>webdriver.edge.logfile</code>, <code>webdriver.edge.loglevel</code>, <code>webdriver.edge.appendLog</code>.</p>
+<pre><code>import org.openqa.selenium.edge.EdgeDriver;
+import org.openqa.selenium.edge.EdgeDriverService;
+import org.openqa.selenium.edge.EdgeOptions;
+
+EdgeDriverService service = new EdgeDriverService.Builder()
+        .usingPort(9515)                              // fixed port example
+        .withLogFile(new File("target/msedgedriver.log"))
+        .withLogLevel(ChromiumDriverLogLevel.WARNING)
+        .withAppendLog(true)
+        .build();
+EdgeOptions options = new EdgeOptions();
+options.addArguments("--headless=new");
+WebDriver driver = new EdgeDriver(service, options);
+System.out.println(service.getUrl());                 // http://localhost:9515
+driver.quit();</code></pre>
+
+    <h3>7.3 Safari: <code>SafariDriverService</code></h3>
+    <p><code>safaridriver</code> ships with macOS at <code>/usr/bin/safaridriver</code> (Chapter 3.1), so there is no executable to resolve. The builder supports <code>usingPort</code>, <code>usingTechnologyPreview(true)</code> and <code>withLogging(true)</code>, which passes <code>--diagnose</code> and writes to <code>~/Library/Logs/com.apple.WebDriver/</code>. There is no log file or log level method.</p>
+  </section>
+
+  <section><h2>8. When frameworks use services</h2>
+    <p>A service object belongs in the driver factory (Chapter 3.6), never in a test or page object. The reasons a factory builds one, in the order they occur in practice:</p>
+    <ol>
+      <li><b>A driver log per test.</b> Build the service in <code>@BeforeMethod</code> with a file named after the test method; on failure the listener attaches the file to the report. The file shows the exact <code>FindElement</code> selector and the driver's response, which the Java stack trace summarises in one line.</li>
+      <li><b>Fixed ports behind firewalls.</b> Endpoint-protection software on Windows agents prompts or blocks processes that open arbitrary listening ports; a security team can allow <code>chromedriver</code> on a declared range. The same applies to a driver running inside a Docker container that must be reached from outside: fix the port, publish it, and set <code>withAllowedListIps</code>.</li>
+      <li><b>Approved executable location.</b> Hosts where only binaries under an approved directory may run, combined with <code>SE_OFFLINE</code> or a mirror for the rest of the fleet (Chapter 1.4).</li>
+      <li><b>Environment control.</b> <code>DISPLAY=:99</code> for a headed browser under Xvfb, <code>TMPDIR</code> on a disk with space because each session creates a temporary profile, locale variables, or proxy variables for the driver process only.</li>
+      <li><b>Slow agents.</b> <code>withTimeout(Duration.ofSeconds(60))</code> so that a loaded CI node does not fail every test at the start-up step.</li>
+      <li><b>Performance.</b> A shared service saves one process launch per test. On a laptop that is roughly a quarter of a second; against a 20-second test it is noise, so measure before adopting the Part B pattern.</li>
+    </ol>
+    <p>The per-test log pattern as a TestNG class; the factory of Chapter 3.6 wraps the same code behind a method:</p>
+<pre><code>import java.io.File;
+import java.lang.reflect.Method;
+import java.time.Duration;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeDriverService;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.chromium.ChromiumDriverLogLevel;
+import org.testng.Assert;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+
+public class LoginWithDriverLogTest {
+    private WebDriver driver;
+
+    @BeforeMethod
+    public void start(Method test) {
+        File log = new File("target/driver-logs/" + test.getName() + ".log");
+        log.getParentFile().mkdirs();
+        ChromeDriverService service = new ChromeDriverService.Builder()
+                .usingAnyFreePort()
+                .withLogFile(log)
+                .withLogLevel(ChromiumDriverLogLevel.INFO)
+                .withTimeout(Duration.ofSeconds(30))
+                .build();
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new");
+        driver = new ChromeDriver(service, options);      // starts the service
+    }
+
+    @Test
+    public void loginShowsProducts() {
+        driver.get("https://www.saucedemo.com");
+        driver.findElement(By.id("user-name")).sendKeys("standard_user");
+        driver.findElement(By.id("password")).sendKeys("secret_sauce");
+        driver.findElement(By.id("login-button")).click();
+        Assert.assertEquals(driver.findElement(By.cssSelector(".title")).getText(), "Products");
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void stop() {
+        if (driver != null) driver.quit();                  // ends session, stops service
+    }
+}</code></pre>
+<pre><code class="bash">$ mvn -q test -Dtest=LoginWithDriverLogTest
+$ ls target/driver-logs
+loginShowsProducts.log</code></pre>
+    <p>What a reviewer rejects: a service built inside a test method, a hard-coded <code>usingPort(9515)</code> in a suite that runs in parallel, <code>withBuildCheckDisabled(true)</code> committed to the main branch, and <code>ALL</code> log level in every run, which fills CI disks within days.</p>
+  </section>
+
+  <section><h2>9. Common mistakes</h2>
+    <ul>
+      <li>Sharing one service between several <code>ChromeDriver</code> objects: the first <code>quit()</code> stops the process and the rest fail with <code>The driver server has unexpectedly died!</code>. Share with <code>RemoteWebDriver(service.getUrl(), options)</code> instead.</li>
+      <li>Calling <code>service.start()</code> and then never <code>stop()</code> when using <code>RemoteWebDriver</code>: the process outlives the JVM and accumulates on CI agents.</li>
+      <li><code>usingPort(9515)</code> in a suite that runs test classes in parallel: the second process exits with <code>IPv4 port not available</code>.</li>
+      <li>Expecting <code>withTimeout</code> to affect page loads or element waits: it bounds only the process start-up.</li>
+      <li>Running every build with <code>ChromiumDriverLogLevel.ALL</code>: thousands of DevTools lines per test, no extra value for ordinary failures.</li>
+      <li>Setting <code>withLogFile</code> without <code>withAppendLog(true)</code> and restarting the same service object: each start truncates the file.</li>
+      <li>Keeping <code>withBuildCheckDisabled(true)</code> after a browser update: it hides the version mismatch that Selenium Manager would otherwise fix for free.</li>
+    </ul>
+  </section>
+
+  <section><h2>10. Rules to remember</h2>
+    <ol>
+      <li>Every driver has a service; you build one only to change executable, port, logs, timeout or environment.</li>
+      <li><code>build()</code> fixes the port and arguments; <code>start()</code> launches and waits for <code>/status</code>; <code>isRunning()</code> and <code>getUrl()</code> report the state.</li>
+      <li><code>new ChromeDriver(service, options)</code> starts the service if needed and <code>quit()</code> always stops it &mdash; one session per <code>ChromeDriver</code>.</li>
+      <li>To run many sessions on one process: <code>service.start()</code>, <code>new RemoteWebDriver(service.getUrl(), options)</code> per session, <code>service.stop()</code> in <code>finally</code>.</li>
+      <li><code>INFO</code> is the useful log level: every command and response. <code>ALL</code> is for driver bugs.</li>
+      <li>Firefox uses <code>FirefoxDriverLogLevel</code> and <code>withTruncatedLogs</code>; Edge mirrors Chrome; Safari has no download and almost no options.</li>
+      <li>Services live in the driver factory and are driven by configuration: port range, log directory, timeout, optional executable path.</li>
+    </ol>
+  </section>
+
+  <section><h2>11. Interview questions</h2>
+    <p><b>Q1. What is a <code>DriverService</code> and when does one exist?</b><br>The object that owns the driver executable's process: path, port, arguments, log destination, environment and start-up timeout. One exists for every local driver instance; <code>new ChromeDriver(options)</code> builds a default one internally.</p>
+    <p><b>Q2. Which builder methods have you used and why?</b><br><code>usingAnyFreePort</code> or <code>usingPort</code> for port control, <code>withLogFile</code> plus <code>withLogLevel(INFO)</code> for a per-test driver log, <code>withTimeout</code> on slow agents, <code>usingDriverExecutable</code> for an approved binary path, <code>withEnvironment</code> for <code>DISPLAY</code> under Xvfb.</p>
+    <p><b>Q3. What does <code>service.start()</code> do and what does it wait for?</b><br>It resolves the executable if none was set, launches the process with the assembled arguments, and polls <code>GET http://localhost:&lt;port&gt;/status</code> until it answers or <code>withTimeout</code> (default 20 s) expires, then throws <code>WebDriverException</code>.</p>
+    <p><b>Q4. If you pass your own service to <code>new ChromeDriver(service, options)</code>, who stops it?</b><br><code>driver.quit()</code>: the command executor calls <code>service.stop()</code> after the session is deleted, regardless of who started it.</p>
+    <p><b>Q5. Can two <code>ChromeDriver</code> instances share one service?</b><br>They can be created, and both sessions run on one process, but the first <code>quit()</code> stops the process and kills the other session. Use <code>RemoteWebDriver(service.getUrl(), options)</code> for shared processes.</p>
+    <p><b>Q6. When is the port chosen with <code>usingAnyFreePort()</code>?</b><br>At <code>build()</code>, by <code>PortProber</code>. The same service object reuses that port on every subsequent <code>start()</code>.</p>
+    <p><b>Q7. What is the difference between <code>withLogFile</code> and <code>withLogOutput</code>?</b><br><code>withLogFile</code> passes <code>--log-path</code> so the driver writes the file itself; <code>withLogOutput</code> makes Java pipe the process's stdout and stderr into a stream such as <code>System.out</code>. The later call wins.</p>
+    <p><b>Q8. Which log level shows every WebDriver command, and which shows DevTools traffic?</b><br><code>ChromiumDriverLogLevel.INFO</code> records <code>COMMAND</code>/<code>RESPONSE</code> blocks with JSON; <code>ALL</code> adds the DevTools WebSocket messages. The driver default is <code>WARNING</code>, which records almost nothing.</p>
+    <p><b>Q9. How does the Firefox builder differ?</b><br><code>GeckoDriverService.Builder</code> takes <code>FirefoxDriverLogLevel</code> (TRACE to FATAL, passed as <code>--log</code>) and offers <code>withTruncatedLogs(false)</code> for full payloads, <code>withAllowHosts</code> and <code>withProfileRoot</code>. Port, executable, timeout and log file are shared with all services.</p>
+    <p><b>Q10. Why would a framework fix the driver port?</b><br>Endpoint-protection or firewall rules that allow only declared ports, or a driver running in a container whose port must be published. Each parallel process then needs a distinct port, so the factory allocates from a range.</p>
+    <p><b>Q11. What does <code>Timed out waiting for driver server to start</code> usually mean?</b><br>The process did not answer <code>/status</code> within <code>withTimeout</code>; in practice it crashed on launch (wrong architecture, missing libraries in a container, port in use) rather than being slow. Check the driver log or run the executable by hand.</p>
+    <p><b>Q12. How do you attach a driver log to each failed test?</b><br>Build the service in <code>@BeforeMethod</code> with <code>withLogFile</code> named after the test method and <code>INFO</code> level, pass it to the driver, and have a TestNG listener attach the file to the report when the result is a failure.</p>
+    <p><a class="qa-chip" href="interview-sel-3-3-qa.html"><span class="tag Interview">Interview</span>S3.3 Question Bank (30 Questions) &rarr;</a></p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

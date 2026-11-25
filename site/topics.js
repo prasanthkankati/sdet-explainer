@@ -664,20 +664,22 @@ const TOPICS = [
     section: "S3. Launching & Configuring the Driver",
     order: 3,
     title: "3.3 Driver Service Classes: Builder, Port, Logs, Executable & Timeouts",
-    file: "",
+    file: "selenium-driver-service-classes.html",
     summary: "ChromeDriverService, GeckoDriverService, EdgeDriverService; usingAnyFreePort, withLogFile, usingDriverExecutable, withTimeout; sharing one service across sessions.",
     keywords: "chromedriverservice, geckodriverservice, service builder, driver port, driver log, usingDriverExecutable",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
     section: "S3. Launching & Configuring the Driver",
     order: 4,
     title: "3.4 Capabilities: MutableCapabilities, DesiredCapabilities (Legacy), merge() & Vendor Keys",
-    file: "",
+    file: "selenium-capabilities-w3c.html",
     summary: "W3C-compliant capabilities vs legacy keys, goog:chromeOptions, moz:firefoxOptions, platformName, acceptInsecureCerts, unhandledPromptBehavior.",
     keywords: "capabilities, mutablecapabilities, desiredcapabilities, merge, goog:chromeOptions, acceptInsecureCerts, unhandledPromptBehavior",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
@@ -695,20 +697,22 @@ const TOPICS = [
     section: "S3. Launching & Configuring the Driver",
     order: 6,
     title: "3.6 Driver Factory Styles — All Ways: if/else, switch/enum, Map of Suppliers, Singleton, ThreadLocal, Builder, Config-Driven, DI",
-    file: "",
+    file: "selenium-driver-factory-styles.html",
     summary: "Eight ways frameworks create and share a WebDriver, each as a runnable class, thread-safety and parallel implications, when to use which.",
     keywords: "driver factory, threadlocal webdriver, singleton driver, supplier map, enum browser, -Dbrowser, guice, spring, browser switching",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
     section: "S3. Launching & Configuring the Driver",
     order: 7,
     title: "3.7 Timeouts & Page Load Strategy: pageLoadTimeout, scriptTimeout, implicitlyWait, normal/eager/none",
-    file: "",
+    file: "selenium-timeouts-page-load-strategy.html",
     summary: "Duration API, what each timeout governs, page load strategies measured with timings, Selenium 3 to 4 changes.",
     keywords: "pageloadtimeout, scripttimeout, implicitlywait, page load strategy, eager, none, duration",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
@@ -726,50 +730,55 @@ const TOPICS = [
     section: "S4. Locators — Basic to Advanced",
     order: 2,
     title: "4.2 CSS Selectors Level 1: Tag, #id, .class, [attr], [attr=value], Multiple Attributes",
-    file: "",
+    file: "selenium-css-selectors-level1.html",
     summary: "The core CSS grammar for test automation, verified live in DevTools with $$().",
     keywords: "css selector, id selector, class selector, attribute selector, devtools $$",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
     section: "S4. Locators — Basic to Advanced",
     order: 3,
     title: "4.3 CSS Selectors Level 2: ^= $= *= ~= |=, Combinators, :nth-child, :nth-of-type, :not(), :has()",
-    file: "",
+    file: "selenium-css-selectors-level2.html",
     summary: "Twelve advanced patterns: substring matchers, descendant/child/sibling combinators, structural pseudo-classes, state pseudo-classes.",
     keywords: "css combinators, nth-child, nth-of-type, :not, :has, starts with, ends with, contains, sibling selector",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
     section: "S4. Locators — Basic to Advanced",
     order: 4,
     title: "4.4 XPath Level 1: / vs //, @attr, text(), contains(), starts-with(), normalize-space(), and/or, Indexes",
-    file: "",
+    file: "selenium-xpath-level1.html",
     summary: "Absolute vs relative paths, predicates, text matching, logical operators, [1] and [last()], wildcard *; verified with $x().",
     keywords: "xpath, absolute xpath, relative xpath, contains, starts-with, normalize-space, text(), predicate, last()",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
     section: "S4. Locators — Basic to Advanced",
     order: 5,
     title: "4.5 XPath Axes: parent, child, ancestor, descendant, following, preceding, following-sibling, preceding-sibling, self",
-    file: "",
+    file: "selenium-xpath-axes.html",
     summary: "Every axis with a DOM diagram and a runnable example; the .. shorthand; when axes beat CSS.",
     keywords: "xpath axes, parent, ancestor, following-sibling, preceding-sibling, descendant, following, preceding",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
     section: "S4. Locators — Basic to Advanced",
     order: 6,
     title: "4.6 XPath Advanced: ends-with Workaround, translate(), string-length(), count(), position(), Union |, Dynamic XPath",
-    file: "",
+    file: "selenium-xpath-advanced.html",
     summary: "Eight advanced patterns including case-insensitive matching and building XPath with String.format.",
     keywords: "xpath functions, translate, string-length, count, position, union, dynamic xpath, String.format",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
@@ -787,20 +796,22 @@ const TOPICS = [
     section: "S4. Locators — Basic to Advanced",
     order: 8,
     title: "4.8 Locator Code Styles — All Ways: Inline By, Constants, Locator Class, @FindBy/@FindBys/@FindAll, ByChained, ByAll, ByIdOrName, Parameterised, Custom By",
-    file: "",
+    file: "selenium-locator-code-styles.html",
     summary: "Ten ways locators are written in real frameworks, with the trade-offs of each and the data-testid convention.",
     keywords: "locator strategy, @FindBy, @FindBys, @FindAll, ByChained, ByAll, ByIdOrName, parameterised locator, custom By, data-testid",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
     section: "S4. Locators — Basic to Advanced",
     order: 9,
     title: "4.9 Hard Cases & Locator Strategy: Dynamic IDs, Generated Classes, Tables, SVG, Pseudo-elements, Whitespace, Tooling",
-    file: "",
+    file: "selenium-locators-hard-cases.html",
     summary: "Techniques for unstable DOMs, table row/column XPath, local-name() for SVG, pseudo-elements via JS, stability ranking, SelectorsHub and DevTools.",
     keywords: "dynamic id, dynamic xpath, table xpath, svg local-name, pseudo-element, selectorshub, locator stability",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
@@ -1806,6 +1817,182 @@ const TOPICS = [
     file: "interview-sel-2-6-qa.html",
     summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
     keywords: "selenium interview questions S2.6, running with a test runner: testng & junit 5",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL3. Selenium: Launching & Configuring the Driver Q&A",
+    order: 1,
+    title: "S3.1 Q&A: Direct Constructors, quit() vs close() & Driver Lifecycle (30 Questions)",
+    file: "interview-sel-3-1-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S3.1, direct constructors, quit() vs close() & driver lifecycle",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL3. Selenium: Launching & Configuring the Driver Q&A",
+    order: 2,
+    title: "S3.2 Q&A: Browser Options: Arguments, Prefs, Headless, Downloads, Emulation (30 Questions)",
+    file: "interview-sel-3-2-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S3.2, browser options: arguments, prefs, headless, downloads, emulation",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL3. Selenium: Launching & Configuring the Driver Q&A",
+    order: 3,
+    title: "S3.3 Q&A: Driver Service Classes: Builder, Port, Logs, Executable (30 Questions)",
+    file: "interview-sel-3-3-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S3.3, driver service classes: builder, port, logs, executable",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL3. Selenium: Launching & Configuring the Driver Q&A",
+    order: 4,
+    title: "S3.4 Q&A: Capabilities: MutableCapabilities, merge() & Vendor Keys (30 Questions)",
+    file: "interview-sel-3-4-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S3.4, capabilities: mutablecapabilities, merge() & vendor keys",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL3. Selenium: Launching & Configuring the Driver Q&A",
+    order: 5,
+    title: "S3.5 Q&A: RemoteWebDriver, Augmenter & Cloud Providers (30 Questions)",
+    file: "interview-sel-3-5-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S3.5, remotewebdriver, augmenter & cloud providers",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL3. Selenium: Launching & Configuring the Driver Q&A",
+    order: 6,
+    title: "S3.6 Q&A: Driver Factory Styles — All 8 Ways (30 Questions)",
+    file: "interview-sel-3-6-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S3.6, driver factory styles — all 8 ways",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL3. Selenium: Launching & Configuring the Driver Q&A",
+    order: 7,
+    title: "S3.7 Q&A: Timeouts & Page Load Strategy (30 Questions)",
+    file: "interview-sel-3-7-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S3.7, timeouts & page load strategy",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL4. Selenium: Locators Q&A",
+    order: 1,
+    title: "S4.1 Q&A: By and the 8 Locator Strategies (30 Questions)",
+    file: "interview-sel-4-1-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S4.1, by and the 8 locator strategies",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL4. Selenium: Locators Q&A",
+    order: 2,
+    title: "S4.2 Q&A: CSS Selectors Level 1 (30 Questions)",
+    file: "interview-sel-4-2-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S4.2, css selectors level 1",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL4. Selenium: Locators Q&A",
+    order: 3,
+    title: "S4.3 Q&A: CSS Selectors Level 2: Matchers, Combinators, Pseudo-classes (30 Questions)",
+    file: "interview-sel-4-3-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S4.3, css selectors level 2: matchers, combinators, pseudo-classes",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL4. Selenium: Locators Q&A",
+    order: 4,
+    title: "S4.4 Q&A: XPath Level 1 (30 Questions)",
+    file: "interview-sel-4-4-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S4.4, xpath level 1",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL4. Selenium: Locators Q&A",
+    order: 5,
+    title: "S4.5 Q&A: XPath Axes (30 Questions)",
+    file: "interview-sel-4-5-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S4.5, xpath axes",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL4. Selenium: Locators Q&A",
+    order: 6,
+    title: "S4.6 Q&A: XPath Advanced & Dynamic XPath (30 Questions)",
+    file: "interview-sel-4-6-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S4.6, xpath advanced & dynamic xpath",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL4. Selenium: Locators Q&A",
+    order: 7,
+    title: "S4.7 Q&A: Relative Locators (30 Questions)",
+    file: "interview-sel-4-7-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S4.7, relative locators",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL4. Selenium: Locators Q&A",
+    order: 8,
+    title: "S4.8 Q&A: Locator Code Styles — All 10 Ways (30 Questions)",
+    file: "interview-sel-4-8-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S4.8, locator code styles — all 10 ways",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL4. Selenium: Locators Q&A",
+    order: 9,
+    title: "S4.9 Q&A: Hard Cases & Locator Strategy (30 Questions)",
+    file: "interview-sel-4-9-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S4.9, hard cases & locator strategy",
     status: "done",
     date: "2026-11-25"
   },

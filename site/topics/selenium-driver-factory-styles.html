@@ -1,0 +1,825 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 3.6: Driver Factory Styles — All Ways</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>3.6 Driver Factory Styles &mdash; All Ways: if/else, switch/enum, Map of Suppliers, Singleton, ThreadLocal, Builder, Config-Driven, DI</h1>
+
+  <section><h2>1. Driver factory styles in one minute</h2>
+    <p class="def">A driver factory is the one class in a test framework that turns a request such as "Chrome, headless" into a ready <code>WebDriver</code> object, so that no test class ever writes <code>new ChromeDriver()</code> itself. A factory style is the Java construct used to make that decision, to hold the resulting instance, and to hand it to the test. Eight styles are in common use. They differ in three things: how the browser is chosen, where the instance is stored between the test's setup and teardown, and whether several threads can use the factory at the same time.</p>
+    <p>The eight styles, in the order this chapter explains them:</p>
+    <ol>
+      <li><b>if/else on a <code>String</code>.</b> <code>if (browser.equals("chrome")) ... else if ("firefox") ...</code>. The first factory everyone writes; no type safety.</li>
+      <li><b><code>enum Browser</code> with <code>switch</code>.</b> The browser names become constants; the compiler rejects unknown values and incomplete switches.</li>
+      <li><b><code>Map&lt;Browser, Supplier&lt;WebDriver&gt;&gt;</code>.</b> One lambda per browser stored in a map; adding a browser is one <code>put</code>, with no branching code.</li>
+      <li><b>Singleton (static instance).</b> One <code>static WebDriver</code> field for the whole JVM. Simple, and the reason many suites cannot run in parallel.</li>
+      <li><b><code>ThreadLocal&lt;WebDriver&gt;</code> DriverManager.</b> One instance per thread, with <code>get</code>, <code>set</code> and <code>remove</code>, wired to TestNG's <code>@BeforeMethod</code> and <code>@AfterMethod</code>. The industry standard for parallel execution.</li>
+      <li><b>Builder.</b> <code>DriverBuilder.browser(CHROME).headless(true).remote(url).build()</code>: a readable chain for drivers with many optional settings.</li>
+      <li><b>Config-driven.</b> The browser comes from <code>-Dbrowser=</code>, an environment variable or a properties file, in a fixed precedence, and the factory from style 2 or 3 does the construction.</li>
+      <li><b>Dependency injection (DI).</b> A container such as Guice or Spring owns the factory; tests declare <code>Provider&lt;WebDriver&gt;</code> and receive the driver instead of asking for it.</li>
+    </ol>
+    <p>Industry use: styles 2, 5 and 7 together are what most Selenium frameworks ship today; style 3 replaces style 2 in frameworks that register browsers at run time; style 6 appears where remote, mobile and local drivers share one entry point; style 8 appears in large frameworks already built on Guice or Spring; styles 1 and 4 survive in older code and are the first things a reviewer asks you to replace.</p>
+  </section>
+
+  <section><h2>2. Why a factory exists at all</h2>
+    <p>Without a factory, every test class contains the line <code>WebDriver driver = new ChromeDriver(options);</code>. The browser choice, the headless flag, the window size, the remote Grid address (Chapter 3.5) and the timeouts (Chapter 3.7) are then repeated in dozens of files, and changing any of them is a search-and-replace across the suite. A factory moves that decision to one place. The test keeps only the interface type <code>WebDriver</code> and the two lifecycle calls: obtain a driver before the test, <code>quit()</code> it after.</p>
+    <p>Four properties decide whether a given style is adequate, and the comparison table in Section 12 scores every style on them:</p>
+    <ul>
+      <li><b>Thread-safe</b>: several threads can call the factory at once without one thread seeing another thread's driver. A thread is one independent line of execution inside the JVM; TestNG starts one worker thread per test method when <code>parallel="methods"</code> is set (Chapter 2.6).</li>
+      <li><b>Parallel-ready</b>: a test running on thread A and a test on thread B each get their own browser session (Chapter 1.2), and quitting one does not affect the other.</li>
+      <li><b>Testability</b>: how easily the factory's output can be replaced, for example with a <code>RemoteWebDriver</code> pointed at a Grid, without changing the tests.</li>
+      <li><b>Boilerplate</b>: the number of lines and classes needed to add a browser or an option.</li>
+    </ul>
+    <p>All eight styles use Selenium Manager for driver resolution (Chapter 1.4), W3C options objects (<code>ChromeOptions</code>, <code>FirefoxOptions</code>, <code>EdgeOptions</code>; Chapter 3.4) and <code>--headless=new</code> for Chromium browsers. The enum <code>Browser</code> defined in Section 4 is shared by styles 2 to 8.</p>
+  </section>
+
+  <section><h2>3. Style 1: if/else on a <code>String</code></h2>
+    <p>The browser is a <code>String</code> and the factory compares it against literals. The result is correct for the three spellings it knows and throws for everything else, but nothing stops a caller from passing a misspelt name, and the mistake is only found when that line executes.</p>
+<pre data-file="SimpleFactory.java" data-run="ifelse"><code>import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.edge.EdgeDriver;
+import org.openqa.selenium.edge.EdgeOptions;
+import org.openqa.selenium.firefox.FirefoxDriver;
+import org.openqa.selenium.firefox.FirefoxOptions;
+
+public final class SimpleFactory {
+
+    // The decision is a chain of string comparisons. Any spelling the chain
+    // does not know falls through to the exception at the end.
+    public static WebDriver create(String browser) {
+        String name = browser == null ? "" : browser.trim().toLowerCase();
+        if (name.equals("chrome")) {
+            ChromeOptions options = new ChromeOptions();
+            options.addArguments("--headless=new");
+            return new ChromeDriver(options);
+        } else if (name.equals("firefox")) {
+            FirefoxOptions options = new FirefoxOptions();
+            options.addArguments("-headless");      // Firefox's flag has one dash
+            return new FirefoxDriver(options);
+        } else if (name.equals("edge")) {
+            EdgeOptions options = new EdgeOptions();
+            options.addArguments("--headless=new");
+            return new EdgeDriver(options);
+        }
+        throw new IllegalArgumentException("Unknown browser: '" + browser + "'");
+    }
+
+    public static void main(String[] args) {
+        WebDriver driver = SimpleFactory.create("chrome");
+        try {
+            driver.get("https://www.saucedemo.com");
+            System.out.println(driver.getClass().getSimpleName() + " -&gt; " + driver.getTitle());
+        } finally {
+            driver.quit();
+        }
+
+        // A typo compiles without complaint and fails only here, at run time.
+        try {
+            SimpleFactory.create("chorme");
+        } catch (IllegalArgumentException e) {
+            System.out.println(e.getMessage());
+        }
+    }
+}</code></pre>
+<pre data-output="ifelse" data-main="SimpleFactory"><code class="bash">ChromeDriver -&gt; Swag Labs
+Unknown browser: 'chorme'</code></pre>
+    <p>What it teaches: the shape of every factory (input, options, driver, return). What it lacks: a compile-time list of valid browsers, a place to store the instance, and any support for threads. Keep it for a one-file experiment; replace it with style 2 the moment a second class needs a driver.</p>
+  </section>
+
+  <section><h2>4. Style 2: <code>enum Browser</code> with <code>switch</code></h2>
+    <p>An <code>enum</code> is a type whose complete set of values is written in its declaration. Making <code>Browser</code> an enum means a caller can only pass <code>CHROME</code>, <code>FIREFOX</code> or <code>EDGE</code>; a misspelling does not compile. Configuration still arrives as text, so the enum gets one method, <code>from(String)</code>, that converts text to a constant and produces a precise error listing the allowed values.</p>
+<pre data-file="Browser.java" data-run="enum"><code>import java.util.Arrays;
+
+public enum Browser {
+    CHROME, FIREFOX, EDGE;
+
+    // Accepts "chrome", "Chrome", " CHROME " from any configuration source.
+    public static Browser from(String name) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Browser name is empty. Allowed: " + Arrays.toString(values()));
+        }
+        try {
+            return valueOf(name.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Unknown browser '" + name
+                    + "'. Allowed: " + Arrays.toString(values()));
+        }
+    }
+}</code></pre>
+    <p>The factory switches on the enum. Java 17's switch expression (<code>return switch (browser) { case CHROME -&gt; ... }</code>) must cover every constant, so adding <code>SAFARI</code> to the enum without adding a case is a compile error, not a run-time surprise. This class is reused by styles 7 and 8 and by the main program in Section 11.</p>
+<pre data-file="DriverFactory.java" data-run="enum"><code>import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.edge.EdgeDriver;
+import org.openqa.selenium.edge.EdgeOptions;
+import org.openqa.selenium.firefox.FirefoxDriver;
+import org.openqa.selenium.firefox.FirefoxOptions;
+
+public final class DriverFactory {
+
+    private DriverFactory() {}   // static factory: no instances
+
+    public static WebDriver create(Browser browser, boolean headless) {
+        // A switch EXPRESSION returns a value and must be exhaustive over the
+        // enum, so there is no default branch and nothing can be forgotten.
+        return switch (browser) {
+            case CHROME -&gt; {
+                ChromeOptions o = new ChromeOptions();
+                if (headless) o.addArguments("--headless=new");
+                o.addArguments("--window-size=1280,900");
+                yield new ChromeDriver(o);
+            }
+            case FIREFOX -&gt; {
+                FirefoxOptions o = new FirefoxOptions();
+                if (headless) o.addArguments("-headless");
+                o.addArguments("--width=1280", "--height=900");
+                yield new FirefoxDriver(o);
+            }
+            case EDGE -&gt; {
+                EdgeOptions o = new EdgeOptions();
+                if (headless) o.addArguments("--headless=new");
+                o.addArguments("--window-size=1280,900");
+                yield new EdgeDriver(o);
+            }
+        };
+    }
+
+    public static void main(String[] args) {
+        WebDriver driver = DriverFactory.create(Browser.from("Firefox"), true);
+        try {
+            driver.get("https://www.saucedemo.com");
+            System.out.println(driver.getClass().getSimpleName() + " -&gt; " + driver.getTitle());
+        } finally {
+            driver.quit();
+        }
+        try {
+            Browser.from("safari");
+        } catch (IllegalArgumentException e) {
+            System.out.println(e.getMessage());
+        }
+    }
+}</code></pre>
+<pre data-output="enum" data-main="DriverFactory"><code class="bash">FirefoxDriver -&gt; Swag Labs
+Unknown browser 'safari'. Allowed: [CHROME, FIREFOX, EDGE]</code></pre>
+    <p>Compared with style 1 the only run-time failure left is the text-to-enum conversion, and that failure names the allowed values. The factory is still stateless: it creates and returns, and the caller owns the instance.</p>
+  </section>
+
+  <section><h2>5. Style 3: <code>Map&lt;Browser, Supplier&lt;WebDriver&gt;&gt;</code></h2>
+    <p>A <code>Supplier&lt;T&gt;</code> is the standard functional interface with one method, <code>T get()</code>, that takes no arguments and returns a value. Storing one <code>Supplier&lt;WebDriver&gt;</code> per browser in a map replaces the switch with a lookup: the lambda for a browser is stored at class load time and executed only when <code>create</code> calls <code>get()</code>. The practical gain is that a browser or a variant (for example a remote Chrome) can be registered from outside the class.</p>
+<pre data-file="SupplierFactory.java" data-run="supplier"><code>import java.util.EnumMap;
+import java.util.Map;
+import java.util.function.Supplier;
+
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.edge.EdgeDriver;
+import org.openqa.selenium.edge.EdgeOptions;
+import org.openqa.selenium.firefox.FirefoxDriver;
+import org.openqa.selenium.firefox.FirefoxOptions;
+
+public final class SupplierFactory {
+
+    // EnumMap: a Map optimised for enum keys. The lambdas are stored here;
+    // no browser starts until one of them is executed by create().
+    private static final Map&lt;Browser, Supplier&lt;WebDriver&gt;&gt; SUPPLIERS = new EnumMap&lt;&gt;(Browser.class);
+
+    static {
+        SUPPLIERS.put(Browser.CHROME, () -&gt; {
+            ChromeOptions o = new ChromeOptions();
+            o.addArguments("--headless=new", "--window-size=1280,900");
+            return new ChromeDriver(o);
+        });
+        SUPPLIERS.put(Browser.FIREFOX,
+                () -&gt; new FirefoxDriver(new FirefoxOptions().addArguments("-headless")));
+        SUPPLIERS.put(Browser.EDGE,
+                () -&gt; new EdgeDriver(new EdgeOptions().addArguments("--headless=new")));
+    }
+
+    private SupplierFactory() {}
+
+    public static WebDriver create(Browser browser) {
+        Supplier&lt;WebDriver&gt; supplier = SUPPLIERS.get(browser);
+        if (supplier == null) {
+            throw new IllegalArgumentException("No supplier registered for " + browser);
+        }
+        return supplier.get();   // the lambda runs now: this is where the browser starts
+    }
+
+    // Run-time registration: a suite listener or a test can replace an entry,
+    // for example with a RemoteWebDriver lambda, without editing this class.
+    public static void register(Browser browser, Supplier&lt;WebDriver&gt; supplier) {
+        SUPPLIERS.put(browser, supplier);
+    }
+
+    public static void main(String[] args) {
+        System.out.println("Registered: " + SUPPLIERS.keySet());
+        WebDriver driver = SupplierFactory.create(Browser.CHROME);
+        try {
+            driver.get("https://www.saucedemo.com");
+            System.out.println(driver.getClass().getSimpleName() + " -&gt; " + driver.getTitle());
+        } finally {
+            driver.quit();
+        }
+    }
+}</code></pre>
+<pre data-output="supplier" data-main="SupplierFactory"><code class="bash">Registered: [CHROME, FIREFOX, EDGE]
+ChromeDriver -&gt; Swag Labs</code></pre>
+    <p>Styles 2 and 3 are interchangeable in capability; the map wins when registration must happen at run time, the switch wins when the compiler's exhaustiveness check matters more. Note that <code>SUPPLIERS</code> is shared by all threads: reading it concurrently is safe, but calling <code>register</code> while tests run on other threads is not, so registration belongs in a suite-level listener before any test starts.</p>
+  </section>
+
+  <section><h2>6. Style 4: Singleton (static instance) and why it breaks parallel runs</h2>
+    <p>A singleton is a class that permits exactly one instance and exposes it through a static accessor. Applied to <code>WebDriver</code> it means one <code>static</code> field, created on the first call to <code>getInstance()</code> and reused by every later call from any class. For a sequential suite that intentionally reuses one browser it works. For a parallel suite it is the direct cause of failures, because "one instance for the JVM" means "one browser shared by all threads".</p>
+<pre data-file="DriverSingleton.java" data-run="singleton"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.remote.RemoteWebDriver;
+
+public final class DriverSingleton {
+
+    private static WebDriver instance;   // one field for the whole JVM
+
+    private DriverSingleton() {}
+
+    // synchronized: two threads cannot both see null and create two drivers.
+    // That makes creation safe; it does not make USE of the driver safe.
+    public static synchronized WebDriver getInstance() {
+        if (instance == null) {
+            ChromeOptions o = new ChromeOptions();
+            o.addArguments("--headless=new");
+            instance = new ChromeDriver(o);
+        }
+        return instance;
+    }
+
+    public static synchronized void quitInstance() {
+        if (instance != null) {
+            instance.quit();
+            instance = null;
+        }
+    }
+
+    // Two threads, exactly as TestNG parallel="methods" would start them.
+    public static void main(String[] args) throws InterruptedException {
+        Runnable job = () -&gt; {
+            WebDriver d = DriverSingleton.getInstance();
+            System.out.println(Thread.currentThread().getName() + " session="
+                    + ((RemoteWebDriver) d).getSessionId());
+            d.get("https://www.saucedemo.com");
+            d.findElement(By.id("user-name")).sendKeys("standard_user");
+            d.findElement(By.id("password")).sendKeys("secret_sauce");
+            d.findElement(By.id("login-button")).click();
+            System.out.println(Thread.currentThread().getName() + " url=" + d.getCurrentUrl());
+        };
+        Thread t1 = new Thread(job, "worker-1");
+        Thread t2 = new Thread(job, "worker-2");
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+        DriverSingleton.quitInstance();
+    }
+}</code></pre>
+    <p>One possible interleaving (the exact order changes from run to run, which is itself the symptom):</p>
+<pre data-output="singleton" data-main="DriverSingleton"><code class="bash">worker-1 session=8c1f0a2b4d6e4f3a9b7c5d1e2f0a9b8c
+worker-2 session=8c1f0a2b4d6e4f3a9b7c5d1e2f0a9b8c
+worker-1 url=https://www.saucedemo.com/inventory.html
+Exception in thread "worker-2" org.openqa.selenium.NoSuchElementException: no such element: Unable to locate element: {"method":"css selector","selector":"#user-name"}
+  (Session info: chrome=131.0.6778.108)
+Build info: version: '4.27.0', revision: 'd6e718d134'
+	at org.openqa.selenium.remote.codec.w3c.W3CHttpResponseCodec.createException(W3CHttpResponseCodec.java:200)
+	...</code></pre>
+    <p>Both threads print the same session id, so both are driving the same browser tab. <code>worker-1</code> finished the login first and the page became the inventory; <code>worker-2</code> then looked for <code>#user-name</code> on a page that no longer has it. The <code>synchronized</code> keyword prevents two browsers from being created, which is exactly the opposite of what parallel tests need. The same problem appears in disguise whenever a <code>static WebDriver driver;</code> field sits in a base test class: that is a singleton without the accessor. Style 5 is the correction.</p>
+  </section>
+
+  <section><h2>7. Style 5: <code>ThreadLocal&lt;WebDriver&gt;</code> DriverManager</h2>
+    <p>A <code>ThreadLocal&lt;T&gt;</code> is a holder whose <code>get()</code> and <code>set()</code> operate on a value private to the calling thread: thread A's <code>set</code> is invisible to thread B's <code>get</code>. One static <code>ThreadLocal&lt;WebDriver&gt;</code> therefore gives every TestNG worker thread its own driver slot while keeping the convenient static access of a singleton. The class has three operations: <code>set</code> (store this thread's driver), <code>get</code> (read it, failing loudly if setup never ran) and <code>quit</code> (end the session and <code>remove()</code> the slot).</p>
+<pre data-file="DriverManager.java" data-run="threadlocal"><code>import org.openqa.selenium.WebDriver;
+
+public final class DriverManager {
+
+    // One slot per thread. A thread sees only the value it stored itself.
+    private static final ThreadLocal&lt;WebDriver&gt; DRIVER = new ThreadLocal&lt;&gt;();
+
+    private DriverManager() {}
+
+    public static void set(WebDriver driver) {
+        DRIVER.set(driver);
+    }
+
+    public static WebDriver get() {
+        WebDriver driver = DRIVER.get();
+        if (driver == null) {
+            throw new IllegalStateException("No WebDriver on thread "
+                    + Thread.currentThread().getName() + ". Was @BeforeMethod run?");
+        }
+        return driver;
+    }
+
+    public static void quit() {
+        WebDriver driver = DRIVER.get();
+        if (driver != null) {
+            try {
+                driver.quit();
+            } finally {
+                // remove(): TestNG reuses pool threads for later tests. Without
+                // this, the next test on this thread would get() a dead driver.
+                DRIVER.remove();
+            }
+        }
+    }
+}</code></pre>
+    <p>The TestNG wiring lives in one abstract base class. <code>@BeforeMethod</code> runs on the same worker thread as the test method that follows it, and <code>@AfterMethod</code> on that thread again, so <code>set</code>, <code>get</code> and <code>quit</code> all hit the same slot. <code>alwaysRun = true</code> makes the teardown execute even when the setup or the test failed, which is what prevents orphaned browser processes.</p>
+<pre data-file="BaseTest.java" data-run="threadlocal"><code>import org.openqa.selenium.WebDriver;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+
+public abstract class BaseTest {
+
+    @BeforeMethod(alwaysRun = true)
+    public void startDriver() {
+        // Section 11 replaces this fixed choice with the config-driven one.
+        DriverManager.set(DriverFactory.create(Browser.CHROME, true));
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void stopDriver() {
+        DriverManager.quit();
+    }
+
+    // Tests and page objects call driver(); none of them holds a field.
+    protected WebDriver driver() {
+        return DriverManager.get();
+    }
+}</code></pre>
+    <p>A one-method test class proves the wiring in a sequential run; the parallel proof is the main program in Section 11.</p>
+<pre data-file="SmokeTest.java" data-run="threadlocal"><code>import org.openqa.selenium.remote.RemoteWebDriver;
+import org.testng.Assert;
+import org.testng.annotations.Test;
+
+public class SmokeTest extends BaseTest {
+    @Test
+    public void loginPageOpens() {
+        driver().get("https://www.saucedemo.com");
+        System.out.println("thread=" + Thread.currentThread().getName()
+                + " session=" + ((RemoteWebDriver) driver()).getSessionId()
+                + " title=" + driver().getTitle());
+        Assert.assertEquals(driver().getTitle(), "Swag Labs");
+    }
+}</code></pre>
+<pre data-output="threadlocal" data-main="SmokeTest"><code class="bash">thread=main session=2b7e9d4c1f0a4e8b9c3d6a5f7e1b2c4d title=Swag Labs
+PASSED: SmokeTest.loginPageOpens</code></pre>
+    <p>Two rules make this style correct. First, never copy <code>driver()</code> into a field of the test class: TestNG uses one instance of the class for all its methods, so a field is shared across threads exactly like the singleton. Second, always call <code>remove()</code>; a <code>ThreadLocal</code> that is only <code>set</code> keeps the quit driver referenced by the pool thread and the next test on that thread receives a <code>NoSuchSessionException</code> instead of a fresh browser.</p>
+  </section>
+
+  <section><h2>8. Style 6: Builder</h2>
+    <p>The builder pattern replaces a constructor with many parameters by a chain of named setter calls that ends in <code>build()</code>. For drivers the optional settings are the browser, the headless flag, the window size and, most importantly, a remote URL: when one is given, <code>build()</code> returns a <code>RemoteWebDriver</code> talking to a Grid or a cloud provider (Section S15) with the same options object. The caller reads like a sentence and never sees the branching.</p>
+<pre data-file="DriverBuilder.java" data-run="builder"><code>import java.net.MalformedURLException;
+import java.net.URL;
+
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.edge.EdgeDriver;
+import org.openqa.selenium.edge.EdgeOptions;
+import org.openqa.selenium.firefox.FirefoxDriver;
+import org.openqa.selenium.firefox.FirefoxOptions;
+import org.openqa.selenium.remote.RemoteWebDriver;
+
+public final class DriverBuilder {
+
+    private final Browser browser;
+    private boolean headless = true;   // defaults live here, in one place
+    private URL remoteUrl;             // null means a local driver
+    private int width = 1280;
+    private int height = 900;
+
+    private DriverBuilder(Browser browser) {
+        this.browser = browser;
+    }
+
+    // Static entry point: DriverBuilder.browser(CHROME)...
+    public static DriverBuilder browser(Browser browser) {
+        return new DriverBuilder(browser);
+    }
+
+    // Every setter returns this, which is what allows the chain.
+    public DriverBuilder headless(boolean headless) {
+        this.headless = headless;
+        return this;
+    }
+
+    public DriverBuilder remote(URL url) {
+        this.remoteUrl = url;
+        return this;
+    }
+
+    public DriverBuilder windowSize(int width, int height) {
+        this.width = width;
+        this.height = height;
+        return this;
+    }
+
+    public WebDriver build() {
+        return switch (browser) {
+            case CHROME -&gt; {
+                ChromeOptions o = new ChromeOptions();
+                if (headless) o.addArguments("--headless=new");
+                o.addArguments("--window-size=" + width + "," + height);
+                yield remoteUrl == null ? new ChromeDriver(o) : new RemoteWebDriver(remoteUrl, o);
+            }
+            case FIREFOX -&gt; {
+                FirefoxOptions o = new FirefoxOptions();
+                if (headless) o.addArguments("-headless");
+                o.addArguments("--width=" + width, "--height=" + height);
+                yield remoteUrl == null ? new FirefoxDriver(o) : new RemoteWebDriver(remoteUrl, o);
+            }
+            case EDGE -&gt; {
+                EdgeOptions o = new EdgeOptions();
+                if (headless) o.addArguments("--headless=new");
+                o.addArguments("--window-size=" + width + "," + height);
+                yield remoteUrl == null ? new EdgeDriver(o) : new RemoteWebDriver(remoteUrl, o);
+            }
+        };
+    }
+
+    public static void main(String[] args) throws MalformedURLException {
+        WebDriver local = DriverBuilder.browser(Browser.CHROME)
+                .headless(true)
+                .windowSize(1024, 768)
+                .build();
+        try {
+            local.get("https://www.saucedemo.com");
+            System.out.println("local : " + local.getClass().getSimpleName()
+                    + " size=" + local.manage().window().getSize()
+                    + " title=" + local.getTitle());
+        } finally {
+            local.quit();
+        }
+
+        // The remote variant is the same chain plus .remote(url). It needs a
+        // running Grid (Section S15), so it is shown and not executed here.
+        URL grid = new URL("http://grid.corp.example:4444");
+        System.out.println("remote: DriverBuilder.browser(FIREFOX).remote(" + grid + ").build()");
+    }
+}</code></pre>
+<pre data-output="builder" data-main="DriverBuilder"><code class="bash">local : ChromeDriver size=(1024, 768) title=Swag Labs
+remote: DriverBuilder.browser(FIREFOX).remote(http://grid.corp.example:4444).build()</code></pre>
+    <p>The builder is still a creation style, not a storage style: it returns an instance and the caller decides where to keep it. In a framework the builder is called from inside <code>@BeforeMethod</code> and the result goes into the <code>ThreadLocal</code> of style 5.</p>
+  </section>
+
+  <section><h2>9. Style 7: config-driven (<code>-Dbrowser=</code>, properties file, environment variable)</h2>
+    <p>None of the styles so far answers the question of where the browser name comes from. In practice there are three sources, and a framework must read them in a fixed order of precedence so that a developer can override CI and CI can override the file. The conventional order, highest first, is: a JVM system property passed on the command line (<code>-Dbrowser=firefox</code>), an environment variable (<code>BROWSER=firefox</code>), the project's <code>config.properties</code>, and finally a default in code.</p>
+<pre><code class="bash"># src/test/resources/config.properties
+browser=chrome
+headless=true
+base.url=https://www.saucedemo.com</code></pre>
+<pre data-file="Config.java" data-run="config"><code>import java.io.IOException;
+import java.io.InputStream;
+import java.util.Properties;
+
+public final class Config {
+
+    private static final Properties FILE = new Properties();
+
+    static {
+        // src/test/resources is on the test classpath, so the file is a
+        // classpath resource; a missing file is allowed (defaults apply).
+        try (InputStream in = Config.class.getResourceAsStream("/config.properties")) {
+            if (in != null) FILE.load(in);
+        } catch (IOException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    private Config() {}
+
+    // Precedence: -Dkey  &gt;  KEY environment variable  &gt;  config.properties  &gt;  default.
+    public static String get(String key, String defaultValue) {
+        String value = System.getProperty(key);
+        if (isBlank(value)) value = System.getenv(envName(key));
+        if (isBlank(value)) value = FILE.getProperty(key);
+        return isBlank(value) ? defaultValue : value.trim();
+    }
+
+    // Reports which source supplied a key; printed at start-up so a CI log
+    // always shows why a particular browser was used.
+    public static String source(String key) {
+        if (!isBlank(System.getProperty(key))) return "-D" + key;
+        if (!isBlank(System.getenv(envName(key)))) return "env " + envName(key);
+        if (!isBlank(FILE.getProperty(key))) return "config.properties";
+        return "default";
+    }
+
+    // base.url becomes BASE_URL: environment variables cannot contain dots.
+    private static String envName(String key) {
+        return key.toUpperCase().replace('.', '_');
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+}</code></pre>
+    <p>The config-driven factory is deliberately small: it converts text into typed values and delegates construction to style 2. The decision logic and the construction logic stay in separate classes, so either can change alone.</p>
+<pre data-file="ConfigDrivenFactory.java" data-run="config"><code>import org.openqa.selenium.WebDriver;
+
+public final class ConfigDrivenFactory {
+
+    private ConfigDrivenFactory() {}
+
+    public static WebDriver create() {
+        Browser browser = Browser.from(Config.get("browser", "chrome"));
+        boolean headless = Boolean.parseBoolean(Config.get("headless", "true"));
+        return DriverFactory.create(browser, headless);   // style 2 constructs
+    }
+
+    public static void main(String[] args) {
+        System.out.println("browser  = " + Config.get("browser", "chrome")
+                + "   (from " + Config.source("browser") + ")");
+        System.out.println("headless = " + Config.get("headless", "true")
+                + "      (from " + Config.source("headless") + ")");
+        WebDriver driver = ConfigDrivenFactory.create();
+        try {
+            driver.get(Config.get("base.url", "https://www.saucedemo.com"));
+            System.out.println(driver.getClass().getSimpleName() + " -&gt; " + driver.getTitle());
+        } finally {
+            driver.quit();
+        }
+    }
+}</code></pre>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=ConfigDrivenFactory -Dbrowser=firefox</code></pre>
+<pre data-output="config" data-main="ConfigDrivenFactory"><code class="bash">browser  = firefox   (from -Dbrowser)
+headless = true      (from config.properties)
+FirefoxDriver -&gt; Swag Labs</code></pre>
+    <p>With Maven Surefire the same <code>-Dbrowser=firefox</code> on the <code>mvn test</code> command line is forwarded to the forked test JVM, so no plugin configuration is required. The environment-variable level exists for CI systems and containers, where setting <code>BROWSER=edge</code> in the job definition is simpler than editing a command. The default in code exists so that a fresh checkout runs with no configuration at all.</p>
+  </section>
+
+  <section><h2>10. Style 8: dependency injection with Guice (and a note on Spring)</h2>
+    <p>Dependency injection (DI) is the practice of letting an external component, the container, construct objects and pass them to the classes that need them, instead of those classes calling factories themselves. Guice is Google's lightweight DI container, and TestNG supports it natively through the <code>@Guice</code> annotation. The factory becomes a <b>module</b>: a class whose <code>@Provides</code> method tells the container how to make a <code>WebDriver</code>. The test declares a <code>Provider&lt;WebDriver&gt;</code>, a handle whose <code>get()</code> asks the container for a new instance.</p>
+<pre><code class="xml">&lt;dependency&gt;
+  &lt;groupId&gt;com.google.inject&lt;/groupId&gt;
+  &lt;artifactId&gt;guice&lt;/artifactId&gt;
+  &lt;version&gt;7.0.0&lt;/version&gt;
+  &lt;scope&gt;test&lt;/scope&gt;
+&lt;/dependency&gt;</code></pre>
+<pre data-file="DriverModule.java" data-run="guice"><code>import com.google.inject.AbstractModule;
+import com.google.inject.Provides;
+import org.openqa.selenium.WebDriver;
+
+public class DriverModule extends AbstractModule {
+
+    // No bind() calls are needed in configure(); this @Provides method IS the
+    // binding for WebDriver. Because it is not annotated @Singleton, Guice
+    // calls it again for every request, so every Provider.get() is a new browser.
+    @Provides
+    WebDriver provideDriver() {
+        return ConfigDrivenFactory.create();   // style 7 decides, style 2 constructs
+    }
+}</code></pre>
+<pre data-file="GuiceDriverTest.java" data-run="guice"><code>import jakarta.inject.Inject;
+import jakarta.inject.Provider;
+
+import org.openqa.selenium.WebDriver;
+import org.testng.Assert;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Guice;
+import org.testng.annotations.Test;
+
+@Guice(modules = DriverModule.class)
+public class GuiceDriverTest {
+
+    // Injecting WebDriver directly would start a browser when TestNG creates
+    // the test instance, once for the whole class. Injecting a Provider
+    // defers creation to the moment get() is called, inside @BeforeMethod.
+    @Inject
+    private Provider&lt;WebDriver&gt; drivers;
+
+    @BeforeMethod(alwaysRun = true)
+    public void start() {
+        DriverManager.set(drivers.get());   // style 5 keeps it per thread
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void stop() {
+        DriverManager.quit();
+    }
+
+    @Test
+    public void titleIsSwagLabs() {
+        WebDriver driver = DriverManager.get();
+        driver.get("https://www.saucedemo.com");
+        System.out.println("Injected " + driver.getClass().getSimpleName() + " -&gt; " + driver.getTitle());
+        Assert.assertEquals(driver.getTitle(), "Swag Labs");
+    }
+}</code></pre>
+<pre data-output="guice" data-main="GuiceDriverTest"><code class="bash">Injected ChromeDriver -&gt; Swag Labs
+PASSED: GuiceDriverTest.titleIsSwagLabs</code></pre>
+    <p>What DI adds is substitution without edits: a second module, say <code>GridDriverModule</code>, can provide a <code>RemoteWebDriver</code> and be selected per suite with <code>&lt;parameter name="guice-module"&gt;</code> or a module factory, and page objects can themselves receive the driver through their constructors instead of calling a static <code>DriverManager</code>. What it costs is a container, its lifecycle rules and a steeper learning curve for new team members.</p>
+    <p><b>Spring.</b> In a Spring-based framework the equivalent is a <code>@Configuration</code> class with a <code>@Bean @Scope("prototype") WebDriver webDriver()</code> method that calls the same factory, a test class that extends <code>AbstractTestNGSpringContextTests</code> (from <code>spring-test</code>) or uses <code>@SpringBootTest</code>, and an injected <code>ObjectProvider&lt;WebDriver&gt;</code>, which plays the part of Guice's <code>Provider</code>. Prototype scope matters: a default singleton-scoped bean would recreate the problem of style 4.</p>
+  </section>
+
+  <section><h2>11. The main program: styles 5 and 7 combined, two tests in parallel</h2>
+    <p>This is the configuration most frameworks run in production: <code>Config</code> decides, <code>DriverFactory</code> constructs, <code>DriverManager</code> stores per thread, <code>BaseTest</code> wires TestNG. The two test methods below log in with the same user; test A adds one product to the cart and expects the badge to read <code>1</code>, test B expects no badge at all. If the two threads shared a browser, B would see A's badge. Each line printed carries the thread name and the session id so the isolation can be read directly from the log. The final <code>BaseTest</code> replaces the fixed browser of Section 7 with the config-driven call and prints the lifecycle events:</p>
+<pre data-file="BaseTest.java" data-run="parallel"><code>import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.remote.RemoteWebDriver;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+
+public abstract class BaseTest {
+
+    @BeforeMethod(alwaysRun = true)
+    public void startDriver() {
+        // Style 7 chooses browser and headless flag from -D / env / file;
+        // style 5 stores the result in this thread's slot.
+        WebDriver driver = ConfigDrivenFactory.create();
+        DriverManager.set(driver);
+        System.out.println("[" + Thread.currentThread().getName() + "] START session="
+                + ((RemoteWebDriver) driver).getSessionId());
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void stopDriver() {
+        System.out.println("[" + Thread.currentThread().getName() + "] QUIT  session="
+                + ((RemoteWebDriver) DriverManager.get()).getSessionId());
+        DriverManager.quit();
+    }
+
+    protected WebDriver driver() {
+        return DriverManager.get();
+    }
+}</code></pre>
+<pre data-file="ParallelIsolationTest.java" data-run="parallel"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.remote.RemoteWebDriver;
+import org.testng.Assert;
+import org.testng.annotations.Test;
+
+public class ParallelIsolationTest extends BaseTest {
+
+    // 1. A log prefix with the worker thread and the first 8 characters of
+    //    the session id. Two different ids on two threads is the proof.
+    private String tag() {
+        String session = ((RemoteWebDriver) driver()).getSessionId().toString();
+        return "[" + Thread.currentThread().getName() + " session=" + session.substring(0, 8) + "] ";
+    }
+
+    // 2. Shared login step. driver() reads this thread's slot every time;
+    //    no field holds the driver, so nothing is shared between threads.
+    private void login() {
+        driver().get(Config.get("base.url", "https://www.saucedemo.com"));
+        driver().findElement(By.id("user-name")).sendKeys("standard_user");
+        driver().findElement(By.id("password")).sendKeys("secret_sauce");
+        driver().findElement(By.id("login-button")).click();
+    }
+
+    // 3. Test A changes state in ITS browser: one product goes into the cart.
+    @Test
+    public void addToCartShowsBadgeOne() {
+        login();
+        System.out.println(tag() + "logged in, adding first item");
+        driver().findElement(By.cssSelector("button.btn_inventory")).click();
+        String badge = driver().findElement(By.cssSelector(".shopping_cart_badge")).getText();
+        System.out.println(tag() + "cart badge = " + badge);
+        Assert.assertEquals(badge, "1");
+    }
+
+    // 4. Test B, on the other thread, must see a cart with no badge at all.
+    //    findElements returns an empty list instead of throwing when absent.
+    @Test
+    public void freshSessionHasEmptyCart() {
+        login();
+        System.out.println(tag() + "logged in, checking cart is empty");
+        int badges = driver().findElements(By.cssSelector(".shopping_cart_badge")).size();
+        System.out.println(tag() + "cart badges found = " + badges);
+        Assert.assertEquals(badges, 0);
+    }
+}</code></pre>
+    <p><code>testng.xml</code> at the project root asks for two worker threads, one per method:</p>
+<pre><code class="xml">&lt;!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd"&gt;
+&lt;suite name="Parallel Isolation Suite" parallel="methods" thread-count="2"&gt;
+  &lt;test name="Parallel"&gt;
+    &lt;classes&gt;
+      &lt;class name="ParallelIsolationTest"/&gt;
+    &lt;/classes&gt;
+  &lt;/test&gt;
+&lt;/suite&gt;</code></pre>
+    <p>The relevant parts of <code>pom.xml</code> (Chapter 2.2 has the full file):</p>
+<pre><code class="xml">&lt;dependencies&gt;
+  &lt;dependency&gt;
+    &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+    &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+    &lt;version&gt;4.27.0&lt;/version&gt;
+  &lt;/dependency&gt;
+  &lt;dependency&gt;
+    &lt;groupId&gt;org.testng&lt;/groupId&gt;
+    &lt;artifactId&gt;testng&lt;/artifactId&gt;
+    &lt;version&gt;7.10.2&lt;/version&gt;
+    &lt;scope&gt;test&lt;/scope&gt;
+  &lt;/dependency&gt;
+&lt;/dependencies&gt;
+&lt;build&gt;
+  &lt;plugins&gt;
+    &lt;plugin&gt;
+      &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+      &lt;artifactId&gt;maven-surefire-plugin&lt;/artifactId&gt;
+      &lt;version&gt;3.5.2&lt;/version&gt;
+      &lt;configuration&gt;
+        &lt;suiteXmlFiles&gt;&lt;suiteXmlFile&gt;testng.xml&lt;/suiteXmlFile&gt;&lt;/suiteXmlFiles&gt;
+      &lt;/configuration&gt;
+    &lt;/plugin&gt;
+  &lt;/plugins&gt;
+&lt;/build&gt;</code></pre>
+<pre><code class="bash">mvn -q test -Dbrowser=chrome</code></pre>
+<pre data-output="parallel" data-main="ParallelIsolationTest"><code class="bash">[TestNG-test=Parallel-1] START session=a3f9c1e07b2d4e5f8a6b1c2d3e4f5a6b
+[TestNG-test=Parallel-2] START session=5d8e2b4c9f1a4b7c8d9e0f1a2b3c4d5e
+[TestNG-test=Parallel-2 session=5d8e2b4c] logged in, checking cart is empty
+[TestNG-test=Parallel-1 session=a3f9c1e0] logged in, adding first item
+[TestNG-test=Parallel-2 session=5d8e2b4c] cart badges found = 0
+[TestNG-test=Parallel-1 session=a3f9c1e0] cart badge = 1
+[TestNG-test=Parallel-2] QUIT  session=5d8e2b4c9f1a4b7c8d9e0f1a2b3c4d5e
+[TestNG-test=Parallel-1] QUIT  session=a3f9c1e07b2d4e5f8a6b1c2d3e4f5a6b
+
+===============================================
+Parallel Isolation Suite
+Total tests run: 2, Passes: 2, Failures: 0, Skips: 0
+===============================================</code></pre>
+    <h3>11.1 Reading the output</h3>
+    <p><b>Two threads, two session ids.</b> TestNG names its worker threads <code>TestNG-test=&lt;test name&gt;-&lt;n&gt;</code>. Thread 1 holds session <code>a3f9c1e0…</code> from <code>START</code> to <code>QUIT</code>, thread 2 holds <code>5d8e2b4c…</code>; the ids never cross. Each id is the identifier chromedriver assigned in its <code>new session</code> response (Chapter 1.2), so two ids means two chromedriver sessions and two Chrome processes.</p>
+    <p><b>The interleaving does not matter.</b> Thread 2 checked its cart before thread 1 added an item, and would have found zero badges in any order, because the cart it looked at belongs to a different browser profile. Run the same suite with style 4 and <code>freshSessionHasEmptyCart</code> fails whenever it happens to run second.</p>
+    <p><b>Configuration is visible once.</b> <code>-Dbrowser=chrome</code> on the command line won over <code>config.properties</code>; dropping it would select the file's value, and a CI job can set <code>BROWSER</code> in the environment instead. Nothing in the test classes changed between those runs, which is the goal of the chapter.</p>
+    <p><b>Quit happens in <code>@AfterMethod</code>, not in the test.</b> If <code>addToCartShowsBadgeOne</code> threw at the badge lookup, <code>stopDriver</code> would still run on that thread because of <code>alwaysRun = true</code>, and the slot would be removed before the pool thread picked up its next method.</p>
+  </section>
+
+  <section><h2>12. Comparison and the industry recommendation</h2>
+    <table>
+      <tr><th>Style</th><th>Thread-safe?</th><th>Parallel-ready?</th><th>Testability</th><th>Boilerplate</th><th>Where used</th></tr>
+      <tr><td>1. if/else on <code>String</code></td><td>Yes (stateless)</td><td>Only if caller stores per thread</td><td>Low: strings, no seam for substitution</td><td>Low</td><td>Tutorials, first scripts, legacy suites</td></tr>
+      <tr><td>2. <code>enum</code> + <code>switch</code></td><td>Yes (stateless)</td><td>Only if caller stores per thread</td><td>Medium: typed input, compile-time checks</td><td>Low</td><td>Default construction style in most frameworks</td></tr>
+      <tr><td>3. <code>Map</code> of <code>Supplier</code></td><td>Yes for reads; registration must precede tests</td><td>Only if caller stores per thread</td><td>High: entries replaceable at run time</td><td>Low to medium</td><td>Frameworks that register remote or custom browsers</td></tr>
+      <tr><td>4. Singleton</td><td>Creation only; use is not</td><td>No: one browser for all threads</td><td>Low: hidden global state</td><td>Low</td><td>Old sequential suites; to be replaced</td></tr>
+      <tr><td>5. <code>ThreadLocal</code> manager</td><td>Yes</td><td>Yes: one session per thread</td><td>Medium: static access, but a single seam in <code>set</code></td><td>Medium (manager + base class)</td><td>Industry standard for TestNG and JUnit parallel runs</td></tr>
+      <tr><td>6. Builder</td><td>Yes (new builder per call)</td><td>Only if caller stores per thread</td><td>High: local and remote through one chain</td><td>Medium to high</td><td>Frameworks spanning local, Grid and cloud providers</td></tr>
+      <tr><td>7. Config-driven</td><td>Yes (reads only)</td><td>Depends on the storage style it feeds</td><td>High: behaviour changes without code edits</td><td>Low (one <code>Config</code> class)</td><td>Every framework that runs in more than one environment</td></tr>
+      <tr><td>8. DI (Guice / Spring)</td><td>Yes with <code>Provider</code> and non-singleton scope</td><td>Yes when combined with per-thread storage</td><td>Highest: swap modules, inject into page objects</td><td>High (container, modules, lifecycle)</td><td>Large frameworks already using Guice or Spring</td></tr>
+    </table>
+    <p><b>Recommendation.</b> Build the factory from three parts: an <code>enum Browser</code> with a <code>switch</code> (or a <code>Map</code> of suppliers if browsers are registered at run time) for construction, a <code>ThreadLocal</code> <code>DriverManager</code> with <code>set</code>/<code>get</code>/<code>quit</code> wired to <code>@BeforeMethod</code>/<code>@AfterMethod</code> for storage, and a <code>Config</code> class with the precedence command line, environment, file, default for the decision. Add a builder when the same factory must produce local and remote drivers with several optional settings. Move to DI only when the framework is already a Guice or Spring application, because the container then also injects page objects and services; adopting a container for the driver alone is not worth its cost. Replace string if/else chains and singletons when you find them: the first is a type-safety gap, the second is the most common root cause of a suite that cannot be parallelised (Section S12 covers the wider framework layout).</p>
+  </section>
+
+  <section><h2>13. Common mistakes</h2>
+    <ul>
+      <li>A <code>static WebDriver driver</code> field in <code>BaseTest</code>: it is style 4 without the name, and the first <code>parallel="methods"</code> run fails with mixed-up pages or <code>NoSuchSessionException</code>.</li>
+      <li>Copying <code>DriverManager.get()</code> into an instance field of the test class or a page object: TestNG shares one test instance across threads, so the field is shared too.</li>
+      <li>Calling <code>ThreadLocal.set</code> without ever calling <code>remove()</code>: a reused pool thread hands the next test a quit driver.</li>
+      <li>Creating the driver in <code>@BeforeClass</code> while running <code>parallel="methods"</code>: the methods of that class share one browser; use <code>@BeforeMethod</code>, or switch to <code>parallel="classes"</code> deliberately.</li>
+      <li>Comparing browser names with <code>==</code> or without normalising case in a string factory, so <code>"Chrome"</code> from a CI variable reaches the exception branch.</li>
+      <li>Reading <code>System.getProperty("browser")</code> directly in several classes instead of through one <code>Config</code> class: the precedence rules drift apart and two tests disagree about the browser.</li>
+      <li>Injecting <code>WebDriver</code> itself rather than <code>Provider&lt;WebDriver&gt;</code> in a Guice test, which starts the browser when the class is instantiated and reuses it for every method.</li>
+    </ul>
+  </section>
+
+  <section><h2>14. Rules to remember</h2>
+    <ol>
+      <li>Tests depend on the <code>WebDriver</code> interface and a factory call; they never name <code>ChromeDriver</code>.</li>
+      <li>Decision, construction and storage are three separate responsibilities: <code>Config</code>, <code>DriverFactory</code>, <code>DriverManager</code>.</li>
+      <li>Represent the browser as an <code>enum</code>; convert text to it in exactly one place with a helpful error.</li>
+      <li>One session per thread: <code>ThreadLocal</code> with <code>set</code> in <code>@BeforeMethod</code>, <code>quit</code> plus <code>remove</code> in <code>@AfterMethod(alwaysRun = true)</code>.</li>
+      <li>A singleton or static driver field is incompatible with parallel execution, no matter how it is synchronised.</li>
+      <li>Configuration precedence is command line, environment variable, properties file, default, and the chosen source is logged at start-up.</li>
+      <li>Use a builder for many optional settings including a remote URL; use DI when the framework already has a container.</li>
+    </ol>
+  </section>
+
+  <section><h2>15. Interview questions</h2>
+    <p><b>Q1. What is a driver factory and why does every framework have one?</b><br>A single class that converts a request (browser, headless, remote or local) into a <code>WebDriver</code> instance, so that tests contain no <code>new ChromeDriver()</code> and environment differences are handled once rather than in every test file.</p>
+    <p><b>Q2. Name the driver factory styles you know and the one you use.</b><br>if/else on a string, enum with switch, map of suppliers, singleton, <code>ThreadLocal</code> manager, builder, config-driven, and dependency injection. In practice: enum/switch for construction, <code>ThreadLocal</code> for storage, a <code>Config</code> class for the decision.</p>
+    <p><b>Q3. Why is a singleton <code>WebDriver</code> a problem?</b><br>A singleton is one instance per JVM, so all parallel threads drive the same browser: navigations and clicks from different tests interleave and tests fail unpredictably. <code>synchronized</code> on the accessor only prevents double creation; it cannot make the shared session safe.</p>
+    <p><b>Q4. How does <code>ThreadLocal&lt;WebDriver&gt;</code> solve it?</b><br><code>ThreadLocal</code> keeps a separate value for each thread; <code>set</code> in <code>@BeforeMethod</code> stores this thread's driver, <code>get</code> in the test reads only that one, and <code>quit</code> plus <code>remove</code> in <code>@AfterMethod</code> ends it. Static access remains, but the state is per thread.</p>
+    <p><b>Q5. Why must you call <code>remove()</code> on the <code>ThreadLocal</code>?</b><br>TestNG reuses worker threads. Without <code>remove()</code> the slot still references the quit driver and the next test on that thread gets a <code>NoSuchSessionException</code>; it also leaks the object for the life of the thread.</p>
+    <p><b>Q6. What does an <code>enum Browser</code> give you over a <code>String</code>?</b><br>Compile-time checking of callers, a switch expression that must be exhaustive, and one conversion point <code>Browser.from(String)</code> that normalises case and reports the allowed values when configuration is wrong.</p>
+    <p><b>Q7. When would you prefer a <code>Map&lt;Browser, Supplier&lt;WebDriver&gt;&gt;</code> over a switch?</b><br>When entries must be registered or replaced at run time, for example a listener that swaps the Chrome supplier for a <code>RemoteWebDriver</code> lambda when a Grid URL is present; the map removes the branching code entirely.</p>
+    <p><b>Q8. What is the configuration precedence in your framework and why that order?</b><br>Command-line <code>-D</code> property, then environment variable, then <code>config.properties</code>, then a default in code. The most specific and most deliberate source wins: a developer overriding a CI job must not have to edit the job, and CI must not have to edit the file.</p>
+    <p><b>Q9. Where does <code>quit()</code> belong and which annotation attribute matters?</b><br>In <code>@AfterMethod(alwaysRun = true)</code> of the base test (or a <code>finally</code> block in a plain program). <code>alwaysRun</code> ensures teardown runs after a failed setup or test so no browser process is orphaned.</p>
+    <p><b>Q10. What does a builder add to a factory?</b><br>A readable chain for many optional settings and one entry point that yields either a local driver or a <code>RemoteWebDriver</code> depending on whether <code>remote(url)</code> was called, with the same options object in both cases.</p>
+    <p><b>Q11. In Guice, why inject <code>Provider&lt;WebDriver&gt;</code> instead of <code>WebDriver</code>?</b><br>Direct injection constructs the browser when the test instance is created, once per class and before <code>@BeforeMethod</code>. A <code>Provider</code> defers creation to <code>get()</code>, so each method obtains its own instance at the right moment and can store it per thread.</p>
+    <p><b>Q12. A suite passes sequentially and fails with <code>parallel="methods"</code>. What do you check first?</b><br>Where the driver is stored: a static field, a singleton, an instance field of the test class, or a driver created in <code>@BeforeClass</code>. Any of these shares one session across threads; the fix is a <code>ThreadLocal</code> manager with per-method setup and teardown.</p>
+    <p><a class="qa-chip" href="interview-sel-3-6-qa.html"><span class="tag Interview">Interview</span>S3.6 Question Bank (30 Questions) &rarr;</a></p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

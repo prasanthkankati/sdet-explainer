@@ -1,0 +1,321 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 4.6: XPath Advanced</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>4.6 XPath Advanced: ends-with Workaround, translate(), string-length(), count(), position(), Union |, Dynamic XPath</h1>
+
+  <section><h2>1. Advanced XPath in one minute</h2>
+    <p class="def">Browsers implement <b>XPath 1.0</b> (1999) and nothing newer. XPath 1.0 has a small, fixed function library: string functions (<code>contains</code>, <code>starts-with</code>, <code>substring</code>, <code>substring-before</code>, <code>substring-after</code>, <code>string-length</code>, <code>normalize-space</code>, <code>translate</code>, <code>concat</code>), node-set functions (<code>count</code>, <code>position</code>, <code>last</code>, <code>name</code>, <code>local-name</code>), boolean functions (<code>not</code>, <code>true</code>, <code>false</code>, <code>boolean</code>) and number functions (<code>number</code>, <code>sum</code>, <code>floor</code>, <code>ceiling</code>, <code>round</code>). Functions added in XPath 2.0 and later, such as <code>ends-with()</code>, <code>lower-case()</code>, <code>matches()</code> and <code>upper-case()</code>, do not exist in Chrome, Firefox or Edge, and a locator that uses them fails at evaluation time. This chapter shows the eight patterns that solve the real problems within the 1.0 library, plus the Java side: building XPath strings safely from test data.</p>
+    <p>The eight patterns, in the order this chapter explains them:</p>
+    <ol>
+      <li><b>ends-with workaround.</b> <code>substring(@id, string-length(@id) - string-length('suffix') + 1) = 'suffix'</code> &mdash; the 1.0 replacement for the missing <code>ends-with()</code>.</li>
+      <li><b>Case-insensitive match with <code>translate()</code>.</b> <code>contains(translate(text(),'ABC...','abc...'),'bike')</code> &mdash; maps upper case to lower case before comparing.</li>
+      <li><b>Length filter with <code>string-length()</code>.</b> <code>string-length(text()) &gt; 10</code> &mdash; selects by the length of a text or attribute.</li>
+      <li><b>Counting with <code>count()</code>.</b> <code>count(//div[@class='inventory_item'])</code> &mdash; a number, obtained in Java through <code>executeScript</code> or by <code>findElements(...).size()</code>.</li>
+      <li><b>Position ranges with <code>position()</code> and <code>last()</code>.</b> <code>//div[@class='inventory_item'][position() &lt;= 3]</code> &mdash; the first three siblings.</li>
+      <li><b>Union with <code>|</code>.</b> <code>//a | //button</code> &mdash; one node set from two expressions, in document order.</li>
+      <li><b>Negation with <code>not()</code>.</b> <code>not(contains(@class,'disabled'))</code> &mdash; excludes nodes that match a condition.</li>
+      <li><b>Dynamic XPath.</b> <code>String.format("//div[text()='%s']/following-sibling::div//button", name)</code> wrapped in a method <code>By byItemName(String)</code>, with correct quoting for user data.</li>
+    </ol>
+    <p>Industry use: patterns 7 and 8 appear in every framework; 2 and 5 are common; 1 and 3 are occasional and often better written in CSS or Java; 4 is usually replaced by <code>findElements().size()</code>; 6 is used for "either of these two controls" waits.</p>
+  </section>
+
+  <section><h2>2. Why the browser limits you to XPath 1.0</h2>
+    <p>Selenium does not contain an XPath engine. For <code>By.xpath</code> the driver calls the page's own <code>document.evaluate(expression, contextNode, null, resultType, null)</code>, part of the DOM standard, and every major browser implements that method against the XPath 1.0 specification only. The W3C never required browsers to ship XPath 2.0 or 3.1, and none did. Consequences for an SDET:</p>
+    <ul>
+      <li><code>ends-with()</code>, <code>lower-case()</code>, <code>upper-case()</code>, <code>matches()</code>, <code>tokenize()</code>, <code>replace()</code> are unavailable. Using one throws <code>InvalidSelectorException</code> with a message such as <code>The string '//button[ends-with(@id,'x')]' is not a valid XPath expression</code>.</li>
+      <li>There are no regular expressions. Case-insensitive and pattern matching must be built from <code>translate()</code>, <code>contains()</code>, <code>starts-with()</code> and <code>substring()</code>.</li>
+      <li>An expression can return a node set, a string, a number or a boolean, but WebDriver's Find Element accepts node sets of elements only. A <code>count()</code> or a <code>string-length()</code> at the top level must be evaluated through <code>JavascriptExecutor</code> or replaced by Java code.</li>
+      <li>Tools that run XPath outside the browser (IDE plugins, Java's <code>javax.xml.xpath</code>, Saxon) may support 2.0 or 3.1, so an expression validated there can still fail in Selenium. Validate in DevTools with <code>$x("...")</code>, which uses the same engine the driver uses.</li>
+    </ul>
+    <p>All examples use the inventory page of <code>https://www.saucedemo.com</code>. Each of the six product cards is a <code>div.inventory_item</code> containing <code>div.inventory_item_name</code> (inside an <code>a</code> inside <code>div.inventory_item_label</code>), <code>div.inventory_item_price</code> and a <code>button.btn_inventory</code> whose <code>id</code> is <code>add-to-cart-&lt;slug&gt;</code>; the two latter nodes sit in a sibling <code>div.pricebar</code>. Chapter 4.5 drew the full fragment.</p>
+  </section>
+
+  <section><h2>3. The patterns one by one</h2>
+
+    <h3>3.1 Pattern 1: ends-with workaround with <code>substring()</code> and <code>string-length()</code></h3>
+    <p><code>substring(string, start)</code> returns the part of a string from position <code>start</code> (1-based) to the end. If the string ends with a suffix of length <i>n</i>, that suffix starts at position <code>string-length(string) - n + 1</code>. Comparing the substring from that position with the suffix is therefore an exact "ends with" test.</p>
+<pre><code class="bash">//button[substring(@id, string-length(@id) - string-length('-backpack') + 1) = '-backpack']</code></pre>
+    <p>For <code>id="add-to-cart-sauce-labs-backpack"</code>: the id is 31 characters, the suffix 9, so the substring starts at 23 and equals <code>-backpack</code>; the predicate is true. For <code>add-to-cart-sauce-labs-bike-light</code> the substring is <code>ike-light</code> and the predicate is false. Match on saucedemo: one button, <code>add-to-cart-sauce-labs-backpack</code>. Two notes. <code>contains(@id,'backpack')</code> is often "good enough" but it also matches <code>remove-sauce-labs-backpack</code> after the item is in the cart, which is exactly the kind of false positive the suffix test avoids. And the CSS attribute selector <code>button[id$='-backpack']</code> (Chapter 4.3) says the same thing in twelve characters; use the XPath form only when the rest of the expression already requires XPath.</p>
+
+    <h3>3.2 Pattern 2: case-insensitive matching with <code>translate()</code></h3>
+    <p><code>translate(string, from, to)</code> replaces every character of <code>string</code> that appears in <code>from</code> with the character at the same position in <code>to</code>. Passing the upper-case alphabet as <code>from</code> and the lower-case alphabet as <code>to</code> lower-cases the text; the comparison value must then be written in lower case.</p>
+<pre><code class="bash">//div[@class='inventory_item_name'][contains(translate(text(),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'bike light')]</code></pre>
+    <p>Match: <code>Sauce Labs Bike Light</code>, whether the page renders it as <code>Bike Light</code>, <code>BIKE LIGHT</code> or <code>bike light</code>. This matters when CSS <code>text-transform: uppercase</code> is applied, because <code>text()</code> sees the source text while a human reads the transformed text, and when product names are entered by content editors with inconsistent capitalisation. Limitations: only the 26 ASCII letters are mapped unless you extend both alphabets (for example with <code>ÄÖÜ</code> / <code>äöü</code>); accented characters need their own pairs. <code>translate()</code> can also delete characters: when <code>to</code> is shorter than <code>from</code>, the unmatched characters are removed, so <code>translate(text(), ' ', '')</code> strips spaces.</p>
+
+    <h3>3.3 Pattern 3: length filter with <code>string-length()</code></h3>
+    <p><code>string-length(string)</code> returns the number of characters. Used in a predicate it selects by length, which is useful to skip placeholder cells, to find truncated labels, or to detect values that exceed a field limit.</p>
+<pre><code class="bash">//div[@class='inventory_item_name'][string-length(text()) &gt; 10]        → all six names (shortest is 17)
+//div[@class='inventory_item_name'][string-length(text()) &gt; 22]        → Sauce Labs Bolt T-Shirt (23), Sauce Labs Fleece Jacket (24), Test.allTheThings() T-Shirt (Red) (33)
+//div[@class='inventory_item_desc'][string-length(normalize-space()) = 0] → nothing: no card has an empty description</code></pre>
+    <p>Write <code>normalize-space()</code> rather than <code>text()</code> inside <code>string-length()</code> when whitespace or line breaks may surround the text, otherwise the length includes them. Note that <code>&gt;</code> and <code>&lt;</code> are plain operators in the XPath string; they only need escaping when the XPath is written inside an XML or HTML file, not in a Java string.</p>
+
+    <h3>3.4 Pattern 4: counting with <code>count()</code></h3>
+    <p><code>count(node-set)</code> returns a number. A top-level number is not an element, so <code>findElement</code> cannot return it; there are two ways to use it in Java, and a third way to use it inside a predicate where it does produce elements.</p>
+<pre><code class="bash">count(//div[@class='inventory_item'])                                       → 6 (number; evaluate with executeScript)
+//div[@class='inventory_list'][count(div[@class='inventory_item']) = 6]     → the list div, only when it has exactly six cards
+//div[@class='inventory_item'][count(.//button) = 1]                        → every card with exactly one button (all six)</code></pre>
+    <p>Way A, through JavaScript, runs the same engine the driver uses and returns the number directly:</p>
+<pre><code class="bash">Object n = ((JavascriptExecutor) driver).executeScript(
+    "return document.evaluate(arguments[0], document, null, XPathResult.NUMBER_TYPE, null).numberValue;",
+    "count(//div[@class='inventory_item'])");          // Long 6</code></pre>
+    <p>Way B, <code>driver.findElements(By.xpath("//div[@class='inventory_item']")).size()</code>, is what frameworks actually use: it is plain Selenium, returns <code>0</code> instead of throwing when nothing matches, and the elements are available for further assertions. The predicate form is the one worth remembering, because it lets a locator depend on the structure of a container ("the table whose row count is 0", "the card with two buttons").</p>
+
+    <h3>3.5 Pattern 5: position ranges with <code>position()</code> and <code>last()</code></h3>
+    <p><code>position()</code> returns the 1-based index of the current node within the node list of the current step; <code>last()</code> returns the size of that list. A bare number <code>[3]</code> is shorthand for <code>[position() = 3]</code>. Ranges and arithmetic make slicing possible without Java loops.</p>
+<pre><code class="bash">//div[@class='inventory_item'][position() &lt;= 3]       → first three cards (Backpack, Bike Light, Bolt T-Shirt)
+//div[@class='inventory_item'][position() &gt; last() - 2] → last two cards (Onesie, Test.allTheThings() T-Shirt (Red))
+//div[@class='inventory_item'][last()]                   → the sixth card
+(//button[contains(@class,'btn_inventory')])[last()]     → the last inventory button on the page
+//div[@class='inventory_item'][position() mod 2 = 0]     → every second card (2nd, 4th, 6th)</code></pre>
+    <p>The warning from Chapter 4.5 applies: position is evaluated per parent. All six cards share one parent, so <code>[position() &lt;= 3]</code> yields three. For nodes spread across different parents, wrap the path in parentheses before slicing: <code>(//div[@class='inventory_item_name'])[position() &lt;= 3]</code>.</p>
+
+    <h3>3.6 Pattern 6: union with <code>|</code></h3>
+    <p>The <code>|</code> operator combines two node sets into one, removes duplicates and returns the result in document order. It is not "or" inside a predicate (<code>[@a or @b]</code>, Chapter 4.4); it joins whole expressions that may select unrelated elements.</p>
+<pre><code class="bash">//a | //button                                                           → every link and every button, document order
+//div[@class='inventory_item_name'] | //button[contains(@class,'btn_inventory')]   → 12 nodes: name, button, name, button, ...
+//h3[@data-test='error'] | //span[@class='title']                        → the error banner on failure OR the page title on success</code></pre>
+    <p>The third line is the practical case: after submitting a form, either an error element or a success element appears. One <code>findElement</code> on the union, inside an explicit wait, returns whichever arrived first; the test then inspects its tag or text. Match counts on the inventory page: <code>//a | //button</code> yields 24 (6 image links, 6 title links, the cart link, 3 footer social links, 6 inventory buttons, the menu open and close buttons). The union cannot be used with <code>By.cssSelector</code>; CSS uses the comma list <code>a, button</code> for the same purpose.</p>
+
+    <h3>3.7 Pattern 7: negation with <code>not()</code></h3>
+    <p><code>not(boolean)</code> inverts a condition. It is how a locator excludes states that are present in the DOM but not wanted: disabled buttons, hidden rows, already-selected options, placeholder cells.</p>
+<pre><code class="bash">//button[not(@disabled)]                                                         → buttons without a disabled attribute
+//button[contains(@class,'btn_inventory') and not(contains(@class,'btn_secondary'))]  → "Add to cart" buttons only (not "Remove")
+//tr[not(contains(@class,'hidden')) and not(td[@class='placeholder'])]            → visible, real rows
+//div[@class='inventory_item'][not(.//button[text()='Remove'])]                  → cards not yet in the cart</code></pre>
+    <p>On saucedemo nothing is disabled, but the button class changes from <code>btn_primary</code> to <code>btn_secondary</code> when the item is in the cart, so the second line gives 6 matches on a fresh page and 5 after one click; the program below shows exactly that. The last line is <code>not()</code> applied to a node set: a node set is true when non-empty, so <code>not(.//button[text()='Remove'])</code> means "has no Remove button". Prefer <code>not(@disabled)</code> over <code>@disabled='false'</code>: a disabled control carries the attribute with an empty or <code>"disabled"</code> value, never the string <code>false</code>.</p>
+
+    <h3>3.8 Pattern 8: dynamic XPath built in Java</h3>
+    <p>A <b>dynamic XPath</b> is an expression assembled at run time from test data, so that one locator method serves every row, product or user. The shape is a template with a placeholder, filled with <code>String.format</code> and returned as a <code>By</code> from a method, which is then used by page objects (Chapter 4.8).</p>
+<pre><code class="bash">template : //div[@class='inventory_item_name' and text()='%s']/ancestor::div[@class='inventory_item_label']/following-sibling::div[@class='pricebar']//button
+name     : Sauce Labs Onesie
+result   : //div[@class='inventory_item_name' and text()='Sauce Labs Onesie']/ancestor::div[@class='inventory_item_label']/following-sibling::div[@class='pricebar']//button
+match    : the button with id add-to-cart-sauce-labs-onesie</code></pre>
+    <p>The brief form <code>//div[text()='%s']/following-sibling::div//button</code> is the same idea on a page where the name and the price bar are direct siblings; on saucedemo the name sits inside an <code>a</code> inside the label, so the expression climbs with <code>ancestor::</code> first (Chapter 4.5). The danger of dynamic XPath is <b>injection</b>: a name containing a single quote, such as <code>Bob's Bike</code>, ends the string literal early and produces <code>text()='Bob's Bike'</code>, which is a syntax error (<code>InvalidSelectorException</code>) or, with crafted input, a different query. XPath 1.0 has no escape character inside literals. The fix is a helper that chooses the quote style, falling back to <code>concat()</code> when both quote kinds are present; Section 5 shows it.</p>
+  </section>
+
+  <section><h2>4. The complete program</h2>
+    <p>The program logs in and demonstrates the eight patterns in order on the inventory page, printing the matched text or count for each, then uses the dynamic <code>byItemName</code> locator to add a product and verifies through the cart badge. Pattern 7 is shown before and after a click so that the <code>not()</code> condition visibly changes the result.</p>
+<pre data-file="XpathAdvancedDemo.java" data-run="xpadv"><code>import java.time.Duration;
+import java.util.List;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+
+public class XpathAdvancedDemo {
+
+    // Pattern 8: one method, any product. The literal is quoted safely by xpathLiteral.
+    static By byItemName(String name) {
+        return By.xpath(String.format(
+                "//div[@class='inventory_item_name' and text()=%s]"
+              + "/ancestor::div[@class='inventory_item_label']"
+              + "/following-sibling::div[@class='pricebar']//button",
+                xpathLiteral(name)));
+    }
+
+    // Turns any Java string into a valid XPath 1.0 string literal.
+    // No quote      -&gt; 'text'      Only '  -&gt; "text"
+    // Both ' and "  -&gt; concat('a', "'", 'b')  (XPath has no escape character)
+    static String xpathLiteral(String s) {
+        if (!s.contains("'"))  return "'" + s + "'";
+        if (!s.contains("\"")) return "\"" + s + "\"";
+        return "concat('" + s.replace("'", "', \"'\", '") + "')";
+    }
+
+    static String names(List&lt;WebElement&gt; els) {
+        StringBuilder sb = new StringBuilder("[");
+        for (WebElement e : els) sb.append(sb.length() &gt; 1 ? ", " : "").append(e.getText());
+        return sb.append("]").toString();
+    }
+
+    public static void main(String[] args) {
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1280,900");
+        WebDriver driver = new ChromeDriver(options);
+        driver.manage().timeouts().implicitlyWait(Duration.ofSeconds(5));
+
+        try {
+            driver.get("https://www.saucedemo.com");
+            driver.findElement(By.id("user-name")).sendKeys("standard_user");
+            driver.findElement(By.id("password")).sendKeys("secret_sauce");
+            driver.findElement(By.id("login-button")).click();
+
+            // 1. ends-with workaround: substring from (length - suffix length + 1).
+            WebElement endsWith = driver.findElement(By.xpath(
+                    "//button[substring(@id, string-length(@id) - string-length('-backpack') + 1) = '-backpack']"));
+            System.out.println("1 ends-with          : " + endsWith.getDomAttribute("id"));
+
+            // 2. translate(): lower-case the text, then compare in lower case.
+            WebElement ci = driver.findElement(By.xpath(
+                    "//div[@class='inventory_item_name'][contains(translate(text(),"
+                  + "'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'bike light')]"));
+            System.out.println("2 translate()        : " + ci.getText());
+
+            // 3. string-length(): names longer than 22 characters.
+            List&lt;WebElement&gt; longNames = driver.findElements(By.xpath(
+                    "//div[@class='inventory_item_name'][string-length(text()) &gt; 22]"));
+            System.out.println("3 string-length &gt; 22 : " + names(longNames));
+
+            // 4. count(): a number, so evaluate it with the browser's own engine;
+            //    findElements().size() is the everyday equivalent.
+            Object count = ((JavascriptExecutor) driver).executeScript(
+                    "return document.evaluate(arguments[0], document, null, XPathResult.NUMBER_TYPE, null).numberValue;",
+                    "count(//div[@class='inventory_item'])");
+            int size = driver.findElements(By.xpath("//div[@class='inventory_item']")).size();
+            System.out.println("4 count() via JS     : " + count + "   findElements().size(): " + size);
+
+            // 5. position() and last(): slices of the card list.
+            List&lt;WebElement&gt; firstThree = driver.findElements(By.xpath(
+                    "//div[@class='inventory_item'][position() &lt;= 3]//div[@class='inventory_item_name']"));
+            WebElement lastCard = driver.findElement(By.xpath(
+                    "//div[@class='inventory_item'][last()]//div[@class='inventory_item_name']"));
+            System.out.println("5 position() &lt;= 3    : " + names(firstThree));
+            System.out.println("  last()             : " + lastCard.getText());
+
+            // 6. Union |: two unrelated node sets, one list, document order.
+            List&lt;WebElement&gt; union = driver.findElements(By.xpath(
+                    "//div[@class='inventory_item_name'] | //button[contains(@class,'btn_inventory')]"));
+            int linksAndButtons = driver.findElements(By.xpath("//a | //button")).size();
+            System.out.println("6 name | button      : " + union.size() + " nodes, first=" + union.get(0).getText()
+                    + ", second=" + union.get(1).getText());
+            System.out.println("  //a | //button     : " + linksAndButtons + " nodes");
+
+            // 7. not(): "Add to cart" buttons are btn_primary; after a click the
+            //    clicked one becomes btn_secondary ("Remove") and drops out of the set.
+            String addButtons = "//button[contains(@class,'btn_inventory') and not(contains(@class,'btn_secondary'))]";
+            System.out.println("7 not() before click : " + driver.findElements(By.xpath(addButtons)).size());
+            driver.findElement(byItemName("Sauce Labs Backpack")).click();
+            System.out.println("  not() after click  : " + driver.findElements(By.xpath(addButtons)).size());
+
+            // 8. Dynamic XPath: the same method for a second product, then verify.
+            WebElement onesie = driver.findElement(byItemName("Sauce Labs Onesie"));
+            System.out.println("8 byItemName(Onesie) : " + onesie.getDomAttribute("id"));
+            onesie.click();
+            System.out.println("  cart badge         : "
+                    + driver.findElement(By.cssSelector(".shopping_cart_badge")).getText());
+            System.out.println("  literal, no quote  : " + xpathLiteral("Sauce Labs Onesie"));
+            System.out.println("  literal, apostrophe: " + xpathLiteral("Bob's Bike"));
+            System.out.println("  literal, both      : " + xpathLiteral("Bob's 12\" Bike"));
+        } finally {
+            driver.quit();
+        }
+    }
+}</code></pre>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=XpathAdvancedDemo</code></pre>
+<pre data-output="xpadv" data-main="XpathAdvancedDemo"><code class="bash">1 ends-with          : add-to-cart-sauce-labs-backpack
+2 translate()        : Sauce Labs Bike Light
+3 string-length &gt; 22 : [Sauce Labs Bolt T-Shirt, Sauce Labs Fleece Jacket, Test.allTheThings() T-Shirt (Red)]
+4 count() via JS     : 6   findElements().size(): 6
+5 position() &lt;= 3    : [Sauce Labs Backpack, Sauce Labs Bike Light, Sauce Labs Bolt T-Shirt]
+  last()             : Test.allTheThings() T-Shirt (Red)
+6 name | button      : 12 nodes, first=Sauce Labs Backpack, second=Add to cart
+  //a | //button     : 24 nodes
+7 not() before click : 6
+  not() after click  : 5
+8 byItemName(Onesie) : add-to-cart-sauce-labs-onesie
+  cart badge         : 2
+  literal, no quote  : 'Sauce Labs Onesie'
+  literal, apostrophe: "Bob's Bike"
+  literal, both      : concat('Bob', "'", 's 12" Bike')</code></pre>
+  </section>
+
+  <section><h2>5. Code details explained</h2>
+    <p><b><code>byItemName</code> returns a <code>By</code>, not a <code>WebElement</code>.</b> A <code>By</code> is a description, cheap to build and reusable with <code>findElement</code>, <code>findElements</code> and <code>ExpectedConditions</code>. Returning the element would force the search to happen at the wrong moment and would hand out references that go stale. The method is <code>static</code> here for brevity; in a page object it is an instance method or a constant-returning helper (Chapter 4.8).</p>
+    <p><b><code>xpathLiteral</code> is the quoting rule, in three lines.</b> XPath 1.0 string literals are delimited by either <code>'</code> or <code>"</code> and have no escape sequence. If the value contains no apostrophe, wrap it in apostrophes. If it contains apostrophes but no double quotes, wrap it in double quotes. If it contains both, split at each apostrophe and join the pieces with <code>concat()</code>, passing the apostrophe itself as a double-quoted piece: <code>concat('Bob', "'", 's 12" Bike')</code>. The output's last three lines show each branch. Without this helper, a product named <code>Bob's Bike</code> produces <code>text()='Bob's Bike'</code>, which the engine rejects with <code>InvalidSelectorException</code>, and a deliberately crafted value such as <code>x' or '1'='1</code> turns the locator into one that matches every name. Treat every value that reaches an XPath string as untrusted, including values from CSV test data.</p>
+    <p><b>Pattern 4 used two different mechanisms on purpose.</b> <code>document.evaluate</code> with <code>XPathResult.NUMBER_TYPE</code> is the only way to get a number out of XPath in the browser; Selenium returns it as a <code>Long</code> (<code>6</code>) because the JavaScript value is integral. <code>findElements().size()</code> gives the same answer through the normal WebDriver protocol and is what a reviewer expects to see. Reach for the JavaScript form only when the number must be computed inside XPath, for instance <code>count(//tr) - count(//tr[@class='hidden'])</code>.</p>
+    <p><b>Pattern 7's two counts prove the predicate is live.</b> The same <code>addButtons</code> expression is evaluated twice. Between the evaluations, <code>byItemName("Sauce Labs Backpack")</code> clicked one button, the application changed its class to <code>btn_secondary</code> and its text to <code>Remove</code>, and the <code>not()</code> filter dropped it: 6 became 5. This is how a locator can describe application state ("items not yet in the cart") rather than fixed structure.</p>
+    <p><b>The union list interleaves names and buttons.</b> Pattern 6 printed <code>first=Sauce Labs Backpack, second=Add to cart</code> because the result is in document order: each card's name precedes its button. A union never groups by expression. If you need the two sets separately, run two searches.</p>
+    <p><b>The cart badge reads 2.</b> Two different products were added through the same dynamic locator, one in pattern 7 and one in pattern 8. The <code>.shopping_cart_badge</code> element does not exist before the first click, which is why it is read only at the end.</p>
+  </section>
+
+  <section><h2>6. Injection and quoting: the rule set</h2>
+    <p>Three facts define the problem. An XPath literal is terminated by the first quote of the same kind; there is no escape; and <code>String.format</code> knows nothing about XPath. Therefore any value spliced into an expression can change its structure. The complete rule set used by mature frameworks:</p>
+    <ol>
+      <li>Every dynamic value passes through a literal helper such as <code>xpathLiteral</code>; never concatenate <code>"'" + value + "'"</code> directly.</li>
+      <li>Templates use <code>%s</code> without surrounding quotes, so that the helper decides the quoting: <code>text()=%s</code>, not <code>text()='%s'</code>.</li>
+      <li>Values that are identifiers (ids, data-test attributes) are validated against a pattern such as <code>[A-Za-z0-9_-]+</code> before use, which makes quoting irrelevant and catches corrupt test data early.</li>
+      <li>Prefer CSS for attribute-only dynamic locators: <code>By.cssSelector("button[data-test='" + v + "']")</code> has the same quoting problem but a smaller attack surface, and <code>By.id</code> has none.</li>
+      <li>Normalise before matching: <code>normalize-space()</code> on the DOM side and <code>trim()</code> on the Java side, so that an invisible trailing space in a spreadsheet does not turn into a <code>NoSuchElementException</code> three hours into a run.</li>
+    </ol>
+<pre><code class="bash"># What a missing helper produces for name = Bob's Bike
+//div[text()='Bob's Bike']          → InvalidSelectorException: invalid xpath expression
+# What a crafted value produces for name = x' or '1'='1
+//div[text()='x' or '1'='1']        → valid XPath that matches EVERY div: the test clicks the first one and passes wrongly</code></pre>
+  </section>
+
+  <section><h2>7. Comparison and the industry recommendation</h2>
+    <table>
+      <tr><th>Pattern</th><th>XPath 1.0 form</th><th>Alternative</th><th>Returns</th><th>Use in frameworks</th></tr>
+      <tr><td>1. ends-with</td><td><code>substring(@id, string-length(@id) - string-length('s') + 1) = 's'</code></td><td>CSS <code>[id$='s']</code></td><td>Elements</td><td>Rare; prefer CSS unless already in XPath</td></tr>
+      <tr><td>2. Case-insensitive</td><td><code>contains(translate(text(),'A..Z','a..z'),'v')</code></td><td>Normalise test data; <code>text-transform</code> awareness</td><td>Elements</td><td>Common for user-entered labels</td></tr>
+      <tr><td>3. Length</td><td><code>string-length(normalize-space()) &gt; n</code></td><td>Java <code>getText().length()</code></td><td>Elements</td><td>Occasional; validations and placeholders</td></tr>
+      <tr><td>4. Count</td><td><code>count(set)</code> top-level or in a predicate</td><td><code>findElements().size()</code></td><td>Number / elements</td><td>Predicate form occasionally; top-level via JS rarely</td></tr>
+      <tr><td>5. Position</td><td><code>[position() &lt;= 3]</code>, <code>[last()]</code></td><td>CSS <code>:nth-child</code>, Java <code>subList</code></td><td>Elements</td><td>Common; remember per-parent evaluation</td></tr>
+      <tr><td>6. Union</td><td><code>A | B</code></td><td>CSS <code>A, B</code>; <code>ExpectedConditions.or</code></td><td>Elements, document order</td><td>Either-or waits</td></tr>
+      <tr><td>7. Negation</td><td><code>not(cond)</code></td><td>CSS <code>:not()</code> for attribute/class conditions</td><td>Elements</td><td>Very common; state-aware locators</td></tr>
+      <tr><td>8. Dynamic</td><td><code>String.format</code> + literal helper</td><td>Parameterised CSS; <code>By.id</code> when possible</td><td><code>By</code></td><td>Every framework</td></tr>
+    </table>
+    <p><b>Recommendation.</b> Use XPath functions when the condition is about text or about the relationship between nodes; use CSS when the condition is about attributes alone (patterns 1 and most of 5 and 7). Keep <code>count()</code> inside predicates and count in Java otherwise. Build every dynamic locator through a method that returns <code>By</code> and quotes its argument with a <code>concat()</code>-aware helper; that one habit removes a whole class of flaky and insecure locators. Validate expressions in DevTools with <code>$x()</code>, never in an XPath 2.0 tool, because the browser's XPath 1.0 engine is the one that runs your tests. When a locator needs three or more of these functions at once, stop and ask for a <code>data-test</code> attribute (Chapter 4.9); complexity in a locator is a signal that the page lacks a test hook.</p>
+  </section>
+
+  <section><h2>8. Common mistakes</h2>
+    <ul>
+      <li>Writing <code>ends-with(@id,'x')</code>, <code>lower-case(text())</code> or <code>matches()</code>: XPath 2.0 functions that browsers do not implement; the result is <code>InvalidSelectorException</code> on every run.</li>
+      <li>Concatenating user data into a quoted literal, <code>"//div[text()='" + name + "']"</code>: breaks on an apostrophe and is open to injection. Use a literal helper with <code>concat()</code>.</li>
+      <li>Expecting <code>findElement(By.xpath("count(//tr)"))</code> to return a number: Find Element returns elements only. Use <code>findElements().size()</code> or <code>executeScript</code> with <code>document.evaluate</code>.</li>
+      <li>Forgetting that <code>translate()</code> maps only the characters you list: <code>É</code> stays <code>É</code> unless both alphabets include it, so the "case-insensitive" match silently misses accented names.</li>
+      <li>Using <code>|</code> inside a predicate as if it were <code>or</code>: <code>[@a | @b]</code> is a node-set union that is true whenever either attribute exists, which is rarely the intended condition; write <code>[@a='x' or @b='y']</code>.</li>
+      <li>Slicing with <code>[position() &lt;= 3]</code> on nodes that have different parents and getting more than three results. Wrap the path in parentheses first.</li>
+      <li>Testing <code>@disabled='false'</code>: a disabled control has the attribute present with an empty or <code>disabled</code> value; the correct test is <code>not(@disabled)</code>.</li>
+    </ul>
+  </section>
+
+  <section><h2>9. Rules to remember</h2>
+    <ol>
+      <li>Browsers run XPath 1.0 only. The function list is fixed; <code>ends-with</code>, <code>lower-case</code> and regular expressions do not exist.</li>
+      <li>ends-with is <code>substring(s, string-length(s) - string-length(suffix) + 1) = suffix</code>; in practice prefer CSS <code>[attr$=value]</code>.</li>
+      <li>Case-insensitive means <code>translate()</code> with both alphabets spelled out, compared against a lower-case value.</li>
+      <li><code>count()</code>, <code>string-length()</code> and <code>position()</code> belong inside predicates; a top-level number needs <code>executeScript</code>, and <code>findElements().size()</code> is the normal way to count.</li>
+      <li><code>position()</code> is evaluated per parent; parenthesise the path to slice the overall list.</li>
+      <li><code>|</code> joins node sets in document order; <code>or</code> joins conditions. <code>not()</code> on a node set means "has none".</li>
+      <li>Every dynamic XPath goes through a method returning <code>By</code> whose argument is quoted by a <code>concat()</code>-aware helper.</li>
+    </ol>
+  </section>
+
+  <section><h2>10. Interview questions</h2>
+    <p><b>Q1. Why does <code>ends-with()</code> not work in Selenium?</b><br>Because <code>By.xpath</code> is evaluated by the browser's <code>document.evaluate</code>, which implements XPath 1.0; <code>ends-with()</code> was added in XPath 2.0. The 1.0 workaround is <code>substring(@id, string-length(@id) - string-length('suffix') + 1) = 'suffix'</code>, or CSS <code>[id$='suffix']</code>.</p>
+    <p><b>Q2. How do you write a case-insensitive text match in XPath 1.0?</b><br>Lower-case the text with <code>translate(text(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')</code> and compare with a lower-case value using <code>contains()</code> or <code>=</code>. Only the listed characters are mapped, so accented letters must be added to both alphabets.</p>
+    <p><b>Q3. What does <code>translate()</code> do when the third argument is shorter than the second?</b><br>Characters of the second argument that have no counterpart are deleted from the result. <code>translate(text(), ' -', '')</code> removes spaces and hyphens, which is useful to compare values regardless of formatting.</p>
+    <p><b>Q4. Can <code>findElement</code> return the result of <code>count(//tr)</code>?</b><br>No; the expression returns a number and Find Element accepts element node sets only. Use <code>findElements(By.xpath("//tr")).size()</code>, or evaluate the number through <code>executeScript</code> with <code>document.evaluate(..., XPathResult.NUMBER_TYPE, ...)</code>.</p>
+    <p><b>Q5. What is the difference between <code>//tr[position() &lt;= 3]</code> and <code>(//tr)[position() &lt;= 3]</code>?</b><br>In the first, position is counted among the <code>tr</code> children of each parent, so with several tables you get up to three rows per table. The parenthesised form first builds one list of all <code>tr</code> elements in document order and then takes its first three.</p>
+    <p><b>Q6. What is the <code>|</code> operator and how does it differ from <code>or</code>?</b><br><code>|</code> is the union of two node sets, returned without duplicates in document order; it combines whole expressions. <code>or</code> is a boolean operator inside a predicate that combines conditions on the same node.</p>
+    <p><b>Q7. Give an XPath for buttons that are not disabled and not hidden by class.</b><br><code>//button[not(@disabled) and not(contains(@class,'hidden'))]</code>. <code>not(@disabled)</code> is correct because a disabled control carries the attribute regardless of its value.</p>
+    <p><b>Q8. What is a dynamic XPath and how do you implement it in a page object?</b><br>An expression assembled at run time from a template and test data. Implement it as a method returning <code>By</code>, for example <code>By byItemName(String name)</code> using <code>String.format</code> with a placeholder and a quoting helper, so that tests pass business values and never see XPath strings.</p>
+    <p><b>Q9. What goes wrong when the value in a dynamic XPath contains an apostrophe, and what is the fix?</b><br>The apostrophe closes the literal early, producing invalid XPath (<code>InvalidSelectorException</code>) or an unintended query. XPath 1.0 has no escape character; the fix is to wrap the value in double quotes when it has only apostrophes, or build it with <code>concat('Bob', "'", 's Bike')</code> when it contains both quote kinds.</p>
+    <p><b>Q10. Is XPath injection a real risk in test code?</b><br>Yes in the sense of correctness: a data value such as <code>x' or '1'='1</code> widens the locator to every element and the test passes against the wrong node. Even without malicious intent, data from spreadsheets and APIs contains quotes. Quote through a helper and validate identifiers against a pattern.</p>
+    <p><b>Q11. When would you use <code>count()</code> inside a predicate?</b><br>To select a container by its structure: <code>//table[count(.//tr) = 0]</code> for an empty table, <code>//div[@class='inventory_item'][count(.//button) = 1]</code> for cards with exactly one button. The predicate returns elements, so <code>findElement</code> can use it directly.</p>
+    <p><b>Q12. How do you validate an advanced XPath before putting it in a framework?</b><br>In the browser DevTools console with <code>$x("expression")</code>, which uses the same XPath 1.0 engine as the driver. IDE plugins or Java's <code>javax.xml.xpath</code> may accept XPath 2.0 functions that will fail in Selenium.</p>
+    <p><a class="qa-chip" href="interview-sel-4-6-qa.html"><span class="tag Interview">Interview</span>S4.6 Question Bank (30 Questions) &rarr;</a></p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S3.5 RemoteWebDriver</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-webdriver-remote-driver.html">&larr; Back to Concept Page: S3.5 RemoteWebDriver: URL + Options, Augmenter, Local vs Remote, Cloud Providers</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S3.5 Question Bank: RemoteWebDriver (30 Questions)</h1>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is <code>RemoteWebDriver</code>?</b><br>
+      The class in <code>org.openqa.selenium.remote</code> that implements <code>WebDriver</code> by sending each command as an HTTP request to a WebDriver server at a URL. It starts no process and needs no browser on the client machine. <code>ChromeDriver</code>, <code>FirefoxDriver</code> and <code>EdgeDriver</code> all extend it.</li>
+
+      <li><b>What does the server at the URL have to be?</b><br>
+      Anything that speaks the W3C WebDriver protocol over HTTP: a Selenium Grid (standalone, hub-and-node or distributed), a cloud provider's hub such as BrowserStack, or even a bare <code>chromedriver --port=9515</code> started by hand. The client cannot tell them apart except through the capabilities they return.</li>
+
+      <li><b>What is a capability?</b><br>
+      A key&ndash;value pair in the JSON that describes a session. The W3C standard defines a small fixed set (<code>browserName</code>, <code>browserVersion</code>, <code>platformName</code>, <code>pageLoadStrategy</code>, <code>timeouts</code>, <code>proxy</code> and a few more) and requires all other keys to carry a vendor prefix such as <code>goog:</code>, <code>se:</code> or <code>bstack:</code>. <code>ChromeOptions</code> is a builder for a capability map.</li>
+
+      <li><b>What is <code>Augmenter</code>?</b><br>
+      A class whose <code>augment(WebDriver)</code> method wraps a <code>RemoteWebDriver</code> in a proxy that additionally implements interfaces selected from the session's capabilities, for example <code>HasDevTools</code> when <code>se:cdp</code> is present. It exists because the generic remote class cannot implement browser-specific interfaces at compile time.</li>
+
+      <li><b>What is a file detector?</b><br>
+      An object the remote driver consults before each <code>sendKeys</code> to decide whether the text is a path to a local file. The default <code>UselessFileDetector</code> always says no; <code>LocalFileDetector</code> says yes when the file exists on the client, which triggers an upload to the node before the keys are sent.</li>
+
+      <li><b>What is <code>ClientConfig</code>?</b><br>
+      The configuration object of Selenium's HTTP client: base URL, connection timeout (default 10 s), read timeout (default 3 min), proxy, credentials and HTTP version. It governs the transport between the Java process and the server, not the browser's own timeouts.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works / Internals (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>What exactly happens when <code>new RemoteWebDriver(url, options)</code> executes?</b><br>
+      An <code>HttpCommandExecutor</code> is created for the URL and a <code>POST /session</code> request is sent whose body contains <code>capabilities.firstMatch</code> with the options serialised as W3C capabilities. The server creates the session and returns a session id and the merged capabilities, which the driver stores for <code>getSessionId()</code> and <code>getCapabilities()</code>.</li>
+
+      <li><b>How does a Grid route the commands of one session?</b><br>
+      The router receives <code>POST /session/{id}/...</code>, looks the id up in the session map to find the node that owns it, and forwards the request to that node, which forwards it to its driver process. The response travels back the same way, which is why remote latency is higher than local.</li>
+
+      <li><b>How does a screenshot reach the client when the browser runs on another machine?</b><br>
+      <code>GET /session/{id}/screenshot</code> returns the PNG as a base64 string inside the JSON response. The client decodes it into a byte array, a <code>String</code>, or a temporary <code>File</code> according to the <code>OutputType</code>. Nothing is written on the node, so the file is always local to the test.</li>
+
+      <li><b>How does <code>LocalFileDetector</code> move a file to the node?</b><br>
+      When the detector recognises a local file, the driver zips it, base64-encodes it and sends it in <code>POST /session/{id}/se/file</code>, a Selenium-specific endpoint. The server stores the file in a temporary folder and returns that path; the driver then issues the ordinary <code>sendKeys</code> with the node-side path.</li>
+
+      <li><b>What does <code>RemoteWebDriverBuilder</code> do that the constructor does not?</b><br>
+      It validates capability names before sending, accepts several alternative option sets (<code>oneOf</code> plus <code>addAlternative</code>) that become the <code>firstMatch</code> array, accepts a <code>ClientConfig</code> and credentials, returns an already augmented driver, and starts a local <code>DriverService</code> when no address is given.</li>
+
+      <li><b>Where do the <code>se:cdp</code> and <code>se:vnc</code> values come from?</b><br>
+      The node knows the DevTools WebSocket of its browser and its VNC server, if any. The Grid rewrites both into URLs on its own host (<code>ws://grid:4444/session/{id}/se/cdp</code>, <code>.../se/vnc</code>) and proxies the WebSocket traffic, so clients and the Grid UI never need direct access to the node.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real-World SDET Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>Your suite must run locally on laptops and on a Grid in CI without code changes. How do you structure it?</b><br>
+      A driver factory reads a <code>grid.url</code> property. When it is empty the factory builds a local driver; when it is set it calls <code>RemoteWebDriver.builder().address(url).oneOf(options).build()</code>, sets <code>LocalFileDetector</code>, and logs <code>browserVersion</code>. Tests receive <code>WebDriver</code> and never know which path ran.</li>
+
+      <li><b>A test that passes locally fails on the Grid with <code>invalid argument: File not found</code> during an upload. What is wrong?</b><br>
+      The client path was typed into the file input on the node. Add <code>((RemoteWebDriver) driver).setFileDetector(new LocalFileDetector())</code> once after session creation; the file is then transferred before <code>sendKeys</code>. Also confirm the path is absolute and the file exists at that moment.</li>
+
+      <li><b>A download test needs to read the downloaded CSV, but on the Grid the file is never found. Options?</b><br>
+      The file is on the node. Start the Grid with <code>--enable-managed-downloads true</code>, send <code>se:downloadsEnabled=true</code>, then use <code>((HasDownloads) driver).getDownloadableFiles()</code> and <code>downloadFile(name, dir)</code> to pull it to the client. If the Grid cannot be configured, verify the download by calling the download URL with an HTTP client that reuses the browser's cookies.</li>
+
+      <li><b>You need network interception with DevTools in a Grid run. What must be true and what code is needed?</b><br>
+      The Grid must return <code>se:cdp</code> (standalone and Docker nodes do) and the matching <code>selenium-devtools-vNNN</code> module must be on the classpath. Obtain the driver through the builder, or call <code>new Augmenter().augment(driver)</code>, and use the returned object: <code>((HasDevTools) augmented).getDevTools()</code>.</li>
+
+      <li><b>Moving the suite to BrowserStack doubled its duration. Why, and what do you do?</b><br>
+      Each command now crosses the internet with 100&ndash;300 ms latency, and a typical test issues hundreds of commands. Reduce command count (find lists once, read several values with one script, avoid polling with tiny intervals) and run classes in parallel so wall-clock time falls even though per-test time rises.</li>
+
+      <li><b>The application under test is on the company intranet; the cloud browser cannot reach it. What is the standard solution?</b><br>
+      The vendor's tunnel client: BrowserStack Local, Sauce Connect or LambdaTest Tunnel. It runs inside the network, opens an outbound connection to the vendor, and the cloud browser's requests are routed through it. The session asks for it with a key in the vendor map, such as <code>local: true</code> in <code>bstack:options</code>.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting, Exceptions &amp; Failure Modes (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b><code>UnreachableBrowserException: Could not start a new session ... Connection refused</code> on the first line. Cause?</b><br>
+      Nothing is listening at the URL: the Grid was not started, is on another port, or a firewall blocks it. Verify with <code>curl http://host:4444/status</code>. The constructor never starts a server, so the error always means the server side is missing or unreachable.</li>
+
+      <li><b><code>SessionNotCreatedException: Could not start a new session. New session request timed out</code> from a Grid. Cause?</b><br>
+      The Grid had no free slot matching the capabilities within its session request timeout (300 s by default): all slots busy, or no node offers that <code>browserName</code>/<code>platformName</code>/version. Check the Grid UI for free slots and compare the requested capabilities with what the nodes advertise.</li>
+
+      <li><b>After a page hang you see <code>TimeoutException: java.util.concurrent.TimeoutException</code> after about three minutes rather than a page-load timeout. Explain.</b><br>
+      The HTTP read timeout in <code>ClientConfig</code> (3 min default) fired before the browser's page load timeout (5 min default). Lower the page load timeout below the read timeout, which is the normal choice, or raise the read timeout.</li>
+
+      <li><b><code>ClassCastException: RemoteWebDriver cannot be cast to HasDevTools</code>. Fix?</b><br>
+      The plain remote class does not implement optional interfaces. Augment it with <code>new Augmenter().augment(driver)</code> and cast the returned proxy, or create the driver with <code>RemoteWebDriver.builder()</code>, which augments automatically. The Grid must also return <code>se:cdp</code> for the interface to appear.</li>
+
+      <li><b>Sessions pile up in the Grid UI and new tests queue although the suite finished. Why?</b><br>
+      Tests ended without <code>quit()</code>, typically because teardown was skipped on failure. The Grid keeps each session until its session timeout (300 s) expires. Put <code>quit()</code> in <code>@AfterMethod(alwaysRun = true)</code> and, for bulk cleanup, restart the node or lower <code>--session-timeout</code>.</li>
+
+      <li><b>A cloud session ends by itself with an &ldquo;idle timeout&rdquo; message. What happened?</b><br>
+      No command was sent for the provider's idle limit, usually 90 seconds, for example during a long <code>Thread.sleep</code>, a breakpoint, or a slow non-Selenium step between commands. Replace sleeps with explicit waits, which poll and therefore keep sending commands, and keep non-browser work short.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices &amp; Rapid-Fire (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Why should the vendor map be built in the factory and not in tests?</b><br>
+      Credentials, OS and build names are environment concerns, not test logic. Keeping them in one place lets CI switch between Grid and cloud with configuration, keeps secrets out of test code, and ensures every session carries the build name the dashboard needs.</li>
+
+      <li><b>Why prefer the builder even for a plain Grid?</b><br>
+      It fails fast on misspelled capabilities, lets you offer alternatives, carries <code>ClientConfig</code> and authentication in one chain, and returns an augmented driver, so later DevTools use needs no change at the call site.</li>
+
+      <li><b>Which endpoint does <code>LocalFileDetector</code> use?</b><br>
+      <code>POST /session/{id}/se/file</code>, a Selenium extension outside the W3C specification, supported by Grid and all major clouds.</li>
+
+      <li><b>Default <code>ClientConfig</code> connection and read timeouts?</b><br>
+      10 seconds and 3 minutes.</li>
+
+      <li><b>Which three vendor capability keys hold the settings for BrowserStack, Sauce Labs and LambdaTest?</b><br>
+      <code>bstack:options</code>, <code>sauce:options</code>, <code>LT:Options</code>.</li>
+
+      <li><b>Does <code>driver.quit()</code> on a remote session wait for a process to exit?</b><br>
+      No. It sends <code>DELETE /session/{id}</code> and returns when the server answers; the browser and driver processes end on the node, and the client has no process of its own.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-webdriver-remote-driver.html"><span class="tag Selenium">Selenium</span>&larr; Back to S3.5 Concept Page</a></p>
+    <p><a href="interview-sel-3-6-qa.html">S3.6 Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

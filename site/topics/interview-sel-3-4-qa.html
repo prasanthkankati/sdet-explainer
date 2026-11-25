@@ -1,0 +1,132 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S3.4 Capabilities &amp; Vendor Keys</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-capabilities-w3c.html">&larr; Back to Concept Page: S3.4 Capabilities: MutableCapabilities, DesiredCapabilities (Legacy), merge() &amp; Vendor Keys</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S3.4 Question Bank: Capabilities &amp; Vendor Keys (30 Questions)</h1>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a capability?</b><br>
+      One named setting in the JSON body of the W3C <code>new session</code> request, or one named fact in the driver's response. Standard keys such as <code>browserName</code> and <code>pageLoadStrategy</code> are defined by the specification; any other key must carry a vendor prefix with a colon, for example <code>goog:chromeOptions</code>. In Java the whole set is a <code>Capabilities</code> object.</li>
+
+      <li><b>What is <code>MutableCapabilities</code>?</b><br>
+      The concrete, writable implementation of the <code>Capabilities</code> interface: a sorted map of key to value with <code>setCapability(String, Object)</code>, <code>getCapability</code>, <code>asMap()</code> and <code>merge()</code>. All browser Options classes extend it, and it is the right class for browser-neutral sets such as a <code>bstack:options</code> block or a configuration-driven <code>browserName</code>.</li>
+
+      <li><b>What is <code>DesiredCapabilities</code> and why is it called legacy?</b><br>
+      A subclass of <code>MutableCapabilities</code> left over from the JSON Wire Protocol of Selenium 3, when <code>DesiredCapabilities.chrome()</code> and <code>new ChromeDriver(caps)</code> were the way to configure a session. Selenium 4 removed the static factories, the <code>desiredCapabilities</code> request body and the driver constructors that took it; the class remains only for source compatibility and adds nothing to <code>MutableCapabilities</code>.</li>
+
+      <li><b>What is a vendor-prefixed (extension) capability?</b><br>
+      A key of the form <code>prefix:name</code>, where the prefix identifies who defines it: <code>goog:</code> for chromedriver, <code>moz:</code> for geckodriver, <code>ms:</code> for msedgedriver, <code>se:</code> for Selenium Grid and the client, <code>bstack:</code>, <code>sauce:</code>, <code>LT:</code> for cloud providers. Drivers process the prefixes they own and ignore the rest, so one payload can address several consumers.</li>
+
+      <li><b>What do <code>alwaysMatch</code> and <code>firstMatch</code> mean?</b><br>
+      They are the two parts of the <code>capabilities</code> object in the request. <code>alwaysMatch</code> holds requirements that every candidate must satisfy; <code>firstMatch</code> is an ordered array of alternative sets. The endpoint merges each alternative with <code>alwaysMatch</code> and uses the first merged set it can satisfy.</li>
+
+      <li><b>What does <code>getCapabilities()</code> return?</b><br>
+      An <code>ImmutableCapabilities</code> snapshot of the driver's <code>new session</code> response, reached by casting the driver to <code>HasCapabilities</code>. It holds the applied values of the standard keys, plus facts the driver adds such as the exact <code>browserVersion</code>, <code>platformName</code>, the <code>chrome</code> block with <code>chromedriverVersion</code>, and <code>se:cdp</code> added by the Java client.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works / Internals (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>How does Selenium Java serialise a <code>ChromeOptions</code> into the request?</b><br>
+      It calls <code>asMap()</code>, which yields the top-level W3C keys and one <code>goog:chromeOptions</code> object built from the arguments, binary, preferences, extensions and experimental options. The client wraps that map as the single entry of <code>firstMatch</code> under <code>capabilities</code> and omits <code>alwaysMatch</code>. The driver log at <code>INFO</code> shows the result under <code>COMMAND InitSession</code>.</li>
+
+      <li><b>Describe the class hierarchy from <code>Capabilities</code> to <code>ChromeOptions</code>.</b><br>
+      <code>Capabilities</code> (interface) is implemented by <code>ImmutableCapabilities</code> and <code>MutableCapabilities</code>. <code>AbstractDriverOptions</code> extends <code>MutableCapabilities</code> and adds the typed W3C setters. <code>ChromiumOptions</code> extends it with argument, preference and extension handling, and <code>ChromeOptions</code> and <code>EdgeOptions</code> extend <code>ChromiumOptions</code>; <code>FirefoxOptions</code> and <code>SafariOptions</code> extend <code>AbstractDriverOptions</code> directly.</li>
+
+      <li><b>How does the endpoint process <code>firstMatch</code> entries?</b><br>
+      For each entry in order it merges the entry with <code>alwaysMatch</code> (overlapping keys make the request invalid), validates types and prefixes, and attempts to match the merged set against what it can provide. The first match becomes the requested capabilities; if none matches it returns <code>session not created</code>.</li>
+
+      <li><b>What are the merge rules of <code>merge()</code>?</b><br>
+      Keys from the argument are laid over a copy of the receiver and win on equal keys; plain values are replaced, not deep-merged. When both sides are Options objects of the same browser, the vendor block is combined: arguments, extensions, preferences and experimental options from both appear in the result. On Options classes the method returns a new object; on plain <code>MutableCapabilities</code> it mutates the receiver.</li>
+
+      <li><b>Which keys does the agreed set contain that the request did not?</b><br>
+      The applied defaults of every standard key you did not set (<code>timeouts</code>, <code>proxy</code>, <code>setWindowRect</code>, <code>strictFileInteractability</code>), the driver's facts (<code>browserVersion</code>, <code>platformName</code>, the <code>chrome</code> block with <code>chromedriverVersion</code> and <code>userDataDir</code>, <code>goog:chromeOptions.debuggerAddress</code>), feature advertisements such as <code>webauthn:virtualAuthenticators</code> and <code>fedcm:accounts</code>, and the client-added <code>se:cdp</code> and <code>se:cdpVersion</code>.</li>
+
+      <li><b>How does <code>timeouts</code> in capabilities relate to <code>driver.manage().timeouts()</code>?</b><br>
+      The capability sets the session's initial values for implicit, page-load and script timeouts in milliseconds, through <code>setImplicitWaitTimeout</code>, <code>setPageLoadTimeout</code> and <code>setScriptTimeout</code> on the Options object. <code>driver.manage().timeouts()</code> changes the live values afterwards with separate commands, but the <code>getCapabilities()</code> snapshot still shows the initial ones.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real-World SDET Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>Your framework must run locally on Chrome and on BrowserStack from the same test code. How do you structure capabilities?</b><br>
+      The factory builds <code>ChromeOptions</code> from configuration with typed setters, then, for the cloud target only, merges a <code>MutableCapabilities</code> holding <code>bstack:options</code> (<code>os</code>, <code>osVersion</code>, <code>buildName</code>, <code>sessionName</code>) and passes the result to <code>new RemoteWebDriver(hubUrl, options)</code>. Locally the same options go to <code>new ChromeDriver(options)</code>; tests never see either.</li>
+
+      <li><b>The report must show the real browser version even when a Grid node silently gave a different one. What do you do?</b><br>
+      After the session starts, read <code>((HasCapabilities) driver).getCapabilities().getBrowserVersion()</code> and <code>getPlatformName()</code> and write them to the report; compare them with the requested <code>browserVersion</code> and fail fast or tag the run when they differ. The request is a wish; the response is the fact.</li>
+
+      <li><b>A test environment uses a self-signed certificate and Chrome shows the interstitial. Which capability and which setter?</b><br>
+      <code>acceptInsecureCerts=true</code>, set with <code>options.setAcceptInsecureCerts(true)</code>. It is a W3C standard key, so the same call works for Firefox and Edge; keep it configuration-driven so production-like runs keep the default <code>false</code>.</li>
+
+      <li><b>You migrate a Selenium 3 framework full of <code>DesiredCapabilities</code>. What is the replacement procedure?</b><br>
+      Replace each <code>DesiredCapabilities.&lt;browser&gt;()</code> with the browser Options class, map <code>version</code> to <code>setBrowserVersion</code>, <code>platform</code> to <code>setPlatformName</code>, <code>acceptSslCerts</code> to <code>setAcceptInsecureCerts</code>, delete <code>javascriptEnabled</code> and similar, move <code>chromeOptions</code> content onto the Options object, and move cloud keys into <code>bstack:options</code> or the provider's block. The first run reports any survivor as <code>Illegal key values seen in w3c capabilities</code>.</li>
+
+      <li><b>A teammate needs <code>pageLoadStrategy=eager</code> for one slow test only, while the base configuration says <code>normal</code>. How do you support it without duplicating the factory?</b><br>
+      Let the factory accept an optional <code>Capabilities</code> override and apply <code>base.merge(override)</code>, using the returned object. The test supplies a <code>ChromeOptions</code> or <code>MutableCapabilities</code> with only <code>pageLoadStrategy=eager</code>; the argument wins on that key and everything else is inherited.</li>
+
+      <li><b>DevTools-based network interception needs the CDP endpoint. Where do you get it?</b><br>
+      From the agreed capabilities: <code>getCapability("se:cdp")</code> is the <code>ws://</code> URL that the Java client derived from <code>goog:chromeOptions.debuggerAddress</code>; <code>se:cdpVersion</code> gives the protocol version to select. For BiDi, request <code>options.enableBiDi()</code> and read <code>webSocketUrl</code> from the same object.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting, Exceptions &amp; Failure Modes (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>What does <code>IllegalArgumentException: Illegal key values seen in w3c capabilities: [version]</code> mean and who throws it?</b><br>
+      The Selenium Java client throws it while building the payload, before any HTTP request: <code>version</code> is neither a standard key nor prefixed. Replace it with <code>setBrowserVersion</code>; the same error names <code>platform</code>, <code>acceptSslCerts</code>, <code>chromeOptions</code> and any other JSON Wire key.</li>
+
+      <li><b>What does <code>InvalidArgumentException: invalid argument: unrecognized chrome option: pref</code> mean?</b><br>
+      Chromedriver received a <code>goog:chromeOptions</code> block with an inner key it does not know, here a misspelling of <code>prefs</code>, usually from <code>setExperimentalOption("pref", map)</code>. The client cannot catch it because inner keys are vendor-defined; the driver rejects the session.</li>
+
+      <li><b>You set <code>setCapability("goog:chromeOption", ...)</code> and nothing failed, yet the arguments were not applied. Why?</b><br>
+      Prefixed keys the driver does not recognise are ignored by design, so a misspelled vendor key is silently dropped. Compare <code>options.asMap()</code> with the <code>InitSession</code> block in the driver log and with <code>getCapabilities()</code>; the correct key is <code>goog:chromeOptions</code>, which <code>ChromeOptions</code> writes for you.</li>
+
+      <li><b>After <code>options.merge(extra)</code> the extra settings are missing from the session. What went wrong?</b><br>
+      On an Options class <code>merge()</code> returns a new instance and leaves the receiver unchanged; the code ignored the return value and passed the old object to the driver. Write <code>options = options.merge(extra)</code> or pass the result directly.</li>
+
+      <li><b><code>SessionNotCreatedException: Could not start a new session</code> after sending <code>FirefoxOptions</code> merged into <code>ChromeOptions</code>. Why?</b><br>
+      The merged map has <code>browserName=firefox</code> next to <code>goog:chromeOptions</code> and <code>moz:firefoxOptions</code>; chromedriver cannot satisfy <code>browserName=firefox</code> and refuses. Merge only sets that describe the same browser, and choose the Options class per browser in the factory.</li>
+
+      <li><b>You changed <code>options.addArguments("--start-maximized")</code> after <code>new ChromeDriver(options)</code> and the window did not change. Explain.</b><br>
+      Capabilities are read once, when the <code>new session</code> request is serialised; the browser was launched with the earlier map and the Options object is no longer connected to the session. Set everything before construction, and for window size use <code>driver.manage().window()</code> at run time.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices &amp; Rapid-Fire (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Typed setter or <code>setCapability</code>: which do you prefer and when?</b><br>
+      Typed setters for every standard key that has one, because they cannot be misspelled and carry the right type; <code>setCapability</code> only for Grid and cloud keys and for standard keys without a setter such as <code>setWindowRect</code>.</li>
+
+      <li><b>Why should cloud keys live in one <code>*:options</code> block rather than at the top level?</b><br>
+      Top-level unprefixed keys are illegal in W3C and are rejected by the client, and a single vendor block is what the provider documents and validates. It also keeps browser settings and provider settings separable when the same test runs locally.</li>
+
+      <li><b>Which Java interface exposes <code>getCapabilities()</code>?</b><br>
+      <code>HasCapabilities</code>, implemented by <code>RemoteWebDriver</code> and therefore by <code>ChromeDriver</code>, <code>FirefoxDriver</code> and <code>EdgeDriver</code>.</li>
+
+      <li><b>Which standard key requests a WebDriver BiDi connection, and which Options method sets it?</b><br>
+      <code>webSocketUrl</code>, set to <code>true</code> by <code>options.enableBiDi()</code>; the response carries the <code>ws://</code> URL.</li>
+
+      <li><b>Name three vendor prefixes and their owners.</b><br>
+      <code>goog:</code> chromedriver, <code>moz:</code> geckodriver, <code>ms:</code> msedgedriver; also <code>se:</code> Selenium Grid and client, <code>bstack:</code> BrowserStack, <code>sauce:</code> Sauce Labs.</li>
+
+      <li><b>What does <code>options.asMap()</code> give you that <code>toString()</code> does not?</b><br>
+      The actual <code>Map</code> that is serialised into <code>firstMatch[0]</code>, usable for assertions, logging and comparison with the driver log, rather than a formatted summary string.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-capabilities-w3c.html"><span class="tag Selenium">Selenium</span>&larr; Back to S3.4 Concept Page</a></p>
+    <p><a href="interview-sel-3-5-qa.html">S3.5 Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

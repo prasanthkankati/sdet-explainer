@@ -1,0 +1,132 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S4.9 Hard Cases &amp; Locator Strategy</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-locators-hard-cases.html">&larr; Back to Concept Page: S4.9 Hard Cases &amp; Locator Strategy: Dynamic IDs, Generated Classes, Tables, SVG, Pseudo-elements, Whitespace, Tooling</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S4.9 Question Bank: Hard Cases &amp; Locator Strategy (30 Questions)</h1>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a "hard case" in element location?</b><br>
+      An element for which the plain locators of id, name, class, CSS and XPath either do not exist (no stable attribute), do not reach the element (iframe, shadow root, SVG namespace, pseudo-element) or match more than one element (whitespace variants, hidden duplicates). Each has a standard technique: an attribute operator, an XPath function, a <code>findElements</code> filter or a <code>JavascriptExecutor</code> call.</li>
+
+      <li><b>What is a dynamic id, and what makes part of it "stable"?</b><br>
+      An id that contains a run-time value such as a hash, counter or database key, so the full string differs between renders. The stable part is the substring that stays identical across reloads and environments, usually a word prefix like <code>email_</code>. A framework prefix plus counter (<code>ember412</code>, <code>mat-input-3</code>) has no stable part because the counter depends on render order.</li>
+
+      <li><b>What is a framework-generated class and why is it unsuitable as a locator?</b><br>
+      A class name produced by CSS-in-JS or CSS Modules tooling, such as <code>css-1x2y3z4</code> or <code>Button_primary__3kF9x</code>, that encodes a hash of the style rules. It changes whenever the style or the build tool changes, without any functional change, so a test depending on it fails on the next deployment.</li>
+
+      <li><b>What is a <code>data-testid</code> attribute?</b><br>
+      A custom <code>data-*</code> attribute that developers add to an element purely for automation, for example <code>data-testid="checkout-submit"</code>. It has no styling or behavioural role, so refactors and redesigns do not touch it, which makes it the most stable locator type. Saucedemo uses the same idea under the name <code>data-test</code>.</li>
+
+      <li><b>What is a pseudo-element, and can Selenium locate one?</b><br>
+      Content inserted by CSS with <code>::before</code> or <code>::after</code> that is rendered but has no DOM node. No <code>By</code> can select it and <code>getText()</code> of the host excludes it. It can only be read with <code>window.getComputedStyle(element, '::after')</code> through <code>JavascriptExecutor</code>.</li>
+
+      <li><b>What does XPath's <code>normalize-space()</code> do?</b><br>
+      It trims leading and trailing whitespace and collapses internal runs of space, tab, carriage return and line feed into one space before the comparison. <code>//td[normalize-space()='Total']</code> therefore matches a cell whose source is <code>"\n  Total \n"</code>. It does not treat the non-breaking space U+00A0 as whitespace.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works / Internals (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Which CSS attribute operators handle prefix, suffix and substring matching, and what are the XPath equivalents?</b><br>
+      CSS: <code>[id^='email_']</code> prefix, <code>[id$='-input']</code> suffix, <code>[id*='_amount_']</code> substring; several can be combined on one element. XPath 1.0: <code>starts-with(@id,'email_')</code>, <code>contains(@id,'_amount_')</code>, and for a suffix the <code>substring(@id, string-length(@id) - string-length('-input') + 1) = '-input'</code> workaround, because <code>ends-with</code> is XPath 2.0.</li>
+
+      <li><b>Why does <code>//svg</code> match nothing in a browser while <code>By.cssSelector("svg")</code> works?</b><br>
+      SVG elements are created in the namespace <code>http://www.w3.org/2000/svg</code>. An XPath name test with no prefix matches only elements in no namespace, and browsers offer no way to bind a prefix for the <code>document.evaluate</code> call Selenium makes, so <code>local-name()</code> is required. CSS selectors in browsers match on local name regardless of namespace.</li>
+
+      <li><b>Explain how a header-index table lookup works and why it beats <code>td[4]</code>.</b><br>
+      Read the texts of <code>thead th</code> into a list, find the index of the wanted header, add one to get the 1-based XPath position, then select <code>./td[n]</code> inside the row found by cell text. If a column is inserted or reordered, the index changes with it and the test still reads the right cell, whereas a literal <code>td[4]</code> reads a wrong value while still finding an element.</li>
+
+      <li><b>Why must XPath expressions in a table helper begin with a dot?</b><br>
+      <code>.//tbody/tr</code> is evaluated relative to the context element, the table. Without the dot, <code>//tbody/tr</code> starts at the document root even when called on a <code>WebElement</code>, so with two tables on the page the helper silently reads the first one. The dot makes element-scoped search actually scoped.</li>
+
+      <li><b>How does <code>getText()</code> treat whitespace and <code>&amp;nbsp;</code> compared with XPath?</b><br>
+      <code>getText()</code> returns rendered text: whitespace collapsed as displayed, non-breaking spaces converted to ordinary spaces, and CSS <code>text-transform</code> applied. XPath reads the raw DOM text, including line breaks and the U+00A0 character. So a locator may need <code>translate(., '\u00A0', ' ')</code> while the assertion on <code>getText()</code> compares against a normal space.</li>
+
+      <li><b>What does <code>getComputedStyle(el, '::after').content</code> return in each situation?</b><br>
+      The CSS <code>content</code> value with its quotes included, for example <code>" *"</code>; the string <code>none</code> when no pseudo-element content is defined; and <code>""</code> (two quote characters) when the content is an empty string. Assertions must account for the quotes, usually by stripping the first and last character.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real-World SDET Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A React app renders <code>&lt;input id=":r3:" class="css-9k2j1"&gt;</code> with a label "Email" elsewhere in the DOM. How do you locate the input?</b><br>
+      Neither the id (a React <code>useId</code> counter) nor the class is stable. Check for <code>name</code>, <code>aria-label</code>, <code>aria-labelledby</code>, <code>placeholder</code> or <code>type="email"</code> first; if the label has <code>for</code> pointing at the id, resolve the id at run time from the label. Otherwise use a relative locator <code>with(By.tagName("input")).toRightOf(label).near(label)</code> temporarily and request a <code>data-testid</code>.</li>
+
+      <li><b>The product team added a "Phone" column in the middle of a table and twenty tests started asserting wrong values. What was the defect in the tests?</b><br>
+      They used literal cell positions such as <code>td[4]</code>, so after the insertion they read the previous column's neighbour. The fix is a header-index lookup in a shared <code>TableHelper</code>, with headers cached per page object and a readable error when a header is missing, so the suite fails loudly on a renamed column rather than passing on a wrong one.</li>
+
+      <li><b>You need to click a trash-can icon that is a bare <code>&lt;svg&gt;&lt;path d="..."&gt;&lt;/svg&gt;</code> inside a table row. Which locator and what do you click?</b><br>
+      Scope to the row (<code>tr[td[normalize-space()='Doe']]</code>) and select the icon with CSS, <code>svg[data-icon='trash']</code> or <code>svg[aria-label='Delete']</code>; with XPath use <code>*[local-name()='svg']</code>. Click the <code>svg</code> or its wrapping <code>button</code>/<code>a</code>, never the <code>path</code>, because a thin stroke's centre point may not hit the shape.</li>
+
+      <li><b>A mobile and a desktop header both contain <code>a.cart-link</code>; tests pass at 1280 px and fail at 800 px with <code>ElementNotInteractableException</code>. What do you change?</b><br>
+      At 800 px the desktop copy, which comes first in the DOM, is hidden, so <code>findElement</code> returns a non-interactable element. Scope the locator to the container visible at the suite's window size (<code>nav.desktop-nav a.cart-link</code>) and fix the window size in the driver factory, or use a <code>firstDisplayed</code> helper that filters <code>findElements</code> by <code>isDisplayed()</code>.</li>
+
+      <li><b>A reviewer sees <code>By.xpath("//*[@id='root']/div/div[2]/div[3]/button")</code> in a pull request. What feedback do you give?</b><br>
+      It is a DevTools "Copy XPath" output: a position-based path from the nearest id that breaks on any wrapper or ordering change. Ask for an attribute-based locator (<code>data-testid</code>, ARIA label, <code>type</code> plus text) verified in DevTools to match exactly one element, and if none exists, a ticket for a test attribute with a <code>TODO</code> on the temporary locator.</li>
+
+      <li><b>Your test data includes the customer "O'Brien" and the XPath built from it throws <code>InvalidSelectorException</code>. What is the fix?</b><br>
+      XPath 1.0 literals have no escape character, so <code>'O'Brien'</code> terminates early. Build literals through a helper: use double quotes when the value has an apostrophe, single quotes when it has a double quote, and <code>concat('O', "'", 'Brien')</code> when it has both. All test data entering an XPath should pass through that helper.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting, Exceptions &amp; Failure Modes (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b><code>NoSuchElementException</code> for an element clearly visible on screen: list the causes you check in order.</b><br>
+      Wrong browsing context (inside an iframe, needs <code>switchTo().frame()</code>); inside a shadow root (needs <code>getShadowRoot()</code> and CSS); SVG element with a namespace-blind XPath; text condition defeated by whitespace or <code>&amp;nbsp;</code>; element not yet rendered (timing, Section S7); or a typo detectable by pasting the selector into DevTools <code>$$</code>/<code>$x</code>.</li>
+
+      <li><b>A locator matched yesterday and today matches zero elements after a front-end deployment with "no functional changes". What changed?</b><br>
+      Most likely a generated class hash or a counter-based id shifted because the bundle or component tree changed. Confirm by comparing the DOM in DevTools, then replace the locator with a <code>data-testid</code>, ARIA or semantic attribute so build changes no longer affect it.</li>
+
+      <li><b><code>text()='Save'</code> fails for <code>&lt;button&gt;&lt;span class="icon"&gt;&lt;/span&gt; Save &lt;/button&gt;</code>. Why, and what works?</b><br>
+      <code>text()</code> selects the button's direct text nodes, here <code>" Save "</code> with spaces, so an exact comparison fails; and if the word were inside the <code>span</code>, <code>text()</code> would not see it at all. Use <code>normalize-space(.)='Save'</code>, where <code>.</code> is the whole string value of the element with whitespace normalised.</li>
+
+      <li><b>A shadow-root locator throws <code>InvalidSelectorException</code> or <code>UnsupportedCommandException</code> when you use XPath. Why?</b><br>
+      A <code>ShadowRoot</code> search context supports CSS selectors; XPath cannot traverse into shadow trees and is not supported on that context by the drivers. Rewrite the locator in CSS. A closed shadow root additionally throws <code>NoSuchShadowRootException</code> and needs the JavaScript fallback from Chapter 9.3.</li>
+
+      <li><b>Your table test fails intermittently with <code>StaleElementReferenceException</code> after clicking a sortable header. What is the cause?</b><br>
+      Sorting re-renders the rows, so <code>WebElement</code> references obtained before the click point to removed nodes. The helper must locate rows and cells on every call rather than caching them, and the test should wait for a post-sort condition (first cell text changed) before reading values.</li>
+
+      <li><b>A row lookup fails in a virtualised grid although the record exists. What is happening?</b><br>
+      Virtual scrolling renders only the visible rows, so the row for the record is not in the DOM until it is scrolled into view. Filter or search the grid first, or scroll with <code>Actions.scrollToElement</code> or the grid's API through <code>executeScript</code>, then locate. A locator cannot find what the DOM does not contain.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices &amp; Rapid-Fire (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>State the locator stability ranking in one line.</b><br>
+      <code>data-testid</code> &gt; static <code>id</code> &gt; <code>name</code> &gt; semantic attribute (ARIA, role, type, href) &gt; human-written class &gt; visible text &gt; relative locator &gt; structure/position.</li>
+
+      <li><b>Which three forms does a typical team locator policy forbid outright?</b><br>
+      Absolute XPath from <code>/html/body</code>; any locator containing a generated class or counter-based id; positional selectors (<code>:nth-child</code>, <code>[n]</code>) outside dedicated table and list helpers.</li>
+
+      <li><b>CSS or XPath for text matching, and why?</b><br>
+      XPath only; CSS has no text predicate. Use <code>normalize-space()</code>, <code>contains()</code> and, for case-insensitivity in XPath 1.0, <code>translate()</code>.</li>
+
+      <li><b>Which DevTools Console helpers evaluate CSS and XPath exactly as Selenium will?</b><br>
+      <code>$$("selector")</code> for CSS (<code>querySelectorAll</code>) and <code>$x("expression")</code> for XPath; check that the returned array length is 1 before committing the locator.</li>
+
+      <li><b>What is the correct action when no rank 1&ndash;4 locator exists for an element?</b><br>
+      Use the best available lower-rank locator with a <code>TODO</code> comment and open a ticket or pull request adding a <code>data-testid</code> following the team's naming convention.</li>
+
+      <li><b>Name the only mechanism that can read <code>::before</code> content, and the only way to find an element inside an open shadow root.</b><br>
+      <code>executeScript</code> with <code>getComputedStyle(el, '::before').content</code>; and <code>element.getShadowRoot().findElement(By.cssSelector(...))</code>.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-locators-hard-cases.html"><span class="tag Selenium">Selenium</span>&larr; Back to S4.9 Concept Page</a></p>
+    <p><a href="interview-sel-4-7-qa.html">&larr; S4.7 Q&amp;A</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

@@ -6,186 +6,387 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
-<title>3.1 Driver Sessions & Capabilities | SDET Explainer</title>
-<link rel="stylesheet" href="../style.css?v=5.8.2">
+<title>Selenium 3.1: Direct Constructors &amp; Driver Lifecycle</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
 </head>
-<body class="in-chapter" data-track="Selenium">
+<body>
 <div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
 <article>
   <span class="tag Selenium">Selenium</span>
-  <h1>3.1 Driver Sessions & Capabilities</h1>
-  <div class="se-lead">Creating and terminating W3C WebDriver sessions, capability negotiation, and session-level timeouts.</div>
+  <h1>3.1 Direct Constructors: Chrome, Firefox, Edge, Safari; quit() vs close(); Driver Lifecycle</h1>
 
-  <p>A WebDriver session is a stateful connection between your Java test script and a target browser instance identified by a unique SessionId. When a session starts, the client and driver perform W3C capability negotiation to agree on browser name, platform, timeouts, and security settings.</p>
-
-  <section id="before-you-start">
-    <h2>Before you start</h2>
-    <p>Prerequisite: <a href="selenium-webdriver-test-runner.html">2.3 Using a Test Runner (TestNG & JUnit 5)</a></p>
-  </section>
-
-  <section id="where-it-fits">
-    <h2>Where it fits</h2>
-    <p>Session creation and capability handshake happen inside your DriverFactory every time a new test browser is launched locally or on Selenium Grid.</p>
-  </section>
-
-  <section id="key-points">
-    <h2>Key points</h2>
+  <section><h2>1. Direct constructors in one minute</h2>
+    <p class="def">A direct constructor is <code>new ChromeDriver(...)</code>, <code>new FirefoxDriver(...)</code>, <code>new EdgeDriver(...)</code> or <code>new SafariDriver(...)</code>: a Java constructor that starts the browser's driver executable on this machine, asks it to open a browser, and returns an object that holds the resulting <b>session</b>. A session is one running browser instance identified by a session id; every later command carries that id. The session lives until <code>quit()</code> ends it. <code>close()</code> only closes one window and leaves the session alive.</p>
+    <p>The four local driver classes and the one remote class they all extend:</p>
     <ol>
-      <li>Every WebDriver session is assigned a unique UUID SessionId accessible via ((RemoteWebDriver) driver).getSessionId().</li>
-      <li>W3C standard capabilities include browserName, browserVersion, platformName, acceptInsecureCerts, pageLoadStrategy, and timeouts.</li>
-      <li>Session timeouts consist of three configurable durations: script timeout (default 30s), pageLoad timeout (default 300s), and implicitWait timeout (default 0s).</li>
-      <li>In Selenium 4, legacy DesiredCapabilities is replaced by strongly typed browser option classes (ChromeOptions, FirefoxOptions, EdgeOptions, SafariOptions).</li>
-      <li>Setting acceptInsecureCerts(true) instructs the browser to bypass self-signed or expired SSL/TLS certificate warnings in staging environments.</li>
+      <li><b><code>ChromeDriver</code></b> &mdash; package <code>org.openqa.selenium.chrome</code>; starts <code>chromedriver</code>, which launches Google Chrome.</li>
+      <li><b><code>FirefoxDriver</code></b> &mdash; package <code>org.openqa.selenium.firefox</code>; starts <code>geckodriver</code>, which launches Firefox.</li>
+      <li><b><code>EdgeDriver</code></b> &mdash; package <code>org.openqa.selenium.edge</code>; starts <code>msedgedriver</code>, which launches Microsoft Edge. Edge is a Chromium browser, so the class shares almost everything with <code>ChromeDriver</code>.</li>
+      <li><b><code>SafariDriver</code></b> &mdash; package <code>org.openqa.selenium.safari</code>; starts Apple's <code>safaridriver</code>, which ships with macOS. No download, no headless mode, one session at a time.</li>
+      <li><b><code>RemoteWebDriver</code></b> &mdash; package <code>org.openqa.selenium.remote</code>; the parent of all four. Used directly only with a URL of a Grid or cloud provider (Chapter 3.5).</li>
     </ol>
+    <p>Industry use: direct constructors are what every local run and every driver factory (Chapter 3.6) calls; CI runs typically replace them with <code>RemoteWebDriver</code> pointed at a Grid or a Docker container, with no change to the test code because both are typed as the <code>WebDriver</code> interface.</p>
   </section>
 
-  <section id="comparison-table">
-    <h2>Comparison table</h2>
+  <section><h2>2. A complete program</h2>
+    <p>One file, <code>DriverLifecycle.java</code>. For each of Chrome, Firefox and Edge it constructs the driver inside a guard (so a browser that is not installed is reported and skipped instead of ending the program), prints the session id and the number of window handles, opens a second tab, closes that tab with <code>close()</code> and proves the session is still alive, then calls <code>quit()</code> and proves the session is gone. Safari is left out because the program runs on Linux; Section 8 covers it.</p>
+<pre data-file="DriverLifecycle.java" data-run="lifecycle"><code>import java.util.Set;
+import java.util.function.Supplier;
+
+import org.openqa.selenium.NoSuchSessionException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebDriverException;
+import org.openqa.selenium.WindowType;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.edge.EdgeDriver;
+import org.openqa.selenium.edge.EdgeOptions;
+import org.openqa.selenium.firefox.FirefoxDriver;
+import org.openqa.selenium.firefox.FirefoxOptions;
+import org.openqa.selenium.remote.RemoteWebDriver;
+
+public class DriverLifecycle {
+
+    public static void main(String[] args) {
+
+        // 1. One options object per browser. Chrome and Edge share the Chromium
+        //    flag syntax; Firefox uses its own (-headless, single dash).
+        ChromeOptions chrome = new ChromeOptions();
+        chrome.addArguments("--headless=new", "--window-size=1280,900");
+
+        FirefoxOptions firefox = new FirefoxOptions();
+        firefox.addArguments("-headless", "--width=1280", "--height=900");
+
+        EdgeOptions edge = new EdgeOptions();
+        edge.addArguments("--headless=new", "--window-size=1280,900");
+
+        // 2. The constructor call is deferred inside a Supplier so that the
+        //    same lifecycle method can run it for each browser.
+        runLifecycle("Chrome",  () -&gt; new ChromeDriver(chrome));
+        runLifecycle("Firefox", () -&gt; new FirefoxDriver(firefox));
+        runLifecycle("Edge",    () -&gt; new EdgeDriver(edge));
+    }
+
+    static void runLifecycle(String name, Supplier&lt;WebDriver&gt; constructor) {
+        System.out.println("=== " + name + " ===");
+
+        // 3. CREATE. The constructor resolves the driver executable, starts it,
+        //    and sends POST /session. If the browser is missing or the driver
+        //    cannot start, the constructor throws and there is nothing to quit,
+        //    so the guard sits around the constructor only.
+        WebDriver driver;
+        try {
+            driver = constructor.get();
+        } catch (WebDriverException e) {
+            System.out.println("Skipped     : " + e.getClass().getSimpleName()
+                    + " - " + firstLine(e.getMessage()));
+            return;
+        }
+
+        try {
+            // 4. The session id and capabilities live in RemoteWebDriver, the
+            //    parent class. The cast is only for printing; test code never
+            //    needs it.
+            RemoteWebDriver remote = (RemoteWebDriver) driver;
+            System.out.println("Class       : " + driver.getClass().getName());
+            System.out.println("Session id  : " + remote.getSessionId());
+            System.out.println("Browser     : " + remote.getCapabilities().getBrowserName()
+                    + " " + remote.getCapabilities().getBrowserVersion());
+
+            // 5. COMMANDS. A fresh session has exactly one window handle.
+            driver.get("https://www.saucedemo.com");
+            System.out.println("Handles     : " + driver.getWindowHandles().size()
+                    + " after get()");
+
+            // 6. newWindow(TAB) opens a second tab and switches to it.
+            driver.switchTo().newWindow(WindowType.TAB);
+            driver.get("https://www.saucedemo.com");
+            System.out.println("Handles     : " + driver.getWindowHandles().size()
+                    + " after newWindow(TAB)");
+
+            // 7. CLOSE. close() sends DELETE /session/{id}/window: only the
+            //    current tab goes away. The session, the browser process and
+            //    the driver process all continue. The driver now points at a
+            //    closed window, so switch to a live handle before the next
+            //    window-level command.
+            driver.close();
+            Set&lt;String&gt; remaining = driver.getWindowHandles();
+            System.out.println("Handles     : " + remaining.size() + " after close()");
+            driver.switchTo().window(remaining.iterator().next());
+            System.out.println("Title       : " + driver.getTitle()
+                    + " (session still alive after close)");
+        } finally {
+            // 8. QUIT. quit() sends DELETE /session/{id}, waits for the browser
+            //    to exit, stops the driver process and sets the session id to
+            //    null. finally guarantees it runs even if a step above threw.
+            driver.quit();
+            System.out.println("quit() done : session id now "
+                    + ((RemoteWebDriver) driver).getSessionId());
+        }
+
+        // 9. Any command after quit() fails before it reaches the network,
+        //    because the object no longer has a session id.
+        try {
+            driver.getWindowHandles();
+        } catch (NoSuchSessionException e) {
+            System.out.println("After quit  : " + e.getClass().getSimpleName()
+                    + " - " + firstLine(e.getMessage()));
+        }
+    }
+
+    // Selenium exception messages are several lines long; keep the first.
+    static String firstLine(String message) {
+        return message == null ? "" : message.lines().findFirst().orElse("");
+    }
+}</code></pre>
+    <p>The dependency in <code>pom.xml</code> (one artifact covers all four browsers):</p>
+<pre><code class="xml">&lt;dependency&gt;
+  &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+  &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+  &lt;version&gt;4.27.0&lt;/version&gt;
+&lt;/dependency&gt;</code></pre>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=DriverLifecycle</code></pre>
+    <p>What it prints on a Linux machine with Chrome 131 and Firefox 133 installed, no Edge, and <code>SE_AVOID_BROWSER_DOWNLOAD=true</code> set so that Selenium Manager does not download Edge (Chapter 1.4):</p>
+<pre data-output="lifecycle" data-main="DriverLifecycle"><code class="bash">=== Chrome ===
+Class       : org.openqa.selenium.chrome.ChromeDriver
+Session id  : 7c1f0e2a9b4d4e6f8a1b2c3d4e5f6071
+Browser     : chrome 131.0.6778.108
+Handles     : 1 after get()
+Handles     : 2 after newWindow(TAB)
+Handles     : 1 after close()
+Title       : Swag Labs (session still alive after close)
+quit() done : session id now null
+After quit  : NoSuchSessionException - Session ID is null. Using WebDriver after calling quit()?
+=== Firefox ===
+Class       : org.openqa.selenium.firefox.FirefoxDriver
+Session id  : 3b9f6a2e-1c4d-4f8a-9e7b-5d2c1a0f8e64
+Browser     : firefox 133.0
+Handles     : 1 after get()
+Handles     : 2 after newWindow(TAB)
+Handles     : 1 after close()
+Title       : Swag Labs (session still alive after close)
+quit() done : session id now null
+After quit  : NoSuchSessionException - Session ID is null. Using WebDriver after calling quit()?
+=== Edge ===
+Skipped     : NoSuchDriverException - Unable to obtain: Capabilities {browserName: MicrosoftEdge, ms:edgeOptions: {args: [--headless=new, --window-size=1280,900], extensions: []}}, error Command failed with code: 65, executed: [--browser, edge, --language-binding, java, --output, json, --avoid-browser-download]</code></pre>
+  </section>
+
+  <section><h2>3. Code details explained</h2>
+    <p><b>Two different session id formats.</b> <code>chromedriver</code> issues a 32-character hexadecimal id; <code>geckodriver</code> issues a UUID with hyphens. The format is chosen by the driver executable, not by Selenium, and it is the value that appears in the <code>Command: [&lt;id&gt;, ...]</code> line of every Selenium stack trace (Chapter 1.2).</p>
+    <p><b>Why the guard surrounds only the constructor.</b> If the constructor throws there is no object, so a <code>finally { driver.quit(); }</code> around it would not compile (<code>driver</code> unassigned) and would be wrong anyway. The shape is therefore: construct inside its own guard, then <code>try { use } finally { quit }</code>. <code>WebDriverException</code> is the parent of every Selenium exception; the two the constructor throws in practice are <code>NoSuchDriverException</code> (Selenium Manager could not produce a driver executable, as in the Edge output) and <code>SessionNotCreatedException</code> (the driver started but the browser could not be launched: version mismatch, bad binary path, a profile already in use).</p>
+    <p><b>Handle counts.</b> <code>getWindowHandles()</code> returns a <code>Set&lt;String&gt;</code> of every top-level window and tab in the session, in creation order. The count goes 1, 2, 1: <code>newWindow(WindowType.TAB)</code> adds one and switches to it, <code>close()</code> removes the current one. Chapter 6.2 covers switching between handles in depth.</p>
+    <p><b>After <code>close()</code> the driver points at nothing.</b> The W3C protocol tracks a <i>current browsing context</i> per session. Closing it does not move the pointer; a <code>getTitle()</code> immediately after <code>close()</code> throws <code>NoSuchWindowException: no such window: target window already closed</code>. <code>getWindowHandles()</code> is a session-level command and still works, which is why the program calls it first and then <code>switchTo().window(handle)</code>.</p>
+    <p><b>Why <code>quit()</code> prints <code>null</code> and then <code>NoSuchSessionException</code>.</b> <code>RemoteWebDriver.quit()</code> sends <code>DELETE /session/{id}</code>, stops the <code>DriverService</code> (the driver process), and in a <code>finally</code> block sets its <code>sessionId</code> field to <code>null</code>. Every later command passes through <code>RemoteWebDriver.execute()</code>, which checks that field first and throws <code>NoSuchSessionException</code> with the message <code>Session ID is null. Using WebDriver after calling quit()?</code> without touching the network. This is the exception you see when a test uses a driver that an <code>@AfterMethod</code> already quit.</p>
+    <p><b>The Edge failure is a resolution failure, not a session failure.</b> The message comes from Selenium Manager (exit code 65 means the browser was not found and downloading was forbidden). Without <code>SE_AVOID_BROWSER_DOWNLOAD</code>, Manager would download Edge and the third block would print like the first two.</p>
+  </section>
+
+  <section><h2>4. The WebDriver interface hierarchy</h2>
+    <p>The variable is always typed <code>WebDriver</code>, but the object is a concrete class several levels down. Knowing the levels tells you which methods exist where and why a cast is sometimes needed.</p>
+<pre><code class="bash">SearchContext                     interface: findElement(By), findElements(By)
+  └── WebDriver                   interface: get, getTitle, getCurrentUrl, getPageSource,
+        │                                    getWindowHandle(s), close, quit, switchTo, navigate, manage
+        └── RemoteWebDriver       class: implements WebDriver + JavascriptExecutor, TakesScreenshot,
+              │                          HasCapabilities, Interactive (Actions), PrintsPage,
+              │                          HasVirtualAuthenticator, HasDownloads, HasBiDi
+              │                          owns: SessionId, Capabilities, CommandExecutor
+              ├── ChromiumDriver  abstract class: adds HasDevTools, HasCdp, HasNetworkConditions,
+              │     │                             HasPermissions, HasLaunchApp, HasCasting, HasAuthentication
+              │     ├── ChromeDriver    service: ChromeDriverService  (chromedriver)   caps key: goog:chromeOptions
+              │     └── EdgeDriver      service: EdgeDriverService    (msedgedriver)  caps key: ms:edgeOptions
+              ├── FirefoxDriver   service: GeckoDriverService (geckodriver)  caps key: moz:firefoxOptions
+              │                   adds HasContext, HasExtensions, HasFullPageScreenshot, HasDevTools
+              └── SafariDriver    service: SafariDriverService (/usr/bin/safaridriver)  caps key: safari:*
+                                  adds HasPermissions, HasDebugger</code></pre>
     <table>
-      <thead>
-        <tr><th>Timeout Type</th><th>Default Value</th><th>Configuration Method</th><th>Exception When Exceeded</th></tr>
-      </thead>
-      <tbody>
-        <tr><td><b>pageLoadTimeout</b></td><td>300 seconds (5 min)</td><td>driver.manage().timeouts().pageLoadTimeout(Duration.ofSeconds(30))</td><td>TimeoutException</td></tr>
-        <tr><td><b>implicitlyWait</b></td><td>0 seconds (disabled)</td><td>driver.manage().timeouts().implicitlyWait(Duration.ofSeconds(10))</td><td>NoSuchElementException</td></tr>
-        <tr><td><b>scriptTimeout</b></td><td>30 seconds</td><td>driver.manage().timeouts().scriptTimeout(Duration.ofSeconds(15))</td><td>ScriptTimeoutException</td></tr>
-      </tbody>
+      <tr><th>Level</th><th>What it contributes</th><th>Consequence for your code</th></tr>
+      <tr><td><code>SearchContext</code></td><td>Only <code>findElement</code> / <code>findElements</code>. <code>WebElement</code> also implements it, which is why <code>element.findElement(...)</code> works.</td><td>Searching is the same operation at page level and inside an element.</td></tr>
+      <tr><td><code>WebDriver</code></td><td>The browser-level commands and the three sub-interfaces <code>WebDriver.Navigation</code>, <code>WebDriver.TargetLocator</code>, <code>WebDriver.Options</code> returned by <code>navigate()</code>, <code>switchTo()</code>, <code>manage()</code>.</td><td>Declare every field and parameter as <code>WebDriver</code>; the suite then runs on any browser or on a Grid.</td></tr>
+      <tr><td><code>RemoteWebDriver</code></td><td>The real implementation of every command as an HTTP request, plus JavaScript execution, screenshots, capabilities, session id.</td><td>Cast to <code>JavascriptExecutor</code> or <code>TakesScreenshot</code> (the interfaces), not to <code>RemoteWebDriver</code> (the class), so Grid sessions keep working.</td></tr>
+      <tr><td><code>ChromiumDriver</code></td><td>Chrome DevTools Protocol access shared by Chrome and Edge.</td><td>Code that casts to <code>ChromiumDriver</code> works on both, but not on Firefox or Safari, and not on <code>RemoteWebDriver</code> without <code>Augmenter</code> (Chapter 3.5).</td></tr>
+      <tr><td>Concrete class</td><td>Knows which <code>DriverService</code> to build and which vendor capability key to write the options under.</td><td>The only line in a framework that names it is the driver factory.</td></tr>
     </table>
   </section>
 
-  <section id="how-it-works">
-    <h2>How it works</h2>
+  <section><h2>5. What the constructor does, step by step</h2>
+    <p><code>new ChromeDriver(options)</code> takes one to two seconds because six things happen in sequence. The other three browsers follow the same list with their own service class and executable.</p>
     <ol>
-      <li>The test creates a typed options object such as ChromeOptions and sets W3C capabilities (like setAcceptInsecureCerts(true)).</li>
-      <li>Passing the options object into new ChromeDriver(options) sends an HTTP POST /session request with alwaysMatch/firstMatch JSON payload.</li>
-      <li>The driver launches the browser with the requested configuration and returns a unique SessionId and negotiated capabilities.</li>
-      <li>During execution, session timeouts can be read or updated via driver.manage().timeouts().</li>
-      <li>Calling driver.quit() sends HTTP DELETE /session/{sessionId} to close the browser and invalidate the SessionId.</li>
+      <li><b>Build the service.</b> <code>ChromeDriverService.createDefaultService()</code> creates a <code>DriverService</code> object: executable path (still unknown), a free port, default timeout of 20 seconds, log output. Passing your own service through the <code>ChromeDriver(ChromeDriverService, ChromeOptions)</code> constructor replaces this step.</li>
+      <li><b>Resolve the executable.</b> <code>DriverFinder</code> applies the precedence of Chapter 1.4: explicit service executable, then the <code>webdriver.chrome.driver</code> system property, then Selenium Manager, which detects the installed Chrome, resolves the matching <code>chromedriver</code> and returns its path. Failure here throws <code>NoSuchDriverException</code>.</li>
+      <li><b>Start the process.</b> <code>service.start()</code> launches <code>chromedriver --port=41277</code> and polls <code>http://localhost:41277/status</code> until it answers <code>ready: true</code>, or throws after the timeout.</li>
+      <li><b>Serialise the options.</b> <code>options.asMap()</code> becomes the W3C <code>new session</code> payload: <code>{"capabilities":{"firstMatch":[{"browserName":"chrome","goog:chromeOptions":{"args":[...],"extensions":[]}}]}}</code>. Chapter 3.2 covers every entry; Chapter 3.4 covers the capability format.</li>
+      <li><b>Create the session.</b> <code>HttpCommandExecutor</code> sends <code>POST /session</code> with that payload. <code>chromedriver</code> creates a temporary profile folder, launches the Chrome binary with your arguments plus its own (<code>--remote-debugging-pipe</code>, <code>--user-data-dir=/tmp/.org.chromium.Chromium.k2Fq9x</code>, <code>--enable-automation</code>, ...), connects to it over DevTools, and answers with <code>{"value":{"sessionId":"7c1f...","capabilities":{...}}}</code>. Failure here throws <code>SessionNotCreatedException</code>, and the constructor stops the service before rethrowing.</li>
+      <li><b>Store the result.</b> <code>RemoteWebDriver</code> keeps the <code>SessionId</code> and the returned <code>Capabilities</code> (readable via <code>getCapabilities()</code>), and the constructor returns. Until this moment there was no object to call <code>quit()</code> on, which is why creation sits outside the <code>try</code>.</li>
     </ol>
-    <p>Configuring W3C session capabilities and timeouts in Java:</p>
-<pre><code>package dev.selenium.drivers; // Declares package
-
-import org.openqa.selenium.WebDriver; // Imports WebDriver interface
-import org.openqa.selenium.chrome.ChromeDriver; // Imports ChromeDriver
-import org.openqa.selenium.chrome.ChromeOptions; // Imports typed ChromeOptions
-import org.openqa.selenium.remote.RemoteWebDriver; // Imports RemoteWebDriver for SessionId access
-import org.openqa.selenium.remote.SessionId; // Imports SessionId class
-import java.time.Duration; // Imports Duration for timeouts
-
-public class SessionCapabilitiesExample { // Declares class
-    public static void main(String[] args) { // Main method
-        ChromeOptions options = new ChromeOptions(); // Creates typed W3C options object
-        options.setAcceptInsecureCerts(true); // Accepts self-signed SSL certificates on staging
-        options.setPageLoadTimeout(Duration.ofSeconds(60)); // Sets W3C pageLoad timeout to 60s
-
-        WebDriver driver = new ChromeDriver(options); // Starts session with negotiated capabilities
-        try { // Guarded block
-            SessionId sessionId = ((RemoteWebDriver) driver).getSessionId(); // Retrieves unique W3C SessionId
-            System.out.println("Active Session ID: " + sessionId); // Prints UUID session identifier
-            driver.get("https://www.selenium.dev/"); // Navigates to Selenium homepage
-        } finally { // Teardown block
-            driver.quit(); // Deletes session and invalidates SessionId
-        } // Ends finally
-    } // Ends main
-} // Ends class</code></pre>
-  </section>
-
-  <section id="common-mistakes">
-    <h2>Common mistakes</h2>
-    <ol>
-      <li>Using deprecated DesiredCapabilities directly to configure local browsers; fix by using ChromeOptions, FirefoxOptions, EdgeOptions, or SafariOptions.</li>
-      <li>Setting pageLoadTimeout too low (such as 2 seconds), causing TimeoutException on normal navigation; fix by keeping pageLoadTimeout at 30 to 60 seconds.</li>
-      <li>Trying to mutate ChromeOptions after passing it into new ChromeDriver(options); fix by setting all options before instantiating the driver because capabilities are immutable once a session starts.</li>
-    </ol>
-  </section>
-
-  <section id="terms-to-know">
-    <h2>Terms to know</h2>
+    <p>The constructor overloads are identical for all four classes, substituting the browser's option and service type:</p>
     <table>
-      <thead>
-        <tr><th>Term</th><th>Meaning</th></tr>
-      </thead>
-      <tbody>
-        <tr><td><b>SessionId</b></td><td>A unique identifier assigned by the WebDriver server to track an active browser session.</td></tr>
-        <tr><td><b>Capabilities</b></td><td>Key-value configuration properties negotiated between the client and driver when creating a session.</td></tr>
-        <tr><td><b>acceptInsecureCerts</b></td><td>A boolean W3C capability that tells the browser to trust self-signed or expired TLS certificates.</td></tr>
-        <tr><td><b>pageLoadTimeout</b></td><td>The maximum time WebDriver waits for a document navigation to complete before throwing TimeoutException.</td></tr>
-      </tbody>
+      <tr><th>Constructor</th><th>Chrome</th><th>Firefox</th><th>Edge</th><th>Safari</th></tr>
+      <tr><td>No arguments: default options, default service</td><td><code>new ChromeDriver()</code></td><td><code>new FirefoxDriver()</code></td><td><code>new EdgeDriver()</code></td><td><code>new SafariDriver()</code></td></tr>
+      <tr><td>Options only (the usual form)</td><td><code>new ChromeDriver(ChromeOptions)</code></td><td><code>new FirefoxDriver(FirefoxOptions)</code></td><td><code>new EdgeDriver(EdgeOptions)</code></td><td><code>new SafariDriver(SafariOptions)</code></td></tr>
+      <tr><td>Service only</td><td><code>new ChromeDriver(ChromeDriverService)</code></td><td><code>new FirefoxDriver(GeckoDriverService)</code></td><td><code>new EdgeDriver(EdgeDriverService)</code></td><td><code>new SafariDriver(SafariDriverService)</code></td></tr>
+      <tr><td>Service and options (full control)</td><td><code>new ChromeDriver(service, options)</code></td><td><code>new FirefoxDriver(service, options)</code></td><td><code>new EdgeDriver(service, options)</code></td><td><code>new SafariDriver(service, options)</code></td></tr>
+      <tr><td>Service, options and HTTP <code>ClientConfig</code> (4.14+)</td><td colspan="4">Chrome, Firefox and Edge; sets connection and read timeouts of the HTTP client that talks to the driver.</td></tr>
     </table>
+    <p>Legacy overloads that took a raw <code>Capabilities</code> object, for example <code>new ChromeDriver(DesiredCapabilities)</code>, were removed in Selenium 4; options classes replaced them because they produce W3C-valid payloads.</p>
   </section>
 
-  <section id="interview-questions">
-    <h2>Interview questions</h2>
-    
-    <h3>Basics</h3>
-    <p><b>What is a WebDriver session and how is it identified?</b><br>
-    A WebDriver session is an active, stateful connection between the test client and a controlled browser instance. It is uniquely identified by a SessionId UUID generated by the driver when the session starts.</p>
-
-    <p><b>What are the three session-level timeouts in W3C WebDriver and their default values?</b><br>
-    The three timeouts are pageLoadTimeout (default 300 seconds), scriptTimeout for asynchronous JavaScript execution (default 30 seconds), and implicitlyWait for element location (default 0 seconds).</p>
-
-    <p><b>Why was DesiredCapabilities replaced by browser Option classes in Selenium 4?</b><br>
-    DesiredCapabilities relied on untyped string keys prone to typos. Browser Option classes like ChromeOptions and FirefoxOptions provide compile-time type safety and enforce W3C capability compliance.</p>
-
-    <h3>How it works</h3>
-    <p><b>How does W3C capability negotiation use alwaysMatch and firstMatch?</b><br>
-    When starting a session, the client sends an alwaysMatch object containing capabilities that must be supported, and an optional list of firstMatch objects. The driver merges alwaysMatch with each firstMatch entry in order until it finds a valid combination, or throws SessionNotCreatedException.</p>
-
-    <p><b>Can you change browser capabilities such as acceptInsecureCerts after new ChromeDriver(options) has already been called?</b><br>
-    No. Capabilities are negotiated only once during the POST /session handshake when the browser launches. Modifying the options object afterward has no effect on the running session.</p>
-
-    <p><b>What happens to the SessionId after driver.quit() is called?</b><br>
-    Calling driver.quit() destroys the session on the driver server and sets the client's internal SessionId reference to null. Any further command throws NoSuchSessionException.</p>
-
-    <h3>Real situations</h3>
-    <p><b>How do you automate an internal QA staging site that uses a self-signed HTTPS certificate?</b><br>
-    Call options.setAcceptInsecureCerts(true) on your ChromeOptions, FirefoxOptions, or EdgeOptions object before creating the driver so the browser bypasses the 'Your connection is not private' interstitial page.</p>
-
-    <p><b>How do you retrieve the active SessionId for logging or cloud grid video correlation?</b><br>
-    Cast the WebDriver instance to RemoteWebDriver and call ((RemoteWebDriver) driver).getSessionId().toString(). Cloud grids like BrowserStack and Sauce Labs use this exact ID to index video recordings and logs.</p>
-
-    <p><b>When would you customize scriptTimeout in a Selenium project?</b><br>
-    Increase scriptTimeout when calling JavascriptExecutor.executeAsyncScript() to wait for long-running client-side promises or third-party analytics callbacks.</p>
-
-    <h3>Troubleshooting</h3>
-    <p><b>Why does Selenium throw SessionNotCreatedException: Unrecognized capability?</b><br>
-    W3C WebDriver rejects non-standard capability keys that lack a vendor prefix (such as goog:chromeOptions or moz:firefoxOptions). Use the official Option class methods or prefix custom vendor capabilities properly.</p>
-
-    <p><b>What causes org.openqa.selenium.TimeoutException during driver.get(url)?</b><br>
-    The web page took longer to fire the window load event than the configured pageLoadTimeout (for example, due to a hanging third-party ad or tracking script). Increase pageLoadTimeout or switch to PageLoadStrategy.EAGER.</p>
-
-    <p><b>Why does Safari ignore setAcceptInsecureCerts(true) in some environments?</b><br>
-    SafariDriver has stricter OS-level keychain restrictions on untrusted certificates compared to Chrome and Firefox. For Safari, install the staging root CA certificate into the macOS System Keychain.</p>
-
-    <h3>Design choices</h3>
-    <p><b>Why is the default implicitlyWait timeout set to 0 seconds in W3C WebDriver?</b><br>
-    An implicit wait of 0 seconds ensures findElement() fails fast when an element is missing and allows engineers to use targeted explicit waits (WebDriverWait) without unintended timeout multiplication.</p>
-
-    <p><b>Why is RemoteWebDriver the superclass of ChromeDriver, FirefoxDriver, and EdgeDriver?</b><br>
-    Whether a browser runs locally via a driver binary or remotely on a Selenium Grid node, both communicate over the exact same HTTP W3C WebDriver protocol implemented in RemoteWebDriver.</p>
-
-    <p><b>Why should capability configuration be centralized in a DriverFactory class?</b><br>
-    Centralizing options in a single DriverFactory allows the entire suite to toggle headless mode, SSL acceptance, or timeouts via system properties (-Dheadless=true) without editing individual test classes.</p>
+  <section><h2>6. Driver lifecycle: create, commands, close, quit</h2>
+<pre><code class="bash">              new ChromeDriver(options)
+                        │  resolve → start chromedriver → POST /session
+                        ▼
+   ┌────────────────────────────────────────────┐
+   │ SESSION ALIVE   sessionId = 7c1f...         │
+   │   get / findElement / click / getTitle ...  │ ◀── every command: HTTP to localhost:41277
+   │                                             │     with /session/7c1f.../... in the path
+   │   switchTo().newWindow(TAB)  handles: 1 → 2 │
+   │   close()                    handles: 2 → 1 │ ◀── DELETE /session/{id}/window
+   │                                             │     session, browser, driver all continue
+   └────────────────────────────────────────────┘
+                        │  quit()
+                        │  DELETE /session/{id} → browser exits → service.stop() → sessionId = null
+                        ▼
+              SESSION ENDED: any further call → NoSuchSessionException</code></pre>
+    <p>Three states, two transitions. The object exists only in the alive and ended states; there is no "paused" state and no way to re-open an ended session. A new browser means a new constructor call, which is why a TestNG suite that wants a fresh browser per test calls the constructor in <code>@BeforeMethod</code> and <code>quit()</code> in <code>@AfterMethod</code> (Section 9).</p>
   </section>
 
-  <section id="quick-answers">
-    <h2>Quick answers</h2>
+  <section><h2>7. quit() versus close()</h2>
+    <table>
+      <tr><th></th><th><code>driver.close()</code></th><th><code>driver.quit()</code></th></tr>
+      <tr><td>Protocol command</td><td><code>DELETE /session/{id}/window</code></td><td><code>DELETE /session/{id}</code></td></tr>
+      <tr><td>Scope</td><td>The current window or tab only</td><td>Every window and tab of the session</td></tr>
+      <tr><td>Session afterwards</td><td>Alive while at least one window remains</td><td>Ended; <code>sessionId</code> set to <code>null</code> in Java</td></tr>
+      <tr><td>Browser process</td><td>Keeps running</td><td>Exits</td></tr>
+      <tr><td>Driver process (<code>chromedriver</code>, ...)</td><td>Keeps running</td><td>Stopped by <code>DriverService.stop()</code></td></tr>
+      <tr><td>Current window pointer</td><td>Points at the closed window; call <code>switchTo().window(handle)</code> next</td><td>Not applicable</td></tr>
+      <tr><td>Next command after it</td><td>Window-level commands throw <code>NoSuchWindowException</code> until you switch; session-level commands work</td><td><code>NoSuchSessionException: Session ID is null</code></td></tr>
+      <tr><td>Correct use</td><td>Closing a pop-up or secondary tab in the middle of a test, followed by a switch back</td><td>Ending every session, exactly once, in <code>finally</code> or <code>@AfterMethod</code></td></tr>
+    </table>
+    <p><b>The last-window case.</b> If <code>close()</code> is called on the only remaining window, the driver executable ends the session on its side because a session without a browsing context cannot do anything, and the browser exits. The Java object does not know this: its <code>sessionId</code> is still set, so the next command goes to the network and comes back as <code>NoSuchSessionException: invalid session id</code>. The driver process itself stays running until <code>quit()</code> is called or the operating system kills it. A suite that ends every test with <code>close()</code> therefore accumulates one orphaned <code>chromedriver</code> process per test, visible with <code>ps -ef | grep chromedriver</code> or Task Manager, until the CI agent runs out of memory. The rule: <code>close()</code> is a window operation; <code>quit()</code> is the only way to end a session.</p>
+  </section>
+
+  <section><h2>8. Safari specifics</h2>
+    <p>Safari is driven by <code>safaridriver</code>, a program Apple ships inside macOS at <code>/usr/bin/safaridriver</code>. Selenium Manager does not download or manage it, and there is no Windows or Linux version, so Safari tests run on a Mac or on a cloud provider's Mac. Four differences matter in practice.</p>
     <ol>
-      <li><b>How do you get the current session ID?</b> Call ((RemoteWebDriver) driver).getSessionId().</li>
-      <li><b>What is the default pageLoadTimeout in Selenium?</b> 300 seconds (5 minutes).</li>
-      <li><b>What is the default implicitlyWait timeout?</b> 0 seconds.</li>
-      <li><b>How do you bypass SSL certificate errors?</b> Call options.setAcceptInsecureCerts(true) before launching the driver.</li>
-      <li><b>Are capabilities mutable after session startup?</b> No, capabilities are negotiated once at session creation.</li>
+      <li><b>Enable once per machine.</b> Remote automation is off by default. Run the command below with an administrator account, or turn on <b>Develop &rarr; Allow Remote Automation</b> in Safari's menu. Without it the constructor fails with <code>SessionNotCreatedException: Could not create a session: You must enable the 'Allow Remote Automation' option in Safari's Develop menu to control Safari via WebDriver.</code></li>
+      <li><b>No headless mode.</b> <code>SafariOptions</code> has no headless flag and Safari has none; a window always opens. CI Macs therefore need a logged-in desktop session (a screen-sharing or <code>launchctl</code> GUI agent), not an SSH-only shell.</li>
+      <li><b>One session at a time.</b> A single <code>safaridriver</code> process serves one session; a second <code>new SafariDriver()</code> while the first is alive fails with <code>SessionNotCreatedException: Could not create a session: The session timed out while connecting to a Safari instance</code> or a message that another session is already active. Parallel Safari runs need separate machines or separate macOS user accounts.</li>
+      <li><b>The automation window is read-only for humans.</b> Safari shows a glass pane over the window with the text "This Safari window is remotely controlled". Clicking inside it ends the session; keep hands off during a run.</li>
+    </ol>
+<pre><code class="bash"># one-time enable (asks for the admin password)
+safaridriver --enable
+# check the version Safari ships
+safaridriver --version</code></pre>
+<pre><code>import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.safari.SafariDriver;
+import org.openqa.selenium.safari.SafariOptions;
+
+SafariOptions options = new SafariOptions();
+options.setAutomaticInspection(false);     // open Web Inspector automatically: off
+options.setAutomaticProfiling(false);      // record a timeline automatically: off
+options.setUseTechnologyPreview(false);    // true drives Safari Technology Preview instead
+
+WebDriver driver = new SafariDriver(options);
+try {
+    driver.get("https://www.saucedemo.com");
+    System.out.println(driver.getTitle());  // Swag Labs
+} finally {
+    driver.quit();
+}</code></pre>
+    <p><code>setUseTechnologyPreview(true)</code> switches to the separate <code>safaridriver</code> inside <code>Safari Technology Preview.app</code>, which is how a team tests the next WebKit before it ships. Safari on iPhone and iPad is not reachable through <code>SafariDriver</code>; that requires Appium's XCUITest driver, which speaks the same W3C protocol.</p>
+  </section>
+
+  <section><h2>9. try/finally and @AfterMethod patterns</h2>
+    <h3>9.1 In a main() program: try/finally</h3>
+    <p>The program in Section 2 shows the shape: construct outside, use inside <code>try</code>, <code>quit()</code> inside <code>finally</code>. The <code>finally</code> block runs whether the <code>try</code> block finished, returned early or threw, so a locator failure can never leave a browser behind. There is no <code>catch</code>: catching would hide the failure and let the program exit with code 0.</p>
+
+    <h3>9.2 In TestNG: @BeforeMethod / @AfterMethod(alwaysRun = true)</h3>
+    <p>A test runner provides the same guarantee through lifecycle annotations. <code>@BeforeMethod</code> runs before every <code>@Test</code> in the class; <code>@AfterMethod</code> runs after it, including when the test failed or threw. <code>alwaysRun = true</code> makes TestNG run it even when the test was skipped because a configuration method failed, which is the case that otherwise leaks a browser.</p>
+<pre><code>import java.time.Duration;
+
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+
+public class BaseTest {
+
+    protected WebDriver driver;
+
+    @BeforeMethod(alwaysRun = true)
+    public void createDriver() {
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1280,900");
+        driver = new ChromeDriver(options);
+        driver.manage().timeouts().implicitlyWait(Duration.ofSeconds(5));
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void quitDriver() {
+        // Null check: if createDriver() threw, there is no session to end.
+        if (driver != null) {
+            driver.quit();
+            driver = null;      // a later accidental use fails fast with NullPointerException
+        }
+    }
+}</code></pre>
+    <p>Each test class extends <code>BaseTest</code> and uses <code>driver</code>. With <code>parallel="methods"</code> in <code>testng.xml</code> the single field is shared between threads and breaks; Chapter 3.6 replaces it with a <code>ThreadLocal&lt;WebDriver&gt;</code> held by the driver factory. The lifecycle itself does not change: one constructor call, one <code>quit()</code>, per test.</p>
+
+    <h3>9.3 try-with-resources through a wrapper</h3>
+    <p><code>WebDriver</code> does not implement <code>AutoCloseable</code>, partly because its own <code>close()</code> means "close one window", which is the wrong operation to run automatically. A small wrapper gives the <code>try</code>-with-resources syntax while calling <code>quit()</code>:</p>
+<pre><code>record Session(WebDriver driver) implements AutoCloseable {
+    @Override public void close() { driver.quit(); }   // AutoCloseable.close() → WebDriver.quit()
+}
+
+try (Session session = new Session(new ChromeDriver(options))) {
+    session.driver().get("https://www.saucedemo.com");
+    System.out.println(session.driver().getTitle());
+}   // quit() runs here, even if get() threw</code></pre>
+    <p>This is a convenience for scripts and utilities. Frameworks use the runner's lifecycle instead, because the runner also needs the driver in listeners (for screenshots on failure, Chapter 11.3) after the test method has returned.</p>
+  </section>
+
+  <section><h2>10. Common mistakes</h2>
+    <ul>
+      <li>Ending a test with <code>driver.close()</code>: the window closes, the session may end, but the driver process stays; CI agents fill up with orphaned <code>chromedriver</code> processes.</li>
+      <li>Declaring <code>ChromeDriver driver = new ChromeDriver()</code>: every page object and utility is then tied to Chrome, and switching to Firefox or a Grid requires edits everywhere. Declare <code>WebDriver</code>.</li>
+      <li>Putting the constructor inside the <code>try</code> whose <code>finally</code> calls <code>quit()</code>: when construction fails the variable is unassigned and the code does not compile, or with a pre-initialised <code>null</code> the <code>finally</code> throws <code>NullPointerException</code> that hides the real cause.</li>
+      <li>Calling a command after <code>close()</code> without <code>switchTo().window(...)</code>: <code>NoSuchWindowException: target window already closed</code>.</li>
+      <li>Using a driver field after <code>@AfterMethod</code> quit it, for example in an <code>@AfterClass</code> or a listener: <code>NoSuchSessionException: Session ID is null. Using WebDriver after calling quit()?</code></li>
+      <li>Expecting <code>new SafariDriver()</code> to work on a fresh Mac or in headless CI: <code>safaridriver --enable</code> has not been run, or no desktop session exists.</li>
+      <li>Constructing a second driver in the same test "to open another tab": tabs belong to one session via <code>switchTo().newWindow()</code>; a second constructor means a second browser, a second process and a second <code>quit()</code> to remember.</li>
+    </ul>
+  </section>
+
+  <section><h2>11. Rules to remember</h2>
+    <ol>
+      <li>One constructor call equals one session, one browser and one driver process; one <code>quit()</code> ends all three.</li>
+      <li>Type the variable as <code>WebDriver</code>; name the concrete class only in the driver factory.</li>
+      <li>Hierarchy: <code>SearchContext</code> &rarr; <code>WebDriver</code> &rarr; <code>RemoteWebDriver</code> &rarr; <code>ChromiumDriver</code> &rarr; <code>ChromeDriver</code> / <code>EdgeDriver</code>; <code>FirefoxDriver</code> and <code>SafariDriver</code> extend <code>RemoteWebDriver</code> directly.</li>
+      <li>The constructor does six things: build service, resolve executable, start process, serialise options, <code>POST /session</code>, store session id and capabilities.</li>
+      <li><code>close()</code> is <code>DELETE /session/{id}/window</code>; <code>quit()</code> is <code>DELETE /session/{id}</code> plus stopping the driver process.</li>
+      <li>Construct before <code>try</code>, use inside <code>try</code>, <code>quit()</code> in <code>finally</code>; in TestNG, construct in <code>@BeforeMethod</code> and quit in <code>@AfterMethod(alwaysRun = true)</code> with a null check.</li>
+      <li>Safari: macOS only, <code>safaridriver --enable</code> once, no headless, one session per machine.</li>
     </ol>
   </section>
 
-  <section id="next-topic" class="qa-footer-nav" style="margin-top:28px;border-top:1px solid var(--border);padding-top:20px;">
-    <p><b>Next topic:</b> <a href="selenium-webdriver-drivers-options.html">3.2 Browser Options & Page Load Strategy &rarr;</a></p>
-    <a class="qa-chip" href="../index.html#Selenium">&larr; Back to Selenium Track</a>
+  <section><h2>12. Interview questions</h2>
+    <p><b>Q1. What happens when you write <code>new ChromeDriver()</code>?</b><br>Selenium builds a <code>ChromeDriverService</code>, resolves the <code>chromedriver</code> executable (Selenium Manager by default), starts it on a free port, converts the options to W3C capabilities, sends <code>POST /session</code>, and stores the returned session id and capabilities in the <code>RemoteWebDriver</code> part of the object.</p>
+    <p><b>Q2. Why is the variable declared as <code>WebDriver</code> and not <code>ChromeDriver</code>?</b><br><code>WebDriver</code> is the interface implemented by every browser class and by <code>RemoteWebDriver</code>. Code written against it runs on any browser and on a Grid without modification; the concrete class is chosen in one place, the driver factory.</p>
+    <p><b>Q3. Describe the WebDriver class hierarchy.</b><br><code>SearchContext</code> (find methods) is extended by the <code>WebDriver</code> interface; <code>RemoteWebDriver</code> implements it over HTTP; <code>ChromiumDriver</code> extends it with DevTools features and is the parent of <code>ChromeDriver</code> and <code>EdgeDriver</code>; <code>FirefoxDriver</code> and <code>SafariDriver</code> extend <code>RemoteWebDriver</code> directly.</p>
+    <p><b>Q4. What is the difference between <code>close()</code> and <code>quit()</code>?</b><br><code>close()</code> sends <code>DELETE /session/{id}/window</code> and closes only the current window; the session and the driver process continue. <code>quit()</code> sends <code>DELETE /session/{id}</code>, closes every window, exits the browser, stops the driver process and nulls the session id.</p>
+    <p><b>Q5. What happens if <code>close()</code> is called on the last open window?</b><br>The driver ends the session and the browser exits, but the Java object still holds the id, so the next command fails with <code>NoSuchSessionException: invalid session id</code>, and the driver process remains running until <code>quit()</code> is called.</p>
+    <p><b>Q6. What exception do you get when using a driver after <code>quit()</code>, and why does it not reach the network?</b><br><code>NoSuchSessionException: Session ID is null. Using WebDriver after calling quit()?</code>. <code>quit()</code> sets the <code>sessionId</code> field to <code>null</code> and <code>RemoteWebDriver.execute()</code> checks it before sending anything.</p>
+    <p><b>Q7. Why does the constructor sit outside the <code>try</code> block?</b><br>If the constructor throws, there is no object to quit, so the <code>finally</code> must not reference it. Construct first, then <code>try { use } finally { quit }</code>; in TestNG, <code>@AfterMethod</code> null-checks the field for the same reason.</p>
+    <p><b>Q8. Which exceptions can the constructor throw?</b><br><code>NoSuchDriverException</code> when the driver executable cannot be resolved, <code>SessionNotCreatedException</code> when the driver starts but cannot launch the browser (version mismatch, bad binary, profile in use), and a general <code>WebDriverException</code> if the driver process does not answer <code>/status</code> within the service timeout.</p>
+    <p><b>Q9. How do you open a second tab in the same session, and how do you get back?</b><br><code>driver.switchTo().newWindow(WindowType.TAB)</code> opens and switches to it; keep the original handle from <code>getWindowHandle()</code> and call <code>switchTo().window(original)</code> to return. <code>getWindowHandles()</code> lists all of them.</p>
+    <p><b>Q10. What is special about Safari automation?</b><br><code>safaridriver</code> ships with macOS and must be enabled once with <code>safaridriver --enable</code>; there is no headless mode; one session at a time per machine; Selenium Manager does not manage it; iOS Safari needs Appium.</p>
+    <p><b>Q11. Why is <code>alwaysRun = true</code> on <code>@AfterMethod</code>?</b><br>Without it TestNG skips the after-method when the test was skipped because a configuration method failed, and the browser created so far is never quit. With it the teardown always runs, and the null check handles the case where no driver exists.</p>
+    <p><b>Q12. Can a <code>WebDriver</code> be used in try-with-resources?</b><br>Not directly, because it does not implement <code>AutoCloseable</code> and its <code>close()</code> means "close one window". A wrapper record implementing <code>AutoCloseable</code> whose <code>close()</code> calls <code>quit()</code> gives the syntax safely.</p>
+    <p><a class="qa-chip" href="interview-sel-3-1-qa.html"><span class="tag Interview">Interview</span>S3.1 Question Bank (30 Questions) &rarr;</a></p>
   </section>
 </article>
 </div>
-<footer></footer>
-<script src="../app.js?v=5.8.2"></script>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
 </body>
 </html>
