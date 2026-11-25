@@ -177,11 +177,8 @@
     navbar.innerHTML = `
       <div class="se-navbar-left">
         <button class="se-mob-tree-btn" type="button" id="se-mob-tree-btn" aria-label="Toggle Documentation Tree" title="Toggle Documentation Tree">&#9776;</button>
-        <a href="../index.html" class="se-nav-home-btn" title="Back to Syllabus Hub (Alt+H)" aria-label="Home">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-            <polyline points="9 22 9 12 15 12 15 22"/>
-          </svg>
+        <a href="../index.html" class="se-nav-home-btn se-nav-brand" title="SDET Explainer — Home (Alt+H)" aria-label="Home">
+          <span class="brand-slash lead">/</span>SDET<span class="brand-slash">/</span><span class="brand-word-2">Explainer</span>
         </a>
       </div>
       <div class="se-navbar-center">
@@ -658,38 +655,20 @@
         const queued = live.length === 0;
         const unit = tr === "Interview" ? "banks" : "chapters";
         const idx = String(i + 1).padStart(2, "0");
-        const ticks = (queued ? Array.from({ length: 12 }, () => null) : all).map(t => {
-          if (!t || !t.file || t.status !== "done") return `<span class="hv-tick"></span>`;
-          const cls = "hv-tick on" + (t.file === lastFile ? " is-last-read" : "");
-          return `<a class="${cls}" href="topics/${t.file}" data-title="${esc(t.title)}" title="${esc(t.title)}" aria-label="${esc(t.title)}"></a>`;
-        }).join("");
+        const pct = all.length ? Math.round(live.length * 100 / all.length) : 0;
+        const bar = `<div class="hv-bar" title="${live.length} of ${all.length} published"><div class="hv-bar-fill" style="width:${queued ? 0 : pct}%"></div></div>`;
         const meta = queued
           ? `<span class="hv-pill">Queued</span>`
           : `<span class="hv-rail-count"><b>${live.length}</b>${unit}${sections > 1 ? ` &middot; ${sections} sections` : ""}</span>
-             <a class="hv-rail-open" href="${first}">Open &rarr;&#xFE0E;</a>
-             <span class="hv-rail-hint" data-default="${esc(live[0].title)}">${esc(live[0].title)}</span>`;
+             <a class="hv-rail-open" href="${first}">Open &rarr;&#xFE0E;</a>`;
         return `<div class="hv-rail${queued ? " is-queued" : ""}" style="--tc:${m.color}" data-track="${tr}">
           <span class="hv-rail-idx">${idx}</span>
           <div class="hv-rail-name">${queued ? `<span class="n">${esc(m.name)}</span>` : `<a href="${first}">${esc(m.name)}</a>`}<span class="hv-rail-scope">${esc(m.scope)}</span></div>
-          <div class="hv-ticks">${ticks}</div>
+          ${bar}
           <div class="hv-rail-meta">${meta}</div>
         </div>`;
       }).join("");
       rails.innerHTML = html;
-
-      // Hovering a tick previews that chapter's title in the rail hint
-      rails.addEventListener("mouseover", e => {
-        const tick = e.target.closest(".hv-tick.on");
-        if (!tick) return;
-        const hint = tick.closest(".hv-rail").querySelector(".hv-rail-hint");
-        if (hint) { hint.textContent = tick.getAttribute("data-title") || ""; hint.classList.add("is-active"); }
-      });
-      rails.addEventListener("mouseout", e => {
-        const tick = e.target.closest(".hv-tick.on");
-        if (!tick) return;
-        const hint = tick.closest(".hv-rail").querySelector(".hv-rail-hint");
-        if (hint) { hint.textContent = hint.getAttribute("data-default") || ""; hint.classList.remove("is-active"); }
-      });
 
       const liveEl = document.getElementById("hv-live");
       const trEl = document.getElementById("hv-tracks");
