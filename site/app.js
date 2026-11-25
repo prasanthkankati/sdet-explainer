@@ -725,6 +725,24 @@
           void wrap.offsetWidth; // restart animation
           wrap.classList.add(dy > 0 ? "bounce-up" : "bounce-down");
           setTimeout(() => { wrap.classList.remove("bounce-up", "bounce-down"); busy = false; }, 420);
+          // Forceful scroll: cascade the hover state across the rails as a "look here" cue
+          if (Math.abs(dy) >= 45 && !peeking) peekRails(dy > 0);
+        }
+        let peeking = false;
+        function peekRails(topDown) {
+          const list = Array.from(rails.querySelectorAll(".hv-rail:not(.is-queued)"));
+          if (!list.length) return;
+          peeking = true;
+          if (!topDown) list.reverse();
+          list.forEach((r, k) => {
+            setTimeout(() => {
+              r.classList.add("is-peek");
+              const b = r.querySelector(".hv-rail-count b");
+              if (b) { b.style.animation = "none"; void b.offsetWidth; b.style.animation = ""; }
+              setTimeout(() => r.classList.remove("is-peek"), 520);
+            }, k * 55);
+          });
+          setTimeout(() => { peeking = false; }, list.length * 55 + 600);
         }
         window.addEventListener("wheel", e => bounce(e.deltaY), { passive: true });
         let ty = null;
