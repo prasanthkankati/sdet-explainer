@@ -682,7 +682,7 @@
         const idx = String(i + 1).padStart(2, "0");
         const meta = queued
           ? `<span class="hv-pill">Queued</span>`
-          : `<span class="hv-rail-count"><b>${live.length}</b>${unit}${sections > 1 ? ` &middot; ${sections} sections` : ""}</span>
+          : `<span class="hv-rail-count"><b>${live.length}</b><span class="hv-rail-unit">${unit}${sections > 1 ? ` &middot; ${sections} sections` : ""}</span></span>
              <span class="hv-rail-arrow" aria-hidden="true">&rarr;&#xFE0E;</span>`;
         const tag = queued ? "div" : "a";
         return `<${tag} class="hv-rail${queued ? " is-queued" : ""}" style="--tc:${m.color}" data-track="${tr}"${queued ? "" : ` href="${first}" aria-label="Open ${esc(m.name)} track"`}>
