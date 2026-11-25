@@ -4,6 +4,7 @@
   var root = document.documentElement;
   var intro = document.getElementById("hv-intro");
   if (!intro) return;
+  if (/[?&]nointro\b/.test(location.search)) { intro.parentNode.removeChild(intro); root.classList.add("reveal", "intro-done"); return; }
   root.classList.add("intro");
   // Safety: never trap the page behind the overlay.
   setTimeout(function () { if (!done) leave(); }, 4500);
