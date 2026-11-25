@@ -655,8 +655,6 @@
         const queued = live.length === 0;
         const unit = tr === "Interview" ? "banks" : "chapters";
         const idx = String(i + 1).padStart(2, "0");
-        const pct = all.length ? Math.round(live.length * 100 / all.length) : 0;
-        const bar = `<div class="hv-bar" title="${live.length} of ${all.length} published"><div class="hv-bar-fill" style="width:${queued ? 0 : pct}%"></div></div>`;
         const meta = queued
           ? `<span class="hv-pill">Queued</span>`
           : `<span class="hv-rail-count"><b>${live.length}</b>${unit}${sections > 1 ? ` &middot; ${sections} sections` : ""}</span>
@@ -664,7 +662,6 @@
         return `<div class="hv-rail${queued ? " is-queued" : ""}" style="--tc:${m.color}" data-track="${tr}">
           <span class="hv-rail-idx">${idx}</span>
           <div class="hv-rail-name">${queued ? `<span class="n">${esc(m.name)}</span>` : `<a href="${first}">${esc(m.name)}</a>`}<span class="hv-rail-scope">${esc(m.scope)}</span></div>
-          ${bar}
           <div class="hv-rail-meta">${meta}</div>
         </div>`;
       }).join("");
