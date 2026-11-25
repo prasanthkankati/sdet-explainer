@@ -1,19 +1,19 @@
-﻿# Progress Tracker (Current Version: `v5.3.0`)
+﻿# Progress Tracker (Current Version: `v5.8.0`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
-## Selenium Track: 100% Complete (25/25 Pages Published — Official Selenium.dev + Java Architecture)
-- **1. Overview:** `1.1` (`selenium-overview.html`)
-- **2. WebDriver: Getting Started:** `2.1` (`selenium-webdriver-install.html`), `2.2` (`selenium-webdriver-first-script.html`), `2.3` (`selenium-webdriver-test-runner.html`)
-- **3. WebDriver: Drivers & Sessions:** `3.1` (`selenium-webdriver-drivers-sessions.html`), `3.2` (`selenium-webdriver-drivers-options.html`), `3.3` (`selenium-webdriver-remote-driver.html`)
-- **4. WebDriver: Elements:** `4.1` (`selenium-webdriver-elements-locators.html`), `4.2` (`selenium-webdriver-elements-relative.html`), `4.3` (`selenium-webdriver-elements-info.html`), `4.4` (`selenium-webdriver-elements-interactions.html`)
-- **5. WebDriver: Interactions:** `5.1` (`selenium-webdriver-navigation-windows.html`), `5.2` (`selenium-webdriver-frames-alerts-cookies.html`), `5.3` (`selenium-webdriver-screenshots-pdf.html`)
-- **6. WebDriver: Waits:** `6.1` (`selenium-webdriver-waits-implicit.html`), `6.2` (`selenium-webdriver-waits-explicit.html`), `6.3` (`selenium-webdriver-waits-fluent.html`)
-- **7. WebDriver: Actions API:** `7.1` (`selenium-webdriver-actions-mouse.html`), `7.2` (`selenium-webdriver-actions-keyboard-wheel.html`)
-- **8. WebDriver: BiDi APIs (Selenium 4):** `8.1` (`selenium-webdriver-bidi-overview.html`), `8.2` (`selenium-webdriver-bidi-features.html`)
-- **9. Selenium Manager:** `9.1` (`selenium-manager-guide.html`)
-- **10. Selenium Grid:** `10.1` (`selenium-grid-modes.html`)
-- **11. Test Practices:** `11.1` (`selenium-test-practices-pom.html`), `11.2` (`selenium-test-practices-guidelines.html`)
+## Selenium / UI Automation Track: 25 of 93 Published — Redesigned Syllabus (S1–S17)
+Full plan: Selenium every component every way (S1–S11), Framework design & code quality (S12–S13), Build & run (S14), Grid/Docker/parallel (S15), CI/CD (S16), Strategy & hybrid (S17). All 93 chapters are listed in `site/topics.js` (25 `done`, 68 `planned`, shown greyed in the doctree). Existing 25 pages are mapped to the new numbering and will be republished in the story format (commented program + Code details explained + all-the-ways sections).
+- **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 · 1.3 · 1.4 ✓ · 1.5
+- **S2 Project Setup & Structure (6):** 2.1 · 2.2 ✓ · 2.3 · 2.4 · 2.5 ✓ · 2.6 ✓
+- **S3 Launching & Configuring the Driver (7):** 3.1 ✓ · 3.2 ✓ · 3.3 · 3.4 · 3.5 ✓ · 3.6 · 3.7
+- **S4 Locators (9):** 4.1 ✓ · 4.2–4.6 · 4.7 ✓ · 4.8 · 4.9
+- **S5 Element Interaction (7):** 5.1 · 5.2 ✓ · 5.3 · 5.4 ✓ · 5.5 · 5.6 · 5.7
+- **S6 Browser Interaction (6):** 6.1 ✓ · 6.2 · 6.3 ✓ · 6.4 · 6.5 · 6.6 ✓
+- **S7 Synchronisation (6):** 7.1 · 7.2 ✓ · 7.3 ✓ · 7.4 ✓ · 7.5 · 7.6
+- **S8 Actions (4):** 8.1 ✓ · 8.2 ✓ · 8.3 · 8.4
+- **S9 JavaScript & Shadow DOM (3)** · **S10 BiDi/CDP (4):** 10.1 ✓ · 10.3 ✓ · **S11 Exceptions/Debugging/Migration (4):** 11.2 ✓
+- **S12 Framework Design (8):** 12.1 ✓ · **S13 Code Quality (4)** · **S14 Build & Run (5)** · **S15 Grid/Docker (5):** 15.1 ✓ · **S16 CI/CD (6)** · **S17 Strategy (4)**
 
 ## Manual Testing Track: 100% Complete (15/15 Concept Pages + 15 Question Banks = 525 Questions!)
 - **M1 (1.1&ndash;1.4):** Done + 140 Q&amp;As (`v1.1.0`–`v1.3.0`)
@@ -65,6 +65,7 @@ See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) rele
 ---
 
 ## Feature & Build Version Log
+- **2026-11-25 (`v5.8.0`):** **Selenium track redesigned to 93 chapters / 17 sections** (`site/topics.js`): Selenium every component & every way, framework engineering, build & run, Grid/Docker/parallel, CI/CD, strategy. 25 existing pages mapped to new numbers; 68 planned entries visible as queued in the doctree. Fixed home scroll-lock leaking into chapter pages (`v5.7.6`).
 - **2026-11-25 (`v5.3.0`):** **Launch animation** on the homepage (`site/intro.js`): from a pure-black screen the wordmark types itself character by character (`SDET` white, `/` Signal, `Explainer` grey) with the blinking underscore, a Signal progress line sweeps in, then the mark glides and scales into its header position while the hero, actions and track rails stagger in. Runs once per browser session, skipped for `prefers-reduced-motion`, click/key to skip. Wordmark finalised as **`SDET/Explainer_`** (v5.2.2–v5.2.6: arrow/slash iterations, nav spacing and vertical centring). Cache `?v=5.3.0`.
 - **2026-11-25 (`v5.2.0`):** **Final wordmark `/ SDET / Explainer`** (Signal slashes, Explainer in grey) on the homepage and as the home link on every chapter page (replaces the house icon; `/ SDET` only on narrow screens). **Simplified track rails:** per-chapter tick strip replaced by one slim progress bar per track (published / planned) with count and sections; hover hint and header hint removed. Cache `?v=5.2.0`.
 - **2026-11-25 (`v5.1.0`):** **Brand kit refined to "Graphite / Signal" on an OLED canvas.** Brand colour Volt yellow → **Signal orange `#FF6A3D`** (light `#D9480F`); Interview track → teal `#2DD4BF` to avoid the clash. Background → pure OLED black `#000` with a light two-point gradient (warm Signal top-left, cool blue bottom-right) on home and reading pages; surfaces translucent. UI type → **Geist** via `--font-ui` (Space Grotesk removed); minimal square mark + plain "SDET Explainer" wordmark. Platform-safe text: single `--font-ui` / `--font-mono` fallback stacks replacing 52 scattered mono declarations, CSS triangle instead of U+25B6 (emoji on iOS/Android), text-variation arrows, `font-synthesis: none`, `text-size-adjust`, tabular numerals, font `preconnect`. Cache `?v=5.1.0`.

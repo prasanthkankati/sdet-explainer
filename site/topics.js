@@ -1,4 +1,4 @@
-// Single Source of Truth for SDET Explainer
+﻿// Single Source of Truth for SDET Explainer
 // Tracks: Manual | Java | Selenium | TypeScript | Playwright | Interview
 
 const TRACKS = [
@@ -513,305 +513,966 @@ const TOPICS = [
     date: "2026-11-15"
   },
 
-  // ==================== TRACK 3: SELENIUM (OFFICIAL SELENIUM.DEV CLONE) ====================
-  // Section 1: Overview
+  // ==================== TRACK 3: SELENIUM — UI AUTOMATION (S1 - S17) ====================
+// Selenium (every component, every way) · Framework engineering · Build & run · Grid/Docker · CI/CD · Strategy
+
   {
     track: "Selenium",
-    section: "1. Overview",
+    section: "S1. Selenium Platform & Protocol",
     order: 1,
-    title: "1.1 About Selenium & Components",
+    title: "1.1 Selenium Project: WebDriver, IDE, Grid & Manager — What Each Is For",
     file: "selenium-overview.html",
-    summary: "What Selenium is, browser automation scope, and core suite components: WebDriver, Grid, IDE, and Selenium Manager.",
-    keywords: "Selenium, WebDriver, Selenium Grid, Selenium IDE, Selenium Manager, browser automation, overview",
+    summary: "The four components, what each solves, three-process model (Java, driver, browser), session id and capabilities made visible in one program.",
+    keywords: "selenium components, webdriver, selenium ide, selenium grid, selenium manager, session id, capabilities, quit vs close",
     status: "done",
-    date: "2026-11-15"
-  },
-
-  // Section 2: WebDriver - Getting Started
-  {
-    track: "Selenium",
-    section: "2. WebDriver: Getting Started",
-    order: 1,
-    title: "2.1 Install Selenium Library",
-    file: "selenium-webdriver-install.html",
-    summary: "Adding selenium-java dependency in Maven pom.xml and Gradle build.gradle, transitive dependencies, and automated driver resolution.",
-    keywords: "install, Maven, Gradle, pom.xml, selenium-java, dependency, setup",
-    status: "done",
-    date: "2026-11-15"
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
-    section: "2. WebDriver: Getting Started",
+    section: "S1. Selenium Platform & Protocol",
     order: 2,
-    title: "2.2 Write Your First Selenium Script",
-    file: "selenium-webdriver-first-script.html",
-    summary: "The 8 fundamental script steps: start session, take action on browser, request info, establish wait, find element, take action on element, request element info, and end session.",
-    keywords: "first script, 8 steps, ChromeDriver, get, getTitle, findElement, sendKeys, quit",
-    status: "done",
-    date: "2026-11-15"
+    title: "1.2 W3C WebDriver Protocol: One click() Traced over HTTP",
+    file: "",
+    summary: "Session creation, command/response JSON, endpoints, JSON Wire (legacy) vs W3C, how the driver executable sits between Java and the browser.",
+    keywords: "w3c webdriver, json wire protocol, http commands, session endpoint, chromedriver, protocol trace",
+    status: "planned"
   },
   {
     track: "Selenium",
-    section: "2. WebDriver: Getting Started",
+    section: "S1. Selenium Platform & Protocol",
     order: 3,
-    title: "2.3 Using a Test Runner (TestNG & JUnit 5)",
-    file: "selenium-webdriver-test-runner.html",
-    summary: "Structuring automation scripts inside test runner lifecycles: @BeforeMethod, @Test, and @AfterMethod hooks with driver.quit() guarantees.",
-    keywords: "test runner, TestNG, JUnit 5, @BeforeMethod, @AfterMethod, @Test, assertions",
-    status: "done",
-    date: "2026-11-15"
-  },
-
-  // Section 3: WebDriver - Drivers & Sessions
-  {
-    track: "Selenium",
-    section: "3. WebDriver: Drivers",
-    order: 1,
-    title: "3.1 Driver Sessions & Capabilities",
-    file: "selenium-webdriver-drivers-sessions.html",
-    summary: "Starting and terminating driver sessions, W3C capability negotiation, alwaysMatch vs firstMatch, and browser timeouts.",
-    keywords: "driver sessions, capabilities, W3C, alwaysMatch, timeouts, session lifecycle",
-    status: "done",
-    date: "2026-11-15"
+    title: "1.3 Browser Drivers: chromedriver, geckodriver, msedgedriver, safaridriver",
+    file: "",
+    summary: "How each driver is obtained and versioned, version coupling with the browser, headless modes per browser, driver logs.",
+    keywords: "chromedriver, geckodriver, msedgedriver, safaridriver, driver version, headless",
+    status: "planned"
   },
   {
     track: "Selenium",
-    section: "3. WebDriver: Drivers",
-    order: 2,
-    title: "3.2 Browser Options & Page Load Strategy",
-    file: "selenium-webdriver-drivers-options.html",
-    summary: "ChromeOptions, FirefoxOptions, EdgeOptions, command-line arguments (--headless=new, --window-size), user preferences, and PageLoadStrategy (normal, eager, none).",
-    keywords: "ChromeOptions, FirefoxOptions, PageLoadStrategy, normal, eager, none, headless, prefs",
-    status: "done",
-    date: "2026-11-15"
-  },
-  {
-    track: "Selenium",
-    section: "3. WebDriver: Drivers",
-    order: 3,
-    title: "3.3 RemoteWebDriver & Service Classes",
-    file: "selenium-webdriver-remote-driver.html",
-    summary: "RemoteWebDriver instantiation with grid URL, DriverService custom port/log controls, and network timeouts.",
-    keywords: "RemoteWebDriver, DriverService, ChromeDriverService, grid URL, port binding",
-    status: "done",
-    date: "2026-11-15"
-  },
-
-  // Section 4: WebDriver - Elements
-  {
-    track: "Selenium",
-    section: "4. WebDriver: Elements",
-    order: 1,
-    title: "4.1 Locators (All 8 Traditional Strategies)",
-    file: "selenium-webdriver-elements-locators.html",
-    summary: "Finding elements by id, name, className, tagName, linkText, partialLinkText, cssSelector, and xpath.",
-    keywords: "locators, By.id, By.name, By.className, By.tagName, By.linkText, By.cssSelector, By.xpath",
-    status: "done",
-    date: "2026-11-15"
-  },
-  {
-    track: "Selenium",
-    section: "4. WebDriver: Elements",
-    order: 2,
-    title: "4.2 Relative Locators",
-    file: "selenium-webdriver-elements-relative.html",
-    summary: "Spatial locator strategy using with(By) with above, below, toLeftOf, toRightOf, and near based on getBoundingClientRect().",
-    keywords: "RelativeLocators, with, above, below, toLeftOf, toRightOf, near",
-    status: "done",
-    date: "2026-11-15"
-  },
-  {
-    track: "Selenium",
-    section: "4. WebDriver: Elements",
-    order: 3,
-    title: "4.3 Element Information & State",
-    file: "selenium-webdriver-elements-info.html",
-    summary: "Querying element state: isDisplayed(), isEnabled(), isSelected(), getText(), getAttribute(), getDomAttribute(), getDomProperty(), and getCssValue().",
-    keywords: "isDisplayed, isEnabled, isSelected, getText, getAttribute, getDomAttribute, getDomProperty, getCssValue",
-    status: "done",
-    date: "2026-11-15"
-  },
-  {
-    track: "Selenium",
-    section: "4. WebDriver: Elements",
+    section: "S1. Selenium Platform & Protocol",
     order: 4,
-    title: "4.4 Element Interactions",
-    file: "selenium-webdriver-elements-interactions.html",
-    summary: "Manipulating DOM elements: click(), sendKeys(), clear(), submit(), and handling file upload inputs.",
-    keywords: "click, sendKeys, clear, submit, file upload, WebElement interactions",
-    status: "done",
-    date: "2026-11-15"
-  },
-
-  // Section 5: WebDriver - Browser Interactions
-  {
-    track: "Selenium",
-    section: "5. WebDriver: Browser Interactions",
-    order: 1,
-    title: "5.1 Navigation & Windows Management",
-    file: "selenium-webdriver-navigation-windows.html",
-    summary: "driver.navigate() to, back, forward, refresh; window handles, switchTo().window(), newWindow(WindowType.TAB/WINDOW), and window sizing.",
-    keywords: "navigate, back, forward, refresh, window handles, newWindow, WindowType, switchTo window",
-    status: "done",
-    date: "2026-11-15"
-  },
-  {
-    track: "Selenium",
-    section: "5. WebDriver: Browser Interactions",
-    order: 2,
-    title: "5.2 Frames, Alerts & Cookies",
-    file: "selenium-webdriver-frames-alerts-cookies.html",
-    summary: "switchTo().frame(), defaultContent(), parentFrame(); switchTo().alert() accept/dismiss/sendKeys/getText; and driver.manage().cookies API.",
-    keywords: "frame, iframe, defaultContent, parentFrame, alert, accept, dismiss, cookies, addCookie, getCookie",
-    status: "done",
-    date: "2026-11-15"
-  },
-  {
-    track: "Selenium",
-    section: "5. WebDriver: Browser Interactions",
-    order: 3,
-    title: "5.3 Screenshots & Print to PDF",
-    file: "selenium-webdriver-screenshots-pdf.html",
-    summary: "TakesScreenshot interface, getScreenshotAs(OutputType.FILE/BYTES), element screenshots, and driver.print(PrintOptions) to PDF.",
-    keywords: "TakesScreenshot, OutputType, FILE, element screenshot, print to PDF, PrintOptions",
-    status: "done",
-    date: "2026-11-15"
-  },
-
-  // Section 6: WebDriver - Waits
-  {
-    track: "Selenium",
-    section: "6. WebDriver: Waits",
-    order: 1,
-    title: "6.1 Waiting Strategies Overview & Implicit Waits",
-    file: "selenium-webdriver-waits-implicit.html",
-    summary: "The synchronization problem, why Thread.sleep is an anti-pattern, implicitlyWait(Duration), and why mixing wait types causes timeouts.",
-    keywords: "waits, implicitlyWait, Duration, synchronization, Thread.sleep, polling",
-    status: "done",
-    date: "2026-11-15"
-  },
-  {
-    track: "Selenium",
-    section: "6. WebDriver: Waits",
-    order: 2,
-    title: "6.2 Explicit Waits & ExpectedConditions",
-    file: "selenium-webdriver-waits-explicit.html",
-    summary: "WebDriverWait class, until() method, and ExpectedConditions: visibilityOf, elementToBeClickable, presenceOfElementLocated, and titleContains.",
-    keywords: "WebDriverWait, ExpectedConditions, elementToBeClickable, visibilityOf, presenceOfElementLocated",
-    status: "done",
-    date: "2026-11-15"
-  },
-  {
-    track: "Selenium",
-    section: "6. WebDriver: Waits",
-    order: 3,
-    title: "6.3 FluentWait Configuration",
-    file: "selenium-webdriver-waits-fluent.html",
-    summary: "FluentWait class builder: withTimeout(), pollingEvery(), ignoring(NoSuchElementException.class), and custom lambda conditions.",
-    keywords: "FluentWait, withTimeout, pollingEvery, ignoring, lambda, custom condition",
-    status: "done",
-    date: "2026-11-15"
-  },
-
-  // Section 7: WebDriver - Actions API
-  {
-    track: "Selenium",
-    section: "7. WebDriver: Actions API",
-    order: 1,
-    title: "7.1 Mouse Actions",
-    file: "selenium-webdriver-actions-mouse.html",
-    summary: "Actions class pointer inputs: moveToElement (hover), contextClick (right click), doubleClick, dragAndDrop, and clickAndHold.",
-    keywords: "Actions, moveToElement, contextClick, doubleClick, dragAndDrop, clickAndHold, perform",
-    status: "done",
-    date: "2026-11-15"
-  },
-  {
-    track: "Selenium",
-    section: "7. WebDriver: Actions API",
-    order: 2,
-    title: "7.2 Keyboard & Wheel Actions",
-    file: "selenium-webdriver-actions-keyboard-wheel.html",
-    summary: "KeyDown, keyUp, sendKeys with modifier keys (Keys.SHIFT, Keys.CONTROL), and scrollToElement or scrollByAmount wheel actions.",
-    keywords: "Actions, keyboard, keyDown, keyUp, Keys.SHIFT, Keys.CONTROL, wheel, scrollToElement, scrollByAmount",
-    status: "done",
-    date: "2026-11-15"
-  },
-
-  // Section 8: WebDriver - BiDi
-  {
-    track: "Selenium",
-    section: "8. WebDriver: Bidirectional (BiDi)",
-    order: 1,
-    title: "8.1 WebDriver BiDi Architecture & Setup",
-    file: "selenium-webdriver-bidi-overview.html",
-    summary: "What WebDriver BiDi is, W3C WebSocket standard vs CDP, webSocketUrl capability, and real-time event streaming.",
-    keywords: "BiDi, Bidirectional, WebSocket, W3C, webSocketUrl, event streaming, CDP",
-    status: "done",
-    date: "2026-11-15"
-  },
-  {
-    track: "Selenium",
-    section: "8. WebDriver: Bidirectional (BiDi)",
-    order: 2,
-    title: "8.2 Log & Network Interception with BiDi",
-    file: "selenium-webdriver-bidi-features.html",
-    summary: "Listening to console logs and JavaScript errors, inspecting HTTP requests, and basic network authentication interception.",
-    keywords: "BiDi, console logs, JavaScript errors, network interception, basic auth, Network listener",
-    status: "done",
-    date: "2026-11-15"
-  },
-
-  // Section 9: Selenium Manager
-  {
-    track: "Selenium",
-    section: "9. Selenium Manager",
-    order: 1,
-    title: "9.1 Automated Driver & Browser Management",
+    title: "1.4 Driver Resolution — All Ways: Selenium Manager, WebDriverManager, System.setProperty, PATH, Service Executable",
     file: "selenium-manager-guide.html",
-    summary: "The built-in Rust binary tool, automated driver resolution, browser matching, local cache directory (~/.cache/selenium), and proxy configurations.",
-    keywords: "Selenium Manager, Rust binary, automated driver management, cache, proxy, Chrome for Testing",
+    summary: "Five ways to make a driver binary available, how Selenium Manager detects and caches, offline and proxy cases, comparison table.",
+    keywords: "selenium manager, webdrivermanager, system.setproperty, webdriver.chrome.driver, PATH, driver cache, proxy",
     status: "done",
-    date: "2026-11-15"
+    date: "2026-11-25"
   },
-
-  // Section 10: Selenium Grid
   {
     track: "Selenium",
-    section: "10. Selenium Grid",
+    section: "S1. Selenium Platform & Protocol",
+    order: 5,
+    title: "1.5 Selenium IDE & Record-Playback: Where It Fits and Its Limits",
+    file: "",
+    summary: "Recording, .side files, export to Java, side-runner; why delivered frameworks are engineered code, not recordings.",
+    keywords: "selenium ide, record and playback, side file, side runner, export java",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S2. Project Setup & Structure",
     order: 1,
-    title: "10.1 Grid Execution Modes & Architecture",
-    file: "selenium-grid-modes.html",
-    summary: "Standalone mode, Hub and Node mode, Distributed mode, and connecting tests using RemoteWebDriver.",
-    keywords: "Selenium Grid, Standalone, Hub, Node, Distributed, Router, Distributor, RemoteWebDriver",
-    status: "done",
-    date: "2026-11-15"
-  },
-
-  // Section 11: Test Practices
-  {
-    track: "Selenium",
-    section: "11. Test Practices",
-    order: 1,
-    title: "11.1 Page Object Models & Domain-Specific Language",
-    file: "selenium-test-practices-pom.html",
-    summary: "Structuring maintainable test suites with Page Object Model (POM), PageFactory @FindBy annotations, and business-focused Domain-Specific Languages (DSL).",
-    keywords: "Page Object Model, POM, PageFactory, @FindBy, Domain-Specific Language, DSL, test practices",
-    status: "done",
-    date: "2026-11-15"
+    title: "2.1 Toolchain: JDK 17/21, IDE, JAVA_HOME & Verification Commands",
+    file: "",
+    summary: "Installing and verifying Java and the IDE on Windows, macOS and Linux; java -version, javac, mvn -v, common PATH mistakes.",
+    keywords: "jdk 17, jdk 21, java_home, intellij, eclipse, mvn -v, path",
+    status: "planned"
   },
   {
     track: "Selenium",
-    section: "11. Test Practices",
+    section: "S2. Project Setup & Structure",
     order: 2,
-    title: "11.2 Guidelines, Worst Practices & Exceptions",
-    file: "selenium-test-practices-guidelines.html",
-    summary: "Atomic tests, API state seeding, official Selenium anti-patterns (CAPTCHAs, link spidering, load tests), and the WebDriverException hierarchy.",
-    keywords: "guidelines, worst practices, WebDriverException, StaleElementReferenceException, NoSuchElementException, TimeoutException, ElementClickInterceptedException",
+    title: "2.2 Maven Project from Zero: pom.xml Anatomy, Scopes, BOM & Surefire",
+    file: "selenium-webdriver-install.html",
+    summary: "Creating the project, every pom tag explained, selenium-java and testng dependencies, dependency scopes, Surefire plugin basics.",
+    keywords: "maven, pom.xml, archetype, dependency scope, selenium-java, surefire, bom",
     status: "done",
-    date: "2026-11-15"
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S2. Project Setup & Structure",
+    order: 3,
+    title: "2.3 Gradle Project from Zero: build.gradle(.kts), useTestNG & Wrapper",
+    file: "",
+    summary: "Groovy vs Kotlin DSL, test task with TestNG, system properties, wrapper, running from CLI and IDE.",
+    keywords: "gradle, build.gradle, kotlin dsl, usetestng, gradle wrapper",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S2. Project Setup & Structure",
+    order: 4,
+    title: "2.4 Project Structure & File System: The Full Tree Explained File by File",
+    file: "",
+    summary: "src/main vs src/test, pages/tests/utils/config/data/listeners packages, resources, reports/, screenshots/, logs/, .gitignore, naming conventions.",
+    keywords: "project structure, src/test/java, resources, page objects package, gitignore, folder structure",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S2. Project Setup & Structure",
+    order: 5,
+    title: "2.5 First Script Anatomy: main() Program",
+    file: "selenium-webdriver-first-script.html",
+    summary: "A complete first script in a main method, each import explained, run from IDE and command line, the exact output.",
+    keywords: "first selenium script, main method, imports, driver.get, getTitle",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S2. Project Setup & Structure",
+    order: 6,
+    title: "2.6 Running with a Test Runner: TestNG & JUnit 5",
+    file: "selenium-webdriver-test-runner.html",
+    summary: "The same script as a TestNG test and as a JUnit 5 test, lifecycle hooks, how Maven and Gradle discover and run tests.",
+    keywords: "testng, junit 5, test runner, @BeforeMethod, @AfterMethod, surefire",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S3. Launching & Configuring the Driver",
+    order: 1,
+    title: "3.1 Direct Constructors: Chrome, Firefox, Edge, Safari; quit() vs close(); Driver Lifecycle",
+    file: "selenium-webdriver-drivers-sessions.html",
+    summary: "Four browser classes, WebDriver interface hierarchy, session lifecycle diagram, what quit and close really do.",
+    keywords: "chromedriver, firefoxdriver, edgedriver, safaridriver, quit, close, webdriver interface",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S3. Launching & Configuring the Driver",
+    order: 2,
+    title: "3.2 Browser Options: Arguments, Prefs, Experimental Options, Headless, Downloads, Extensions, Mobile Emulation",
+    file: "selenium-webdriver-drivers-options.html",
+    summary: "ChromeOptions, FirefoxOptions and EdgeOptions side by side; --headless=new, window size, incognito, download directory, notifications, extensions.",
+    keywords: "chromeoptions, firefoxoptions, edgeoptions, headless, addArguments, setExperimentalOption, prefs, download directory",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S3. Launching & Configuring the Driver",
+    order: 3,
+    title: "3.3 Driver Service Classes: Builder, Port, Logs, Executable & Timeouts",
+    file: "",
+    summary: "ChromeDriverService, GeckoDriverService, EdgeDriverService; usingAnyFreePort, withLogFile, usingDriverExecutable, withTimeout; sharing one service across sessions.",
+    keywords: "chromedriverservice, geckodriverservice, service builder, driver port, driver log, usingDriverExecutable",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S3. Launching & Configuring the Driver",
+    order: 4,
+    title: "3.4 Capabilities: MutableCapabilities, DesiredCapabilities (Legacy), merge() & Vendor Keys",
+    file: "",
+    summary: "W3C-compliant capabilities vs legacy keys, goog:chromeOptions, moz:firefoxOptions, platformName, acceptInsecureCerts, unhandledPromptBehavior.",
+    keywords: "capabilities, mutablecapabilities, desiredcapabilities, merge, goog:chromeOptions, acceptInsecureCerts, unhandledPromptBehavior",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S3. Launching & Configuring the Driver",
+    order: 5,
+    title: "3.5 RemoteWebDriver: URL + Options, Augmenter, Local vs Remote, Cloud Providers",
+    file: "selenium-webdriver-remote-driver.html",
+    summary: "Connecting to Grid, Docker and cloud grids; Augmenter for screenshots on remote sessions; LocalFileDetector; differences from local drivers.",
+    keywords: "remotewebdriver, grid url, augmenter, localfiledetector, browserstack, sauce labs, lambdatest",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S3. Launching & Configuring the Driver",
+    order: 6,
+    title: "3.6 Driver Factory Styles — All Ways: if/else, switch/enum, Map of Suppliers, Singleton, ThreadLocal, Builder, Config-Driven, DI",
+    file: "",
+    summary: "Eight ways frameworks create and share a WebDriver, each as a runnable class, thread-safety and parallel implications, when to use which.",
+    keywords: "driver factory, threadlocal webdriver, singleton driver, supplier map, enum browser, -Dbrowser, guice, spring, browser switching",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S3. Launching & Configuring the Driver",
+    order: 7,
+    title: "3.7 Timeouts & Page Load Strategy: pageLoadTimeout, scriptTimeout, implicitlyWait, normal/eager/none",
+    file: "",
+    summary: "Duration API, what each timeout governs, page load strategies measured with timings, Selenium 3 to 4 changes.",
+    keywords: "pageloadtimeout, scripttimeout, implicitlywait, page load strategy, eager, none, duration",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S4. Locators — Basic to Advanced",
+    order: 1,
+    title: "4.1 By and the 8 Locator Strategies",
+    file: "selenium-webdriver-elements-locators.html",
+    summary: "id, name, className, tagName, linkText, partialLinkText, cssSelector, xpath; which exception each throws; selection order.",
+    keywords: "By, locator strategies, id, name, classname, tagname, linktext, partiallinktext, css, xpath",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S4. Locators — Basic to Advanced",
+    order: 2,
+    title: "4.2 CSS Selectors Level 1: Tag, #id, .class, [attr], [attr=value], Multiple Attributes",
+    file: "",
+    summary: "The core CSS grammar for test automation, verified live in DevTools with $$().",
+    keywords: "css selector, id selector, class selector, attribute selector, devtools $$",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S4. Locators — Basic to Advanced",
+    order: 3,
+    title: "4.3 CSS Selectors Level 2: ^= $= *= ~= |=, Combinators, :nth-child, :nth-of-type, :not(), :has()",
+    file: "",
+    summary: "Twelve advanced patterns: substring matchers, descendant/child/sibling combinators, structural pseudo-classes, state pseudo-classes.",
+    keywords: "css combinators, nth-child, nth-of-type, :not, :has, starts with, ends with, contains, sibling selector",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S4. Locators — Basic to Advanced",
+    order: 4,
+    title: "4.4 XPath Level 1: / vs //, @attr, text(), contains(), starts-with(), normalize-space(), and/or, Indexes",
+    file: "",
+    summary: "Absolute vs relative paths, predicates, text matching, logical operators, [1] and [last()], wildcard *; verified with $x().",
+    keywords: "xpath, absolute xpath, relative xpath, contains, starts-with, normalize-space, text(), predicate, last()",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S4. Locators — Basic to Advanced",
+    order: 5,
+    title: "4.5 XPath Axes: parent, child, ancestor, descendant, following, preceding, following-sibling, preceding-sibling, self",
+    file: "",
+    summary: "Every axis with a DOM diagram and a runnable example; the .. shorthand; when axes beat CSS.",
+    keywords: "xpath axes, parent, ancestor, following-sibling, preceding-sibling, descendant, following, preceding",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S4. Locators — Basic to Advanced",
+    order: 6,
+    title: "4.6 XPath Advanced: ends-with Workaround, translate(), string-length(), count(), position(), Union |, Dynamic XPath",
+    file: "",
+    summary: "Eight advanced patterns including case-insensitive matching and building XPath with String.format.",
+    keywords: "xpath functions, translate, string-length, count, position, union, dynamic xpath, String.format",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S4. Locators — Basic to Advanced",
+    order: 7,
+    title: "4.7 Relative Locators: above, below, toLeftOf, toRightOf, near & Chaining",
+    file: "selenium-webdriver-elements-relative.html",
+    summary: "Selenium 4 relative locators, how they resolve using element geometry, chaining, limits and flakiness risks.",
+    keywords: "relative locators, above, below, toLeftOf, toRightOf, near, RelativeLocator.with",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S4. Locators — Basic to Advanced",
+    order: 8,
+    title: "4.8 Locator Code Styles — All Ways: Inline By, Constants, Locator Class, @FindBy/@FindBys/@FindAll, ByChained, ByAll, ByIdOrName, Parameterised, Custom By",
+    file: "",
+    summary: "Ten ways locators are written in real frameworks, with the trade-offs of each and the data-testid convention.",
+    keywords: "locator strategy, @FindBy, @FindBys, @FindAll, ByChained, ByAll, ByIdOrName, parameterised locator, custom By, data-testid",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S4. Locators — Basic to Advanced",
+    order: 9,
+    title: "4.9 Hard Cases & Locator Strategy: Dynamic IDs, Generated Classes, Tables, SVG, Pseudo-elements, Whitespace, Tooling",
+    file: "",
+    summary: "Techniques for unstable DOMs, table row/column XPath, local-name() for SVG, pseudo-elements via JS, stability ranking, SelectorsHub and DevTools.",
+    keywords: "dynamic id, dynamic xpath, table xpath, svg local-name, pseudo-element, selectorshub, locator stability",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S5. Element Interaction",
+    order: 1,
+    title: "5.1 Finding Elements: findElement vs findElements, Driver vs Element Scope, SearchContext",
+    file: "",
+    summary: "Single vs list lookups, scoping a search to a parent element, NoSuchElementException vs empty list, timing of lookups.",
+    keywords: "findElement, findElements, SearchContext, NoSuchElementException, element scope",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S5. Element Interaction",
+    order: 2,
+    title: "5.2 Click — All Ways: click(), Actions.click, JS click, submit(), Keys.ENTER, Coordinates; Intercepted & Not-Interactable Fixes",
+    file: "selenium-webdriver-elements-interactions.html",
+    summary: "Six ways to click and exactly what each sends to the browser; diagnosing ElementClickInterceptedException and ElementNotInteractableException.",
+    keywords: "click, actions click, javascript click, submit, ElementClickInterceptedException, ElementNotInteractableException",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S5. Element Interaction",
+    order: 3,
+    title: "5.3 Typing — All Ways: sendKeys, clear(), Keys Chords, JS Value + Input Event, Clipboard, contenteditable, Slow Typing",
+    file: "",
+    summary: "Seven ways to enter text, why clear() sometimes does nothing, React/Angular controlled inputs, select-all-and-type pattern.",
+    keywords: "sendKeys, clear, Keys.chord, contenteditable, clipboard paste, input event, controlled input",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S5. Element Interaction",
+    order: 4,
+    title: "5.4 Reading State: getText, getAttribute, getDomAttribute, getDomProperty, getCssValue, getRect, isDisplayed/Enabled/Selected, Accessible Name",
+    file: "selenium-webdriver-elements-info.html",
+    summary: "Attribute vs property explained on the DOM, every getter with its exact return, visibility rules behind isDisplayed.",
+    keywords: "getText, getAttribute, getDomAttribute, getDomProperty, getCssValue, getRect, isDisplayed, isEnabled, isSelected, getAccessibleName",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S5. Element Interaction",
+    order: 5,
+    title: "5.5 Dropdowns — All Ways: Select Class, Custom ul/li, Searchable/Async, Actions, JS",
+    file: "",
+    summary: "selectByIndex/Value/VisibleText, multi-select and deselect, getOptions, UnexpectedTagNameException, strategies for non-select dropdowns.",
+    keywords: "Select class, selectByVisibleText, selectByValue, multi select, deselectAll, custom dropdown, UnexpectedTagNameException",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S5. Element Interaction",
+    order: 6,
+    title: "5.6 Checkboxes, Radios, Toggles, Sliders & Date Pickers",
+    file: "",
+    summary: "Idempotent toggle pattern with isSelected, radio groups, sliders via Actions drag, three date-picker strategies.",
+    keywords: "checkbox, radio button, isSelected, toggle, slider, date picker",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S5. Element Interaction",
+    order: 7,
+    title: "5.7 Files: Upload via sendKeys, Hidden Inputs, LocalFileDetector on Grid, Downloads & Verification",
+    file: "",
+    summary: "Uploading without OS dialogs, drag-drop uploads, download prefs, waiting for a file, verifying contents; why Robot and AutoIT are avoided.",
+    keywords: "file upload, input type file, sendKeys path, LocalFileDetector, download directory, file download verification, robot class",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S6. Browser Interaction",
+    order: 1,
+    title: "6.1 Navigation: get vs navigate().to, back/forward/refresh, getCurrentUrl, getTitle, getPageSource",
+    file: "selenium-webdriver-navigation-windows.html",
+    summary: "Differences between get and navigate, history navigation, reading URL and title, when getPageSource is useful.",
+    keywords: "driver.get, navigate().to, back, forward, refresh, getCurrentUrl, getTitle, getPageSource",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S6. Browser Interaction",
+    order: 2,
+    title: "6.2 Windows & Tabs — All Ways: Handle Iteration, switchTo().newWindow, Switch by Title/URL, numberOfWindowsToBe, Close & Return; Window Size/Position",
+    file: "",
+    summary: "Every switching pattern, Selenium 4 newWindow(TAB/WINDOW), returning to the parent, manage().window() maximize/fullscreen/size.",
+    keywords: "window handles, getWindowHandles, switchTo().window, newWindow, WindowType.TAB, numberOfWindowsToBe, maximize, setSize",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S6. Browser Interaction",
+    order: 3,
+    title: "6.3 Frames — All Ways: Index, Name/Id, WebElement, Nested, parentFrame vs defaultContent",
+    file: "selenium-webdriver-frames-alerts-cookies.html",
+    summary: "Switching into and out of iframes safely, nested frames, frameToBeAvailableAndSwitchToIt, NoSuchFrameException.",
+    keywords: "iframe, switchTo().frame, parentFrame, defaultContent, nested frames, frameToBeAvailableAndSwitchToIt",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S6. Browser Interaction",
+    order: 4,
+    title: "6.4 Alerts: alert/confirm/prompt; accept, dismiss, getText, sendKeys; UnhandledAlertException",
+    file: "",
+    summary: "JavaScript dialogs, alertIsPresent, unhandledPromptBehavior capability, why custom modals are not alerts.",
+    keywords: "alert, confirm, prompt, switchTo().alert, accept, dismiss, UnhandledAlertException, alertIsPresent",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S6. Browser Interaction",
+    order: 5,
+    title: "6.5 Cookies & Web Storage: Cookie.Builder, Add/Get/Delete, Login by Cookie, localStorage & sessionStorage",
+    file: "",
+    summary: "Cookie API, domain and path pitfalls, skipping login via cookies, reading and writing web storage through JavaScript.",
+    keywords: "cookies, Cookie.Builder, addCookie, getCookies, deleteAllCookies, localStorage, sessionStorage, login by cookie",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S6. Browser Interaction",
+    order: 6,
+    title: "6.6 Screenshots & PDF — All Ways: Driver, Element, Full-Page, Base64 for Reports, print() to PDF",
+    file: "selenium-webdriver-screenshots-pdf.html",
+    summary: "TakesScreenshot on driver and element, full-page via Firefox and CDP and AShot, base64 embedding, naming, PDF printing with PrintOptions.",
+    keywords: "TakesScreenshot, getScreenshotAs, element screenshot, full page screenshot, AShot, base64, print to pdf, PrintOptions",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S7. Synchronisation",
+    order: 1,
+    title: "7.1 Why UI Tests Flake: Script vs Page Timing, AJAX, Animations, Lazy Load, Re-render",
+    file: "",
+    summary: "Each failure cause reproduced with a small page and the fix that addresses it; the mental model behind every wait.",
+    keywords: "flaky tests, synchronization, ajax, animation, lazy loading, re-render, race condition",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S7. Synchronisation",
+    order: 2,
+    title: "7.2 Implicit Wait: Scope, Cost, the Mixing Problem & the Duration API",
+    file: "selenium-webdriver-waits-implicit.html",
+    summary: "How implicit wait affects every findElement, why it slows negative checks, why mixing with explicit waits is forbidden.",
+    keywords: "implicitlyWait, Duration, implicit vs explicit, timeouts",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S7. Synchronisation",
+    order: 3,
+    title: "7.3 Explicit Wait: WebDriverWait & Every ExpectedConditions, Grouped",
+    file: "selenium-webdriver-waits-explicit.html",
+    summary: "Presence, visibility, invisibility, clickable, text, URL, title, frame, alert, attribute, selection, windows, staleness, and/or/not — each with a runnable example.",
+    keywords: "WebDriverWait, ExpectedConditions, visibilityOfElementLocated, elementToBeClickable, presenceOfElementLocated, textToBePresentInElement, urlContains, stalenessOf",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S7. Synchronisation",
+    order: 4,
+    title: "7.4 FluentWait: Timeout, Polling, ignoring, withMessage, Custom Functions & ExpectedCondition Classes",
+    file: "selenium-webdriver-waits-fluent.html",
+    summary: "Fine-grained waits, lambdas returning any type, custom reusable conditions, timeout messages that help debugging.",
+    keywords: "FluentWait, pollingEvery, ignoring, withMessage, custom ExpectedCondition, Function<WebDriver,T>",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S7. Synchronisation",
+    order: 5,
+    title: "7.5 Wait Utility Styles — All Ways: Static Helper, BasePage Wrappers, Retry Loop, Awaitility, Wait-for-AJAX, Decorators",
+    file: "",
+    summary: "How frameworks centralise waiting; jQuery.active, document.readyState, Angular testabilities; retry decorators.",
+    keywords: "wait utility, wait helper, retry loop, awaitility, document.readyState, jQuery.active, wait for ajax",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S7. Synchronisation",
+    order: 6,
+    title: "7.6 StaleElementReferenceException & Thread.sleep: Cause, Re-find Pattern, refreshed(), Proxies, the One Legitimate Sleep",
+    file: "",
+    summary: "Why references go stale, patterns that recover, PageFactory proxy behaviour, why Thread.sleep is banned and the single case it is acceptable.",
+    keywords: "StaleElementReferenceException, refreshed, re-find element, PageFactory proxy, Thread.sleep",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S8. Actions API & Input Devices",
+    order: 1,
+    title: "8.1 Mouse: moveToElement, Hover Menus, clickAndHold/release, contextClick, doubleClick, dragAndDrop, Offsets",
+    file: "selenium-webdriver-actions-mouse.html",
+    summary: "Every mouse action with a runnable demo, hover menus that disappear, HTML5 drag-and-drop limits and the JS workaround.",
+    keywords: "Actions, moveToElement, hover, clickAndHold, contextClick, doubleClick, dragAndDrop, dragAndDropBy, moveByOffset",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S8. Actions API & Input Devices",
+    order: 2,
+    title: "8.2 Keyboard: keyDown/keyUp, sendKeys, Keys.chord, Modifiers, Special Keys, Platform Differences",
+    file: "selenium-webdriver-actions-keyboard-wheel.html",
+    summary: "Typing with modifiers, select-all/copy/paste, TAB and ENTER flows, Cmd vs Ctrl across operating systems.",
+    keywords: "keyDown, keyUp, Keys.chord, Keys.CONTROL, Keys.COMMAND, Keys.TAB, Keys.ENTER, keyboard actions",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S8. Actions API & Input Devices",
+    order: 3,
+    title: "8.3 Scroll — All Ways: scrollToElement, scrollByAmount, scrollFromOrigin, JS scrollIntoView, window.scrollBy, Scroll-Until-Visible, Infinite Scroll",
+    file: "",
+    summary: "Wheel actions versus JavaScript scrolling, when each is needed, lazy-loaded lists and infinite scroll patterns.",
+    keywords: "scrollToElement, scrollByAmount, scrollFromOrigin, WheelInput, scrollIntoView, window.scrollBy, infinite scroll",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S8. Actions API & Input Devices",
+    order: 4,
+    title: "8.4 Composition: build() vs perform(), pause, tick, Sequence/PointerInput/KeyInput, Pen & Touch, Resetting State",
+    file: "",
+    summary: "How Actions compiles into W3C input sequences, low-level sequences, pen and touch input, releasing stuck keys.",
+    keywords: "Actions build perform, pause, Sequence, PointerInput, KeyInput, pen input, touch, release actions",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S9. JavaScript & Advanced DOM",
+    order: 1,
+    title: "9.1 JavascriptExecutor: executeScript, executeAsyncScript, arguments[], Passing Elements & Collections, Return Types",
+    file: "",
+    summary: "Calling JavaScript from Java, argument and return-type mapping, async scripts with callbacks, JavascriptException.",
+    keywords: "JavascriptExecutor, executeScript, executeAsyncScript, arguments[0], return value, JavascriptException",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S9. JavaScript & Advanced DOM",
+    order: 2,
+    title: "9.2 JS Utility Catalogue: Click, Scroll, Highlight, Set Value, innerText, readyState, Remove Attribute, Open Tab, Computed Style; When JS Is a Smell",
+    file: "",
+    summary: "The scripts every framework ends up with, their exact code, and the cases where using JS hides a real product bug.",
+    keywords: "javascript click, highlight element, set value javascript, document.readyState, removeAttribute, window.open, getComputedStyle",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S9. JavaScript & Advanced DOM",
+    order: 3,
+    title: "9.3 Shadow DOM: getShadowRoot(), Nested Roots, Open vs Closed, JS Fallback",
+    file: "",
+    summary: "Locating inside web components with Selenium 4, nested shadow roots, NoSuchShadowRootException, closed roots and what cannot be done.",
+    keywords: "shadow dom, getShadowRoot, shadow root, web components, NoSuchShadowRootException, nested shadow root",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S10. BiDi, CDP & Network",
+    order: 1,
+    title: "10.1 BiDi vs CDP: Architecture, Enabling, Version Coupling & When to Use Which",
+    file: "selenium-webdriver-bidi-overview.html",
+    summary: "Bidirectional protocol versus Chrome DevTools Protocol, selenium-devtools-vNNN artifacts, webSocketUrl capability, stability trade-offs.",
+    keywords: "webdriver bidi, chrome devtools protocol, cdp, selenium-devtools, webSocketUrl, HasBiDi",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S10. BiDi, CDP & Network",
+    order: 2,
+    title: "10.2 Logs: Console, JavaScript Exceptions, Driver Logs, LogEntries & BiDi LogInspector",
+    file: "",
+    summary: "Capturing browser console output and JS errors during tests, attaching them to reports, driver-level logging.",
+    keywords: "console logs, javascript exceptions, LogInspector, LogEntries, driver logs, browser logs",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S10. BiDi, CDP & Network",
+    order: 3,
+    title: "10.3 Network: Intercept, Block, Mock Responses, Add Headers, Basic Auth, Capture Requests",
+    file: "selenium-webdriver-bidi-features.html",
+    summary: "NetworkInterceptor, request filters, response mocking, blocking analytics, register(UsernameAndPassword), capturing calls for assertions.",
+    keywords: "network interception, NetworkInterceptor, mock response, block requests, basic auth, UsernameAndPassword, capture requests",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S10. BiDi, CDP & Network",
+    order: 4,
+    title: "10.4 Emulation: Geolocation, Device/Mobile, Network Throttling, Timezone, Performance Metrics, Download Behaviour",
+    file: "",
+    summary: "CDP commands used in real suites for location, devices, slow networks, timezone and performance numbers.",
+    keywords: "geolocation, device emulation, mobile emulation, network throttling, timezone, performance metrics, setDownloadBehavior",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S11. Exceptions, Debugging & Migration",
+    order: 1,
+    title: "11.1 Selenium Exceptions Map: 18 Exceptions — Cause, Detection, Fix (Each Reproduced)",
+    file: "",
+    summary: "NoSuchElement, StaleElementReference, ElementClickIntercepted, ElementNotInteractable, Timeout, NoSuchFrame/Window/Alert, InvalidSelector, SessionNotCreated, UnhandledAlert, MoveTargetOutOfBounds, InvalidArgument, Javascript, NoSuchShadowRoot, UnexpectedTagName, ScriptTimeout, WebDriverException.",
+    keywords: "selenium exceptions, NoSuchElementException, StaleElementReferenceException, TimeoutException, ElementClickInterceptedException, SessionNotCreatedException, InvalidSelectorException",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S11. Exceptions, Debugging & Migration",
+    order: 2,
+    title: "11.2 Debugging a Failing UI Test: Breakpoints, Evaluate Expression, Page Source, Logs, Headed vs Headless, Slow-mo, Video, Bisecting Flakes",
+    file: "selenium-test-practices-guidelines.html",
+    summary: "A repeatable debugging procedure for Selenium failures in IDE and CI.",
+    keywords: "debugging selenium, breakpoints, evaluate expression, page source, headless vs headed, flaky test bisect, video recording",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S11. Exceptions, Debugging & Migration",
+    order: 3,
+    title: "11.3 Best & Worst Practices: Official Guidelines and Anti-patterns",
+    file: "",
+    summary: "Independent tests, no shared state, no Thread.sleep, no XPath by index, fresh browser per test, test data strategy; the official worst-practices list.",
+    keywords: "selenium best practices, worst practices, test independence, fresh browser, captcha, two factor, file download",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S11. Exceptions, Debugging & Migration",
+    order: 4,
+    title: "11.4 Selenium 3 to 4 Migration: Removed & Deprecated APIs, Duration, Capabilities, Actions, Checklist",
+    file: "",
+    summary: "What changed, compile errors you will meet, replacements, and a migration checklist for an existing framework.",
+    keywords: "selenium 4 migration, deprecated, DesiredCapabilities, Duration, findElementBy, executeScript changes",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S12. Framework Design",
+    order: 1,
+    title: "12.1 Page Object Model: Principles, One Page One Class, Page Returns Page, No Assertions in Pages, Components",
+    file: "selenium-test-practices-pom.html",
+    summary: "The POM contract, navigation returning the next page, component objects for header and footer, package layout.",
+    keywords: "page object model, pom, page class, page returns page, component object, no assertions in page objects",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S12. Framework Design",
+    order: 2,
+    title: "12.2 PageFactory: @FindBy, @CacheLookup, initElements, Lazy Proxies, AjaxElementLocatorFactory; With vs Without",
+    file: "",
+    summary: "How PageFactory proxies work, stale handling, caching risks, custom ElementLocatorFactory, and the decision table.",
+    keywords: "PageFactory, @FindBy, @CacheLookup, initElements, AjaxElementLocatorFactory, lazy proxy",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S12. Framework Design",
+    order: 3,
+    title: "12.3 Base Layers — Styles: BaseTest/BasePage Inheritance, Composition with Helpers, Fluent Pages, Screenplay Overview",
+    file: "",
+    summary: "Four ways to structure shared behaviour, their coupling costs, and what large frameworks converge on.",
+    keywords: "BaseTest, BasePage, inheritance vs composition, fluent page objects, screenplay pattern, serenity",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S12. Framework Design",
+    order: 4,
+    title: "12.4 Configuration — All Ways: .properties, YAML, JSON, Env Vars, -D System Props, Maven Profiles, Owner, Typed Config with Precedence",
+    file: "",
+    summary: "Every configuration source used in industry, a typed Config class, and the precedence order CI expects.",
+    keywords: "configuration, properties file, yaml, snakeyaml, environment variables, system properties, maven profiles, owner library, config precedence",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S12. Framework Design",
+    order: 5,
+    title: "12.5 Test Data — All Ways: @DataProvider, CSV, Excel (POI), JSON (Jackson/Gson), DB (JDBC), Faker, Builders, Data Lifecycle",
+    file: "",
+    summary: "Reading data from each source with runnable code, builders and Object Mother, creating and cleaning data per test.",
+    keywords: "test data, dataprovider, csv, apache poi, excel, jackson, gson, jdbc, faker, builder pattern, object mother",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S12. Framework Design",
+    order: 6,
+    title: "12.6 Utilities Layer: Waits, Elements, Files, Dates, Random, JSON, Screenshots & WebDriverListener/EventFiringDecorator",
+    file: "",
+    summary: "The utility packages every framework needs and the Selenium 4 event listener that logs or screenshots every action.",
+    keywords: "utilities, WebDriverListener, EventFiringDecorator, element utils, file utils, date utils, screenshot util",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S12. Framework Design",
+    order: 7,
+    title: "12.7 Logging: SLF4J + Log4j2/Logback, Config Files, Per-test Correlation Id, Levels, Parallel Runs, Attaching Logs",
+    file: "",
+    summary: "Framework logging done properly: configuration, patterns, MDC correlation ids across threads, logs in reports.",
+    keywords: "logging, slf4j, log4j2, logback, log4j2.xml, mdc, correlation id, log levels",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S12. Framework Design",
+    order: 8,
+    title: "12.8 Reporting — All Ways: ExtentReports, Allure, TestNG Default, ReportPortal; Screenshot-on-Failure Wiring",
+    file: "",
+    summary: "Setting up each reporter, steps and attachments, history trends, and the listener that attaches screenshots and logs on failure.",
+    keywords: "extentreports, allure, allure annotations, testng reports, reportportal, screenshot on failure",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S13. Code Quality & Collaboration",
+    order: 1,
+    title: "13.1 Clean Framework Code: Naming, SOLID in Page Objects, DRY vs Readability, Lombok, Immutability, Exception Policy",
+    file: "",
+    summary: "Writing automation code a developer would approve in review.",
+    keywords: "clean code, solid, single responsibility, lombok, immutability, exception handling policy, naming conventions",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S13. Code Quality & Collaboration",
+    order: 2,
+    title: "13.2 Static Analysis & Formatting: Checkstyle, SpotBugs, PMD, Spotless, EditorConfig, Pre-commit Hooks",
+    file: "",
+    summary: "Wiring quality tools into Maven/Gradle and the IDE, and failing the build on violations.",
+    keywords: "checkstyle, spotbugs, pmd, spotless, google-java-format, editorconfig, pre-commit",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S13. Code Quality & Collaboration",
+    order: 3,
+    title: "13.3 Git for Automation: Repo Layout, .gitignore, Branching, PR Checklist, Conventional Commits, Tags",
+    file: "",
+    summary: "Daily Git workflow for a test framework team, trunk-based vs GitFlow, what never gets committed.",
+    keywords: "git, gitignore, branching strategy, pull request, conventional commits, tags, trunk based",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S13. Code Quality & Collaboration",
+    order: 4,
+    title: "13.4 Framework as a Library: Versioning, Publishing to Nexus/Artifactory, Consuming in Multiple Repos",
+    file: "",
+    summary: "Splitting core framework from test repos, semantic versioning, publishing and consuming artifacts.",
+    keywords: "framework library, semantic versioning, nexus, artifactory, maven publish, multi repo",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S14. Build & Run",
+    order: 1,
+    title: "14.1 Maven Deep Dive for Test Projects: Lifecycle, Surefire vs Failsafe, suiteXmlFiles, -D Properties, Profiles, settings.xml",
+    file: "",
+    summary: "Everything a tester needs from Maven: phases, plugin configuration, passing browser and environment, mirrors and offline mode.",
+    keywords: "maven lifecycle, surefire, failsafe, suiteXmlFiles, -D property, maven profiles, settings.xml, mvn test, mvn verify",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S14. Build & Run",
+    order: 2,
+    title: "14.2 Gradle Deep Dive: Tasks, useTestNG Suites, System Properties, Parallel Forks, Filtering, Reports, Build Cache",
+    file: "",
+    summary: "The Gradle equivalents, task graph, test filtering and parallel forks, HTML reports.",
+    keywords: "gradle test task, useTestNG, systemProperty, maxParallelForks, test filtering, gradle reports, build cache",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S14. Build & Run",
+    order: 3,
+    title: "14.3 Running Tests — All Entry Points: IDE, testng.xml, Maven, Gradle, CLI java -cp, Fat JAR; Passing Browser/Env/Tags",
+    file: "",
+    summary: "Every way a suite is started and how parameters flow from each entry point into the framework.",
+    keywords: "run testng from command line, java -cp org.testng.TestNG, fat jar, maven exec, gradle test, -Dbrowser, -Denv, groups",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S14. Build & Run",
+    order: 4,
+    title: "14.4 Dependency Management: BOMs, Version Catalogs, Transitive Conflicts, dependency:tree, Upgrading Selenium Safely",
+    file: "",
+    summary: "Diagnosing NoSuchMethodError and version clashes, pinning, excluding, and a safe upgrade procedure.",
+    keywords: "dependency management, bom, version catalog, transitive dependency, dependency:tree, NoSuchMethodError, exclusions",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S14. Build & Run",
+    order: 5,
+    title: "14.5 Execution & Test Environments: Local, Headless, Grid, Docker, Cloud; dev/qa/stage URLs; Data per Env; Secrets",
+    file: "",
+    summary: "Where tests run versus what they test, environment switching, secrets management rules.",
+    keywords: "execution environment, test environment, headless, dev qa stage, environment variables, secrets, vault",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S15. Grid, Docker & Parallel at Scale",
+    order: 1,
+    title: "15.1 Grid 4 Architecture: Standalone, Hub/Node, Distributed; Router, Distributor, Session Map, Queue, Event Bus; Slots & Status API",
+    file: "selenium-grid-modes.html",
+    summary: "How Grid 4 is built and how a new-session request flows through it.",
+    keywords: "selenium grid 4, standalone, hub node, distributed grid, router, distributor, session map, new session queue, event bus, /status",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Selenium",
+    section: "S15. Grid, Docker & Parallel at Scale",
+    order: 2,
+    title: "15.2 Grid Setup — All Ways: JAR Standalone, JAR Hub+Node, Docker standalone-*, docker-compose Hub+Nodes, Dynamic Grid, Kubernetes Basics",
+    file: "",
+    summary: "Each setup from zero with exact commands and compose files, and how tests connect to each.",
+    keywords: "selenium grid setup, selenium-server jar, docker selenium, selenium/standalone-chrome, docker-compose grid, dynamic grid, kubernetes",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S15. Grid, Docker & Parallel at Scale",
+    order: 3,
+    title: "15.3 Docker for the Test Suite: Dockerfile, Running mvn test in a Container, Volumes for Reports, Networking to Grid",
+    file: "",
+    summary: "Containerising the framework itself, multi-stage images, caching dependencies, collecting reports from containers.",
+    keywords: "dockerfile, docker run mvn test, volumes, docker network, containerized tests, maven docker image",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S15. Grid, Docker & Parallel at Scale",
+    order: 4,
+    title: "15.4 Parallel at Scale: TestNG Parallel + Grid Sizing, ThreadLocal Drivers, Isolation, Shared-State Failures, Video/VNC",
+    file: "",
+    summary: "Scaling from 1 to 20 browsers safely, proving thread-safety bugs, sizing nodes, recording video in Docker Grid.",
+    keywords: "parallel execution, threadlocal, thread safety, grid sizing, test isolation, video recording, vnc, noVNC",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S15. Grid, Docker & Parallel at Scale",
+    order: 5,
+    title: "15.5 Cloud Grids: BrowserStack, Sauce Labs, LambdaTest — Capabilities Pattern, Tunnels, Local Testing, Limits",
+    file: "",
+    summary: "Connecting to cloud grids with vendor options, tunnels for internal apps, parallel limits and cost.",
+    keywords: "browserstack, sauce labs, lambdatest, bstack:options, sauce:options, tunnel, local testing",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S16. CI/CD for UI Automation",
+    order: 1,
+    title: "16.1 CI/CD Concepts for Testers: Stages, Triggers, Artifacts, Gates & Where UI Tests Sit",
+    file: "",
+    summary: "Pipelines explained for automation engineers: push/PR/schedule/manual triggers, post-deploy smoke vs nightly regression.",
+    keywords: "ci/cd, pipeline stages, triggers, artifacts, quality gate, smoke tests in ci, nightly regression",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S16. CI/CD for UI Automation",
+    order: 2,
+    title: "16.2 GitHub Actions: Workflow YAML Line by Line — Checkout, setup-java + Cache, Headless Run, Reports, Artifacts, Matrix, Schedule, Secrets",
+    file: "",
+    summary: "A complete workflow for a Selenium + TestNG project explained line by line, with browser × OS matrix.",
+    keywords: "github actions, workflow yaml, setup-java, cache maven, headless chrome, upload-artifact, matrix strategy, schedule cron, secrets",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S16. CI/CD for UI Automation",
+    order: 3,
+    title: "16.3 Jenkins: Jenkinsfile Stages, Parameters, Docker Agents, Parallel Stages, junit/HTML Publishers, Allure, Notifications, Cron",
+    file: "",
+    summary: "Declarative pipeline for the same project, parameterised browser/env, publishing reports, Slack and email.",
+    keywords: "jenkins, jenkinsfile, declarative pipeline, parameters, docker agent, parallel stages, junit publisher, allure plugin, cron",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S16. CI/CD for UI Automation",
+    order: 4,
+    title: "16.4 GitLab CI & Azure Pipelines Equivalents: .gitlab-ci.yml, azure-pipelines.yml, Services for Grid",
+    file: "",
+    summary: "The same pipeline in two more systems, with Grid as a service container.",
+    keywords: "gitlab ci, .gitlab-ci.yml, azure pipelines, azure-pipelines.yml, services, selenium grid service",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S16. CI/CD for UI Automation",
+    order: 5,
+    title: "16.5 Pipeline with Docker Grid: Compose Up, Run Suite, Collect Reports, Tear Down; Health Checks & Timeouts",
+    file: "",
+    summary: "An end-to-end job that starts Grid in Docker, waits for readiness, runs in parallel, archives results and always cleans up.",
+    keywords: "docker compose ci, selenium grid ci, health check, wait for grid, archive reports, teardown",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S16. CI/CD for UI Automation",
+    order: 6,
+    title: "16.6 Quality Gates & Observability: Fail Thresholds, Flaky Quarantine, Trends, Notifications, Duration Budgets, Ownership",
+    file: "",
+    summary: "Making the pipeline trustworthy: thresholds, quarantine lanes, Allure history and ReportPortal trends, alerting, who owns failures.",
+    keywords: "quality gates, flaky quarantine, test trends, allure history, reportportal, notifications, test duration budget",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S17. Automation Strategy & Hybrid",
+    order: 1,
+    title: "17.1 What to Automate: Pyramid/Trophy, ROI, Candidate Selection, Smoke vs Sanity vs Regression, Tagging",
+    file: "",
+    summary: "Choosing tests worth automating in UI, suite design and tagging that CI can run selectively.",
+    keywords: "test pyramid, testing trophy, automation roi, smoke suite, sanity suite, regression suite, test tagging",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S17. Automation Strategy & Hybrid",
+    order: 2,
+    title: "17.2 API + UI Hybrid: REST Assured for Login/Seed/Cleanup, Token Injection, DB Verification, When to Skip UI",
+    file: "",
+    summary: "Faster, stabler suites by doing setup through APIs and verifying through the database.",
+    keywords: "rest assured, api setup, token injection, cookie login, jdbc verification, hybrid framework",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S17. Automation Strategy & Hybrid",
+    order: 3,
+    title: "17.3 Cucumber BDD with Selenium: Features, Step Definitions, Hooks, Runners, DataTable, Parallel, Reports; When BDD Helps",
+    file: "",
+    summary: "A complete Cucumber-TestNG setup and an honest view of when BDD adds value.",
+    keywords: "cucumber, gherkin, feature file, step definitions, hooks, cucumber runner, datatable, cucumber parallel, cucumber reports",
+    status: "planned"
+  },
+  {
+    track: "Selenium",
+    section: "S17. Automation Strategy & Hybrid",
+    order: 4,
+    title: "17.4 Cross-browser, Responsive, Visual & Accessibility: Browser/OS Matrix, Viewports, Mobile Emulation vs Appium, Applitools/Percy, axe",
+    file: "",
+    summary: "Coverage beyond functional clicks: matrices, viewport testing, visual diffs and accessibility scans in the same suite.",
+    keywords: "cross browser testing, responsive testing, viewport, mobile emulation, appium, visual testing, applitools, percy, axe accessibility",
+    status: "planned"
   },
 
-  // ==================== TRACK 4: TESTNG (T1 - T5) ====================
+// ==================== TRACK 4: TESTNG (T1 - T5) ====================
   {
     track: "TestNG",
     section: "T1. Architecture & Lifecycle",
