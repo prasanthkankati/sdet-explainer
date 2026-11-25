@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v4.2.0`)
+﻿# Progress Tracker (Current Version: `v4.3.0`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -65,6 +65,7 @@ See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) rele
 ---
 
 ## Feature & Build Version Log
+- **2026-11-25 (`v4.3.0`):** **Homepage dashboard redesign (v5 layout):** one-line hero with live coverage stats and progress bar computed from `topics.js`, full-width search bar wired to the command palette (`/`), "Continue reading" strip showing the last-read chapter title and track, Random button, and a 2-column grid of track cards (count + sections, scope line, first 3 chapter links, "Open track"); queued tracks dimmed; keyboard-shortcut footer; single-column on mobile. Styles scoped to `.hv-*`; asset cache bumped to `?v=4.3.0`.
 - **2026-11-25 (`v4.2.0`):** Republished **all 30 Java Track chapters** in the new **story format** (`1. <Topic> in one minute` → `2. A complete program` → `3. Code details explained` → concept sections → `<Topic> in a Selenium framework` → `Common mistakes` → `Rules to remember` → `Interview questions`). Removed all real-life analogies; every chapter has one runnable program with block-level `//` comments (what each block declares/does and why) and a concept-level `Code details explained` section replacing the old `Line by line` table (why the output appears as it does, memory/JVM behaviour, pitfalls). Added collapsible `details.type-card` style for "Types of ..." sections and bumped asset cache to `?v=4.2.0`.
 - **2026-11-15 (`v3.5.5`):** Upgraded **Java 2.5 (`java-arrays-1d-2d-dataprovider.html`)** to the full standard with complete `java.util.Arrays` method reference, 3 standalone demonstration programs, 2D jagged matrices, and TestNG `@DataProvider` templates. Expanded companion **J2.5 Question Bank (`interview-j2-5-qa.html`)** to **35 practical questions across 5 Tiers** (679 total Java Q&As). Pushed live to GitHub.
 - **2026-11-15 (`v3.5.4`):** Upgraded **Java 2.4 (`java-operators-control-flow-loops.html`)** to the full hardware-to-selenium narrative standard (ALU branching, short-circuit bytecode evaluation, modern arrow switch, 4 multi-context Selenium templates) and expanded companion **J2.4 Question Bank (`interview-j2-4-qa.html`)** to **35 practical questions across 5 Tiers** (665 total Java Q&As). Pushed live to GitHub.

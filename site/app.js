@@ -1,4 +1,4 @@
-// Universal SDET Explainer Engine: Theme, 3-Column DocTree, Right TOC, Volume-Dot Scroller, Search & Glossary
+﻿// Universal SDET Explainer Engine: Theme, 3-Column DocTree, Right TOC, Volume-Dot Scroller, Search & Glossary
 (function () {
   const inTopicsDir = location.pathname.replace(/\\/g, "/").includes("/topics/");
   const assetPrefix = inTopicsDir ? "../" : "";
@@ -597,7 +597,7 @@
   function initIndex() {
     if (inTopicsDir) return;
 
-    // 1. Resume Last Read Chapter
+    // 1. Continue reading (last read chapter, with title) + Random
     const resumeBtn = document.getElementById("hero-resume-btn");
     if (resumeBtn) {
       try {
@@ -605,30 +605,75 @@
         if (rawLast) {
           const last = JSON.parse(rawLast);
           if (last && last.file) {
-            const shortTitle = (last.title || "").length > 28
-              ? last.title.slice(0, 26).trim() + "…"
-              : (last.title || "Last Read");
             resumeBtn.href = "topics/" + last.file;
-            const textEl = resumeBtn.querySelector(".btn-text");
-            if (textEl) textEl.textContent = `Resume: ${shortTitle}`;
-            resumeBtn.title = `Resume last read (${last.track || "Topic"}): ${last.title}`;
+            const lbl = document.getElementById("hv-continue-label");
+            const ttl = document.getElementById("hv-continue-title");
+            const trk = document.getElementById("hv-continue-track");
+            if (lbl) lbl.textContent = "Continue";
+            if (ttl) ttl.textContent = last.title || "Last read chapter";
+            if (trk) trk.textContent = last.track || "";
+            resumeBtn.title = `Continue (${last.track || "Topic"}): ${last.title}`;
           }
         }
       } catch (e) {}
     }
 
-    // 2. Random Chapter Button
     const randomBtn = document.getElementById("hero-random-btn");
     if (randomBtn && typeof TOPICS !== "undefined") {
-      const published = TOPICS.filter(t => t.file);
+      const published = TOPICS.filter(t => t.file && t.status === "done");
       if (published.length > 0) {
         const randTopic = published[Math.floor(Math.random() * published.length)];
         randomBtn.href = "topics/" + randTopic.file;
-        const textEl = randomBtn.querySelector(".btn-text");
-        const randTitle = randTopic.title.length > 22 ? randTopic.title.slice(0, 20).trim() + "…" : randTopic.title;
-        if (textEl) textEl.textContent = `Random: ${randTitle}`;
-        randomBtn.title = `Open random published chapter: ${randTopic.title} (${randTopic.track})`;
+        randomBtn.title = `Random: ${randTopic.title} (${randTopic.track})`;
       }
+    }
+
+    // 2. Track cards + live stats, rendered from TOPICS (single source of truth)
+    const grid = document.getElementById("hv-grid");
+    if (grid && typeof TOPICS !== "undefined") {
+      const META = {
+        Java:       { name: "Java Core",     color: "var(--java)",   scope: "JVM & memory, OOP, strings, collections, exceptions, lambdas, threads." },
+        Selenium:   { name: "Selenium",      color: "var(--sel)",    scope: "WebDriver sessions, locators, waits, actions, BiDi, Grid, Page Objects." },
+        TestNG:     { name: "TestNG",        color: "var(--testng)", scope: "Lifecycle, annotations, suites, DataProvider, groups, parallel runs." },
+        Playwright: { name: "Playwright",    color: "var(--pw)",     scope: "Setup, test runner, fixtures, locators, Page Object fixtures (TypeScript)." },
+        Manual:     { name: "Manual QA",     color: "var(--man)",    scope: "SDLC/STLC, test levels & types, design techniques, defects, Agile." },
+        Interview:  { name: "Interview Q&A", color: "var(--int)",    scope: "Tiered question banks, one per chapter, linked from the concept page." },
+        TypeScript: { name: "TS / JS",       color: "var(--ts)",     scope: "Types, async/await, modules and tooling for automation code." }
+      };
+      const order = ["Java", "Selenium", "TestNG", "Playwright", "Manual", "Interview", "TypeScript"];
+      const byTrack = {};
+      TOPICS.forEach(t => { (byTrack[t.track] = byTrack[t.track] || []).push(t); });
+
+      let liveTotal = 0, planTotal = 0, liveTracks = 0;
+      const cards = order.filter(tr => byTrack[tr] || META[tr]).map(tr => {
+        const m = META[tr] || { name: tr, color: "var(--accent)", scope: "" };
+        const all = byTrack[tr] || [];
+        const live = all.filter(t => t.file && t.status === "done");
+        const sections = new Set(all.map(t => t.section)).size;
+        liveTotal += live.length; planTotal += Math.max(all.length, live.length);
+        if (live.length) liveTracks++;
+        const first = live.length ? "topics/" + live[0].file : "#";
+        const queued = live.length === 0;
+        const unit = tr === "Interview" ? "banks" : "chapters";
+        const peek = live.slice(0, 3).map(t =>
+          `<li><a href="topics/${t.file}" title="${esc(t.title)}">${esc(t.title)}</a></li>`).join("");
+        return `<div class="hv-card${queued ? " is-queued" : ""}" style="--tc:${m.color}" data-track="${tr}">
+          <div class="hv-card-head">
+            <span class="hv-card-name">${queued ? esc(m.name) : `<a href="${first}">${esc(m.name)}</a>`}</span>
+            ${queued ? `<span class="hv-pill">Queued</span>` : `<span class="hv-card-count">${live.length} ${unit}${sections > 1 ? ` &middot; ${sections} sections` : ""}</span>`}
+          </div>
+          <p class="hv-card-scope">${esc(m.scope)}</p>
+          ${peek ? `<ul class="hv-card-peek">${peek}</ul><a class="hv-card-more" href="${first}">Open track &rarr;</a>` : ""}
+        </div>`;
+      });
+      grid.innerHTML = cards.join("");
+
+      const liveEl = document.getElementById("hv-live");
+      const trEl = document.getElementById("hv-tracks");
+      const fill = document.getElementById("hv-progress-fill");
+      if (liveEl) liveEl.textContent = String(liveTotal);
+      if (trEl) trEl.textContent = String(liveTracks);
+      if (fill) requestAnimationFrame(() => { fill.style.width = (planTotal ? Math.round(liveTotal * 100 / planTotal) : 0) + "%"; });
     }
 
     // 3. Hero Search Trigger
