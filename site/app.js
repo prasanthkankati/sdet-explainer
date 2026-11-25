@@ -178,7 +178,7 @@
       <div class="se-navbar-left">
         <button class="se-mob-tree-btn" type="button" id="se-mob-tree-btn" aria-label="Toggle Documentation Tree" title="Toggle Documentation Tree">&#9776;</button>
         <a href="../index.html" class="se-nav-home-btn se-nav-brand" title="SDET Explainer — Home (Alt+H)" aria-label="Home">
-          <span class="brand-slash lead">/</span>SDET<span class="brand-slash">/</span><span class="brand-word-2">Explainer</span>
+          <span class="brand-slash lead">/</span>SDET<span class="brand-slash">/</span><span class="brand-word-2">Explainer</span><span class="brand-us" aria-hidden="true">_</span>
         </a>
       </div>
       <div class="se-navbar-center">
