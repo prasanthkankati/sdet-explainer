@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#09090b">
 <title>Java: File I/O: Properties, JSON &amp; Apache POI (Excel)</title>
-<link rel="stylesheet" href="../style.css?v=4.1.0">
+<link rel="stylesheet" href="../style.css?v=4.2.0">
 </head>
 <body>
 <div class="wrap">
@@ -16,100 +16,578 @@
   <span class="tag Java">Java</span>
   <h1>6.3 File I/O: Properties, JSON &amp; Apache POI (Excel)</h1>
 
-  <section><h2>1. Definition</h2>
-    <p class="def">Externalizing test data keeps URLs, credentials, and multi-row datasets out of Java source code by reading .properties for flat settings, Jackson ObjectMapper for nested JSON, and Apache POI Workbooks for Excel sheets.</p></section>
-
-  <section><h2>2. Memory hook</h2>
-    <p><b>.properties = flat settings (CLI -D overrides first!); JSON = nested POJOs; Excel/POI = 2D QA sheets (DataFormatter avoids crashes!).</b></p>
-    <ul>
-      <li><b>Override hierarchy:</b> always check <code>System.getProperty(key)</code> before reading <code>config.properties</code> so Maven flags (<code>-Dbrowser=chrome</code>) win in CI.</li>
-      <li><b>JSON with Jackson:</b> reuse one static <code>ObjectMapper</code> instance and pass <code>TypeReference&lt;List&lt;User&gt;&gt;</code> for generic collections.</li>
-      <li><b>Apache POI gotcha:</b> numeric ZIP codes crash <code>getStringCellValue()</code> — use <code>DataFormatter.formatCellValue(cell)</code> + <code>CREATE_NULL_AS_BLANK</code>!</li>
-    </ul></section>
-
-  <section><h2>3. Choosing the Right Test Data File Format</h2>
-    <div class="arch">
-      <div class="lbl">Framework File I/O Layers</div>
-      <div class="note">Use cross-platform <code>Path.of("src", "test", "resources", ...)</code> — never hardcoded Windows backslashes!</div>
-      <div class="cols">
-        <div class="item"><b><code>.properties</code></b><span><code>baseUrl=https://qkart-qa-web.labs.crio.do/</code><br>Flat env settings</span></div>
-        <div class="item"><b>JSON (Jackson)</b><span>Nested objects &amp; arrays mapped cleanly to POJOs/records</span></div>
-        <div class="item"><b>Excel (Apache POI)</b><span>2D rows/columns read into TestNG <code>Object[][]</code></span></div>
-      </div>
-    </div></section>
-
-  <section><h2>4. Properties vs JSON vs Excel (Apache POI)</h2>
+  <section><h2>1. File I/O in one minute</h2>
+    <p class="def">File I/O (input and output) means reading data from files and writing data to files. A test framework uses it to keep settings and test data in files outside the Java code, so that they can be changed without changing or recompiling the tests.</p>
+    <p>The facts that identify the topic:</p>
+    <ol>
+      <li>A <code>java.nio.file.Path</code> object describes where a file is. The class <code>java.nio.file.Files</code> has static methods that read and write it.</li>
+      <li>A <code>.properties</code> file holds simple settings as <code>key=value</code> lines. The class <code>java.util.Properties</code> reads it. It is part of the JDK.</li>
+      <li>A JSON file holds nested data. The JDK has no JSON reader, so a library such as Jackson or Gson is needed.</li>
+      <li>An Excel file holds rows and columns. The library Apache POI reads it.</li>
+      <li>Almost every file operation declares the checked <code>IOException</code>, and every opened file must be closed. try-with-resources does the closing.</li>
+    </ol>
     <table>
-      <tr><th>Format</th><th>Java API</th><th>Strength</th><th>Main Gotcha</th></tr>
-      <tr><td><b><code>.properties</code></b></td><td><code>java.util.Properties</code></td><td>Simple zero-dependency key=value</td><td>Flat strings only (no nested lists)</td></tr>
-      <tr><td><b>JSON</b></td><td>Jackson <code>ObjectMapper</code></td><td>Rich nested payloads, clean Git diffs</td><td>Needs <code>TypeReference</code> for generic lists</td></tr>
-      <tr><td><b>Excel (<code>.xlsx</code>)</b></td><td>Apache POI <code>WorkbookFactory</code> + <code>XSSFWorkbook</code></td><td>Easy bulk editing by non-coders</td><td>Blank/numeric cells crash without <code>DataFormatter</code></td></tr>
-    </table></section>
+      <tr><th>File type</th><th>Read with</th><th>Part of the JDK?</th><th>Good for</th><th>Limit</th></tr>
+      <tr><td><code>.properties</code></td><td><code>java.util.Properties</code></td><td>Yes</td><td>Settings: base URL, browser, timeouts</td><td>Flat. Every value is a <code>String</code>. No lists, no nesting.</td></tr>
+      <tr><td><code>.json</code></td><td>Jackson <code>ObjectMapper</code> or Gson</td><td>No, a library</td><td>Structured test data, API request and response bodies</td><td>Needs a matching Java class or tree navigation</td></tr>
+      <tr><td><code>.xlsx</code></td><td>Apache POI</td><td>No, a library</td><td>Tables of test data that non-programmers edit</td><td>Cell types need care; the file cannot be compared line by line in version control</td></tr>
+      <tr><td><code>.csv</code> or <code>.txt</code></td><td><code>Files.readAllLines</code></td><td>Yes</td><td>Small tables, logs</td><td>You split the lines yourself</td></tr>
+    </table>
+  </section>
 
-  <section><h2>5. Code example: reading properties with CLI override + POI DataFormatter helper</h2>
-<pre><code>import java.io.*;
-import java.nio.file.*;
+  <section><h2>2. A complete program</h2>
+    <p>The program first creates a file named <code>config.properties</code> in the folder it is run from, so that there is something to read. Then it loads the file and reads the settings a Selenium framework needs.</p>
+<pre data-file="Main.java" data-run="props"><code>import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Properties;
-import org.apache.poi.ss.usermodel.*;
 
-public class DataReaders {
-    static String readProp(Path path, String key) throws IOException {
-        String cli = System.getProperty(key);         // -Dkey=val from CI overrides file
-        if (cli != null &amp;&amp; !cli.isBlank()) return cli;
-        Properties props = new Properties();
-        try (InputStream in = Files.newInputStream(path)) {
-            props.load(in);
-            return props.getProperty(key);
+public class Main {
+    // Files.write, Files.newInputStream and Properties.load all declare the checked
+    // IOException (missing file, full disk, no permission). main does not catch it,
+    // so it must declare it; otherwise javac refuses to compile the file.
+    public static void main(String[] args) throws IOException {
+        // Step 1: create the file.
+        // A Path is only a description of a location; nothing on disk is touched yet.
+        // The path is relative, so it means: a file of this name in the folder the
+        // program was started from (the working directory).
+        Path file = Path.of("config.properties");
+        // Files.write creates the file, or replaces it if it exists, and writes each
+        // String of the list as one line. A line starting with # is a comment.
+        Files.write(file, List.of(
+                "# settings for the QA environment",
+                "baseUrl=https://www.saucedemo.com",
+                "browser=chrome",
+                "timeoutSeconds=10"));
+
+        // Step 2: load the file into a Properties object.
+        // Properties is an empty table of String keys and String values. An InputStream
+        // delivers the bytes of the file one after another. Because it is declared inside
+        // the brackets of try (try-with-resources), Java closes it when the block ends,
+        // even if load() fails. load() splits each line at the first = and stores both parts.
+        Properties config = new Properties();
+        try (InputStream in = Files.newInputStream(file)) {
+            config.load(in);
+        }
+
+        // Step 3: read values by key. Every value is a String.
+        // getProperty looks up a key and returns the value exactly as written in the file.
+        System.out.println("baseUrl  = " + config.getProperty("baseUrl"));
+        System.out.println("browser  = " + config.getProperty("browser"));
+
+        // The file holds the characters "10", not a number. Integer.parseInt converts
+        // the text into an int so that arithmetic becomes possible.
+        int timeout = Integer.parseInt(config.getProperty("timeoutSeconds"));
+        System.out.println("timeout  = " + timeout + ", doubled = " + (timeout * 2));
+
+        // A missing key is not an error. The one-argument form returns null; the
+        // two-argument form returns the given default instead. size() counts only the
+        // key=value pairs, so the comment line is not included.
+        System.out.println("headless = " + config.getProperty("headless"));
+        System.out.println("headless = " + config.getProperty("headless", "false") + " (default used)");
+        System.out.println("number of settings = " + config.size());
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="props" data-main="Main"><code class="bash">baseUrl  = https://www.saucedemo.com
+browser  = chrome
+timeout  = 10, doubled = 20
+headless = null
+headless = false (default used)
+number of settings = 3</code></pre>
+  </section>
+
+  <section><h2>3. Code details explained</h2>
+    <p>The comments inside the program say what each block does. This section explains the ideas behind the program that the comments can only point at.</p>
+    <p><b>Three classes, three jobs.</b> <code>Path</code> is an address: an object in memory that names a location on disk without touching it. <code>Files</code> is a class of static methods that actually read and write at that address. <code>Properties</code> is a table of key and value pairs that lives in the heap and has no connection to the disk at all; it only knows how to fill itself from a stream. The data flows in one direction: <code>Files.newInputStream</code> opens the file and hands back an <code>InputStream</code>, a reader of raw bytes; <code>config.load(in)</code> pulls every byte through that stream, decodes the text, splits each line at the first <code>=</code> and stores both halves as <code>String</code> objects. Once <code>load</code> returns, the stream is closed and the file is no longer involved. Every later <code>getProperty</code> call is a lookup in memory, which is why a Selenium framework loads its configuration once at start-up and never reads the file again during the run.</p>
+    <p><b>Why <code>main</code> declares <code>throws IOException</code>.</b> Writing and reading files can fail for reasons the program cannot control: the file is missing, the disk is full, the folder is not writable. The methods used here declare the checked exception <code>IOException</code>, and the compiler forces every caller to either catch it or declare it. The program declares it, so any failure ends <code>main</code> with a stack trace. That is acceptable for a demonstration; section 5 shows a <code>ConfigReader</code> that converts the failure into a clear message instead. Checked exceptions are explained in <a href="java-exception-hierarchy.html">6.1 Exception Hierarchy: Checked vs Unchecked &amp; Error</a>.</p>
+    <p><b>Why the stream is declared inside the brackets of <code>try</code>.</b> An open <code>InputStream</code> holds a file handle, a resource of the operating system that is limited in number and is not returned by the garbage collector. The form <code>try (InputStream in = ...) { ... }</code> is called try-with-resources: Java calls <code>in.close()</code> automatically when the block ends, whether <code>load</code> succeeded or threw. Without it, a framework that reads several files per test could run out of file handles halfway through a suite. The rules of try-with-resources are covered in <a href="java-try-catch-finally-resources.html">6.2 try-catch-finally, throw vs throws &amp; try-with-resources</a>.</p>
+    <p><b>Why the output shows <code>headless = null</code> and a count of 3.</b> A missing key is not an error: the one-argument <code>getProperty</code> quietly returns <code>null</code>. If the program later calls a method on that <code>null</code>, for example <code>config.getProperty("headless").equals("true")</code>, it fails with a <code>NullPointerException</code> far away from the real cause, which is a typo in a key name. The two-argument form, <code>getProperty("headless", "false")</code>, removes that risk by supplying a default. The number of settings is 3, not 4, because the line that starts with <code>#</code> is a comment in the properties format and <code>load</code> skips it; only <code>key=value</code> lines become entries.</p>
+    <p><b>Everything that comes out of a properties file is text.</b> The file contains the two characters <code>1</code> and <code>0</code>, not the number ten, so <code>config.getProperty("timeoutSeconds")</code> returns the <code>String</code> <code>"10"</code>. Arithmetic needs an <code>int</code>, hence <code>Integer.parseInt</code>. The conversion is also the point where a bad file shows itself: a value such as <code>10s</code> or an empty value throws <code>NumberFormatException</code> on that line. Section 5 covers the full format of properties files and the usual way to wrap these conversions in a framework.</p>
+  </section>
+
+  <section><h2>4. Path and Files: reading and writing text</h2>
+    <p><code>Path</code> and <code>Files</code> are the modern file API of Java. This program creates a folder and a small CSV file, reads it back, splits the lines, and appends one more line. CSV means comma-separated values: one record per line, fields separated by commas.</p>
+<pre data-file="Main.java" data-run="files"><code>import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+
+public class Main {
+    public static void main(String[] args) throws IOException {
+        Path folder = Path.of("testdata");
+        Files.createDirectories(folder);               // no error if it already exists
+        Path file = folder.resolve("users.csv");       // testdata/users.csv
+
+        Files.write(file, List.of(
+                "username,password",
+                "standard_user,secret_sauce",
+                "locked_out_user,secret_sauce"));
+
+        System.out.println("exists: " + Files.exists(file));
+        System.out.println("file name: " + file.getFileName());
+
+        List&lt;String&gt; lines = Files.readAllLines(file);
+        System.out.println("lines: " + lines.size());
+        for (int i = 1; i &lt; lines.size(); i++) {       // start at 1 to skip the header line
+            String[] fields = lines.get(i).split(",");
+            System.out.println("user=" + fields[0] + " password=" + fields[1]);
+        }
+
+        Files.writeString(file, "problem_user,secret_sauce\n", StandardOpenOption.APPEND);
+        System.out.println("lines after append: " + Files.readAllLines(file).size());
+        System.out.println("other file exists: " + Files.exists(folder.resolve("admins.csv")));
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="files" data-main="Main"><code class="bash">exists: true
+file name: users.csv
+lines: 3
+user=standard_user password=secret_sauce
+user=locked_out_user password=secret_sauce
+lines after append: 4
+other file exists: false</code></pre>
+    <table>
+      <tr><th>Method</th><th>What it does</th></tr>
+      <tr><td><code>Path.of("src", "test", "resources", "config.properties")</code></td><td>Builds a path from its parts. Java inserts the separator of the operating system, so the same code works on Windows, macOS and Linux.</td></tr>
+      <tr><td><code>folder.resolve("users.csv")</code></td><td>Returns the path of a file inside that folder</td></tr>
+      <tr><td><code>Files.exists(path)</code></td><td><code>true</code> if a file or folder is there</td></tr>
+      <tr><td><code>Files.createDirectories(path)</code></td><td>Creates the folder and any missing parent folders</td></tr>
+      <tr><td><code>Files.readString(path)</code></td><td>The whole file as one <code>String</code></td></tr>
+      <tr><td><code>Files.readAllLines(path)</code></td><td>The whole file as a <code>List&lt;String&gt;</code>, one element per line</td></tr>
+      <tr><td><code>Files.writeString(path, text)</code> and <code>Files.write(path, lines)</code></td><td>Create or replace the file. With <code>StandardOpenOption.APPEND</code> they add to the end instead.</td></tr>
+      <tr><td><code>Files.copy(source, target)</code></td><td>Copies a file. Used to save screenshots.</td></tr>
+      <tr><td><code>Files.newInputStream(path)</code>, <code>Files.newBufferedReader(path)</code></td><td>Open the file and return a stream or reader that you read step by step and must close</td></tr>
+    </table>
+
+    <h3>Relative and absolute paths</h3>
+    <p>An absolute path starts at the root of the disk, for example <code>C:\Users\asha\project\config.properties</code>. It works on one machine only. A relative path, such as <code>src/test/resources/config.properties</code>, is resolved against the working directory: the folder the program was started from. When tests are run with Maven or from an IDE, that is normally the project folder. A framework should use relative paths only, so that it runs unchanged on a colleague's machine and on the build server.</p>
+
+    <h3>The older stream classes</h3>
+    <p>Much existing framework code uses the older classes of the package <code>java.io</code>. You must be able to read them. They come in two families.</p>
+    <table>
+      <tr><th>Family</th><th>Unit</th><th>Classes</th><th>Use for</th></tr>
+      <tr><td>Byte streams</td><td>Bytes</td><td><code>InputStream</code>, <code>OutputStream</code>, <code>FileInputStream</code>, <code>FileOutputStream</code></td><td>Any file, including images and Excel files. <code>Properties.load</code> and Apache POI accept an <code>InputStream</code>.</td></tr>
+      <tr><td>Character streams</td><td>Characters</td><td><code>Reader</code>, <code>Writer</code>, <code>FileReader</code>, <code>FileWriter</code>, <code>BufferedReader</code>, <code>BufferedWriter</code></td><td>Text files</td></tr>
+    </table>
+    <p>A buffered class wraps another reader or writer and collects the data in memory in larger blocks, which is faster than touching the disk for every character. <code>BufferedReader</code> also adds the method <code>readLine()</code>, which returns the next line, or <code>null</code> at the end of the file.</p>
+<pre data-file="Main.java" data-run="bufio"><code>import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.FileReader;
+import java.io.FileWriter;
+import java.io.IOException;
+
+public class Main {
+    public static void main(String[] args) throws IOException {
+        try (BufferedWriter writer = new BufferedWriter(new FileWriter("run.log"))) {
+            writer.write("LoginTest PASSED");
+            writer.newLine();
+            writer.write("CartTest FAILED");
+            writer.newLine();
+        }
+
+        int failed = 0;
+        try (BufferedReader reader = new BufferedReader(new FileReader("run.log"))) {
+            String line;
+            while ((line = reader.readLine()) != null) {    // null means: end of file
+                System.out.println("read: " + line);
+                if (line.endsWith("FAILED")) {
+                    failed++;
+                }
+            }
+        }
+        System.out.println("failed tests: " + failed);
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="bufio" data-main="Main"><code class="bash">read: LoginTest PASSED
+read: CartTest FAILED
+failed tests: 1</code></pre>
+    <p>The loop condition <code>(line = reader.readLine()) != null</code> does two things: it stores the next line in <code>line</code>, and it compares that value with <code>null</code>. The first <code>try</code> block must end before the file is read, because closing the writer is what sends the buffered text to the disk.</p>
+  </section>
+
+  <section><h2>5. Properties files in detail</h2>
+    <h3>The file format</h3>
+    <p>The program below loads properties from a string instead of a file, so that the text and the result can be seen side by side. <code>load</code> accepts a <code>Reader</code> as well as an <code>InputStream</code>. Each value is printed between square brackets to make spaces visible.</p>
+<pre data-file="Main.java" data-run="format"><code>import java.io.IOException;
+import java.io.StringReader;
+import java.util.Properties;
+
+public class Main {
+    public static void main(String[] args) throws IOException {
+        String text = String.join("\n",
+                "# a comment",
+                "browser = chrome ",     // spaces around the = sign, and one space at the end
+                "env:qa",                // a colon also separates key and value
+                "retries 2",             // so does a space
+                "env=staging");          // the key env appears a second time
+
+        Properties config = new Properties();
+        config.load(new StringReader(text));
+
+        System.out.println("browser = [" + config.getProperty("browser") + "]");
+        System.out.println("env     = [" + config.getProperty("env") + "]");
+        System.out.println("retries = [" + config.getProperty("retries") + "]");
+        System.out.println("Browser = [" + config.getProperty("Browser") + "]");
+        System.out.println("size    = " + config.size());
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="format" data-main="Main"><code class="bash">browser = [chrome ]
+env     = [staging]
+retries = [2]
+Browser = [null]
+size    = 3</code></pre>
+    <table>
+      <tr><th>Rule</th><th>Shown by</th></tr>
+      <tr><td>Lines that start with <code>#</code> or <code>!</code> are comments</td><td>The comment is not counted</td></tr>
+      <tr><td>Key and value are separated by <code>=</code>, by <code>:</code> or by a space. Spaces around the separator are ignored.</td><td><code>browser</code>, <code>env</code>, <code>retries</code></td></tr>
+      <tr><td>Spaces at the end of a value are kept</td><td><code>[chrome ]</code>. A comparison such as <code>equals("chrome")</code> would be false.</td></tr>
+      <tr><td>If a key appears twice, the later line wins</td><td><code>env</code> is <code>staging</code>, and the size is 3, not 4</td></tr>
+      <tr><td>Keys are case-sensitive</td><td><code>Browser</code> is not found</td></tr>
+      <tr><td>Every value is a <code>String</code></td><td><code>retries</code> is the text <code>2</code> until you call <code>Integer.parseInt</code></td></tr>
+    </table>
+
+    <h3>A reusable config reader</h3>
+    <p>A framework wraps <code>Properties</code> in one small class. That class adds three things the raw <code>Properties</code> object lacks: a clear error for a missing key, trimming of stray spaces, and a way to override a setting from the command line.</p>
+    <p>A system property is a key and value handed to the JVM when it starts, with the option <code>-D</code>: <code>java -Dbrowser=firefox Main</code>. Java code reads it with <code>System.getProperty("browser")</code>. Build servers use this to choose the browser or environment for a run without editing any file.</p>
+<pre data-file="ConfigReader.java" data-run="reader"><code>import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+
+public class ConfigReader {
+
+    private final Properties properties = new Properties();
+
+    public ConfigReader(String fileName) {
+        try (InputStream in = Files.newInputStream(Path.of(fileName))) {
+            properties.load(in);
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot load config file " + fileName, e);
         }
     }
 
-    static String safeCell(Row row, int col) {
-        Cell cell = row.getCell(col, Row.MissingCellPolicy.CREATE_NULL_AS_BLANK);
-        return new DataFormatter().formatCellValue(cell); // reads text/numbers safely as String
+    public String get(String key) {
+        String value = System.getProperty(key);       // 1. -Dkey=value from the command line
+        if (value == null) {
+            value = properties.getProperty(key);      // 2. the file
+        }
+        if (value == null) {
+            throw new IllegalArgumentException("Missing setting: " + key);
+        }
+        return value.trim();
     }
-}</code></pre></section>
 
-  <section><h2>6. Execution flow, step by step</h2>
-    <ol>
-      <li><code>readProp</code> checks <code>System.getProperty(key)</code> first so <code>mvn test -Durl=https://www.selenium.dev/</code> overrides local defaults instantly.</li>
-      <li>Otherwise, <code>Files.newInputStream(path)</code> opens the file stream inside <code>try (...)</code> so handles close automatically.</li>
-      <li>In Excel readers, <code>WorkbookFactory.create(in)</code> handles both <code>.xlsx</code> and legacy <code>.xls</code> without manual class branching.</li>
-      <li><code>MissingCellPolicy.CREATE_NULL_AS_BLANK</code> prevents <code>NullPointerException</code> on skipped spreadsheet cells.</li>
-      <li><code>DataFormatter.formatCellValue(cell)</code> safely formats integer pins or dates as Strings without throwing <code>IllegalStateException</code>.</li>
-    </ol></section>
+    public int getInt(String key) {
+        return Integer.parseInt(get(key));
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="reader"><code>import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 
-  <section><h2>7. Real-life analogy: a menu card, nested recipe box, and ledger sheet</h2>
+public class Main {
+    public static void main(String[] args) throws IOException {
+        Files.write(Path.of("config.properties"), List.of(
+                "baseUrl=https://www.saucedemo.com",
+                "browser=chrome ",
+                "timeoutSeconds=10"));
+
+        ConfigReader config = new ConfigReader("config.properties");
+        System.out.println("baseUrl = " + config.get("baseUrl"));
+        System.out.println("browser = [" + config.get("browser") + "]");
+        System.out.println("timeout plus 5 = " + (config.getInt("timeoutSeconds") + 5));
+
+        // Same effect as starting the program with: java -Dbrowser=firefox Main
+        System.setProperty("browser", "firefox");
+        System.out.println("browser after override = " + config.get("browser"));
+
+        try {
+            config.get("username");
+        } catch (IllegalArgumentException e) {
+            System.out.println(e.getMessage());
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="reader" data-main="Main"><code class="bash">baseUrl = https://www.saucedemo.com
+browser = [chrome]
+timeout plus 5 = 15
+browser after override = firefox
+Missing setting: username</code></pre>
+    <p>The constructor catches the checked <code>IOException</code> and throws an unchecked exception with the file name in the message and the original exception as the cause. The classes that use the reader then need no <code>throws</code> clause, and a wrong path stops the run with a message that names the file.</p>
+    <p><code>Properties</code> can also write: <code>setProperty(key, value)</code> changes a value in memory and <code>store(outputStream, comment)</code> saves all pairs to a file. Test frameworks rarely need this.</p>
+  </section>
+
+  <section><h2>6. JSON with Jackson or Gson</h2>
+    <p>JSON (JavaScript Object Notation) is a text format for structured data. An object is written in curly brackets as pairs of name and value. A list, called an array, is written in square brackets. Values can be text, numbers, <code>true</code>, <code>false</code>, <code>null</code>, objects or arrays, so data can be nested to any depth. A properties file cannot do that.</p>
+<pre data-check="none"><code>[
+  { "username": "standard_user",   "password": "secret_sauce", "shouldLogIn": true  },
+  { "username": "locked_out_user", "password": "secret_sauce", "shouldLogIn": false }
+]</code></pre>
+    <p>The JDK contains no class that reads JSON. The two usual libraries are Jackson and Gson. Both must be added to the project as a dependency, so that their jar file is on the classpath. The code in this section is therefore shown as fragments; it was not compiled for this page.</p>
+    <p>Both libraries work the same way. You write a plain Java class whose fields have the same names as the JSON names, and the library creates objects of that class and fills the fields. Such a class is often called a POJO, a plain old Java object. For the file above it would be a class <code>User</code> with the fields <code>username</code>, <code>password</code> and <code>shouldLogIn</code>.</p>
+    <p>With Jackson, the central class is <code>ObjectMapper</code>:</p>
+<pre data-check="none"><code>ObjectMapper mapper = new ObjectMapper();
+
+// a JSON array becomes a List of User objects
+List&lt;User&gt; users = mapper.readValue(new File("users.json"), new TypeReference&lt;List&lt;User&gt;&gt;() { });
+
+// without a class: walk through the data as a tree of JsonNode objects
+JsonNode root = mapper.readTree(new File("users.json"));
+String firstUsername = root.get(0).get("username").asText();</code></pre>
+    <p>With Gson, the central class is <code>Gson</code>:</p>
+<pre data-check="none"><code>Gson gson = new Gson();
+try (Reader reader = Files.newBufferedReader(Path.of("users.json"))) {
+    User[] users = gson.fromJson(reader, User[].class);
+}</code></pre>
     <table>
-      <tr><th>Paperwork</th><th>Java</th></tr>
-      <tr><td>Sticky note on monitor: "env=qa, browser=chrome"</td><td><code>config.properties</code></td></tr>
-      <tr><td>Structured order slip with buyer info + nested list of items</td><td>JSON + Jackson <code>ObjectMapper</code></td></tr>
-      <tr><td>2D accounting ledger grid maintained by QA analysts</td><td>Excel + Apache POI <code>XSSFWorkbook</code></td></tr>
-      <tr><td>Translating handwritten digits &amp; dates cleanly onto plain paper</td><td><code>DataFormatter.formatCellValue</code></td></tr>
-    </table></section>
-
-  <section><h2>8. Why it matters</h2>
-    <p>Clean external data separation lets one automation binary test dev, QA, and staging environments reliably without recompiling code.</p>
-    <p><b>SDET link:</b> TestNG <code>@DataProvider</code> methods call POI/Jackson loaders at suite startup, keeping base URLs (<code>https://www.selenium.dev/</code>, <code>https://qkart-qa-web.labs.crio.do/</code>) configurable in <code>src/test/resources</code>.</p></section>
-
-  <section><h2>9. Quick test</h2>
-    <p>Why does <code>cell.getStringCellValue()</code> crash on a ZIP code like <code>560001</code> in Excel? <b>Excel stores 560001 as numeric type; always call <code>new DataFormatter().formatCellValue(cell)</code> instead.</b></p></section>
-
-  <section><h2>10. Mini glossary</h2>
-    <table>
-      <tr><th>Term</th><th>Plain meaning</th></tr>
-      <tr><td><code>java.nio.file.Path</code></td><td>OS-independent file path API (works cleanly on Windows &amp; Linux)</td></tr>
-      <tr><td><code>Properties</code></td><td>Utility loading key-value configuration files</td></tr>
-      <tr><td><code>ObjectMapper</code></td><td>Thread-safe reusable Jackson engine converting JSON &lt;-&gt; Java POJOs</td></tr>
-      <tr><td><code>XSSFWorkbook</code></td><td>Apache POI class backing modern XML <code>.xlsx</code> spreadsheets</td></tr>
-      <tr><td><code>DataFormatter</code></td><td>POI helper converting numeric/date/formula cells safely to <code>String</code></td></tr>
+      <tr><th>Task</th><th>Jackson</th><th>Gson</th></tr>
+      <tr><td>JSON to one object</td><td><code>mapper.readValue(file, User.class)</code></td><td><code>gson.fromJson(reader, User.class)</code></td></tr>
+      <tr><td>JSON to a list of objects</td><td><code>mapper.readValue(file, new TypeReference&lt;List&lt;User&gt;&gt;() { })</code></td><td><code>gson.fromJson(reader, new TypeToken&lt;List&lt;User&gt;&gt;() { }.getType())</code></td></tr>
+      <tr><td>Object to JSON text</td><td><code>mapper.writeValueAsString(user)</code></td><td><code>gson.toJson(user)</code></td></tr>
+      <tr><td>Read without a class</td><td><code>mapper.readTree(file)</code> returns a <code>JsonNode</code></td><td><code>JsonParser.parseReader(reader)</code> returns a <code>JsonElement</code></td></tr>
     </table>
-    <p>&larr; Previous: <a href="java-try-catch-finally-resources.html">6.2 try-catch-finally, throw vs throws &amp; try-with-resources</a> &middot; Next: <a href="java-multithreading-threadlocal.html">6.4 Multithreading &amp; ThreadLocal&lt;WebDriver&gt; for Parallel Tests &rarr;</a></p></section>
+    <p>Why the odd <code>new TypeReference&lt;List&lt;User&gt;&gt;() { }</code>? Generic type information is removed when Java code is compiled, so there is no such thing as <code>List&lt;User&gt;.class</code>. The helper object carries the full type to the library. Generics are explained in <a href="java-collections-hierarchy-generics.html">5.1 Collections Hierarchy &amp; Generics (Type Safety)</a>.</p>
+    <p>Turning JSON text into objects is called deserialization. Turning objects into JSON text is called serialization. In API testing both directions are used: a request body is serialized from an object, and a response body is deserialized into one.</p>
+    <p>An <code>ObjectMapper</code> is costly to create and safe to share between threads once it is configured, so a framework creates one and reuses it.</p>
+  </section>
 
-  <section><h2>11. Q&amp;A</h2>
-    <p><a class="qa-chip" href="interview-j6-3-qa.html"><span class="tag Interview">Interview</span>J6.3 Question Bank (19 Questions) &rarr;</a></p></section>
+  <section><h2>7. Excel with Apache POI</h2>
+    <p>Apache POI is a Java library that reads and writes Microsoft Office files. Like Jackson, it must be on the classpath, so the code here is a fragment that was not compiled for this page. An Excel file is modelled with four types, each inside the previous one:</p>
+    <div class="arch">
+      <div class="lbl">Apache POI object model</div>
+      <div class="note">Rows and cells are numbered from 0</div>
+      <div class="cols">
+        <div class="item"><b>Workbook</b><span>The whole file</span></div>
+        <div class="item"><b>Sheet</b><span>One tab of the file, found by name or index</span></div>
+        <div class="item"><b>Row</b><span>One line of a sheet</span></div>
+        <div class="item"><b>Cell</b><span>One box in a row, with a type: text, number, boolean, formula or blank</span></div>
+      </div>
+    </div>
+<pre data-check="none"><code>try (InputStream in = Files.newInputStream(Path.of("testdata.xlsx"));
+     Workbook workbook = WorkbookFactory.create(in)) {
+    Sheet sheet = workbook.getSheet("Login");
+    DataFormatter formatter = new DataFormatter();
+    Row row = sheet.getRow(1);                                    // row 0 is the header
+    String username = formatter.formatCellValue(row.getCell(0));
+    String password = formatter.formatCellValue(row.getCell(1));
+}</code></pre>
+    <table>
+      <tr><th>Class or method</th><th>What to know</th></tr>
+      <tr><td><code>XSSFWorkbook</code></td><td>The <code>Workbook</code> class for <code>.xlsx</code> files, the current Excel format</td></tr>
+      <tr><td><code>HSSFWorkbook</code></td><td>The <code>Workbook</code> class for the old <code>.xls</code> format</td></tr>
+      <tr><td><code>WorkbookFactory.create(in)</code></td><td>Looks at the file and returns the right one of the two, so the code does not depend on the format</td></tr>
+      <tr><td><code>sheet.getLastRowNum()</code></td><td>The index of the last row. With a header in row 0, the data rows are 1 to <code>getLastRowNum()</code>.</td></tr>
+      <tr><td><code>row.getLastCellNum()</code></td><td>The index of the last cell plus one, so it can be used directly as a column count</td></tr>
+      <tr><td><code>sheet.getRow(i)</code> and <code>row.getCell(j)</code></td><td>Return <code>null</code> for a row or cell that was never filled. Check before use, or ask for an empty cell with <code>row.getCell(j, Row.MissingCellPolicy.CREATE_NULL_AS_BLANK)</code>.</td></tr>
+      <tr><td><code>cell.getStringCellValue()</code></td><td>Works only for text cells. On a numeric cell it throws <code>IllegalStateException</code>.</td></tr>
+      <tr><td><code>cell.getNumericCellValue()</code></td><td>Returns a <code>double</code>. A cell that shows 560001 comes back as <code>560001.0</code>.</td></tr>
+      <tr><td><code>new DataFormatter().formatCellValue(cell)</code></td><td>Returns the text as Excel displays it, for any cell type, and an empty string for a <code>null</code> cell. The safest way to read test data.</td></tr>
+    </table>
+    <p>The cell type is the usual source of trouble. Excel stores a postcode or a phone number typed into a cell as a number. Test code that expects text and calls <code>getStringCellValue()</code> then fails. <code>DataFormatter</code> avoids the problem by always returning a <code>String</code>.</p>
+    <p>To feed a whole sheet to TestNG, loop over the rows and columns and copy each formatted value into an <code>Object[][]</code>: one inner array per data row. That is the return type of a <code>@DataProvider</code> method; see <a href="java-arrays-1d-2d-dataprovider.html">2.5 Arrays (1D &amp; 2D Object[][])</a>. The next section does exactly this with a CSV file, which needs no library.</p>
+  </section>
+
+  <section><h2>8. File data in a Selenium framework</h2>
+    <p>The framework below reads the browser name and the base URL from <code>config.properties</code>, and the login data from a CSV file. Both files are in <code>src/test/resources</code>, the standard folder for test files in a Maven project.</p>
+<pre data-file="Config.java" data-run="selenium" data-stubs="selenium"><code>import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+
+public final class Config {
+
+    private static final Path FILE = Path.of("src", "test", "resources", "config.properties");
+    private static final Properties PROPERTIES = load();
+
+    private Config() {
+    }
+
+    // Runs once, when the class is first used.
+    private static Properties load() {
+        Properties properties = new Properties();
+        try (InputStream in = Files.newInputStream(FILE)) {
+            properties.load(in);
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot read " + FILE, e);
+        }
+        return properties;
+    }
+
+    // A value passed with -Dkey=value wins over the file.
+    public static String get(String key) {
+        String value = System.getProperty(key, PROPERTIES.getProperty(key));
+        if (value == null) {
+            throw new IllegalArgumentException("Missing setting: " + key);
+        }
+        return value.trim();
+    }
+}</code></pre>
+<pre data-file="BaseTest.java" data-run="selenium" data-stubs="selenium"><code>import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.firefox.FirefoxDriver;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+
+public class BaseTest {
+
+    protected WebDriver driver;
+
+    @BeforeMethod
+    public void setUp() {
+        String browser = Config.get("browser");            // chrome or firefox, from the file
+        if (browser.equalsIgnoreCase("firefox")) {
+            driver = new FirefoxDriver();
+        } else {
+            driver = new ChromeDriver();
+        }
+        driver.get(Config.get("baseUrl"));                 // https://www.saucedemo.com
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void tearDown() {
+        if (driver != null) {
+            driver.quit();
+        }
+    }
+}</code></pre>
+<pre data-file="LoginDataTest.java" data-run="selenium" data-stubs="selenium"><code>import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.openqa.selenium.By;
+import org.testng.Assert;
+import org.testng.annotations.DataProvider;
+import org.testng.annotations.Test;
+
+public class LoginDataTest extends BaseTest {
+
+    // Reads users.csv: a header line, then one line per user: username,password
+    @DataProvider(name = "users")
+    public Object[][] users() throws IOException {
+        List&lt;String&gt; lines = Files.readAllLines(Path.of("src", "test", "resources", "users.csv"));
+        Object[][] data = new Object[lines.size() - 1][];      // one row per line, minus the header
+        for (int i = 1; i &lt; lines.size(); i++) {
+            data[i - 1] = lines.get(i).split(",");             // the fields of one line
+        }
+        return data;
+    }
+
+    // Runs once for every row. The fields of the row become the parameters.
+    @Test(dataProvider = "users")
+    public void userCanLogIn(String username, String password) {
+        driver.findElement(By.id("user-name")).sendKeys(username);
+        driver.findElement(By.id("password")).sendKeys(password);
+        driver.findElement(By.id("login-button")).click();
+        Assert.assertEquals(driver.findElement(By.cssSelector(".title")).getText(), "Products");
+    }
+}</code></pre>
+    <table>
+      <tr><th>Line</th><th>Why it matters</th></tr>
+      <tr><td><code>Path.of("src", "test", "resources", "config.properties")</code></td><td>A relative path built from parts. No drive letter and no separator characters, so it works on every machine that has the project.</td></tr>
+      <tr><td><code>private static final Properties PROPERTIES = load();</code></td><td>The file is read once for the whole run, not once per test. The field is never changed after loading, so parallel tests can read it safely.</td></tr>
+      <tr><td><code>throw new IllegalStateException("Cannot read " + FILE, e);</code></td><td>A missing config file stops the run at the start with the path in the message.</td></tr>
+      <tr><td><code>System.getProperty(key, PROPERTIES.getProperty(key))</code></td><td>The second argument is the fallback. <code>mvn test -Dbrowser=firefox</code> switches the browser for one run and the file stays unchanged.</td></tr>
+      <tr><td><code>driver.get(Config.get("baseUrl"));</code></td><td>The URL is not written in any test. Pointing the suite at another environment means changing one line of a text file.</td></tr>
+      <tr><td><code>public Object[][] users() throws IOException</code></td><td>A data provider may declare a checked exception. If the file is missing, TestNG reports the failure.</td></tr>
+      <tr><td><code>data[i - 1] = lines.get(i).split(",");</code></td><td>Each line becomes one inner array, and so one run of the test. With Apache POI, only this loop changes: it would read cells instead of splitting a line.</td></tr>
+      <tr><td><code>@Test(dataProvider = "users")</code></td><td>Adding a test case means adding a line to the file. No Java code changes.</td></tr>
+    </table>
+    <p>Files a typical framework reads or writes:</p>
+    <table>
+      <tr><th>File</th><th>Direction</th><th>Java API</th></tr>
+      <tr><td><code>config.properties</code>: base URL, browser, timeouts</td><td>Read</td><td><code>Properties</code></td></tr>
+      <tr><td>Test data in <code>.json</code>, <code>.xlsx</code> or <code>.csv</code></td><td>Read</td><td>Jackson or Gson, Apache POI, <code>Files.readAllLines</code></td></tr>
+      <tr><td>Screenshots of failed tests</td><td>Write</td><td><code>TakesScreenshot</code>, then <code>Files.copy</code> (shown in chapter 6.2)</td></tr>
+      <tr><td>Logs and reports</td><td>Write</td><td>Usually a logging or reporting library</td></tr>
+      <tr><td>Files downloaded by the browser during a test</td><td>Read</td><td><code>Files.exists</code>, <code>Files.size</code>, <code>Files.readString</code> to verify the download</td></tr>
+    </table>
+  </section>
+
+  <section><h2>9. Common mistakes</h2>
+    <p>A wrong path is the most frequent file problem. The two APIs report it with different exception classes, both subclasses of <code>IOException</code>:</p>
+<pre data-file="Main.java" data-run="missing"><code>import java.io.FileInputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+public class Main {
+    public static void main(String[] args) {
+        try {
+            Files.readString(Path.of("no-such-file.properties"));
+        } catch (IOException e) {
+            System.out.println("Files.readString:    " + e.getClass().getName());
+        }
+
+        try (FileInputStream in = new FileInputStream("no-such-file.properties")) {
+            System.out.println("not printed");
+        } catch (IOException e) {
+            System.out.println("new FileInputStream: " + e.getClass().getName());
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="missing" data-main="Main"><code class="bash">Files.readString:    java.nio.file.NoSuchFileException
+new FileInputStream: java.io.FileNotFoundException</code></pre>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>An absolute path such as <code>C:\Users\asha\config.properties</code> in the code</td><td>Works on one machine. Everywhere else: <code>NoSuchFileException</code> or <code>FileNotFoundException</code>.</td><td>A relative path built with <code>Path.of(...)</code></td></tr>
+      <tr><td>A correct relative path, but the program is started from another folder</td><td>The same two exceptions, because relative paths depend on the working directory</td><td>Run from the project folder. Print <code>Path.of("").toAbsolutePath()</code> to see where the program is running.</td></tr>
+      <tr><td>Opening a stream without try-with-resources</td><td>If reading fails, <code>close()</code> is skipped and the file stays open. On Windows it then cannot be deleted or overwritten.</td><td>Declare the stream in the brackets of <code>try</code></td></tr>
+      <tr><td>Using the result of <code>getProperty</code> without checking it</td><td>A misspelled key gives <code>null</code>, and a <code>NullPointerException</code> appears later, far from the cause</td><td>A reader method that throws a clear exception for a missing key, or a default value</td></tr>
+      <tr><td>Calculating with a property value directly</td><td>The value is text. <code>"10" + 5</code> gives <code>105</code>.</td><td><code>Integer.parseInt</code> first</td></tr>
+      <tr><td>A space at the end of a line in the properties file</td><td>The value is <code>"chrome "</code>, and <code>equals("chrome")</code> is false</td><td><code>trim()</code> the value in the reader</td></tr>
+      <tr><td>Passwords of real environments in a properties file that is committed to version control</td><td>Everyone with access to the repository can read them</td><td>Pass secrets as system properties or environment variables from the build server</td></tr>
+      <tr><td>Using Jackson, Gson or POI classes without adding the library</td><td>The code does not compile: the classes cannot be found</td><td>Add the dependency to the build file</td></tr>
+      <tr><td><code>cell.getStringCellValue()</code> on a cell that holds a number</td><td><code>IllegalStateException</code> from Apache POI</td><td><code>DataFormatter.formatCellValue(cell)</code></td></tr>
+      <tr><td>Calling a method on the result of <code>getRow</code> or <code>getCell</code> for an empty row or cell</td><td><code>NullPointerException</code>, because POI returns <code>null</code> for cells that were never filled</td><td>Check for <code>null</code>, use <code>CREATE_NULL_AS_BLANK</code>, or pass the cell to <code>DataFormatter</code></td></tr>
+      <tr><td>A JSON name that has no matching field in the Java class, with Jackson's default settings</td><td>Jackson stops with an exception about an unrecognized property</td><td>Add the field, or configure Jackson to ignore unknown properties</td></tr>
+    </table>
+  </section>
+
+  <section><h2>10. Rules to remember</h2>
+    <ol>
+      <li>Keep settings and test data in files, not in Java code.</li>
+      <li><code>Path</code> describes a location. <code>Files</code> reads and writes it.</li>
+      <li>Use relative paths built with <code>Path.of(...)</code>. Never hard-code a drive or a user folder.</li>
+      <li>Open every stream, reader and workbook in try-with-resources.</li>
+      <li>File methods declare the checked <code>IOException</code>. Catch it once, in the reader class, and rethrow it with the file name in the message.</li>
+      <li>Every property value is a <code>String</code>. A missing key gives <code>null</code>.</li>
+      <li>Let a system property passed with <code>-D</code> override the value from the file.</li>
+      <li>JSON needs Jackson or Gson. Excel needs Apache POI. Neither is part of the JDK.</li>
+      <li>Read Excel cells with <code>DataFormatter</code>, and expect <code>null</code> for empty rows and cells.</li>
+      <li>A <code>@DataProvider</code> turns the rows of a file into an <code>Object[][]</code>, one inner array per test run.</li>
+    </ol>
+  </section>
+
+  <section><h2>11. Interview questions</h2>
+    <p><b>Q1. Why do you keep configuration and test data outside the code?</b><br>So that the same compiled tests can run against another environment, browser or data set without a code change. Changing a URL or adding a test case becomes an edit to a text file, and non-programmers can maintain the data.</p>
+    <p><b>Q2. How do you read a properties file in Java?</b><br>I create a <code>java.util.Properties</code> object, open the file as an <code>InputStream</code> in a try-with-resources block, call <code>load(stream)</code>, and then read values with <code>getProperty(key)</code>. The stream is closed automatically, and <code>IOException</code> is caught or declared.</p>
+    <p><b>Q3. What does <code>getProperty</code> return when the key does not exist?</b><br><code>null</code>. No exception is thrown. To avoid a later <code>NullPointerException</code> I either use <code>getProperty(key, defaultValue)</code> or wrap the call in a method that throws an exception naming the missing key.</p>
+    <p><b>Q4. How do you run the same suite on a different browser or environment without editing the file?</b><br>With a system property: <code>mvn test -Dbrowser=firefox</code>. My config reader calls <code>System.getProperty(key)</code> first and uses the value from the properties file only when no system property is set.</p>
+    <p><b>Q5. When do you use a properties file, when JSON and when Excel?</b><br>Properties for flat settings such as URL, browser and timeouts. JSON for structured or nested test data and API bodies; it is plain text, so changes are visible in version control. Excel when testers or business users maintain large tables of data, read through Apache POI.</p>
+    <p><b>Q6. How do you read JSON test data in Java?</b><br>With a library, because the JDK has none. With Jackson I create an <code>ObjectMapper</code> and call <code>readValue(file, User.class)</code>, or pass a <code>TypeReference&lt;List&lt;User&gt;&gt;</code> for a list. The class <code>User</code> has fields that match the JSON names. Gson does the same with <code>fromJson</code>.</p>
+    <p><b>Q7. What are serialization and deserialization?</b><br>Serialization converts a Java object into a format that can be stored or sent, such as JSON text. Deserialization converts that format back into a Java object. In API tests I serialize request objects and deserialize responses.</p>
+    <p><b>Q8. How do you read data from Excel?</b><br>With Apache POI. I open the file as an <code>InputStream</code>, create a <code>Workbook</code> with <code>WorkbookFactory.create</code>, get the <code>Sheet</code> by name, then loop over the <code>Row</code>s and <code>Cell</code>s. I read each cell with <code>DataFormatter.formatCellValue</code> and close the workbook with try-with-resources.</p>
+    <p><b>Q9. What is the difference between <code>XSSFWorkbook</code> and <code>HSSFWorkbook</code>?</b><br><code>XSSFWorkbook</code> handles the <code>.xlsx</code> format and <code>HSSFWorkbook</code> handles the older <code>.xls</code> format. Both implement the <code>Workbook</code> interface, and <code>WorkbookFactory.create</code> picks the right one.</p>
+    <p><b>Q10. Why does <code>getStringCellValue()</code> sometimes throw an exception?</b><br>Because the cell is not a text cell. Excel stores values such as phone numbers and postcodes as numbers, and <code>getStringCellValue()</code> on a numeric cell throws <code>IllegalStateException</code>. <code>DataFormatter</code> returns the displayed text for every cell type.</p>
+    <p><b>Q11. How do you pass data from a file to a TestNG test?</b><br>Through a <code>@DataProvider</code> method. It reads the file, builds an <code>Object[][]</code> with one inner array per row, and returns it. The test names the provider with <code>@Test(dataProvider = "...")</code> and runs once per row, with the row's values as parameters.</p>
+    <p><b>Q12. What is the difference between <code>FileInputStream</code> and <code>FileReader</code>? Why wrap a reader in <code>BufferedReader</code>?</b><br><code>FileInputStream</code> reads raw bytes and suits any file. <code>FileReader</code> reads characters and suits text. <code>BufferedReader</code> reads larger blocks into memory, which is faster, and provides <code>readLine()</code>.</p>
+    <p><b>Q13. Your test passes on your machine but fails on the build server with <code>FileNotFoundException</code>. What do you check?</b><br>The path. An absolute path, a wrong working directory, or a difference in upper and lower case in the file name are the usual causes; file names are case-sensitive on Linux. I use relative paths from the project folder, built with <code>Path.of</code>, and make sure the file is committed.</p>
+    <p><b>Q14. How does your framework handle configuration?</b><br>A <code>config.properties</code> file in <code>src/test/resources</code> holds the base URL, browser and timeouts. One config class loads it once into a static <code>Properties</code> object, lets <code>-D</code> system properties override it, and throws a clear exception for a missing key. The base test class reads the browser and URL from there, and secrets come from the build server, not from the file.</p>
+    <p><a class="qa-chip" href="interview-j6-3-qa.html"><span class="tag Interview">Interview</span>J6.3 Question Bank (19 Questions) &rarr;</a></p>
+  </section>
 </article>
 </div>
 <footer>SDET Explainer</footer>
-<script src="../app.js?v=4.1.0"></script>
+<script src="../app.js?v=4.2.0"></script>
 </body>
 </html>

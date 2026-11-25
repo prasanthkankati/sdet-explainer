@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#09090b">
 <title>Java: try-catch-finally, throw vs throws &amp; try-with-resources</title>
-<link rel="stylesheet" href="../style.css?v=4.1.0">
+<link rel="stylesheet" href="../style.css?v=4.2.0">
 </head>
 <body>
 <div class="wrap">
@@ -16,102 +16,672 @@
   <span class="tag Java">Java</span>
   <h1>6.2 try-catch-finally, throw vs throws &amp; try-with-resources</h1>
 
-  <section><h2>1. Definition</h2>
-    <p class="def">try-catch intercepts errors in narrowest-to-broadest order, finally guarantees cleanup execution, throw raises an exception while throws declares propagation, and try-with-resources auto-closes AutoCloseable streams without hiding the real crash.</p></section>
-
-  <section><h2>2. Memory hook</h2>
-    <p><b>Specific catch BEFORE general catch; AutoCloseable -&gt; try(...) closes backward safely; throw = action, throws = warning!</b></p>
-    <ul>
-      <li><b>Order rule:</b> put <code>FileNotFoundException</code> before <code>IOException</code> (never superclass first!).</li>
-      <li><b>Why <code>try-with-resources</code> beats manual <code>finally</code>:</b> if both read and <code>close()</code> crash, Java keeps the real read crash as primary and tucks <code>close()</code> under Suppressed exceptions.</li>
-      <li><b>Exception chaining:</b> pass <code>new FrameworkEx("msg", cause)</code> so stack traces never lose the root line number.</li>
-    </ul></section>
-
-  <section><h2>3. try-with-resources Cleanup Flow</h2>
-    <div class="arch">
-      <div class="lbl"><code>try (R1 a = ...; R2 b = ...)</code> Lifecycle</div>
-      <div class="note">Resources close automatically in REVERSE order (<code>b.close()</code> then <code>a.close()</code>) right after the try block.</div>
-      <div class="cols">
-        <div class="item"><b>1. Open left -&gt; right</b><span>Opens stream <code>a</code>, then wrapper <code>b</code></span></div>
-        <div class="item"><b>2. Run block / crash</b><span>Runs test data read or throws real error</span></div>
-        <div class="item"><b>3. Auto-close right -&gt; left</b><span>Calls <code>b.close()</code> then <code>a.close()</code> before <code>catch</code> runs!</span></div>
-      </div>
-    </div></section>
-
-  <section><h2>4. throw vs throws &amp; Manual finally vs try-with-resources</h2>
+  <section><h2>1. Exception handling in one minute</h2>
+    <p class="def">Exception handling is the code that decides what happens when an exception is thrown. A <code>try</code> block holds the statements that may fail, a <code>catch</code> block reacts to a failure, and a <code>finally</code> block holds clean-up that runs whether there was a failure or not.</p>
+    <p>The facts that identify the topic:</p>
+    <ol>
+      <li>A <code>try</code> block cannot stand alone. It needs at least one <code>catch</code> block, or a <code>finally</code> block, or a resource list in brackets.</li>
+      <li>When a statement in the <code>try</code> block throws, the rest of the block is skipped. Java runs the first <code>catch</code> block whose type matches the exception, and at most one.</li>
+      <li><code>finally</code> runs after the <code>try</code> block ended normally, after a <code>catch</code> block ran, and also when no <code>catch</code> block matched.</li>
+      <li><code>throw</code> is a statement that throws an exception object. <code>throws</code> is part of a method header and declares which exceptions the method may pass to its caller.</li>
+      <li>try-with-resources closes files and other resources automatically when the block ends.</li>
+    </ol>
     <table>
-      <tr><th>Construct</th><th>Key Role</th><th>Trap to Avoid</th></tr>
-      <tr><td><b><code>throw</code></b></td><td>Raises a single exception object inside code</td><td><code>throw new IllegalStateException("bad");</code></td></tr>
-      <tr><td><b><code>throws</code></b></td><td>Lists checked exceptions in method signature</td><td>Lazy <code>throws Exception</code> everywhere</td></tr>
-      <tr><td><b><code>finally</code></b></td><td>Always runs after try/catch (except <code>System.exit()</code>)</td><td><code>return</code> inside <code>finally</code> hides thrown exceptions!</td></tr>
-      <tr><td><b><code>try-with-resources</code></b></td><td>Auto-closes any <code>AutoCloseable</code></td><td>Trying to reassign resource variable inside <code>try</code></td></tr>
-    </table></section>
+      <tr><th>Keyword</th><th>Where it is written</th><th>What it does</th></tr>
+      <tr><td><code>try</code></td><td>Before a block</td><td>Marks the statements that are watched for exceptions</td></tr>
+      <tr><td><code>catch</code></td><td>After a <code>try</code> block</td><td>Runs when an exception of the named type was thrown in the <code>try</code> block</td></tr>
+      <tr><td><code>finally</code></td><td>After the <code>try</code> and <code>catch</code> blocks</td><td>Always runs. Used for clean-up.</td></tr>
+      <tr><td><code>throw</code></td><td>Inside a method body</td><td>Throws one exception object now</td></tr>
+      <tr><td><code>throws</code></td><td>In a method header</td><td>Declares exception types that may leave the method</td></tr>
+    </table>
+    <p>Which exceptions exist, and which of them the compiler checks, is the subject of <a href="java-exception-hierarchy.html">6.1 Exception Hierarchy: Checked vs Unchecked &amp; Error</a>.</p>
+  </section>
 
-  <section><h2>5. Code example: AutoCloseable file reader with custom unchecked wrapper</h2>
-<pre><code>import java.io.*;
-import java.nio.file.*;
+  <section><h2>2. A complete program</h2>
+    <p>The method <code>parseTimeout</code> turns the text of a timeout setting into a number. It prints a numbered line at every stage. It is called three times: with good input, with input that causes an exception it catches, and with input that causes an exception it does not catch.</p>
+<pre data-file="Main.java" data-run="order"><code>public class Main {
 
-class ConfigLoadException extends RuntimeException {
-    ConfigLoadException(String msg, Throwable cause) { super(msg, cause); } // keeps root cause
-}
+    // One method, three possible paths through it. Every stage prints a numbered
+    // line, so the output shows exactly which statements ran and in what order.
+    static void parseTimeout(String text) {
+        System.out.println("-- input: " + text);
 
-public class ResourceCleanupDemo {
-    static String firstLine(Path p) {
-        try (BufferedReader br = Files.newBufferedReader(p)) { // auto-closes even if readLine throws!
-            return br.readLine();
-        } catch (IOException ex) {
-            throw new ConfigLoadException("Missing config: " + p, ex); // wrap &amp; preserve stack trace
+        // The try block is the watched region. If any statement inside it throws an
+        // exception, the remaining statements of the block are skipped.
+        try {
+            System.out.println("1. try starts");
+            // Two failures are possible on the next line. text.trim() throws
+            // NullPointerException when text is null. Integer.parseInt throws
+            // NumberFormatException when the text is not a whole number.
+            int seconds = Integer.parseInt(text.trim());
+            System.out.println("2. try ends, seconds = " + seconds);
+        } catch (NumberFormatException e) {
+            // Runs only when the thrown object is a NumberFormatException or a subclass
+            // of it. e refers to the exception object; getMessage() returns its stored text.
+            System.out.println("3. catch: " + e.getMessage());
+        } finally {
+            // Runs in every case, just before control leaves the try statement: after a
+            // normal try, after a matched catch, and even while an uncaught exception
+            // is still travelling out of this method.
+            System.out.println("4. finally");
+        }
+
+        // The normal continuation. It runs only if no exception is still travelling.
+        System.out.println("5. after the try statement");
+    }
+
+    public static void main(String[] args) {
+        // Path 1: no exception. Path 2: an exception that parseTimeout catches itself.
+        parseTimeout("30");
+        parseTimeout("thirty");
+
+        // Path 3: NullPointerException does not match the catch block inside
+        // parseTimeout, so it leaves that method and main has to catch it instead.
+        // finally still ran before the exception left.
+        try {
+            parseTimeout(null);
+        } catch (NullPointerException e) {
+            System.out.println("6. main caught NullPointerException");
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="order" data-main="Main"><code class="bash">-- input: 30
+1. try starts
+2. try ends, seconds = 30
+4. finally
+5. after the try statement
+-- input: thirty
+1. try starts
+3. catch: For input string: "thirty"
+4. finally
+5. after the try statement
+-- input: null
+1. try starts
+4. finally
+6. main caught NullPointerException</code></pre>
+  </section>
+
+  <section><h2>3. Code details explained</h2>
+    <p>The comments inside the program say what each block does. This section explains the ideas behind the program that the comments can only point at.</p>
+    <p><b>One statement, three paths.</b> A <code>try</code> statement is the <code>try</code> block together with its <code>catch</code> and <code>finally</code> blocks. Which blocks run depends only on whether an exception is thrown inside the <code>try</code> block and whether a <code>catch</code> block matches it. The three calls in <code>main</code> cover every case:</p>
+    <table>
+      <tr><th>Input</th><th>What happens in <code>try</code></th><th>Lines printed</th><th>Why</th></tr>
+      <tr><td><code>"30"</code></td><td>No exception</td><td>1, 2, 4, 5</td><td>The <code>catch</code> block is skipped. <code>finally</code> runs, then the method continues.</td></tr>
+      <tr><td><code>"thirty"</code></td><td><code>NumberFormatException</code></td><td>1, 3, 4, 5</td><td>Line 2 is skipped. The <code>catch</code> block matches, so the exception is finished. <code>finally</code> runs, then the method continues.</td></tr>
+      <tr><td><code>null</code></td><td><code>NullPointerException</code></td><td>1, 4, 6</td><td>No <code>catch</code> block matches. <code>finally</code> still runs. Then the exception leaves the method, so line 5 is skipped, and <code>main</code> catches it.</td></tr>
+    </table>
+    <p><b>Why line 4 appears in the third run but line 5 does not.</b> When <code>text.trim()</code> throws, the JVM creates the <code>NullPointerException</code> object, abandons the rest of the <code>try</code> block and looks for a matching <code>catch</code> block in <code>parseTimeout</code>. There is none, because the only block names <code>NumberFormatException</code>. Before the JVM discards the stack frame of <code>parseTimeout</code> it runs the <code>finally</code> block; that is a guarantee of the language, not a coincidence of this program. The frame is then removed and the exception arrives in <code>main</code>, where the surrounding <code>try</code> statement has a matching block. Line 5 is an ordinary statement after the <code>try</code> statement, and ordinary statements do not run while an exception is travelling. This third path is the reason <code>finally</code> exists: cleanup written after the <code>try</code> statement, like line 5, is skipped when an exception escapes; cleanup written in <code>finally</code> is not. In a Selenium framework that cleanup is typically <code>driver.quit()</code>, and section 5 and section 8 show what goes wrong when it is placed in the wrong spot.</p>
+    <p><b>What matching means for a <code>catch</code> block.</b> The JVM compares the class of the thrown object with the type named in each <code>catch</code> block, from top to bottom, and runs the first block whose type is the same class or a parent class of the object. <code>NullPointerException</code> and <code>NumberFormatException</code> are both subclasses of <code>RuntimeException</code>, but neither is a subclass of the other, so a block for one does not catch the other. A block written as <code>catch (RuntimeException e)</code> would have caught both and the third run would have printed 1, 3, 4, 5 instead; section 4 explains how to choose and order the types. The variable <code>e</code> holds a reference to the exception object, and <code>e.getMessage()</code> returns the text that <code>Integer.parseInt</code> stored in it, <code>For input string: "thirty"</code>, which is why that text appears in the output without the program building it.</p>
+    <p><b>A pitfall to remember: <code>finally</code> is not a <code>catch</code>.</b> The <code>finally</code> block runs, but it does not stop the exception. After line 4 the <code>NullPointerException</code> continues to travel exactly as if <code>finally</code> were not there. Beginners sometimes add a <code>finally</code> block and expect the method to continue; it does not, and the statement after the <code>try</code> statement is still skipped. The other common mistake, putting <code>return</code> inside <code>finally</code> and thereby discarding the exception, is covered in section 5.</p>
+  </section>
+
+  <section><h2>4. catch blocks: order and multi-catch</h2>
+    <h3>Several catch blocks</h3>
+    <p>A <code>try</code> block may have several <code>catch</code> blocks. Java checks them from top to bottom and runs the first one that matches. A <code>catch</code> for a parent class also matches its child classes. So the child class must come first; otherwise its block could never be reached. The compiler enforces this:</p>
+<pre data-file="Main.java" data-run="catchorder" data-expect-error="exception FileNotFoundException has already been caught"><code>import java.io.FileNotFoundException;
+import java.io.FileReader;
+import java.io.IOException;
+
+public class Main {
+    public static void main(String[] args) {
+        try {
+            FileReader reader = new FileReader("config.properties");
+            reader.close();
+        } catch (IOException e) {
+            System.out.println("some input or output problem");
+        } catch (FileNotFoundException e) {
+            System.out.println("the file does not exist");
+        }
+    }
+}</code></pre>
+    <p>The compiler answers <code>exception FileNotFoundException has already been caught</code>. <code>FileNotFoundException</code> is a subclass of <code>IOException</code>, so the first block already takes it. The fix is to swap the two blocks: the most specific type first, the most general last.</p>
+
+    <h3>Multi-catch</h3>
+    <p>When two unrelated exceptions need the same reaction, name both in one <code>catch</code>, separated by <code>|</code>.</p>
+<pre data-file="Main.java" data-run="multi"><code>public class Main {
+
+    // Returns the timeout in seconds, or 10 when the setting is missing or not a number.
+    static int toSeconds(String text) {
+        try {
+            return Integer.parseInt(text.trim());
+        } catch (NumberFormatException | NullPointerException e) {
+            System.out.println("using default because of " + e.getClass().getSimpleName());
+            return 10;
         }
     }
 
     public static void main(String[] args) {
-        try { firstLine(Path.of("missing.properties")); }
-        catch (ConfigLoadException e) {
-            System.out.println(e.getMessage() + " | Cause: " + e.getCause().getClass().getSimpleName());
+        System.out.println(toSeconds(" 30 "));
+        System.out.println(toSeconds("soon"));
+        System.out.println(toSeconds(null));
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="multi" data-main="Main"><code class="bash">30
+using default because of NumberFormatException
+10
+using default because of NullPointerException
+10</code></pre>
+    <p>The types in one multi-catch must not be parent and child of each other. <code>catch (FileNotFoundException | IOException e)</code> does not compile, because <code>IOException</code> alone already covers both.</p>
+    <table>
+      <tr><th>What you write</th><th>What it catches</th><th>When to use it</th></tr>
+      <tr><td><code>catch (NumberFormatException e)</code></td><td>That exception and its subclasses</td><td>The normal case: catch exactly what you expect and can deal with</td></tr>
+      <tr><td><code>catch (A | B e)</code></td><td>Either type</td><td>Two unrelated exceptions, one reaction</td></tr>
+      <tr><td><code>catch (Exception e)</code></td><td>Every checked exception and every <code>RuntimeException</code></td><td>Only at the outer edge of a program, to log and report. It also catches bugs such as <code>NullPointerException</code> that you did not expect.</td></tr>
+      <tr><td><code>catch (Throwable t)</code></td><td>Everything, including <code>Error</code> and failed assertions</td><td>Not in test code</td></tr>
+    </table>
+  </section>
+
+  <section><h2>5. finally in detail</h2>
+    <p><code>finally</code> is meant for clean-up that must not be skipped: closing a file, closing a browser, releasing a connection. It runs even when the <code>try</code> block executes <code>return</code>. This program shows four cases.</p>
+<pre data-file="Main.java" data-run="finallyret"><code>public class Main {
+
+    // Case 1: finally runs after "return" was reached, before the method really returns.
+    static String returnInTry() {
+        try {
+            return "value from try";
+        } finally {
+            System.out.println("finally runs before the method returns");
         }
     }
-}</code></pre></section>
 
-  <section><h2>6. Execution flow, step by step</h2>
-    <ol>
-      <li><code>Files.newBufferedReader(p)</code> opens inside the <code>try (...)</code> header because <code>BufferedReader</code> implements <code>AutoCloseable</code>.</li>
-      <li>Whether <code>readLine()</code> returns a line or fails with <code>IOException</code>, Java closes <code>br</code> automatically first.</li>
-      <li>Any <code>IOException</code> is caught cleanly and wrapped inside custom unchecked <code>ConfigLoadException</code> with <code>ex</code> passed as cause.</li>
-      <li>Wait helpers can also catch two sibling exceptions in one block using pipe syntax: <code>catch (IOException | TimeoutException e)</code>.</li>
-      <li>Caller sees both the friendly context message and the root <code>NoSuchFileException</code>.</li>
-    </ol></section>
+    // Case 2: a return in finally replaces the return of try.
+    static int returnInBoth() {
+        try {
+            return 1;
+        } finally {
+            return 2;
+        }
+    }
 
-  <section><h2>7. Real-life analogy: a hotel auto-locking door vs manual key return</h2>
+    // Case 3: a return in finally throws away the exception.
+    static int returnHidesException() {
+        try {
+            throw new IllegalStateException("this exception is lost");
+        } finally {
+            return 3;
+        }
+    }
+
+    // Case 4: changing a variable in finally does not change a value already returned.
+    static int changeAfterReturn() {
+        int value = 1;
+        try {
+            return value;
+        } finally {
+            value = 99;
+        }
+    }
+
+    public static void main(String[] args) {
+        System.out.println(returnInTry());
+        System.out.println(returnInBoth());
+        System.out.println(returnHidesException());
+        System.out.println(changeAfterReturn());
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="finallyret" data-main="Main"><code class="bash">finally runs before the method returns
+value from try
+2
+3
+1</code></pre>
     <table>
-      <tr><th>Security Door</th><th>Java</th></tr>
-      <tr><td>Warning sign on door: "Beware of high voltage"</td><td><code>throws</code> on method header</td></tr>
-      <tr><td>Pulling the red fire alarm handle right now</td><td><code>throw new ...</code> statement</td></tr>
-      <tr><td>Manual reminder note to turn off lights on exit (fails if you forget)</td><td>Manual <code>finally { close(); }</code></td></tr>
-      <tr><td>Self-closing fire door that shuts automatically whenever you leave</td><td><code>try-with-resources</code></td></tr>
-    </table></section>
-
-  <section><h2>8. Why it matters</h2>
-    <p>Leaky open streams freeze Windows files in CI runners and silent catches hide root causes across multi-layer frameworks.</p>
-    <p><b>SDET link:</b> Open Apache POI workbooks and JSON streams strictly inside <code>try (...)</code> so Windows CI agents never lock <code>testdata.xlsx</code> after a failed test, and pass the root <code>Throwable cause</code> into custom framework exceptions.</p></section>
-
-  <section><h2>9. Quick test</h2>
-    <p>What happens if a method executes <code>return true;</code> in <code>try</code> and <code>return false;</code> in <code>finally</code>? <b><code>false</code> returns — and any exception thrown in <code>try</code> is silently lost. Never put <code>return</code> inside <code>finally</code>.</b></p></section>
-
-  <section><h2>10. Mini glossary</h2>
-    <table>
-      <tr><th>Term</th><th>Plain meaning</th></tr>
-      <tr><td><code>AutoCloseable</code></td><td>Interface requiring <code>close()</code> so objects work inside <code>try (...)</code></td></tr>
-      <tr><td><code>try-with-resources</code></td><td>Try block that guarantees reverse-order resource closing</td></tr>
-      <tr><td>Suppressed exception</td><td>Close-time error attached alongside the main exception via <code>addSuppressed()</code></td></tr>
-      <tr><td>Exception chaining</td><td>Passing caught <code>cause</code> into <code>super(message, cause)</code></td></tr>
+      <tr><th>Case</th><th>Result</th><th>Explanation</th></tr>
+      <tr><td>1</td><td>The message from <code>finally</code> appears first</td><td>When <code>return</code> is reached, Java works out the return value and keeps it. Then it runs <code>finally</code>. Then the method returns.</td></tr>
+      <tr><td>2</td><td><code>2</code></td><td>The <code>return</code> in <code>finally</code> runs last and wins. The value 1 is discarded.</td></tr>
+      <tr><td>3</td><td><code>3</code>, and no exception</td><td>The exception was on its way out of the method. The <code>return</code> in <code>finally</code> cancelled it. The caller never learns that something failed.</td></tr>
+      <tr><td>4</td><td><code>1</code></td><td>The return value was already worked out as 1 before <code>finally</code> changed the variable.</td></tr>
     </table>
-    <p>&larr; Previous: <a href="java-exception-hierarchy.html">6.1 Exception Hierarchy: Checked vs Unchecked &amp; Error</a> &middot; Next: <a href="java-file-io-properties-json-poi.html">6.3 File I/O: Properties, JSON &amp; Apache POI (Excel) &rarr;</a></p></section>
+    <p>Cases 2 and 3 are the reason for a firm rule: never write <code>return</code> inside <code>finally</code>.</p>
 
-  <section><h2>11. Q&amp;A</h2>
-    <p><a class="qa-chip" href="interview-j6-2-qa.html"><span class="tag Interview">Interview</span>J6.2 Question Bank (19 Questions) &rarr;</a></p></section>
+    <h3>When finally does not run</h3>
+    <p><code>finally</code> is skipped only when the JVM itself stops, for example through <code>System.exit()</code> or when the process is killed.</p>
+<pre data-file="Main.java" data-run="exit"><code>public class Main {
+    public static void main(String[] args) {
+        try {
+            System.out.println("in try");
+            System.exit(0);    // stops the JVM immediately
+        } finally {
+            System.out.println("in finally");
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="exit" data-main="Main"><code class="bash">in try</code></pre>
+  </section>
+
+  <section><h2>6. throw, throws and custom exceptions</h2>
+    <h3>throw versus throws</h3>
+    <table>
+      <tr><th></th><th><code>throw</code></th><th><code>throws</code></th></tr>
+      <tr><td>What it is</td><td>A statement</td><td>A clause in a method header</td></tr>
+      <tr><td>Where it is written</td><td>Inside a method body</td><td>After the parameter list, before the body</td></tr>
+      <tr><td>What follows it</td><td>One exception object: <code>throw new IllegalArgumentException("...")</code></td><td>One or more class names: <code>throws IOException, InterruptedException</code></td></tr>
+      <tr><td>What it does</td><td>Throws the exception at that moment. The statements after it in the block do not run.</td><td>Throws nothing. It warns callers that the method may end with one of these exceptions.</td></tr>
+      <tr><td>When it is required</td><td>Whenever your own code wants to report a failure</td><td>When a checked exception can leave the method. Optional for unchecked exceptions.</td></tr>
+    </table>
+<pre data-file="Main.java" data-run="throwdemo"><code>public class Main {
+
+    // throw: this method creates the failure itself.
+    static void setTimeout(int seconds) {
+        if (seconds &lt;= 0) {
+            throw new IllegalArgumentException("timeout must be positive, got " + seconds);
+        }
+        System.out.println("timeout set to " + seconds);
+    }
+
+    // throws: Thread.sleep may end with the checked InterruptedException.
+    // This method does not catch it. It passes it on to its caller.
+    static void pause(int millis) throws InterruptedException {
+        Thread.sleep(millis);
+        System.out.println("paused");
+    }
+
+    public static void main(String[] args) throws InterruptedException {
+        setTimeout(10);
+        pause(5);
+        try {
+            setTimeout(0);
+        } catch (IllegalArgumentException e) {
+            System.out.println("rejected: " + e.getMessage());
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="throwdemo" data-main="Main"><code class="bash">timeout set to 10
+paused
+rejected: timeout must be positive, got 0</code></pre>
+    <p><code>main</code> calls <code>pause</code>, so <code>main</code> faces the same choice: catch <code>InterruptedException</code> or declare it. Here it declares it. A declared exception that reaches the top of <code>main</code> ends the program with a stack trace.</p>
+
+    <h3>throws and overriding</h3>
+    <p>A method that overrides a parent method may not add new checked exceptions to the header. Code that calls the parent method has not prepared for them.</p>
+<pre data-file="Main.java" data-run="override" data-expect-error="overridden method does not throw IOException"><code>import java.io.IOException;
+
+class DataLoader {
+    String load() {
+        return "data";
+    }
+}
+
+class FileLoader extends DataLoader {
+    @Override
+    String load() throws IOException {
+        throw new IOException("disk problem");
+    }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        System.out.println(new DataLoader().load());
+    }
+}</code></pre>
+    <p>The compiler reports <code>overridden method does not throw IOException</code>. The overriding method may declare the same checked exceptions as the parent method, subclasses of them, or none. Unchecked exceptions are not restricted.</p>
+
+    <h3>Custom exceptions and exception chaining</h3>
+    <p>A custom exception is your own exception class. You write one to give failures in your framework a clear name and a clear message. The class is short: extend <code>RuntimeException</code> for an unchecked exception or <code>Exception</code> for a checked one, and pass the message to the parent constructor.</p>
+<pre data-file="ConfigException.java" data-run="custom"><code>// Unchecked, because it extends RuntimeException.
+public class ConfigException extends RuntimeException {
+
+    public ConfigException(String message, Throwable cause) {
+        super(message, cause);    // Throwable stores both the message and the cause
+    }
+}</code></pre>
+<pre data-file="ConfigReader.java" data-run="custom"><code>import java.io.BufferedReader;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+public class ConfigReader {
+
+    // No "throws" needed: ConfigException is unchecked.
+    public static String firstLine(String fileName) {
+        try (BufferedReader reader = Files.newBufferedReader(Path.of(fileName))) {
+            return reader.readLine();
+        } catch (IOException e) {
+            // Translate the low-level exception into one that names the real problem.
+            throw new ConfigException("Cannot read config file " + fileName, e);
+        }
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="custom"><code>import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+public class Main {
+    public static void main(String[] args) throws IOException {
+        Files.writeString(Path.of("qa.properties"), "browser=chrome\n");
+        System.out.println("first line: " + ConfigReader.firstLine("qa.properties"));
+
+        try {
+            ConfigReader.firstLine("missing.properties");
+        } catch (ConfigException e) {
+            System.out.println(e.getMessage());
+            Throwable cause = e.getCause();
+            System.out.println("cause: " + cause.getClass().getSimpleName() + ": " + cause.getMessage());
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="custom" data-main="Main"><code class="bash">first line: browser=chrome
+Cannot read config file missing.properties
+cause: NoSuchFileException: missing.properties</code></pre>
+    <p>Passing the caught exception <code>e</code> as the second constructor argument is called exception chaining. The new exception keeps the original one as its cause. When a chained exception is printed as a stack trace, the original appears below it after the words <code>Caused by:</code>, with the line where the problem first occurred. If you leave the cause out, that information is lost.</p>
+    <p>The line <code>try (BufferedReader reader = ...)</code> in <code>ConfigReader</code> is a try-with-resources statement. The next section explains it.</p>
+  </section>
+
+  <section><h2>7. try-with-resources</h2>
+    <p>A resource is an object that holds something from outside the program which must be given back: an open file, a network connection, a database connection. Giving it back is called closing. A resource that is never closed stays open until the program ends; on Windows, an open file cannot be deleted or replaced by another program.</p>
+    <p>try-with-resources is a <code>try</code> statement with a resource list in brackets. Java calls <code>close()</code> on every resource in the list when the block ends, whether it ends normally or with an exception. The class of the resource must implement the interface <code>AutoCloseable</code>, which has one method, <code>close()</code>.</p>
+<pre data-file="ReportFile.java" data-run="twr"><code>// A stand-in for a file. It prints a line when it is opened and when it is closed.
+public class ReportFile implements AutoCloseable {
+
+    private final String name;
+
+    public ReportFile(String name) {
+        this.name = name;
+        System.out.println("open  " + name);
+    }
+
+    public void write(String line) {
+        if (line.isEmpty()) {
+            throw new IllegalArgumentException("nothing to write");
+        }
+        System.out.println(name + " &lt;- " + line);
+    }
+
+    @Override
+    public void close() {
+        System.out.println("close " + name);
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="twr"><code>public class Main {
+    public static void main(String[] args) {
+        try (ReportFile summary = new ReportFile("summary.txt");
+             ReportFile details = new ReportFile("details.txt")) {
+            summary.write("2 tests passed");
+            details.write("");                     // throws IllegalArgumentException
+            System.out.println("not printed");
+        } catch (IllegalArgumentException e) {
+            System.out.println("catch: " + e.getMessage());
+        } finally {
+            System.out.println("finally");
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="twr" data-main="Main"><code class="bash">open  summary.txt
+open  details.txt
+summary.txt &lt;- 2 tests passed
+close details.txt
+close summary.txt
+catch: nothing to write
+finally</code></pre>
+    <p>The output proves three rules:</p>
+    <ol>
+      <li>Both resources were closed although the block ended with an exception. Nobody wrote a call to <code>close()</code>.</li>
+      <li>Resources are closed in the reverse of the order in which they were opened: <code>details.txt</code> first, then <code>summary.txt</code>.</li>
+      <li>Closing happens before the <code>catch</code> block and before <code>finally</code>.</li>
+    </ol>
+
+    <h3>Why it is better than closing in finally</h3>
+    <p><code>close()</code> can throw an exception too. If the body fails and then <code>close()</code> fails as well, there are two exceptions and only one can be thrown. The two styles choose differently.</p>
+<pre data-file="BrokenFile.java" data-run="suppressed"><code>// A resource whose close() always fails.
+public class BrokenFile implements AutoCloseable {
+
+    @Override
+    public void close() {
+        throw new IllegalStateException("close failed");
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="suppressed"><code>public class Main {
+    public static void main(String[] args) {
+        // Style 1: try-with-resources
+        try (BrokenFile file = new BrokenFile()) {
+            throw new IllegalArgumentException("read failed");
+        } catch (RuntimeException e) {
+            System.out.println("try-with-resources threw: " + e.getMessage());
+            System.out.println("suppressed:               " + e.getSuppressed()[0].getMessage());
+        }
+
+        // Style 2: close() in finally
+        try {
+            BrokenFile file = new BrokenFile();
+            try {
+                throw new IllegalArgumentException("read failed");
+            } finally {
+                file.close();
+            }
+        } catch (RuntimeException e) {
+            System.out.println("finally style threw:      " + e.getMessage());
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="suppressed" data-main="Main"><code class="bash">try-with-resources threw: read failed
+suppressed:               close failed
+finally style threw:      close failed</code></pre>
+    <p>With try-with-resources the first exception, the real cause, is the one that is thrown. The exception from <code>close()</code> is attached to it as a suppressed exception and can be read with <code>getSuppressed()</code>. With <code>finally</code>, the exception from <code>close()</code> replaces the first one, and <code>read failed</code> is lost.</p>
+    <table>
+      <tr><th></th><th>Close in <code>finally</code></th><th>try-with-resources</th></tr>
+      <tr><td>Who calls <code>close()</code></td><td>You do, and you can forget it</td><td>Java does</td></tr>
+      <tr><td>Several resources</td><td>Nested <code>try</code> blocks and <code>null</code> checks</td><td>One list, closed in reverse order</td></tr>
+      <tr><td>Body and <code>close()</code> both fail</td><td>The <code>close()</code> exception hides the real one</td><td>The real one is thrown; the other is suppressed</td></tr>
+      <tr><td>Works for</td><td>Any clean-up code</td><td>Only objects that implement <code>AutoCloseable</code></td></tr>
+    </table>
+    <p>More rules of try-with-resources:</p>
+    <ul>
+      <li>It needs neither <code>catch</code> nor <code>finally</code>. Both are optional.</li>
+      <li>The resource variable cannot be assigned a new value inside the block.</li>
+      <li><code>java.io.Closeable</code> extends <code>AutoCloseable</code>, so every stream, reader and writer of the Java library can be used.</li>
+      <li>From Java 9, a variable declared earlier may be named in the brackets, <code>try (reader) { ... }</code>, if it is never reassigned.</li>
+    </ul>
+  </section>
+
+  <section><h2>8. Exception handling in a Selenium framework</h2>
+    <p>The most important clean-up in automation is closing the browser. A test that fails halfway must still call <code>driver.quit()</code>, or the browser and its driver process stay open on the machine. <code>WebDriver</code> does not implement <code>AutoCloseable</code>, so try-with-resources cannot be used for it. In a plain program the answer is <code>finally</code>:</p>
+<pre data-file="LoginSmoke.java" data-run="selenium" data-stubs="selenium"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+
+public class LoginSmoke {
+    public static void main(String[] args) {
+        WebDriver driver = DriverFactory.create("chrome");
+        try {
+            driver.get("https://www.saucedemo.com");
+            driver.findElement(By.id("user-name")).sendKeys("standard_user");
+            driver.findElement(By.id("password")).sendKeys("secret_sauce");
+            driver.findElement(By.id("login-button")).click();
+            driver.findElement(By.cssSelector(".title"));    // throws if the login failed
+        } finally {
+            driver.quit();                                   // runs even when a step above throws
+        }
+    }
+}</code></pre>
+<pre data-file="DriverFactory.java" data-run="selenium" data-stubs="selenium"><code>import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.firefox.FirefoxDriver;
+
+public final class DriverFactory {
+
+    private DriverFactory() {
+    }
+
+    public static WebDriver create(String browser) {
+        switch (browser.toLowerCase()) {
+            case "chrome":
+                return new ChromeDriver();
+            case "firefox":
+                return new FirefoxDriver();
+            default:
+                // throw: report a wrong setting at once, with a message that names it
+                throw new IllegalArgumentException("Unsupported browser: " + browser);
+        }
+    }
+}</code></pre>
+    <p>In a TestNG framework the same job is done by <code>@AfterMethod(alwaysRun = true)</code>. The base class below also saves a screenshot when a test failed.</p>
+<pre data-file="BaseTest.java" data-run="selenium" data-stubs="selenium"><code>import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import org.openqa.selenium.By;
+import org.openqa.selenium.OutputType;
+import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.TakesScreenshot;
+import org.openqa.selenium.WebDriver;
+import org.testng.ITestResult;
+import org.testng.Reporter;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+
+public class BaseTest {
+
+    protected WebDriver driver;
+
+    @BeforeMethod
+    public void setUp() {
+        driver = DriverFactory.create("chrome");
+        driver.get("https://www.saucedemo.com");
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void tearDown(ITestResult result) {
+        if (driver == null) {
+            return;                          // setUp failed before a browser was started
+        }
+        try {
+            if (result.getStatus() == ITestResult.FAILURE) {
+                saveScreenshot(result.getName());
+            }
+        } finally {
+            driver.quit();                   // runs even if the screenshot code throws
+        }
+    }
+
+    private void saveScreenshot(String testName) {
+        File source = ((TakesScreenshot) driver).getScreenshotAs(OutputType.FILE);
+        Path target = Path.of("screenshots", testName + ".png");
+        try {
+            Files.createDirectories(target.getParent());
+            Files.copy(source.toPath(), target, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            // A screenshot that cannot be saved must not replace the real test failure.
+            Reporter.log("Could not save screenshot " + target + ": " + e.getMessage());
+        }
+    }
+
+    // The page was redrawn between finding and clicking: find the element again, once.
+    protected void click(By locator) {
+        try {
+            driver.findElement(locator).click();
+        } catch (StaleElementReferenceException e) {
+            driver.findElement(locator).click();
+        }
+    }
+}</code></pre>
+<pre data-file="LoginTest.java" data-run="selenium" data-stubs="selenium"><code>import org.openqa.selenium.By;
+import org.testng.Assert;
+import org.testng.annotations.Test;
+
+public class LoginTest extends BaseTest {
+
+    @Test
+    public void standardUserCanLogIn() {
+        driver.findElement(By.id("user-name")).sendKeys("standard_user");
+        driver.findElement(By.id("password")).sendKeys("secret_sauce");
+        click(By.id("login-button"));
+        Assert.assertEquals(driver.findElement(By.cssSelector(".title")).getText(), "Products");
+    }
+
+    // Passes only if the method ends with an IllegalArgumentException.
+    @Test(expectedExceptions = IllegalArgumentException.class)
+    public void unknownBrowserIsRejected() {
+        DriverFactory.create("netscape");
+    }
+}</code></pre>
+    <table>
+      <tr><th>Line</th><th>Why it matters</th></tr>
+      <tr><td><code>finally { driver.quit(); }</code> in <code>LoginSmoke</code></td><td>If <code>findElement</code> throws <code>NoSuchElementException</code>, the rest of the <code>try</code> block is skipped, but the browser is still closed.</td></tr>
+      <tr><td><code>@AfterMethod(alwaysRun = true)</code></td><td>TestNG calls an <code>@AfterMethod</code> method after each test, whether the test passed or failed. With <code>alwaysRun = true</code> it is also called when an earlier configuration method such as <code>setUp()</code> failed. It is the <code>finally</code> of a test.</td></tr>
+      <tr><td><code>if (driver == null) { return; }</code></td><td>If <code>DriverFactory.create</code> threw, <code>driver</code> was never assigned. Without this check, <code>tearDown</code> would fail with a <code>NullPointerException</code>.</td></tr>
+      <tr><td><code>tearDown(ITestResult result)</code></td><td>TestNG passes in the result of the test that just ran. <code>getStatus()</code> tells whether it failed, and <code>getName()</code> gives the method name for the file name.</td></tr>
+      <tr><td><code>((TakesScreenshot) driver).getScreenshotAs(OutputType.FILE)</code></td><td>Asks the browser for a picture and returns it as a temporary file. This call throws only unchecked Selenium exceptions.</td></tr>
+      <tr><td><code>catch (IOException e)</code> around <code>Files.copy</code></td><td><code>Files.createDirectories</code> and <code>Files.copy</code> declare the checked <code>IOException</code>, so it must be handled or declared. It is caught and logged, because the test has already failed for another reason and that reason must stay visible.</td></tr>
+      <tr><td><code>catch (StaleElementReferenceException e)</code></td><td>A narrow <code>catch</code> for one expected situation, with one clear reaction. If the second attempt fails as well, the exception travels up and fails the test.</td></tr>
+      <tr><td><code>throw new IllegalArgumentException("Unsupported browser: " + browser)</code></td><td>A wrong setting stops the run at once with a message that says what is wrong, instead of a <code>NullPointerException</code> later.</td></tr>
+    </table>
+    <p>Places where Selenium and TestNG deal with exceptions for you:</p>
+    <table>
+      <tr><th>API</th><th>What it does</th></tr>
+      <tr><td><code>@AfterMethod(alwaysRun = true)</code></td><td>Clean-up that runs after every test</td></tr>
+      <tr><td><code>@Test(expectedExceptions = X.class)</code></td><td>The test passes only if the method ends with exception <code>X</code></td></tr>
+      <tr><td><code>Assert.assertThrows(X.class, () -&gt; ...)</code></td><td>The same check for one statement inside a test</td></tr>
+      <tr><td><code>new WebDriverWait(driver, Duration.ofSeconds(10))</code></td><td>While it waits, it ignores <code>NoSuchElementException</code> and tries again. When the time is over it throws <code>TimeoutException</code>.</td></tr>
+      <tr><td><code>wait.ignoring(StaleElementReferenceException.class)</code></td><td>Adds one more exception type that the wait ignores while it retries</td></tr>
+      <tr><td><code>SoftAssert</code> with <code>assertAll()</code></td><td>Collects failed checks without throwing. <code>assertAll()</code> throws one <code>AssertionError</code> at the end that lists them.</td></tr>
+    </table>
+  </section>
+
+  <section><h2>9. Common mistakes</h2>
+    <p>A <code>try</code> block with nothing after it is not a complete statement:</p>
+<pre data-file="Main.java" data-run="lonelytry" data-expect-error="'try' without 'catch', 'finally' or resource declarations"><code>public class Main {
+    public static void main(String[] args) {
+        try {
+            System.out.println("no catch and no finally");
+        }
+    }
+}</code></pre>
+    <p>The compiler reports <code>'try' without 'catch', 'finally' or resource declarations</code>.</p>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>A parent class in an earlier <code>catch</code> than its child class</td><td>Compile error: <code>exception FileNotFoundException has already been caught</code></td><td>Order the blocks from most specific to most general</td></tr>
+      <tr><td>An empty <code>catch</code> block</td><td>The failure disappears. The test carries on and fails later for a reason that is hard to trace, or passes wrongly.</td><td>Handle the exception, or rethrow it wrapped in a clearer one</td></tr>
+      <tr><td><code>e.printStackTrace()</code> as the only reaction</td><td>The trace is printed, but the method continues as if nothing happened</td><td>Decide: recover properly, or rethrow</td></tr>
+      <tr><td><code>return</code> inside <code>finally</code></td><td>It replaces the real return value and silently cancels any exception</td><td>Keep only clean-up code in <code>finally</code></td></tr>
+      <tr><td>Wrapping an exception without passing the cause: <code>throw new ConfigException("failed")</code></td><td>The original exception and the line where it happened are lost</td><td>Pass the caught exception as the cause</td></tr>
+      <tr><td>Writing <code>throws</code> where <code>throw</code> is meant, or the reverse</td><td>Compile error</td><td><code>throw</code> plus an object inside the body; <code>throws</code> plus class names in the header</td></tr>
+      <tr><td>Opening a file and closing it on the last line of the <code>try</code> block</td><td>If a statement before that line throws, <code>close()</code> is skipped and the file stays open</td><td>try-with-resources</td></tr>
+      <tr><td><code>driver.quit()</code> as the last line of a test method</td><td>When an assertion or a step fails, the line is never reached and the browser stays open</td><td><code>@AfterMethod(alwaysRun = true)</code>, or <code>finally</code> in a plain program</td></tr>
+      <tr><td><code>catch (Exception e)</code> around every Selenium step, returning <code>false</code> or doing nothing</td><td>Real failures such as a wrong locator are turned into quiet wrong results</td><td>Catch one named exception where a different outcome is expected. Let everything else fail the test.</td></tr>
+      <tr><td>Calling <code>driver.quit()</code> in <code>tearDown</code> when <code>setUp</code> failed before the driver was created</td><td><code>NullPointerException</code> in <code>tearDown</code>, which hides the first failure in the report</td><td>Check <code>driver != null</code> first</td></tr>
+    </table>
+  </section>
+
+  <section><h2>10. Rules to remember</h2>
+    <ol>
+      <li><code>try</code> needs <code>catch</code>, <code>finally</code> or a resource list.</li>
+      <li>Only the first matching <code>catch</code> block runs. Put child classes before parent classes.</li>
+      <li><code>finally</code> runs after normal completion, after a caught exception and after an uncaught one. Only stopping the JVM prevents it.</li>
+      <li>Never <code>return</code> from <code>finally</code>.</li>
+      <li><code>throw</code> throws one object. <code>throws</code> declares types in the method header.</li>
+      <li>A custom exception extends <code>RuntimeException</code> to be unchecked or <code>Exception</code> to be checked. Always pass the cause when you wrap.</li>
+      <li>try-with-resources closes every <code>AutoCloseable</code> in its list, in reverse order, before <code>catch</code> and <code>finally</code>.</li>
+      <li>Catch only what you expect and can deal with. Never leave a <code>catch</code> block empty.</li>
+      <li>Close the browser in <code>@AfterMethod(alwaysRun = true)</code> or in <code>finally</code>, never at the end of the test body.</li>
+    </ol>
+  </section>
+
+  <section><h2>11. Interview questions</h2>
+    <p><b>Q1. Explain try, catch and finally.</b><br><code>try</code> holds the code that may throw an exception. <code>catch</code> names an exception type and runs when that type is thrown in the <code>try</code> block. <code>finally</code> runs in every case, so it is used for clean-up such as closing a file or the browser.</p>
+    <p><b>Q2. Can a <code>try</code> block exist without <code>catch</code>?</b><br>Yes, if it has a <code>finally</code> block, or if it is a try-with-resources statement. A <code>try</code> block with none of the three does not compile.</p>
+    <p><b>Q3. Does <code>finally</code> always run?</b><br>It runs whether the <code>try</code> block finishes normally, throws a caught exception, throws an uncaught one, or executes <code>return</code>. It does not run if the JVM stops first, for example with <code>System.exit()</code> or when the process is killed.</p>
+    <p><b>Q4. A method has <code>return 1;</code> in <code>try</code> and <code>return 2;</code> in <code>finally</code>. What does it return?</b><br>2. The <code>finally</code> block runs after the <code>return</code> in <code>try</code> was reached, and its own <code>return</code> replaces the first one. It would also discard an exception thrown in <code>try</code>, which is why <code>return</code> in <code>finally</code> is bad practice.</p>
+    <p><b>Q5. What is the difference between <code>throw</code> and <code>throws</code>?</b><br><code>throw</code> is a statement inside a method that throws one exception object: <code>throw new IllegalArgumentException("...")</code>. <code>throws</code> is written in the method header with one or more exception classes and declares that the method may pass those exceptions to its caller. It is mandatory for checked exceptions that the method does not catch.</p>
+    <p><b>Q6. What is the difference between <code>final</code>, <code>finally</code> and <code>finalize</code>?</b><br><code>final</code> is a modifier: a final variable cannot be reassigned, a final method cannot be overridden, a final class cannot be extended. <code>finally</code> is the block of a <code>try</code> statement that always runs. <code>finalize()</code> is a method of <code>Object</code> that the garbage collector could call before removing an object; it has been deprecated since Java 9 and should not be used.</p>
+    <p><b>Q7. Can one <code>try</code> have several <code>catch</code> blocks? Does their order matter?</b><br>Yes. They are checked from top to bottom and only the first match runs, so subclasses must come before their parent classes; the other order is a compile error. For unrelated exceptions with the same reaction I use multi-catch: <code>catch (A | B e)</code>.</p>
+    <p><b>Q8. What is try-with-resources?</b><br>A <code>try</code> statement that declares resources in brackets and closes them automatically at the end of the block, even when an exception is thrown. The resource class must implement <code>AutoCloseable</code>. Several resources are closed in reverse order, before any <code>catch</code> or <code>finally</code> block runs.</p>
+    <p><b>Q9. What is a suppressed exception?</b><br>If the body of a try-with-resources statement throws and then <code>close()</code> throws too, Java throws the exception from the body and attaches the one from <code>close()</code> to it. It can be read with <code>getSuppressed()</code>. With a manual <code>finally</code>, the exception from <code>close()</code> would replace the real one.</p>
+    <p><b>Q10. How do you create a custom exception?</b><br>I write a class that extends <code>RuntimeException</code> for an unchecked exception, or <code>Exception</code> for a checked one, with constructors that pass the message and the cause to <code>super</code>. In a test framework I use unchecked ones, such as a <code>ConfigException</code> for unreadable configuration.</p>
+    <p><b>Q11. What is exception chaining?</b><br>Catching one exception and throwing a new, more meaningful one that carries the original as its cause: <code>throw new ConfigException("Cannot read config", e)</code>. The stack trace then shows both, joined by <code>Caused by:</code>, so the root cause is not lost.</p>
+    <p><b>Q12. Can an overriding method declare a checked exception that the parent method does not declare?</b><br>No. It may declare the same checked exceptions, subclasses of them, or none. It may not add new or broader checked exceptions. Unchecked exceptions are not restricted.</p>
+    <p><b>Q13. How do you make sure the browser is closed when a test fails?</b><br><code>driver.quit()</code> is in an <code>@AfterMethod(alwaysRun = true)</code> method of the base test class, not in the test body. TestNG calls it after every test, and <code>alwaysRun</code> makes it run even when the set-up failed. In a plain <code>main</code> program I would put <code>quit()</code> in a <code>finally</code> block.</p>
+    <p><b>Q14. How do you take a screenshot when a test fails?</b><br>In <code>@AfterMethod</code> I take the <code>ITestResult</code> parameter and check <code>getStatus() == ITestResult.FAILURE</code>. Then I cast the driver to <code>TakesScreenshot</code>, call <code>getScreenshotAs(OutputType.FILE)</code> and copy the file to a screenshots folder named after the test. The copy can throw <code>IOException</code>, which I catch and log, and <code>driver.quit()</code> sits in <code>finally</code> so it runs whatever happens. The same logic can live in an <code>ITestListener</code>.</p>
+    <p><a class="qa-chip" href="interview-j6-2-qa.html"><span class="tag Interview">Interview</span>J6.2 Question Bank (19 Questions) &rarr;</a></p>
+  </section>
 </article>
 </div>
 <footer>SDET Explainer</footer>
-<script src="../app.js?v=4.1.0"></script>
+<script src="../app.js?v=4.2.0"></script>
 </body>
 </html>

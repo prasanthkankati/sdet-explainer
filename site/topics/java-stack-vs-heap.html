@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#09090b">
 <title>Java: Stack vs Heap Memory &amp; Pass-by-Value</title>
-<link rel="stylesheet" href="../style.css?v=4.1.0">
+<link rel="stylesheet" href="../style.css?v=4.2.0">
 </head>
 <body>
 <div class="wrap">
@@ -16,101 +16,458 @@
   <span class="tag Java">Java</span>
   <h1>1.3 Stack vs Heap Memory &amp; Pass-by-Value</h1>
 
-  <section><h2>1. Definition</h2>
-    <p class="def">The Stack stores short-lived method calls and local variables per thread, while the Heap stores all objects and arrays shared across the program; Java always passes copies of Stack values into methods.</p></section>
-
-  <section><h2>2. Memory hook</h2>
-    <p><b>Stack = Private scratchpad, Heap = Shared warehouse, Call = Copy the slip.</b></p>
-    <ul>
-      <li><b>Stack</b> opens a fresh frame when a method starts and wipes it cleanly when the method returns.</li>
-      <li><b>Heap</b> holds every <code>new</code> object until nothing points to it and the Garbage Collector clears it.</li>
-      <li><b>Pass-by-value</b> means a method receives a copy of a number or a copy of a Heap address ticket, never the caller's own Stack box.</li>
-    </ul></section>
-
-  <section><h2>3. Memory map (Stack points into Heap)</h2>
-    <div class="arch">
-      <div class="lbl">One Running Method <small>two separate areas in RAM</small></div>
-      <div class="note">Local names live on the Stack and hold either a direct number or a pointer into the Heap.</div>
-      <div class="cols">
-        <div class="item"><b>Thread Stack (LIFO frames)</b><span><code>int waitSec = 10</code> (raw number inside slot)<br><code>driver = @H42</code> (address ticket only)</span></div>
-        <div class="item"><b>Shared Heap (objects)</b><span>Address <code>@H42</code>: <code>ChromeDriver</code> object + internal fields</span></div>
-      </div>
-      <div class="flow">pass driver to openLogin(driver)</div>
-      <div class="arch">
-        <div class="lbl">Child Method Frame <small>gets a copy of the address ticket</small></div>
-        <div class="note"><code>d = @H42</code> points to the same <code>@H42</code> object, so <code>d.get(...)</code> moves the same browser. Setting <code>d = null</code> only erases <code>d</code>, not <code>driver</code>.</div>
-      </div>
-    </div></section>
-
-  <section><h2>4. Stack vs Heap: the confusion fixed</h2>
+  <section><h2>1. Stack and heap in one minute</h2>
+    <p class="def">The stack is the memory where a thread keeps one frame for every method call that is in progress; the frame holds the parameters and local variables of that call. The heap is the memory where all objects and arrays live. Java passes arguments by value: a method always receives a copy of what the caller passed.</p>
+    <p>Five facts identify the topic:</p>
+    <ol>
+      <li>A local variable of a primitive type, such as <code>int</code>, holds the value itself in the stack frame.</li>
+      <li>A local variable of a class type holds a reference in the stack frame. A reference is a value that identifies one object on the heap. The object itself is never in the frame.</li>
+      <li>A frame is removed the moment its method returns. An object stays on the heap until nothing refers to it; then the garbage collector removes it.</li>
+      <li>Every thread has its own stack. All threads share one heap. A thread is one independent path of execution in a program.</li>
+      <li>When a method is called, each argument is copied into the parameter. For a primitive the number is copied. For an object the reference is copied, not the object.</li>
+    </ol>
     <table>
       <tr><th></th><th>Stack</th><th>Heap</th></tr>
-      <tr><td>What it stores</td><td>Method frames, local primitives, reference pointers</td><td>All objects (<code>new</code>) and arrays</td></tr>
-      <tr><td>Who owns it</td><td>One private Stack per thread</td><td>Shared by every thread in the JVM</td></tr>
-      <tr><td>Lifetime</td><td>Dies the instant the method returns</td><td>Lives until GC sees zero pointers to it</td></tr>
-      <tr><td>When it fills up</td><td><code>StackOverflowError</code></td><td><code>OutOfMemoryError</code></td></tr>
-    </table></section>
+      <tr><td>Holds</td><td>Frames of method calls: parameters, local variables</td><td>Objects and arrays, including their fields</td></tr>
+      <tr><td>How many</td><td>One per thread</td><td>One per JVM, shared by all threads</td></tr>
+      <tr><td>Memory is reserved when</td><td>A method is called</td><td><code>new</code> runs</td></tr>
+      <tr><td>Memory is freed when</td><td>The method returns</td><td>The garbage collector finds the object unreachable</td></tr>
+      <tr><td>Order</td><td>Last in, first out</td><td>No order</td></tr>
+      <tr><td>Error when it is full</td><td><code>StackOverflowError</code></td><td><code>OutOfMemoryError: Java heap space</code></td></tr>
+    </table>
+  </section>
 
-  <section><h2>5. Code example: primitive copy vs reference copy</h2>
-<pre><code>public class MemoryTrace {
-    static void bump(int sec, StringBuilder log) {
-        sec = 30;                 // changes only local copy 'sec'; caller stays 10
-        log.append("OK");         // follows @H99 copy into Heap and edits shared object
-        log = new StringBuilder();// rewires only local 'log' to new @H100; caller unchanged
+  <section><h2>2. A complete program</h2>
+    <p>The method <code>update</code> receives a number and an object and tries to change both in three different ways. The output shows which changes the caller can see.</p>
+<pre data-file="Main.java" data-run="trace"><code>public class Main {
+
+    // update receives copies of the caller's two values: the number 10 and
+    // the reference to the StringBuilder. Both copies live in the stack frame
+    // of update. Lines 1 and 3 change only this frame. Line 2 follows the
+    // copied reference to the heap and changes the object that main shares.
+    static void update(int timeout, StringBuilder log) {
+        timeout = 30;                          // 1. assign a new number to the parameter
+        log.append(" &gt; login");                // 2. change the object the parameter refers to
+        log = new StringBuilder("other log");  // 3. make the parameter refer to a new object
+        log.append(" &gt; logout");               // 4. change that new object
     }
+
     public static void main(String[] args) {
-        int wait = 10;                              // Stack: literal value 10
-        StringBuilder sb = new StringBuilder("Run:");// Stack: sb=@H99 -&gt; Heap object "Run:"
-        bump(wait, sb);                             // copies 10 and @H99 into bump's frame
-        System.out.println(wait + " | " + sb);      // 10 | Run:OK
+        // Two local variables in the frame of main. timeout holds the number
+        // 10 itself. log holds a reference; the StringBuilder object is on the heap.
+        int timeout = 10;
+        StringBuilder log = new StringBuilder("start");
+
+        // The call copies both values into a new frame for update. When update
+        // returns, that frame is removed and the variables of main are untouched.
+        update(timeout, log);
+
+        // timeout is still 10. log still refers to the first object, which
+        // update changed through the copied reference, so " &gt; login" shows.
+        System.out.println("timeout = " + timeout);
+        System.out.println("log = " + log);
     }
 }</code></pre>
-<pre><code class="bash">javac MemoryTrace.java
-java MemoryTrace   # Output: 10 | Run:OK</code></pre></section>
+    <p>What it prints:</p>
+<pre data-output="trace" data-main="Main"><code class="bash">timeout = 10
+log = start &gt; login</code></pre>
+  </section>
 
-  <section><h2>6. Execution flow, step by step</h2>
-    <ol>
-      <li><code>main</code> starts and gets the bottom Stack frame holding <code>wait = 10</code> and <code>sb = @H99</code>.</li>
-      <li><code>new StringBuilder("Run:")</code> allocates the object at Heap address <code>@H99</code>.</li>
-      <li>Calling <code>bump(wait, sb)</code> pushes a second Stack frame above <code>main</code> with copies <code>sec = 10</code> and <code>log = @H99</code>.</li>
-      <li>Setting <code>sec = 30</code> changes only the child frame's box; calling <code>log.append("OK")</code> walks the copied address to edit <code>@H99</code> on the Heap.</li>
-      <li>Reassigning <code>log = new StringBuilder()</code> moves only <code>log</code> to <code>@H100</code>; when <code>bump</code> returns, its frame vanishes and <code>main</code> still prints <code>10 | Run:OK</code>.</li>
-    </ol></section>
-
-  <section><h2>7. Real-life analogy: sticky notes and a storage warehouse</h2>
+  <section><h2>3. Code details explained</h2>
+    <p>The comments inside the program say what each block does. This section explains the ideas behind the program that the comments can only point at.</p>
+    <p><b>Java passes every argument by value.</b> When <code>main</code> calls <code>update(timeout, log)</code>, the JVM creates a new stack frame for <code>update</code> and copies the two argument values into its parameters. For <code>timeout</code> the value is the number 10. For <code>log</code> the value is the reference, which is the address of the <code>StringBuilder</code> object on the heap. The object itself is not copied. After the call there are two <code>int</code> variables that each hold 10 and two reference variables that both point at the same object A. Nothing <code>update</code> does to its own variables can reach the variables of <code>main</code>, because they sit in a different frame.</p>
+    <p><b>Only a change made through the reference is visible to the caller.</b> Line 1 writes 30 into the copy of <code>timeout</code> in the frame of <code>update</code>; the 10 in the frame of <code>main</code> is a different variable. Line 2 follows the copied reference to object A and appends text to it. There is only one object A, and <code>main</code> still refers to it, so <code>main</code> sees the change. Line 3 creates a second object B and stores its reference in the parameter; that overwrites the copy, not the original, so <code>main</code> still refers to A. Line 4 changes B, which <code>main</code> has never heard of.</p>
+    <p>The same steps as a picture of memory. The two objects are called A and B here.</p>
     <table>
-      <tr><th>Warehouse</th><th>Java</th></tr>
-      <tr><td>Pocket notepad you keep on your desk per task</td><td>Stack frame per method call</td></tr>
-      <tr><td>Number written directly on your notepad</td><td>Primitive value on the Stack</td></tr>
-      <tr><td>Locker claim ticket (#42) written on your notepad</td><td>Object reference pointing to Heap</td></tr>
-      <tr><td>Shared warehouse room holding the actual box #42</td><td>Object living on the Heap</td></tr>
-      <tr><td>Handing someone a photocopy of claim ticket #42</td><td>Pass-by-value of a reference</td></tr>
-      <tr><td>Throwing away your notepad sheet when the task ends</td><td>Popping the Stack frame on return</td></tr>
-    </table></section>
-
-  <section><h2>8. Why it matters</h2>
-    <p>Every recursive loop without a base condition blows up the Stack (<code>StackOverflowError</code>), while holding onto huge lists or unclosed objects fills the Heap (<code>OutOfMemoryError</code>).</p>
-    <p><b>SDET link:</b> Passing <code>driver</code> into a Page Object constructor (<code>new LoginPage(driver)</code>) copies the Heap ticket into the page so all pages drive the same browser. Setting a local variable <code>d = null</code> never closes the browser.</p></section>
-
-  <section><h2>9. Quick test</h2>
-    <p>If a helper sets its parameter <code>driver = null;</code>, does the caller's <code>driver</code> become null? <b>No</b> — only the copied Stack variable became null.</p></section>
-
-  <section><h2>10. Mini glossary</h2>
-    <table>
-      <tr><th>Term</th><th>Plain meaning</th></tr>
-      <tr><td>Stack frame</td><td>One method call's private workspace on the Stack</td></tr>
-      <tr><td>LIFO</td><td>Last-In, First-Out: newest method sits on top and finishes first</td></tr>
-      <tr><td>Pass-by-value</td><td>Java passes a copy of a variable's bits (number or address), never the variable itself</td></tr>
-      <tr><td>StackOverflowError</td><td>Stack ran out of space, usually from infinite recursion</td></tr>
-      <tr><td>OutOfMemoryError</td><td>Heap filled up and GC cannot free enough room</td></tr>
+      <tr><th>After</th><th>Frame of main</th><th>Frame of update</th><th>Heap</th></tr>
+      <tr><td>The two lines in <code>main</code></td><td><code>timeout</code> = 10, <code>log</code> &rarr; A</td><td>Does not exist yet</td><td>A: <code>start</code></td></tr>
+      <tr><td>The call <code>update(timeout, log)</code></td><td><code>timeout</code> = 10, <code>log</code> &rarr; A</td><td><code>timeout</code> = 10, <code>log</code> &rarr; A</td><td>A: <code>start</code></td></tr>
+      <tr><td>Lines 1 and 2</td><td><code>timeout</code> = 10, <code>log</code> &rarr; A</td><td><code>timeout</code> = 30, <code>log</code> &rarr; A</td><td>A: <code>start &gt; login</code></td></tr>
+      <tr><td>Lines 3 and 4</td><td><code>timeout</code> = 10, <code>log</code> &rarr; A</td><td><code>timeout</code> = 30, <code>log</code> &rarr; B</td><td>A: <code>start &gt; login</code><br>B: <code>other log &gt; logout</code></td></tr>
+      <tr><td><code>update</code> returns</td><td><code>timeout</code> = 10, <code>log</code> &rarr; A</td><td>Removed</td><td>A: <code>start &gt; login</code><br>B: no longer reachable</td></tr>
     </table>
-    <p>&larr; Previous: <a href="java-jvm-architecture.html">1.2 JVM Architecture &amp; Memory Areas</a> &middot; Next: <a href="java-metaspace-jit-gc.html">1.4 Metaspace, static Memory &amp; Execution Engine &rarr;</a></p></section>
+    <p><b>Why the output looks the way it does.</b> Of the four lines in <code>update</code>, only line 2 touched something that <code>main</code> can still reach, so the output is <code>timeout = 10</code> and <code>log = start &gt; login</code>. When <code>update</code> returns, its frame is removed from the stack together with its two parameters. Object B then has no reference left anywhere, so it is unreachable and the garbage collector, the part of the JVM that frees heap memory nobody can reach, may remove it at some later time. Object A stays alive because <code>log</code> in <code>main</code> still refers to it.</p>
+    <p><b>The same rule decides how a Selenium framework shares its browser.</b> A test passes its <code>WebDriver</code> reference into a page object constructor, and the page object stores a copy of that reference. Both now point at the same browser session, so a click made through the page object is visible to the test. If a helper method instead writes <code>driver = new ChromeDriver()</code> into its parameter, it has done exactly what line 3 does: it opened a second browser that the caller never sees, and the original is left open. Reassigning a parameter never changes the caller's variable; changing the object it refers to does.</p>
+  </section>
 
-  <section><h2>11. Q&amp;A</h2>
-    <p><a class="qa-chip" href="interview-j1-3-qa.html"><span class="tag Interview">Interview</span>J1.3 Question Bank (21 Questions) &rarr;</a></p></section>
+  <section><h2>4. The stack</h2>
+    <p>Each time a method is called, the JVM creates a stack frame for that call. The frame holds:</p>
+    <ul>
+      <li>the parameters of the method,</li>
+      <li>the local variables declared inside it,</li>
+      <li>the intermediate results of the calculation that is in progress, and the place in the caller where execution continues afterwards.</li>
+    </ul>
+    <p>The frame of the method that is running now is on top. When that method calls another one, a new frame is placed above it. When a method returns, its frame is removed and the frame below becomes active again. The frame that was added last is removed first. This order is called LIFO: last in, first out.</p>
+    <p>The program below prints a line when each method starts and ends. Inside the innermost method it also asks the JVM for the list of frames that are on the stack at that moment.</p>
+<pre data-file="Main.java" data-run="frames"><code>public class Main {
+
+    public static void main(String[] args) {
+        System.out.println("main: start");
+        runTest("login");
+        System.out.println("main: end");
+    }
+
+    static void runTest(String name) {
+        System.out.println("  runTest: start");
+        int steps = countSteps(name);
+        System.out.println("  runTest: end, steps = " + steps);
+    }
+
+    static int countSteps(String name) {
+        System.out.println("    countSteps: start");
+        // A Throwable records the frames that are on the stack when it is created.
+        for (StackTraceElement frame : new Throwable().getStackTrace()) {
+            System.out.println("      frame on the stack: " + frame.getMethodName());
+        }
+        return name.length();
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="frames" data-main="Main"><code class="bash">main: start
+  runTest: start
+    countSteps: start
+      frame on the stack: countSteps
+      frame on the stack: runTest
+      frame on the stack: main
+  runTest: end, steps = 5
+main: end</code></pre>
+    <p>Three frames exist while <code>countSteps</code> runs, with the newest on top. The list is the same thing you see in the stack trace of a failed test: the top line is the method where the failure happened, and each line below is the method that called the one above it.</p>
+    <p>Three consequences follow from the way frames work:</p>
+    <ul>
+      <li>A local variable exists only while its method call is in progress. After the return it is gone.</li>
+      <li>Two calls of the same method have two frames, so each call has its own set of local variables. This is what makes recursion possible. Recursion means that a method calls itself.</li>
+      <li>Each thread has its own stack. Local variables are therefore never shared between threads.</li>
+    </ul>
+
+    <h3>StackOverflowError</h3>
+    <p>A stack has a limited size. If methods keep calling methods without returning, the frames pile up until no room is left, and the JVM throws <code>StackOverflowError</code>. The usual cause is recursion that has no stopping condition.</p>
+<pre data-file="Main.java" data-run="overflow"><code>public class Main {
+
+    static int calls = 0;
+
+    // No stopping condition: every call makes another call.
+    static void retryForever() {
+        calls++;
+        retryForever();
+    }
+
+    // A stopping condition: the calls end when the limit is reached.
+    static int retry(int attempt, int maxAttempts) {
+        if (attempt == maxAttempts) {
+            return attempt;
+        }
+        return retry(attempt + 1, maxAttempts);
+    }
+
+    public static void main(String[] args) {
+        try {
+            retryForever();
+        } catch (StackOverflowError e) {
+            System.out.println("caught: " + e.getClass().getSimpleName());
+            System.out.println("more than 1000 calls were made: " + (calls &gt; 1000));
+        }
+        System.out.println("attempts used with a limit: " + retry(1, 3));
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="overflow" data-main="Main"><code class="bash">caught: StackOverflowError
+more than 1000 calls were made: true
+attempts used with a limit: 3</code></pre>
+    <p>The exact number of calls that fit is not fixed. It depends on the stack size of the thread and on how much each frame needs, so the program does not print it. The stack size can be set with the JVM option <code>-Xss</code>, but the right fix is almost always a stopping condition, not a bigger stack. The program catches the error only to show its name. Real code should not catch it.</p>
+  </section>
+
+  <section><h2>5. The heap</h2>
+    <p>Every object is created on the heap, by <code>new</code>. Arrays are objects too. An object contains its instance fields, which are the non-static fields declared in its class. This corrects a common half-truth: a primitive is in a stack frame only when it is a local variable or a parameter. A primitive that is a field of an object is inside that object, on the heap.</p>
+    <table>
+      <tr><th>What</th><th>Where it lives</th></tr>
+      <tr><td>Local variable or parameter of a primitive type</td><td>Stack frame: the value itself</td></tr>
+      <tr><td>Local variable or parameter of a class or array type</td><td>Stack frame: only the reference</td></tr>
+      <tr><td>An object created with <code>new</code></td><td>Heap</td></tr>
+      <tr><td>Instance field, primitive or reference</td><td>Heap, inside its object</td></tr>
+      <tr><td>The elements of an array</td><td>Heap, inside the array object</td></tr>
+      <tr><td>Static field</td><td>With its class, once per JVM. See <a href="java-metaspace-jit-gc.html">1.4 Metaspace, static Memory &amp; Execution Engine (JIT + GC)</a></td></tr>
+    </table>
+
+    <h3>A variable holds a reference, not an object</h3>
+    <p>Assigning one object variable to another copies the reference. Afterwards both variables refer to the same object. No second object is created.</p>
+<pre data-file="TestUser.java" data-run="alias"><code>public class TestUser {
+
+    String name;
+    int loginAttempts;      // a primitive field: stored inside the object, on the heap
+
+    TestUser(String name) {
+        this.name = name;
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="alias"><code>public class Main {
+    public static void main(String[] args) {
+        TestUser first = new TestUser("standard_user");
+        TestUser second = first;                 // copies the reference: still one object
+        TestUser third = new TestUser("standard_user");   // a second object
+
+        second.loginAttempts = 3;
+        System.out.println("first.loginAttempts = " + first.loginAttempts);
+        System.out.println("first == second: " + (first == second));
+        System.out.println("first == third:  " + (first == third));
+
+        second = null;                           // "second" refers to nothing now
+        System.out.println("first.name = " + first.name);
+
+        try {
+            System.out.println(second.name);
+        } catch (NullPointerException e) {
+            System.out.println("second.name: " + e.getClass().getSimpleName());
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="alias" data-main="Main"><code class="bash">first.loginAttempts = 3
+first == second: true
+first == third:  false
+first.name = standard_user
+second.name: NullPointerException</code></pre>
+    <table>
+      <tr><th>Output line</th><th>Reason</th></tr>
+      <tr><td><code>first.loginAttempts = 3</code></td><td>The change was made through <code>second</code>, but <code>first</code> refers to the same object.</td></tr>
+      <tr><td><code>first == second: true</code></td><td>For objects, <code>==</code> compares the references. Both refer to one object.</td></tr>
+      <tr><td><code>first == third: false</code></td><td>Two objects created by two <code>new</code> calls, although their content is equal. Comparing content is the job of <code>equals</code>.</td></tr>
+      <tr><td><code>first.name = standard_user</code></td><td><code>second = null</code> removed one reference. It did not delete or change the object, and <code>first</code> still reaches it.</td></tr>
+      <tr><td><code>NullPointerException</code></td><td><code>second</code> holds <code>null</code>, which means "refers to no object". There is no object whose <code>name</code> could be read.</td></tr>
+    </table>
+    <p>An object stays on the heap as long as the running program can still reach it through some reference. When the last reference is gone, the object becomes garbage, and the garbage collector frees its memory at some later time. Java has no command to delete an object. If a program keeps creating objects and keeps them all reachable, the heap fills up and the JVM throws <code>OutOfMemoryError: Java heap space</code>.</p>
+  </section>
+
+  <section><h2>6. Pass-by-value</h2>
+    <p>An argument is what the caller writes in the call. A parameter is the variable in the method that receives it. Pass-by-value means that the parameter is a new variable which starts with a copy of the argument's value. Java always works this way. There is no other mode.</p>
+    <p>What "the value" is depends on the type:</p>
+    <table>
+      <tr><th>Argument</th><th>What is copied</th><th>Can the method change what the caller sees?</th></tr>
+      <tr><td>A primitive, for example <code>int</code></td><td>The number</td><td>No</td></tr>
+      <tr><td>A reference to a changeable object, for example <code>StringBuilder</code>, an array, a <code>List</code></td><td>The reference</td><td>It can change the content of the object. It cannot make the caller's variable refer to another object</td></tr>
+      <tr><td>A reference to an unchangeable object, for example <code>String</code> or <code>Integer</code></td><td>The reference</td><td>No. The object offers no way to change its content, and assigning to the parameter affects only the copy</td></tr>
+    </table>
+    <p>The program in section 2 showed the first two rows. The next program shows three more cases side by side.</p>
+<pre data-file="Main.java" data-run="cases"><code>import java.util.Arrays;
+
+public class Main {
+
+    static void rename(String name) {
+        name = name + "_qa";        // builds a new String and assigns it to the copy
+    }
+
+    static void increase(Integer count) {
+        count = count + 1;          // builds a new Integer and assigns it to the copy
+    }
+
+    static void clearFirst(int[] scores) {
+        scores[0] = 0;              // changes the array object that the caller also refers to
+    }
+
+    public static void main(String[] args) {
+        String name = "standard_user";
+        rename(name);
+        System.out.println("name = " + name);
+
+        Integer count = 5;
+        increase(count);
+        System.out.println("count = " + count);
+
+        int[] scores = {90, 80};
+        clearFirst(scores);
+        System.out.println("scores = " + Arrays.toString(scores));
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="cases" data-main="Main"><code class="bash">name = standard_user
+count = 5
+scores = [0, 80]</code></pre>
+    <p><code>String</code> and <code>Integer</code> are passed exactly like any other object: the reference is copied. They only look different because their content cannot be changed, so the one thing a method could do to affect the caller is not available.</p>
+
+    <h3>The proof: a swap method does not work</h3>
+    <p>If Java passed the caller's variables themselves, a method could exchange two of them. It cannot.</p>
+<pre data-file="Main.java" data-run="swap"><code>public class Main {
+
+    static void swap(StringBuilder a, StringBuilder b) {
+        StringBuilder temp = a;
+        a = b;
+        b = temp;
+        System.out.println("inside swap: a = " + a + ", b = " + b);
+    }
+
+    public static void main(String[] args) {
+        StringBuilder user = new StringBuilder("standard_user");
+        StringBuilder admin = new StringBuilder("admin_user");
+
+        swap(user, admin);
+
+        System.out.println("after swap:  user = " + user + ", admin = " + admin);
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="swap" data-main="Main"><code class="bash">inside swap: a = admin_user, b = standard_user
+after swap:  user = standard_user, admin = admin_user</code></pre>
+    <p>Inside the method the two parameters were exchanged. They are copies in the frame of <code>swap</code>, and that frame is removed on return. The variables <code>user</code> and <code>admin</code> in <code>main</code> were never touched. This is the answer to the interview question "is Java pass-by-reference?": no, because a method cannot change the caller's variable.</p>
+
+    <h3>Getting a new value out of a method</h3>
+    <p>Since a method cannot assign to the caller's variable, the caller must do the assignment. The method returns the new value:</p>
+<pre data-check="none"><code>static String rename(String name) {
+    return name + "_qa";
+}
+
+name = rename(name);    // the caller stores the result</code></pre>
+  </section>
+
+  <section><h2>7. Stack and heap in a Selenium framework</h2>
+    <p>The browser session of a test is represented by one <code>WebDriver</code> object on the heap. Every class that works with the browser needs a reference to that same object. Passing the driver to a constructor or method copies the reference, so all of them drive the same browser.</p>
+<pre data-file="LoginPage.java" data-run="pages" data-stubs="selenium"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+
+public class LoginPage {
+
+    private final WebDriver driver;     // a field: the reference is stored inside the page object
+
+    public LoginPage(WebDriver driver) {
+        this.driver = driver;           // copies the reference; no second browser is created
+    }
+
+    public void logInAs(String username, String password) {
+        driver.findElement(By.id("user-name")).sendKeys(username);
+        driver.findElement(By.id("password")).sendKeys(password);
+        driver.findElement(By.id("login-button")).click();
+    }
+}</code></pre>
+<pre data-file="Browser.java" data-run="pages" data-stubs="selenium"><code>import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+
+public final class Browser {
+
+    private Browser() {
+    }
+
+    // Wrong: the new driver is assigned to the parameter, which is only a copy.
+    public static void restartWrong(WebDriver driver) {
+        driver.quit();
+        driver = new ChromeDriver();
+    }
+
+    // Right: the new reference is returned, and the caller stores it.
+    public static WebDriver restart(WebDriver driver) {
+        driver.quit();
+        return new ChromeDriver();
+    }
+}</code></pre>
+<pre data-file="LoginTest.java" data-run="pages" data-stubs="selenium"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.testng.Assert;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+
+public class LoginTest {
+
+    private WebDriver driver;
+
+    @BeforeMethod
+    public void setUp() {
+        driver = new ChromeDriver();
+        driver.get("https://www.saucedemo.com");
+    }
+
+    @Test
+    public void validUserSeesProducts() {
+        LoginPage loginPage = new LoginPage(driver);
+        loginPage.logInAs("standard_user", "secret_sauce");
+
+        String title = driver.findElement(By.cssSelector(".title")).getText();
+        Assert.assertEquals(title, "Products");
+    }
+
+    @Test
+    public void sessionCanBeRestarted() {
+        driver = Browser.restart(driver);
+        driver.get("https://www.saucedemo.com");
+        Assert.assertTrue(driver.findElement(By.id("login-button")).isDisplayed());
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void tearDown() {
+        driver.quit();
+    }
+}</code></pre>
+    <table>
+      <tr><th>Line</th><th>Why it matters</th></tr>
+      <tr><td><code>driver = new ChromeDriver();</code></td><td>The <code>ChromeDriver</code> object is created on the heap. The field <code>driver</code> is part of the <code>LoginTest</code> object, which is also on the heap, and holds the reference.</td></tr>
+      <tr><td><code>LoginPage loginPage = new LoginPage(driver);</code></td><td><code>loginPage</code> is a local variable in the frame of the test method. The reference to the driver is copied into the constructor's parameter. The test and the page now refer to one driver object, so they act on one browser.</td></tr>
+      <tr><td><code>this.driver = driver;</code></td><td>The parameter disappears when the constructor returns. Storing the reference in a field keeps it available for the later call of <code>logInAs</code>.</td></tr>
+      <tr><td><code>driver = new ChromeDriver();</code> in <code>restartWrong</code></td><td>Changes only the parameter. After the call, the test still holds the reference to the old driver, whose browser was closed by <code>quit()</code>. The next command fails with <code>NoSuchSessionException</code>, and the new browser stays open with nobody referring to it.</td></tr>
+      <tr><td><code>driver = Browser.restart(driver);</code></td><td>The correct pattern. The method returns the new reference, and the caller assigns it to its own variable.</td></tr>
+      <tr><td><code>driver.quit();</code></td><td>Calls a method on the object, so it has an effect whichever copy of the reference is used. It closes the real browser.</td></tr>
+    </table>
+    <p>Where the same ideas appear in everyday Selenium code:</p>
+    <table>
+      <tr><th>Code</th><th>What happens in memory</th></tr>
+      <tr><td><code>new LoginPage(driver)</code>, <code>new WebDriverWait(driver, timeout)</code>, <code>new Actions(driver)</code></td><td>Each helper object receives a copy of the reference and works on the same browser</td></tr>
+      <tr><td><code>WebElement button = driver.findElement(...)</code></td><td><code>button</code> is a reference to a <code>WebElement</code> object on the heap. That object identifies an element in the browser. It is not the element itself</td></tr>
+      <tr><td><code>driver = null;</code></td><td>Removes one reference. The browser stays open. Only <code>driver.quit()</code> closes it</td></tr>
+      <tr><td>A parameter set to <code>null</code> inside a helper method</td><td>The caller's variable is not affected</td></tr>
+      <tr><td>A stack trace in the test report</td><td>The list of stack frames at the moment of the failure, newest first. The first line from your own package is usually where to look</td></tr>
+      <tr><td><code>static List&lt;byte[]&gt; screenshots</code> that grows during the whole suite</td><td>All screenshots stay reachable, so the heap fills up and a long suite ends with <code>OutOfMemoryError</code></td></tr>
+    </table>
+    <p>In parallel runs, each test thread has its own stack, so a driver held in a local variable is private to that thread. Objects on the heap can be reached by any thread that has a reference to them, and a static field is visible to all threads. A driver kept in a static field is therefore shared by all parallel tests. The standard solution is in <a href="java-multithreading-threadlocal.html">6.4 Multithreading &amp; ThreadLocal&lt;WebDriver&gt; for Parallel Tests</a>.</p>
+  </section>
+
+  <section><h2>8. Common mistakes</h2>
+    <p>The table refers to the programs above, where each behaviour was shown with real output.</p>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Assigning a new object to a parameter and expecting the caller to see it</td><td>Nothing changes for the caller, as <code>log = start &gt; login</code> showed in section 2. No error is reported</td><td>Return the new object and assign it in the caller</td></tr>
+      <tr><td>Expecting a method to change a <code>String</code> or a number passed to it</td><td>The caller's value stays the same: <code>name = standard_user</code>, <code>count = 5</code> in section 6</td><td>Return the new value</td></tr>
+      <tr><td>Passing a list or array to a method and not expecting it to change</td><td>The method changes the caller's object: <code>scores = [0, 80]</code> in section 6</td><td>Pass a copy when the original must stay unchanged, for example <code>new ArrayList&lt;&gt;(original)</code></td></tr>
+      <tr><td>Writing <code>TestUser second = first;</code> to get a copy of an object</td><td>Both variables refer to one object. A change through one is visible through the other</td><td>Create a second object with <code>new</code> and copy the field values</td></tr>
+      <tr><td>Comparing objects with <code>==</code></td><td><code>false</code> for two objects with equal content, because the references differ</td><td>Use <code>equals</code> to compare content</td></tr>
+      <tr><td>Calling a method on a variable that holds <code>null</code></td><td><code>NullPointerException</code>. In tests the typical case is a driver or page field that was never assigned</td><td>Assign the variable before use, for example in the <code>@BeforeMethod</code> method</td></tr>
+      <tr><td>Recursion with no stopping condition, for example a retry method that calls itself after every failure</td><td><code>StackOverflowError</code></td><td>Add a limit, or use a loop</td></tr>
+      <tr><td>Keeping every result, screenshot or page source of a suite in a static collection</td><td><code>OutOfMemoryError: Java heap space</code> after many tests</td><td>Write the data to disk and drop the reference</td></tr>
+      <tr><td>Setting <code>driver = null</code> to end a session</td><td>The browser and the driver program keep running</td><td>Call <code>driver.quit()</code></td></tr>
+    </table>
+  </section>
+
+  <section><h2>9. Rules to remember</h2>
+    <ol>
+      <li>Every method call gets a stack frame for its parameters and local variables. The frame is removed when the method returns.</li>
+      <li>Every object and array is on the heap. A variable never contains an object, only a reference to one.</li>
+      <li>A primitive local variable holds its value in the frame. A primitive field is inside its object, on the heap.</li>
+      <li>Each thread has its own stack. All threads share the heap.</li>
+      <li>Java is always pass-by-value. For objects, the value that is copied is the reference.</li>
+      <li>A method can change the content of an object it receives. It cannot change which object the caller's variable refers to.</li>
+      <li>Assigning to a parameter never affects the caller. To hand back a new value, return it.</li>
+      <li><code>==</code> on objects compares references. <code>equals</code> compares content.</li>
+      <li>An object is removed by the garbage collector only after it has become unreachable. Setting one variable to <code>null</code> removes one reference, not the object.</li>
+      <li>A full stack gives <code>StackOverflowError</code>. A full heap gives <code>OutOfMemoryError</code>.</li>
+    </ol>
+  </section>
+
+  <section><h2>10. Interview questions</h2>
+    <p><b>Q1. What is the difference between stack and heap memory?</b><br>The stack holds one frame per method call, with that call's parameters and local variables. Each thread has its own stack, and a frame is freed automatically when the method returns. The heap holds all objects and arrays, is shared by all threads, and is cleaned by the garbage collector. A full stack causes <code>StackOverflowError</code>, a full heap <code>OutOfMemoryError</code>.</p>
+    <p><b>Q2. What is stored in a stack frame?</b><br>The parameters and local variables of one method call, plus the working data of that call and the point to return to. For primitives the frame holds the value. For objects it holds only a reference; the object is on the heap.</p>
+    <p><b>Q3. Are primitives always stored on the stack?</b><br>No. A primitive is on the stack only when it is a local variable or a parameter. A primitive that is an instance field is stored inside its object on the heap, and the elements of an <code>int[]</code> are inside the array object on the heap.</p>
+    <p><b>Q4. Is Java pass-by-value or pass-by-reference?</b><br>Always pass-by-value. The parameter receives a copy of the argument. For a primitive the copy is the number. For an object the copy is the reference, so both caller and method refer to the same object, but the method cannot change the caller's variable.</p>
+    <p><b>Q5. If Java is pass-by-value, why can a method change an object that was passed to it?</b><br>Because the copied reference identifies the same object on the heap. Calling <code>log.append(...)</code> through the copy changes that shared object. What the method cannot do is make the caller's variable refer to a different object: assigning to the parameter changes only the copy.</p>
+    <p><b>Q6. Predict the output: a method does <code>sb.append("B"); sb = new StringBuilder("C");</code> on a parameter. The caller passed a <code>StringBuilder</code> containing <code>A</code> and prints it after the call.</b><br><code>AB</code>. The append changes the caller's object. The assignment makes only the parameter refer to a new object, which the caller never sees.</p>
+    <p><b>Q7. Can you write a method that swaps two objects passed to it?</b><br>Not by exchanging the parameters. They are copies of the references, so swapping them has no effect on the caller's variables. It works only by changing the content of the objects, or by returning the values and assigning them in the caller.</p>
+    <p><b>Q8. A method receives a <code>String</code> and assigns a new value to the parameter. Does the caller's string change?</b><br>No. The assignment changes only the parameter. In addition, a <code>String</code> object cannot be changed after it is created, so there is no way for the method to alter the caller's string. The method has to return the new string.</p>
+    <p><b>Q9. What is <code>StackOverflowError</code>, and when does it occur?</b><br>It is thrown when a thread's stack has no room for another frame. The usual cause is recursion without a stopping condition, or two methods that call each other endlessly. It is an <code>Error</code>, not an exception to recover from; the fix is to correct the logic.</p>
+    <p><b>Q10. What is the difference between <code>StackOverflowError</code> and <code>OutOfMemoryError</code>?</b><br><code>StackOverflowError</code> means the stack of one thread is full because too many method calls are in progress. <code>OutOfMemoryError: Java heap space</code> means the heap is full because too many objects are still reachable and the garbage collector cannot free enough. Both are subclasses of <code>Error</code>.</p>
+    <p><b>Q11. What happens to an object when you set a reference to it to null?</b><br>Only that one reference is removed. If other references to the object exist, nothing else changes. If it was the last one, the object becomes unreachable and the garbage collector frees it at some later time, not immediately.</p>
+    <p><b>Q12. Is stack memory thread-safe? Is heap memory?</b><br>Local variables on the stack are thread-safe, because each thread has its own stack and no other thread can see its frames. Objects on the heap are shared, so an object that several threads can reach needs protection or must not be shared.</p>
+    <p><b>Q13. What does <code>==</code> compare for two object variables?</b><br>The references: it is true only when both variables refer to the very same object. Two separate objects with equal content give false. To compare content, use <code>equals</code>.</p>
+    <p><b>Q14. Where does the WebDriver object live in your framework, and how do your page classes share it?</b><br>The driver object is on the heap, created once per test by <code>new ChromeDriver()</code>. I pass it to each page class through the constructor. Because Java copies the reference, every page works on the same browser. When a helper has to replace the driver, it returns the new one and the caller assigns it, since assigning to a parameter would not reach the caller. I end the session with <code>driver.quit()</code>, not by setting the variable to <code>null</code>.</p>
+    <p><a class="qa-chip" href="interview-j1-3-qa.html"><span class="tag Interview">Interview</span>J1.3 Question Bank (21 Questions) &rarr;</a></p>
+  </section>
 </article>
 </div>
 <footer>SDET Explainer</footer>
-<script src="../app.js?v=4.1.0"></script>
+<script src="../app.js?v=4.2.0"></script>
 </body>
 </html>

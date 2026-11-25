@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#09090b">
 <title>Java: Map: HashMap Internal Working &amp; equals/hashCode Contract</title>
-<link rel="stylesheet" href="../style.css?v=4.1.0">
+<link rel="stylesheet" href="../style.css?v=4.2.0">
 </head>
 <body>
 <div class="wrap">
@@ -16,99 +16,729 @@
   <span class="tag Java">Java</span>
   <h1>5.4 Map: HashMap Internal Working &amp; equals/hashCode</h1>
 
-  <section><h2>1. Definition</h2>
-    <p class="def">HashMap hashes each key to compute a bucket index inside an array (default 16 slots, 0.75 load factor), chaining collisions per bucket (treeifying at 8 nodes in Java 8+) and relying strictly on the hashCode/equals contract.</p></section>
-
-  <section><h2>2. Memory hook</h2>
-    <p><b>Equal objects MUST share the same hashCode! Default 16 buckets, 0.75 resize, treeifies at 8!</b></p>
-    <ul>
-      <li><b>Bucket formula:</b> <code>index = hash &amp; (capacity - 1)</code> maps a key into array slot <code>0..15</code>.</li>
-      <li><b>Collision rule (Java 8+):</b> colliding nodes form a linked list, then convert into a Red-Black Tree once bucket chain length hits <code>8</code> (and capacity &gt;= <code>64</code>).</li>
-      <li><b>Contract rule:</b> if <code>a.equals(b)</code> is true, <code>a.hashCode() == b.hashCode()</code> MUST be true — or <code>HashMap.get()</code> checks the wrong bucket!</li>
-    </ul></section>
-
-  <section><h2>3. Inside HashMap Bucket Lookup &amp; Resizing</h2>
-    <div class="arch">
-      <div class="lbl"><code>map.put(key, value)</code> Flow</div>
-      <div class="note">Use immutable keys like <code>String</code> or <code>Integer</code> so hashes never change while inside the Map.</div>
-      <div class="cols">
-        <div class="item"><b>1. Compute Hash</b><span><code>hash(key.hashCode())</code> spreads bits across array slots</span></div>
-        <div class="item"><b>2. Pick Bucket</b><span>Lands on slot <code>i</code>; if occupied, walk chain comparing keys via <code>equals()</code></span></div>
-        <div class="item"><b>3. Resize / Treeify</b><span>Size &gt; <code>16 * 0.75 = 12</code> doubles array to 32; 8+ collisions -&gt; Red-Black Tree</span></div>
-      </div>
-    </div></section>
-
-  <section><h2>4. HashMap vs LinkedHashMap vs TreeMap vs ConcurrentHashMap</h2>
+  <section><h2>1. Map and HashMap in one minute</h2>
+    <p class="def">A Map stores pairs: a key, and the value that belongs to that key. Each key can appear only once, and you fetch a value by giving its key. <code>HashMap</code> is the most used Map; it finds a key quickly by turning it into a number called a hash code.</p>
+    <p>Five facts identify a Map:</p>
+    <ol>
+      <li>Keys are unique. Putting a key that is already there replaces its value.</li>
+      <li>Values may repeat. Two keys can hold the same value.</li>
+      <li>You look up by key, not by position. There is no index <code>0</code>, <code>1</code>, <code>2</code>.</li>
+      <li><code>Map</code> is an interface. The classes you create are <code>HashMap</code>, <code>LinkedHashMap</code> and <code>TreeMap</code>.</li>
+      <li><code>Map</code> does not extend <code>Collection</code>. It is a separate part of the collections framework.</li>
+    </ol>
+    <p>The methods you will use every day:</p>
     <table>
-      <tr><th>Map Class</th><th>Order</th><th>Null Key / Values</th><th>Thread Safety</th></tr>
-      <tr><td><b><code>HashMap</code></b></td><td>Unordered</td><td>1 null key, many null values</td><td>Not thread-safe</td></tr>
-      <tr><td><b><code>LinkedHashMap</code></b></td><td>Insertion (or LRU access)</td><td>1 null key, many null values</td><td>Not thread-safe</td></tr>
-      <tr><td><b><code>TreeMap</code></b></td><td>Sorted by key</td><td>ZERO null keys (NPE), null values OK</td><td>Not thread-safe</td></tr>
-      <tr><td><b><code>ConcurrentHashMap</code></b></td><td>Unordered</td><td>ZERO null keys &amp; ZERO null values</td><td>Thread-safe (lock striping / CAS)</td></tr>
-    </table></section>
+      <tr><th>Method</th><th>What it does</th><th>What it returns</th></tr>
+      <tr><td><code>put(key, value)</code></td><td>Adds the pair, or replaces the value if the key exists</td><td>The old value, or <code>null</code> if the key is new</td></tr>
+      <tr><td><code>get(key)</code></td><td>Looks the key up</td><td>The value, or <code>null</code> if the key is missing</td></tr>
+      <tr><td><code>getOrDefault(key, fallback)</code></td><td>Looks the key up</td><td>The value, or <code>fallback</code> if the key is missing</td></tr>
+      <tr><td><code>containsKey(key)</code></td><td>Checks whether the key is present</td><td><code>true</code> or <code>false</code></td></tr>
+      <tr><td><code>remove(key)</code></td><td>Deletes the pair</td><td>The removed value, or <code>null</code></td></tr>
+      <tr><td><code>size()</code></td><td>Counts the pairs</td><td>An <code>int</code></td></tr>
+      <tr><td><code>keySet()</code></td><td>Gives all keys</td><td>A <code>Set</code> of keys</td></tr>
+      <tr><td><code>values()</code></td><td>Gives all values</td><td>A <code>Collection</code> of values</td></tr>
+      <tr><td><code>entrySet()</code></td><td>Gives all pairs</td><td>A <code>Set</code> of <code>Map.Entry</code> objects</td></tr>
+    </table>
+  </section>
 
-  <section><h2>5. Code example: pairing QKart user test data safely with Map &amp; overriding equals/hashCode</h2>
-<pre><code>import java.util.*;
+  <section><h2>2. A complete program</h2>
+    <p>A test needs the data for a login form. The key is the name of the field. The value is the text to type into it.</p>
+<pre data-file="Main.java" data-run="basics"><code>import java.util.HashMap;
+import java.util.Map;
 
-public class HashMapContractDemo {
-    static final class ItemKey {
-        final String sku;
-        ItemKey(String sku) { this.sku = sku; }
-        @Override public int hashCode() { return Objects.hash(sku); } // MUST match equals!
-        @Override public boolean equals(Object o) {
-            return (o instanceof ItemKey k) &amp;&amp; Objects.equals(sku, k.sku);
+public class Main {
+    public static void main(String[] args) {
+        // Key = field name, value = the text the test types into that field.
+        // The first type in &lt; &gt; is the key type, the second the value type. The
+        // variable has the interface type Map; the object is a HashMap. It starts empty.
+        Map&lt;String, String&gt; loginData = new HashMap&lt;&gt;();
+
+        // put stores one pair per call. Every key is new here, so size grows to 3.
+        loginData.put("username", "standard_user");
+        loginData.put("password", "secret_sauce");
+        loginData.put("browser", "chrome");
+
+        // get looks a value up by its key. size counts pairs, not keys plus values.
+        System.out.println("username = " + loginData.get("username"));
+        System.out.println("size     = " + loginData.size());
+
+        // The same key again: the value is replaced and the old one is returned.
+        // No new pair is added, so size stays 3: a Map never holds one key twice.
+        String old = loginData.put("browser", "firefox");
+        System.out.println("replaced = " + old);
+        System.out.println("browser  = " + loginData.get("browser"));
+        System.out.println("size     = " + loginData.size());
+
+        // A key that was never added. get returns null instead of throwing;
+        // containsKey asks only about presence; getOrDefault supplies a fallback
+        // value without changing the map.
+        System.out.println("timeout  = " + loginData.get("timeout"));
+        System.out.println("has key  = " + loginData.containsKey("timeout"));
+        System.out.println("default  = " + loginData.getOrDefault("timeout", "10"));
+
+        // remove deletes the whole pair for that key, so size drops to 2.
+        loginData.remove("browser");
+        System.out.println("size after remove = " + loginData.size());
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="basics" data-main="Main"><code class="bash">username = standard_user
+size     = 3
+replaced = chrome
+browser  = firefox
+size     = 3
+timeout  = null
+has key  = false
+default  = 10
+size after remove = 2</code></pre>
+  </section>
+
+  <section><h2>3. Code details explained</h2>
+    <p>The comments inside the program say what each line does. This section explains the ideas behind the program that the comments can only point at.</p>
+    <p><b>One key leads to one value.</b> A <code>Map</code> stores pairs, and the rule that makes it a map is that every key appears at most once. That is why the size stays 3 after the second <code>put("browser", ...)</code>: the key already existed, so the map replaced the value and handed the old one back instead of adding a second pair. Values have no such rule; two different keys may hold the same text. A <code>List</code> would have accepted a second <code>"browser"</code> entry, which is exactly what makes a list the wrong structure for form data.</p>
+    <p><b>How <code>get</code> finds the value without searching.</b> A <code>HashMap</code> keeps an internal array of buckets, 16 of them to begin with. When <code>put</code> runs, it calls <code>hashCode()</code> on the key, turns that number into an index in the array, and stores the pair in that bucket. When <code>get</code> runs, it repeats the same arithmetic on the key it was given, jumps straight to that bucket and compares with <code>equals</code>. So looking up <code>"username"</code> costs the same whether the map holds 3 pairs or 3,000. <code>String</code> implements <code>hashCode</code> and <code>equals</code> on its characters, which is why a key typed in the program matches a key read from a file. Section 5 walks through this with a traced example, and section 6 explains what breaks when a key class gets these two methods wrong.</p>
+    <p><b>Why the program never prints the whole map.</b> Iteration order of a <code>HashMap</code> is bucket order, which depends on the hash values and on the current array size, not on the order of the <code>put</code> calls. Printing <code>loginData</code> might show <code>browser</code> first today and <code>password</code> first after one more entry. A test that asserts on that order is unstable by design. Section 7 shows <code>LinkedHashMap</code>, which keeps insertion order, and <code>TreeMap</code>, which keeps keys sorted, for the cases where order matters.</p>
+    <p><b><code>null</code> from <code>get</code> is a design choice and a trap.</b> A missing key does not throw; <code>get</code> returns <code>null</code>, and the program carries on. The failure appears later, when something calls a method on that <code>null</code>, for example <code>driver.findElement(...).sendKeys(loginData.get("timeout"))</code>, which throws a <code>NullPointerException</code> far from the line that caused it. <code>containsKey</code> tells a missing key apart from a key whose stored value is <code>null</code>, and <code>getOrDefault</code> gives a fallback without touching the map. In a Selenium framework the common pattern is to read test data into a map and fail fast with a clear message when a required key is absent; section 9 shows it.</p>
+  </section>
+
+  <section><h2>4. Reading every pair: keySet, values, entrySet</h2>
+    <p>A Map gives you three views of its content: all keys, all values, or all pairs. A pair is an object of type <code>Map.Entry</code>, with the methods <code>getKey()</code> and <code>getValue()</code>. This program uses a <code>LinkedHashMap</code>, which keeps the pairs in the order they were added, so the printed order is always the same.</p>
+<pre data-file="Main.java" data-run="iterate"><code>import java.util.LinkedHashMap;
+import java.util.Map;
+
+public class Main {
+    public static void main(String[] args) {
+        // Expected text of each field on the page, in the order we want to report it.
+        Map&lt;String, String&gt; expected = new LinkedHashMap&lt;&gt;();
+        expected.put("title", "Products");
+        expected.put("user", "standard_user");
+        expected.put("items", "6");
+
+        System.out.println("keys   : " + expected.keySet());
+        System.out.println("values : " + expected.values());
+
+        // 1. Loop over the keys and ask the map for each value.
+        for (String field : expected.keySet()) {
+            System.out.println(field + " -&gt; " + expected.get(field));
         }
+
+        // 2. Loop over the pairs: key and value arrive together.
+        for (Map.Entry&lt;String, String&gt; entry : expected.entrySet()) {
+            System.out.println(entry.getKey() + " = " + entry.getValue());
+        }
+
+        // 3. forEach with a lambda: the two names stand for key and value.
+        expected.forEach((field, text) -&gt; System.out.println(field + " : " + text));
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="iterate" data-main="Main"><code class="bash">keys   : [title, user, items]
+values : [Products, standard_user, 6]
+title -&gt; Products
+user -&gt; standard_user
+items -&gt; 6
+title = Products
+user = standard_user
+items = 6
+title : Products
+user : standard_user
+items : 6</code></pre>
+    <table>
+      <tr><th>Way</th><th>Use it when</th></tr>
+      <tr><td><code>for (String k : map.keySet())</code></td><td>You need only the keys. Calling <code>map.get(k)</code> inside the loop works but does a second lookup for every key.</td></tr>
+      <tr><td><code>for (V v : map.values())</code></td><td>You need only the values.</td></tr>
+      <tr><td><code>for (Map.Entry&lt;K, V&gt; e : map.entrySet())</code></td><td>You need key and value. This is the usual answer to "how do you iterate a Map", because each pair is read once.</td></tr>
+      <tr><td><code>map.forEach((k, v) -&gt; ...)</code></td><td>The same as <code>entrySet()</code>, written shorter. Lambdas are explained in <a href="java-lambdas-streams-optional.html">5.6 Java 8+ Lambdas, Functional Interfaces, Streams &amp; Optional</a>.</td></tr>
+    </table>
+
+    <h3>Counting with a Map</h3>
+    <p>A very common interview task is "count how many times each item occurs". The item is the key and the count is the value. <code>getOrDefault</code> supplies <code>0</code> the first time an item is seen. The program uses a <code>TreeMap</code>, which keeps its keys sorted, so it is safe to print.</p>
+<pre data-file="Main.java" data-run="count"><code>import java.util.Map;
+import java.util.TreeMap;
+
+public class Main {
+    public static void main(String[] args) {
+        String[] results = {"PASS", "FAIL", "PASS", "SKIP", "PASS", "FAIL"};
+
+        Map&lt;String, Integer&gt; counts = new TreeMap&lt;&gt;();
+        for (String status : results) {
+            // Count so far (0 if this status is new), plus one.
+            counts.put(status, counts.getOrDefault(status, 0) + 1);
+        }
+
+        System.out.println(counts);
+        System.out.println("passed: " + counts.get("PASS"));
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="count" data-main="Main"><code class="bash">{FAIL=2, PASS=3, SKIP=1}
+passed: 3</code></pre>
+    <p>The same pattern counts the characters of a string or the words of a sentence: loop, then <code>put(key, getOrDefault(key, 0) + 1)</code>.</p>
+  </section>
+
+  <section><h2>5. How HashMap works inside</h2>
+    <p>A <code>HashMap</code> keeps its pairs in an array. Each slot of that array is called a bucket. To decide which bucket a pair goes into, <code>HashMap</code> uses the key's hash code. A hash code is an <code>int</code> that every Java object can produce through its <code>hashCode()</code> method. Turning a key into that number is called hashing.</p>
+    <div class="arch"><div class="lbl">map.put(key, value)</div><div class="note">get(key) follows steps 1 to 3 and returns the value it finds, or null.</div><div class="cols"><div class="item"><b>1. Hash</b><span>Call key.hashCode() to get a number</span></div><div class="item"><b>2. Bucket</b><span>Turn the number into a bucket index</span></div><div class="item"><b>3. Compare</b><span>Check the keys already in that bucket with equals()</span></div><div class="item"><b>4. Store</b><span>Equal key found: replace its value. Otherwise add a new pair to the bucket</span></div></div></div>
+    <p>The next program proves the order of these steps. Its key class prints a line whenever <code>hashCode()</code> or <code>equals()</code> is called.</p>
+<pre data-file="SkuKey.java" data-run="trace"><code>public class SkuKey {
+
+    private final String sku;
+
+    public SkuKey(String sku) {
+        this.sku = sku;
+    }
+
+    @Override
+    public int hashCode() {
+        System.out.println("  hashCode() called on " + sku);
+        return sku.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        System.out.println("  equals() called on " + sku);
+        return other instanceof SkuKey &amp;&amp; sku.equals(((SkuKey) other).sku);
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="trace"><code>import java.util.HashMap;
+import java.util.Map;
+
+public class Main {
+    public static void main(String[] args) {
+        Map&lt;SkuKey, String&gt; prices = new HashMap&lt;&gt;();
+
+        System.out.println("put:");
+        prices.put(new SkuKey("SKU-1"), "$29.99");
+
+        System.out.println("get:");
+        String price = prices.get(new SkuKey("SKU-1"));
+
+        System.out.println("result: " + price);
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="trace" data-main="Main"><code class="bash">put:
+  hashCode() called on SKU-1
+get:
+  hashCode() called on SKU-1
+  equals() called on SKU-1
+result: $29.99</code></pre>
+    <p><code>put</code> needed only <code>hashCode()</code>, because the bucket was empty and there was nothing to compare with. <code>get</code> called <code>hashCode()</code> to find the bucket, then <code>equals()</code> to confirm that the key sitting there is the one being asked for. So <code>hashCode()</code> chooses the bucket and <code>equals()</code> chooses the pair inside the bucket.</p>
+
+    <h3>Buckets, capacity and load factor</h3>
+    <table>
+      <tr><th>Term</th><th>Meaning</th><th>Default</th></tr>
+      <tr><td>Capacity</td><td>The number of buckets in the array</td><td>16</td></tr>
+      <tr><td>Bucket index</td><td>Computed from the hash as <code>hash &amp; (capacity - 1)</code>, which gives a number from 0 to capacity - 1</td><td>0 to 15</td></tr>
+      <tr><td>Load factor</td><td>How full the map may get before it grows</td><td>0.75</td></tr>
+      <tr><td>Resize (rehashing)</td><td>When the number of pairs goes above capacity &times; load factor, the array doubles and the pairs are spread over the new buckets</td><td>Above 12 pairs, 16 buckets become 32</td></tr>
+    </table>
+    <p>Because a lookup goes straight to one bucket, <code>get</code> and <code>put</code> take about the same time whether the map holds ten pairs or a million. This is written as O(1) on average.</p>
+
+    <h3>Collisions</h3>
+    <p>A collision happens when two different keys land in the same bucket. This is normal: there are far more possible keys than buckets. The bucket then holds several pairs, linked one after another, and <code>equals()</code> is used to find the right one. Since Java 8, a bucket that grows beyond 8 pairs is converted from a linked list into a balanced tree (a red-black tree), provided the map has at least 64 buckets. Searching a tree is faster than walking a long list.</p>
+    <p>The class below forces every key into one bucket by returning the same hash code for all of them. The map still gives correct answers, because <code>equals()</code> tells the keys apart.</p>
+<pre data-file="Sku.java" data-run="collide"><code>public class Sku {
+
+    private final String code;
+
+    public Sku(String code) {
+        this.code = code;
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof Sku &amp;&amp; code.equals(((Sku) other).code);
+    }
+
+    // Legal but poor: every Sku reports the same number,
+    // so every Sku lands in the same bucket.
+    @Override
+    public int hashCode() {
+        return 1;
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="collide"><code>import java.util.HashMap;
+import java.util.Map;
+
+public class Main {
+    public static void main(String[] args) {
+        Map&lt;Sku, String&gt; names = new HashMap&lt;&gt;();
+        names.put(new Sku("A-1"), "Backpack");
+        names.put(new Sku("B-2"), "Bike Light");
+        names.put(new Sku("C-3"), "Bolt T-Shirt");
+
+        System.out.println("size : " + names.size());
+        System.out.println("B-2  : " + names.get(new Sku("B-2")));
+        System.out.println("C-3  : " + names.get(new Sku("C-3")));
+        System.out.println("Z-9  : " + names.get(new Sku("Z-9")));
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="collide" data-main="Main"><code class="bash">size : 3
+B-2  : Bike Light
+C-3  : Bolt T-Shirt
+Z-9  : null</code></pre>
+    <p>A constant hash code is correct but slow: every lookup has to search one crowded bucket. A good <code>hashCode()</code> spreads keys over many buckets.</p>
+  </section>
+
+  <section><h2>6. The equals/hashCode contract</h2>
+    <p>Every class inherits <code>equals()</code> and <code>hashCode()</code> from <code>Object</code>. The inherited <code>equals()</code> is true only when both sides are the very same object. The inherited <code>hashCode()</code> is a number tied to that one object. Two separate objects with the same field values are therefore not equal, and they report different hash codes.</p>
+    <p>For a class to work as a <code>HashMap</code> key or inside a <code>HashSet</code>, it must follow the contract between the two methods:</p>
+    <ol>
+      <li>If <code>a.equals(b)</code> is true, then <code>a.hashCode()</code> and <code>b.hashCode()</code> must be the same number.</li>
+      <li>The reverse is not required. Two objects with the same hash code may be unequal; that is only a collision.</li>
+      <li>While an object's fields do not change, <code>hashCode()</code> must keep returning the same number.</li>
+    </ol>
+    <p>In practice: when you override one of the two methods, override the other, and build both from the same fields.</p>
+
+    <h3>The contract broken</h3>
+    <p><code>ProductKey</code> below overrides neither method.</p>
+<pre data-file="ProductKey.java" data-run="broken"><code>public class ProductKey {
+
+    private final String sku;
+
+    public ProductKey(String sku) {
+        this.sku = sku;
+    }
+    // No equals() and no hashCode(): the versions inherited from Object are used.
+}</code></pre>
+<pre data-file="Main.java" data-run="broken"><code>import java.util.HashMap;
+import java.util.Map;
+
+public class Main {
+    public static void main(String[] args) {
+        Map&lt;ProductKey, String&gt; prices = new HashMap&lt;&gt;();
+        prices.put(new ProductKey("SKU-1"), "$29.99");
+
+        // A second object with the same sku. To a person it is the same key.
+        ProductKey sameSku = new ProductKey("SKU-1");
+
+        System.out.println("get         : " + prices.get(sameSku));
+        System.out.println("containsKey : " + prices.containsKey(sameSku));
+
+        prices.put(sameSku, "$31.00");
+        System.out.println("size        : " + prices.size());
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="broken" data-main="Main"><code class="bash">get         : null
+containsKey : false
+size        : 2</code></pre>
+    <p>The map cannot find the price, and it now holds two pairs for what should be one product. No exception is thrown, which makes this bug hard to notice.</p>
+
+    <h3>The contract kept</h3>
+    <p>The fix is in the key class only. <code>Main.java</code> is unchanged.</p>
+<pre data-file="ProductKey.java" data-run="fixed"><code>import java.util.Objects;
+
+public class ProductKey {
+
+    private final String sku;
+
+    public ProductKey(String sku) {
+        this.sku = sku;
+    }
+
+    // Two keys are equal when their sku text is equal.
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
+        if (!(other instanceof ProductKey)) {
+            return false;
+        }
+        ProductKey that = (ProductKey) other;
+        return sku.equals(that.sku);
+    }
+
+    // Built from the same field as equals(), so equal keys report the same number.
+    @Override
+    public int hashCode() {
+        return Objects.hash(sku);
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="fixed"><code>import java.util.HashMap;
+import java.util.Map;
+
+public class Main {
+    public static void main(String[] args) {
+        Map&lt;ProductKey, String&gt; prices = new HashMap&lt;&gt;();
+        prices.put(new ProductKey("SKU-1"), "$29.99");
+
+        // A second object with the same sku. To a person it is the same key.
+        ProductKey sameSku = new ProductKey("SKU-1");
+
+        System.out.println("get         : " + prices.get(sameSku));
+        System.out.println("containsKey : " + prices.containsKey(sameSku));
+
+        prices.put(sameSku, "$31.00");
+        System.out.println("size        : " + prices.size());
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="fixed" data-main="Main"><code class="bash">get         : $29.99
+containsKey : true
+size        : 1</code></pre>
+    <table>
+      <tr><th>What the key class overrides</th><th>What <code>get(equalKey)</code> does</th><th>Result</th></tr>
+      <tr><td>Neither method</td><td>Different hash code, and <code>equals()</code> is false for a different object</td><td>Not found</td></tr>
+      <tr><td>Only <code>equals()</code></td><td>The two objects report different hash codes, so the search goes to the wrong place and <code>equals()</code> is never reached</td><td>Not found</td></tr>
+      <tr><td>Only <code>hashCode()</code></td><td>Right bucket, but the inherited <code>equals()</code> says the two objects differ</td><td>Not found</td></tr>
+      <tr><td>Both, from the same fields</td><td>Right bucket, and <code>equals()</code> confirms the key</td><td>Found</td></tr>
+    </table>
+    <p><code>String</code>, <code>Integer</code> and the other wrapper classes already override both methods correctly, and their objects cannot change after creation. That is why they are the usual key types. You need to write the two methods only for your own key classes. An IDE can generate them, and a <code>record</code> gets them automatically.</p>
+  </section>
+
+  <section><h2>7. HashMap vs LinkedHashMap vs TreeMap</h2>
+    <p>The three classes offer the same methods. They differ in the order in which they hand back their pairs.</p>
+<pre data-file="Main.java" data-run="order"><code>import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.TreeMap;
+
+public class Main {
+
+    // Adds the same four pairs, in the same order, to any Map.
+    static void fill(Map&lt;String, String&gt; map) {
+        map.put("username", "standard_user");
+        map.put("password", "secret_sauce");
+        map.put("browser", "chrome");
+        map.put("env", "qa");
     }
 
     public static void main(String[] args) {
-        Map&lt;ItemKey, Double&gt; prices = new HashMap&lt;&gt;();
-        prices.put(new ItemKey("SHOE-01"), 49.99);
-        Double p = prices.get(new ItemKey("SHOE-01")); // finds 49.99 ONLY because hashCode+equals match!
-        System.out.println("Price = " + p);
+        Map&lt;String, String&gt; linked = new LinkedHashMap&lt;&gt;();
+        Map&lt;String, String&gt; tree = new TreeMap&lt;&gt;();
+        fill(linked);
+        fill(tree);
+
+        System.out.println("LinkedHashMap: " + linked);
+        System.out.println("TreeMap      : " + tree);
     }
-}</code></pre></section>
-
-  <section><h2>6. Execution flow, step by step</h2>
-    <ol>
-      <li>Calling <code>prices.put(new ItemKey("SHOE-01"), 49.99)</code> computes <code>Objects.hash("SHOE-01")</code> to pick bucket slot <code>i</code>.</li>
-      <li>When looking up with a brand-new <code>new ItemKey("SHOE-01")</code> instance, <code>get()</code> computes the identical hash to land on the same slot <code>i</code>.</li>
-      <li>Inside slot <code>i</code>, <code>equals()</code> compares <code>"SHOE-01"</code> strings and returns <code>49.99</code>.</li>
-      <li>Had <code>hashCode()</code> not been overridden, the two objects would hash to different buckets and <code>get()</code> would wrongly return <code>null</code>!</li>
-      <li>Once entries pass <code>12</code> (75% of <code>16</code>), <code>HashMap</code> doubles capacity to <code>32</code> and rehashes keys.</li>
-    </ol></section>
-
-  <section><h2>7. Real-life analogy: coat-check cubbies sorted by last initial</h2>
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="order" data-main="Main"><code class="bash">LinkedHashMap: {username=standard_user, password=secret_sauce, browser=chrome, env=qa}
+TreeMap      : {browser=chrome, env=qa, password=secret_sauce, username=standard_user}</code></pre>
+    <p>A <code>HashMap</code> filled the same way holds the same four pairs, but the order in which it prints them follows the buckets, not the order of insertion. Java does not promise that order, and it can change when the map grows.</p>
     <table>
-      <tr><th>Coat Check</th><th>Java</th></tr>
-      <tr><td>16 numbered cubbyholes labeled 0..15</td><td><code>HashMap</code> bucket array</td></tr>
-      <tr><td>Rule routing "Smith" to cubby #7 quickly</td><td><code>hashCode()</code> + bucket index</td></tr>
-      <tr><td>Reading the exact ticket inside cubby #7 when 2 guests both have "S"</td><td>Collision chaining + <code>equals()</code> check</td></tr>
-      <tr><td>Switching from messy bin to sorted divider inside cubby #7 after 8 coats pile up</td><td>Java 8 Red-Black Tree (<code>TREEIFY_THRESHOLD=8</code>)</td></tr>
-    </table></section>
-
-  <section><h2>8. Why it matters</h2>
-    <p>O(1) key-value lookup underpins caches, config tables, and object deduplication — yet breaking the <code>hashCode/equals</code> pair creates invisible ghost keys.</p>
-    <p><b>SDET link:</b> Framework configs load into <code>Map&lt;String, String&gt;</code>, Excel rows map column header -&gt; value per row via <code>LinkedHashMap</code> (keeping sheet column order!), and parallel test caches require <code>ConcurrentHashMap</code> instead of unsynchronized <code>HashMap</code>.</p></section>
-
-  <section><h2>9. Quick test</h2>
-    <p>What happens if two objects satisfy <code>a.equals(b) == true</code> but return different <code>hashCode()</code> integers? <b><code>HashMap.get(b)</code> searches a different bucket and fails to find key <code>a</code>!</b></p></section>
-
-  <section><h2>10. Mini glossary</h2>
-    <table>
-      <tr><th>Term</th><th>Plain meaning</th></tr>
-      <tr><td>Bucket</td><td>Single slot inside <code>HashMap</code>'s backing table storing colliding nodes</td></tr>
-      <tr><td>Load factor (0.75)</td><td>Threshold ratio triggering table doubling when <code>size &gt; capacity * 0.75</code></td></tr>
-      <tr><td>Hash collision</td><td>Two unequal keys mapping onto the same bucket index</td></tr>
-      <tr><td>Treeification</td><td>Converting an 8+ node collision list into a balanced Red-Black Tree (Java 8+)</td></tr>
-      <tr><td>ConcurrentHashMap</td><td>Thread-safe Map locking only affected buckets and forbidding null keys/values</td></tr>
+      <tr><th></th><th>HashMap</th><th>LinkedHashMap</th><th>TreeMap</th></tr>
+      <tr><td>Order of the pairs</td><td>No guaranteed order</td><td>Insertion order (it can also be set to access order through a constructor argument)</td><td>Sorted by key</td></tr>
+      <tr><td>Built on</td><td>Buckets</td><td>Buckets, plus a linked list that remembers the order</td><td>A red-black tree</td></tr>
+      <tr><td>Speed of <code>get</code> and <code>put</code></td><td>O(1) on average</td><td>O(1) on average</td><td>O(log n)</td></tr>
+      <tr><td><code>null</code> key</td><td>One allowed</td><td>One allowed</td><td>Not allowed: <code>NullPointerException</code></td></tr>
+      <tr><td><code>null</code> values</td><td>Allowed</td><td>Allowed</td><td>Allowed</td></tr>
+      <tr><td>What the key class needs</td><td><code>equals()</code> and <code>hashCode()</code></td><td><code>equals()</code> and <code>hashCode()</code></td><td>To be <code>Comparable</code>, or a <code>Comparator</code> given to the constructor</td></tr>
+      <tr><td>Choose it when</td><td>Order does not matter</td><td>You print, report or compare in insertion order, for example the columns of an Excel row</td><td>You need the keys sorted</td></tr>
     </table>
-    <p>&larr; Previous: <a href="java-set-hashset-linkedhashset-treeset.html">5.3 Set: HashSet vs LinkedHashSet vs TreeSet</a> &middot; Next: <a href="java-sorting-comparable-comparator-iterators.html">5.5 Sorting (Comparable vs Comparator) &amp; Iterators &rarr;</a></p></section>
+    <p><code>Comparable</code> and <code>Comparator</code> are the subject of <a href="java-sorting-comparable-comparator-iterators.html">5.5 Sorting (Comparable vs Comparator) &amp; Fail-Fast Iterators</a>.</p>
 
-  <section><h2>11. Q&amp;A</h2>
-    <p><a class="qa-chip" href="interview-j5-4-qa.html"><span class="tag Interview">Interview</span>J5.4 Question Bank (21 Questions) &rarr;</a></p></section>
+    <h3>null keys and null values</h3>
+<pre data-file="Main.java" data-run="nulls"><code>import java.util.HashMap;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+
+public class Main {
+    public static void main(String[] args) {
+        Map&lt;String, String&gt; hash = new HashMap&lt;&gt;();
+        hash.put(null, "stored under the null key");
+        hash.put("note", null);
+
+        System.out.println("null key           : " + hash.get(null));
+        System.out.println("get(note)          : " + hash.get("note"));
+        System.out.println("get(other)         : " + hash.get("other"));
+        System.out.println("containsKey(note)  : " + hash.containsKey("note"));
+        System.out.println("containsKey(other) : " + hash.containsKey("other"));
+
+        try {
+            new TreeMap&lt;String, String&gt;().put(null, "x");
+        } catch (NullPointerException e) {
+            System.out.println("TreeMap null key   : " + e.getClass().getSimpleName());
+        }
+        try {
+            new ConcurrentHashMap&lt;String, String&gt;().put("note", null);
+        } catch (NullPointerException e) {
+            System.out.println("ConcurrentHashMap null value : " + e.getClass().getSimpleName());
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="nulls" data-main="Main"><code class="bash">null key           : stored under the null key
+get(note)          : null
+get(other)         : null
+containsKey(note)  : true
+containsKey(other) : false
+TreeMap null key   : NullPointerException
+ConcurrentHashMap null value : NullPointerException</code></pre>
+    <p><code>get("note")</code> and <code>get("other")</code> both print <code>null</code>, for different reasons: one key holds a <code>null</code> value, the other key does not exist. Only <code>containsKey</code> shows the difference. A <code>HashMap</code> can hold one <code>null</code> key because keys are unique; it is kept in bucket 0. A <code>TreeMap</code> has to compare keys to sort them, and <code>null</code> cannot be compared.</p>
+  </section>
+
+  <section><h2>8. HashMap vs Hashtable vs ConcurrentHashMap</h2>
+    <p>These three differ in what happens when several threads use the same map at once. A thread is one path of execution; parallel tests run in several threads. A class is called thread-safe when several threads can use one object of it at the same time without corrupting it.</p>
+    <table>
+      <tr><th></th><th>HashMap</th><th>Hashtable</th><th>ConcurrentHashMap</th></tr>
+      <tr><td>Thread-safe</td><td>No</td><td>Yes</td><td>Yes</td></tr>
+      <tr><td>How</td><td>No locking at all</td><td>Every method is <code>synchronized</code>, so one thread at a time uses the whole map</td><td>A write locks only the bucket it changes; reads do not wait for a lock</td></tr>
+      <tr><td>Speed with many threads</td><td>Fast, but the results can be wrong</td><td>Slow, threads queue up</td><td>Fast and correct</td></tr>
+      <tr><td><code>null</code> key</td><td>One allowed</td><td>Not allowed</td><td>Not allowed</td></tr>
+      <tr><td><code>null</code> values</td><td>Allowed</td><td>Not allowed</td><td>Not allowed</td></tr>
+      <tr><td>Changing the map while looping over it</td><td><code>ConcurrentModificationException</code></td><td><code>ConcurrentModificationException</code> from its iterators</td><td>No exception</td></tr>
+      <tr><td>Status</td><td>The default choice in one thread</td><td>Legacy class from the first Java version; avoid in new code</td><td>The choice for a map shared between threads</td></tr>
+    </table>
+    <p>Two related facts come up in interviews. <code>Collections.synchronizedMap(map)</code> wraps any map so that every call is locked, much like <code>Hashtable</code>. And <code>java.util.Properties</code>, the class that reads <code>.properties</code> files, is a subclass of <code>Hashtable</code>.</p>
+  </section>
+
+  <section><h2>9. Maps in a Selenium framework</h2>
+    <p>Maps appear in three places in almost every framework: browser settings, test data, and expected values. The first class builds the browser.</p>
+<pre data-file="DriverFactory.java" data-run="selmap" data-stubs="selenium"><code>import java.util.HashMap;
+import java.util.Map;
+import org.openqa.selenium.Capabilities;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.remote.RemoteWebDriver;
+
+public class DriverFactory {
+
+    public static WebDriver createChrome() {
+        // Chrome preferences travel to the browser as a Map.
+        Map&lt;String, Object&gt; prefs = new HashMap&lt;&gt;();
+        prefs.put("credentials_enable_service", false);
+        prefs.put("profile.password_manager_enabled", false);
+
+        ChromeOptions options = new ChromeOptions();
+        options.setExperimentalOption("prefs", prefs);
+        return new ChromeDriver(options);
+    }
+
+    // The capabilities of the running session, read as a Map.
+    public static String browserName(WebDriver driver) {
+        Capabilities caps = ((RemoteWebDriver) driver).getCapabilities();
+        Map&lt;String, Object&gt; capMap = caps.asMap();
+        return String.valueOf(capMap.get("browserName"));
+    }
+}</code></pre>
+<pre data-file="LoginMapTest.java" data-run="selmap" data-stubs="selenium"><code>import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.testng.Assert;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+
+public class LoginMapTest {
+
+    private WebDriver driver;
+
+    @BeforeMethod
+    public void setUp() {
+        driver = DriverFactory.createChrome();
+        driver.get("https://www.saucedemo.com");
+    }
+
+    @Test
+    public void standardUserLandsOnProducts() {
+        // Test data: field name -&gt; text to type.
+        Map&lt;String, String&gt; user = new HashMap&lt;&gt;();
+        user.put("username", "standard_user");
+        user.put("password", "secret_sauce");
+
+        driver.findElement(By.id("user-name")).sendKeys(user.get("username"));
+        driver.findElement(By.id("password")).sendKeys(user.get("password"));
+        driver.findElement(By.id("login-button")).click();
+
+        // Expected values, and the actual values read from the page under the same keys.
+        Map&lt;String, String&gt; expected = new LinkedHashMap&lt;&gt;();
+        expected.put("title", "Products");
+        expected.put("url", "https://www.saucedemo.com/inventory.html");
+
+        Map&lt;String, String&gt; actual = new LinkedHashMap&lt;&gt;();
+        actual.put("title", driver.findElement(By.cssSelector(".title")).getText());
+        actual.put("url", driver.getCurrentUrl());
+
+        Assert.assertEquals(actual, expected);
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void tearDown() {
+        driver.quit();
+    }
+}</code></pre>
+    <table>
+      <tr><th>Line</th><th>Why it matters</th></tr>
+      <tr><td><code>Map&lt;String, Object&gt; prefs</code></td><td>The values have different types (<code>false</code>, text, numbers), so the value type is <code>Object</code>. The keys are setting names that Chrome understands.</td></tr>
+      <tr><td><code>options.setExperimentalOption("prefs", prefs);</code></td><td>Selenium takes a whole Map as one option. These two preferences switch off Chrome's "save password" prompt, which would otherwise cover the page.</td></tr>
+      <tr><td><code>caps.asMap()</code></td><td>Capabilities are name and value pairs that describe the browser session. Reading them as a Map lets a report print the browser name and version.</td></tr>
+      <tr><td><code>user.get("username")</code></td><td>The test reads its data by name. The same test method can run with another Map for another user.</td></tr>
+      <tr><td><code>new LinkedHashMap&lt;&gt;()</code> for expected and actual</td><td>When the assertion fails, both maps are printed in the same, readable order.</td></tr>
+      <tr><td><code>Assert.assertEquals(actual, expected);</code></td><td>Two maps are equal when they hold the same pairs. One assertion checks every field, and <code>String</code> keys and values already have correct <code>equals()</code> and <code>hashCode()</code>.</td></tr>
+    </table>
+
+    <h3>Configuration as a Map</h3>
+    <p>Framework settings usually live in a <code>.properties</code> file. This plain Java program reads such text and copies it into a <code>Map&lt;String, String&gt;</code>. In a framework the text comes from the file; reading files is covered in <a href="java-file-io-properties-json-poi.html">6.3 File I/O: Properties, JSON &amp; Apache POI (Excel)</a>.</p>
+<pre data-file="Main.java" data-run="config"><code>import java.io.IOException;
+import java.io.StringReader;
+import java.util.Map;
+import java.util.Properties;
+import java.util.TreeMap;
+
+public class Main {
+    public static void main(String[] args) throws IOException {
+        // In a framework this text is the content of config.properties.
+        String fileText = "browser=chrome\nbaseUrl=https://www.saucedemo.com\ntimeout=10\n";
+
+        Properties props = new Properties();
+        props.load(new StringReader(fileText));
+
+        // Copy every setting into a Map. TreeMap keeps the keys sorted.
+        Map&lt;String, String&gt; config = new TreeMap&lt;&gt;();
+        for (String name : props.stringPropertyNames()) {
+            config.put(name, props.getProperty(name));
+        }
+
+        System.out.println(config);
+        int timeout = Integer.parseInt(config.getOrDefault("timeout", "30"));
+        System.out.println("timeout seconds: " + timeout);
+        System.out.println("headless: " + config.getOrDefault("headless", "false"));
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="config" data-main="Main"><code class="bash">{baseUrl=https://www.saucedemo.com, browser=chrome, timeout=10}
+timeout seconds: 10
+headless: false</code></pre>
+    <p>Where maps appear in everyday automation code:</p>
+    <table>
+      <tr><th>Situation</th><th>Map used</th><th>Typical class</th></tr>
+      <tr><td>One row of test data, column name to cell value</td><td><code>Map&lt;String, String&gt;</code></td><td><code>LinkedHashMap</code>, to keep the column order of the sheet</td></tr>
+      <tr><td>Expected text of each field on a page</td><td><code>Map&lt;String, String&gt;</code></td><td><code>LinkedHashMap</code></td></tr>
+      <tr><td>Chrome preferences for <code>setExperimentalOption("prefs", ...)</code></td><td><code>Map&lt;String, Object&gt;</code></td><td><code>HashMap</code></td></tr>
+      <tr><td>Capabilities of the session, <code>caps.asMap()</code></td><td><code>Map&lt;String, Object&gt;</code></td><td>Supplied by Selenium</td></tr>
+      <tr><td>Environment variables, <code>System.getenv()</code></td><td><code>Map&lt;String, String&gt;</code></td><td>Supplied by Java</td></tr>
+      <tr><td>Data shared by tests that run in parallel</td><td><code>Map&lt;String, Object&gt;</code></td><td><code>ConcurrentHashMap</code></td></tr>
+    </table>
+  </section>
+
+  <section><h2>10. Common mistakes</h2>
+    <p>The first mistake is changing a key after it has been put into the map. The key class below follows the contract, but its field is not <code>final</code>.</p>
+<pre data-file="TestCase.java" data-run="mutable"><code>import java.util.Objects;
+
+public class TestCase {
+
+    String id;      // not final: it can change after the object is created
+
+    public TestCase(String id) {
+        this.id = id;
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof TestCase &amp;&amp; id.equals(((TestCase) other).id);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(id);
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="mutable"><code>import java.util.HashMap;
+import java.util.Map;
+
+public class Main {
+    public static void main(String[] args) {
+        Map&lt;TestCase, String&gt; status = new HashMap&lt;&gt;();
+        TestCase login = new TestCase("TC-1");
+        status.put(login, "PASS");
+        System.out.println("before change : " + status.get(login));
+
+        login.id = "TC-2";      // the key changes while it sits inside the map
+
+        System.out.println("after change  : " + status.get(login));
+        System.out.println("old id        : " + status.get(new TestCase("TC-1")));
+        System.out.println("size          : " + status.size());
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="mutable" data-main="Main"><code class="bash">before change : PASS
+after change  : null
+old id        : null
+size          : 1</code></pre>
+    <p>The pair is still in the map, but nothing can reach it. The map filed it under the hash code of <code>TC-1</code>. A search with the changed key uses the hash code of <code>TC-2</code>. A search with a fresh <code>TC-1</code> key reaches the right bucket, but <code>equals()</code> now compares with <code>TC-2</code> and fails.</p>
+    <p>The second mistake produces a real exception. <code>get</code> returns <code>null</code> for a missing key, and Java cannot turn <code>null</code> into an <code>int</code>:</p>
+<pre data-file="Main.java" data-run="unbox"><code>import java.util.HashMap;
+import java.util.Map;
+
+public class Main {
+    public static void main(String[] args) {
+        Map&lt;String, Integer&gt; timeouts = new HashMap&lt;&gt;();
+        timeouts.put("implicit", 5);
+
+        try {
+            int pageLoad = timeouts.get("pageLoad");    // key is missing
+            System.out.println(pageLoad);
+        } catch (NullPointerException e) {
+            System.out.println(e.getClass().getSimpleName());
+            System.out.println(e.getMessage());
+        }
+
+        int safe = timeouts.getOrDefault("pageLoad", 30);
+        System.out.println("with default: " + safe);
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="unbox" data-main="Main"><code class="bash">NullPointerException
+Cannot invoke "java.lang.Integer.intValue()" because the return value of "java.util.Map.get(Object)" is null
+with default: 30</code></pre>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Using your own class as a key without <code>equals()</code> and <code>hashCode()</code></td><td><code>get</code> returns <code>null</code> for an equal key and the map collects duplicates. No error is shown.</td><td>Override both methods from the same fields, or use a <code>record</code></td></tr>
+      <tr><td>Overriding <code>equals()</code> but not <code>hashCode()</code></td><td>Equal keys report different hash codes, so lookups fail</td><td>Always override the two together</td></tr>
+      <tr><td>Changing a key's fields after <code>put</code></td><td>The pair stays in the map but can no longer be found</td><td>Make key fields <code>final</code>; prefer <code>String</code> or <code>Integer</code> keys</td></tr>
+      <tr><td><code>int t = map.get("missing");</code></td><td><code>NullPointerException</code>: <code>Cannot invoke "java.lang.Integer.intValue()" because the return value of "java.util.Map.get(Object)" is null</code></td><td><code>getOrDefault</code>, or check <code>containsKey</code> first</td></tr>
+      <tr><td>Calling a method on the result of <code>get</code> without a check, such as <code>map.get("user").trim()</code></td><td><code>NullPointerException</code> when the key is missing</td><td>Check for <code>null</code>, or use <code>getOrDefault</code></td></tr>
+      <tr><td>Asserting on the printed order of a <code>HashMap</code></td><td>The test passes on one run or machine and fails on another</td><td><code>LinkedHashMap</code> for insertion order, <code>TreeMap</code> for sorted order</td></tr>
+      <tr><td>Putting a <code>null</code> key into a <code>TreeMap</code>, or any <code>null</code> into a <code>ConcurrentHashMap</code></td><td><code>NullPointerException</code></td><td>Do not store <code>null</code> there; leave the pair out</td></tr>
+      <tr><td>Calling <code>map.remove(key)</code> inside a for-each loop over <code>map.keySet()</code></td><td><code>ConcurrentModificationException</code></td><td>Remove through the iterator or with <code>removeIf</code>; see <a href="java-sorting-comparable-comparator-iterators.html">5.5 Sorting (Comparable vs Comparator) &amp; Fail-Fast Iterators</a></td></tr>
+      <tr><td>Sharing one <code>HashMap</code> between parallel tests</td><td>Lost or wrong values, at random</td><td><code>ConcurrentHashMap</code></td></tr>
+    </table>
+  </section>
+
+  <section><h2>11. Rules to remember</h2>
+    <ol>
+      <li>A Map holds key and value pairs. Keys are unique; values may repeat.</li>
+      <li><code>put</code> on an existing key replaces the value and returns the old one.</li>
+      <li><code>get</code> returns <code>null</code> for a missing key. Use <code>getOrDefault</code> or <code>containsKey</code> when that matters.</li>
+      <li><code>HashMap</code> uses <code>hashCode()</code> to pick the bucket and <code>equals()</code> to pick the pair inside the bucket.</li>
+      <li>Equal objects must have equal hash codes. Override <code>equals()</code> and <code>hashCode()</code> together, from the same fields.</li>
+      <li>Keys should not change after they are put into the map. <code>String</code> and <code>Integer</code> are safe keys.</li>
+      <li>Default capacity is 16 buckets and default load factor is 0.75; above 12 pairs the map doubles its buckets.</li>
+      <li><code>HashMap</code> has no guaranteed order, <code>LinkedHashMap</code> keeps insertion order, <code>TreeMap</code> keeps the keys sorted.</li>
+      <li><code>HashMap</code> allows one <code>null</code> key. <code>TreeMap</code>, <code>Hashtable</code> and <code>ConcurrentHashMap</code> do not.</li>
+      <li>For a map shared by several threads use <code>ConcurrentHashMap</code>, not <code>HashMap</code> and not <code>Hashtable</code>.</li>
+    </ol>
+  </section>
+
+  <section><h2>12. Interview questions</h2>
+    <p><b>Q1. What is a Map? How is it different from a List?</b><br>A Map stores key and value pairs and finds a value by its key. Keys are unique, so putting an existing key replaces its value. A List stores single elements by position and allows duplicates. <code>Map</code> also does not extend the <code>Collection</code> interface, while <code>List</code> does.</p>
+    <p><b>Q2. How does HashMap work internally?</b><br>It keeps an array of buckets. On <code>put</code> it calls <code>hashCode()</code> on the key, turns that number into a bucket index, and then uses <code>equals()</code> to check the keys already in that bucket. If an equal key is found its value is replaced, otherwise a new pair is added. <code>get</code> follows the same path: hash code to find the bucket, <code>equals()</code> to find the pair.</p>
+    <p><b>Q3. What is a collision, and how does HashMap handle it? What changed in Java 8?</b><br>A collision is two different keys landing in the same bucket. The bucket then holds the pairs as a linked list and <code>equals()</code> finds the right one. Since Java 8, when one bucket grows beyond 8 pairs and the map has at least 64 buckets, that list is turned into a red-black tree, so a search in a crowded bucket takes O(log n) instead of O(n).</p>
+    <p><b>Q4. What is the contract between equals() and hashCode()?</b><br>If two objects are equal by <code>equals()</code>, they must return the same <code>hashCode()</code>. The reverse is not required: two unequal objects may share a hash code. So the two methods must be overridden together and use the same fields.</p>
+    <p><b>Q5. What happens if you override equals() but not hashCode() and use the object as a HashMap key?</b><br>Two equal objects report different hash codes, because the inherited <code>hashCode()</code> is different for each object. <code>get</code> with an equal key looks in the wrong place and returns <code>null</code>, and <code>put</code> with an equal key adds a second pair instead of replacing the first. There is no exception; the map is simply wrong.</p>
+    <p><b>Q6. What are the default capacity and load factor of a HashMap? What is rehashing?</b><br>The default capacity is 16 buckets and the default load factor is 0.75. When the number of pairs goes above capacity times load factor, which is 12 by default, the map doubles its bucket array and spreads the existing pairs over the new buckets. That step is called resizing or rehashing.</p>
+    <p><b>Q7. What is the difference between HashMap, LinkedHashMap and TreeMap?</b><br><code>HashMap</code> has no guaranteed order. <code>LinkedHashMap</code> keeps insertion order. <code>TreeMap</code> keeps the keys sorted, uses a red-black tree, costs O(log n) per operation and does not accept a <code>null</code> key. I use <code>LinkedHashMap</code> when the order must be stable in reports and <code>TreeMap</code> when I need sorted keys.</p>
+    <p><b>Q8. What is the difference between HashMap, Hashtable and ConcurrentHashMap?</b><br><code>HashMap</code> is not thread-safe and allows one <code>null</code> key and <code>null</code> values. <code>Hashtable</code> is thread-safe by synchronizing every method, which makes it slow, and it allows no <code>null</code>; it is a legacy class. <code>ConcurrentHashMap</code> is thread-safe without locking the whole map, allows no <code>null</code> key or value, and is the right choice for a map shared between threads.</p>
+    <p><b>Q9. Can a HashMap have a null key? How many?</b><br>Yes, exactly one, because keys are unique. It can have any number of <code>null</code> values. <code>TreeMap</code> throws <code>NullPointerException</code> for a <code>null</code> key, and <code>Hashtable</code> and <code>ConcurrentHashMap</code> reject both <code>null</code> keys and <code>null</code> values.</p>
+    <p><b>Q10. Why is String a good HashMap key? Why should keys be immutable?</b><br><code>String</code> overrides <code>equals()</code> and <code>hashCode()</code> based on its characters, and a <code>String</code> object can never change. If a key's fields change after <code>put</code>, its hash code changes, and the pair can no longer be found although it is still in the map.</p>
+    <p><b>Q11. How do you iterate over a Map?</b><br>With a for-each loop over <code>entrySet()</code>, reading <code>getKey()</code> and <code>getValue()</code> from each <code>Map.Entry</code>. I can also loop over <code>keySet()</code> or <code>values()</code> when I need only one side, or call <code>map.forEach((k, v) -&gt; ...)</code>. <code>entrySet()</code> is preferred over <code>keySet()</code> plus <code>get()</code> because it avoids a second lookup per key.</p>
+    <p><b>Q12. How is HashSet related to HashMap?</b><br>A <code>HashSet</code> is built on a <code>HashMap</code>: each element of the set is stored as a key of the internal map. That is why a <code>HashSet</code> rejects duplicates in the same way a map rejects duplicate keys, and why its elements also need correct <code>equals()</code> and <code>hashCode()</code>.</p>
+    <p><b>Q13. Write a program to count how often each character occurs in a string.</b><br>I loop over the characters and keep a <code>Map&lt;Character, Integer&gt;</code>. For each character I call <code>map.put(c, map.getOrDefault(c, 0) + 1)</code>. I use a <code>LinkedHashMap</code> if the output should follow the order of first appearance, or a <code>TreeMap</code> if it should be alphabetical.</p>
+    <p><b>Q14. Where do you use a Map in your automation framework?</b><br>Test data: each Excel or JSON row becomes a <code>Map&lt;String, String&gt;</code> from column name to value, usually a <code>LinkedHashMap</code>, and it is passed to the test through a data provider. Configuration from a properties file is read by key. Expected field values are kept in a map and compared with a map of actual values in one assertion. Chrome preferences are passed to <code>ChromeOptions</code> as a map. For anything shared between parallel tests I use <code>ConcurrentHashMap</code>.</p>
+    <p><a class="qa-chip" href="interview-j5-4-qa.html"><span class="tag Interview">Interview</span>J5.4 Question Bank (21 Questions) &rarr;</a></p>
+  </section>
 </article>
 </div>
 <footer>SDET Explainer</footer>
-<script src="../app.js?v=4.1.0"></script>
+<script src="../app.js?v=4.2.0"></script>
 </body>
 </html>
