@@ -606,7 +606,7 @@
         `Read it. Run it. <span class="hv-accent">Remember it.</span>`,
         `Stop memorising answers. Start <span class="hv-accent">tracing code</span>.`,
         `One program per chapter. <span class="hv-accent">Zero hand-waving.</span>`,
-        `Learn automation the way the JVM does &mdash; <span class="hv-accent">one line at a time</span>.`,
+        `Learn it like the JVM runs it: <span class="hv-accent">one line at a time</span>.`,
         `Built for the interview. <span class="hv-accent">Written for the job.</span>`,
         `The SDET syllabus, <span class="hv-accent">end to end</span>.`
       ];
