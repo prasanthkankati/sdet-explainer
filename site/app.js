@@ -711,44 +711,30 @@
         })(t0);
       }, true);
 
-      // Scroll-to-launch: the page does not scroll on desktop, so a second downward
-      // scroll gesture opens the first Java chapter with a curtain transition.
-      (function initScrollLaunch() {
-        const rail = rails.querySelector('.hv-rail[data-track="Java"]');
-        if (!rail || !rail.href) return;
-        let armed = false, timer = null, launching = false, lastAt = 0;
-        const canHijack = () => document.documentElement.scrollHeight <= window.innerHeight + 2 && !document.querySelector(".cmd-backdrop.open");
-        function disarm() { armed = false; rail.classList.remove("is-armed"); }
-        function launch() {
-          if (launching) return; launching = true;
-          clearTimeout(timer);
-          const r = rail.getBoundingClientRect();
-          const curtain = document.createElement("div");
-          curtain.className = "hv-curtain";
-          curtain.style.cssText = `top:${r.top}px;left:${r.left}px;width:${r.width}px;height:${r.height}px;`;
-          document.body.appendChild(curtain);
-          document.body.classList.add("is-launching");
-          const href = rail.href;
-          requestAnimationFrame(() => requestAnimationFrame(() => {
-            curtain.classList.add("go");
-            setTimeout(() => { location.href = href; }, 520);
-          }));
+      // Single-screen feel: a scroll gesture on the (non-scrolling) home gives a
+      // short rubber-band bounce in the gesture direction and settles back.
+      (function initBounce() {
+        const wrap = document.querySelector(".home-wrap");
+        if (!wrap) return;
+        let busy = false;
+        const canBounce = () => document.documentElement.scrollHeight <= window.innerHeight + 2 && !document.querySelector(".cmd-backdrop.open");
+        function bounce(dy) {
+          if (busy || !canBounce() || Math.abs(dy) < 6) return;
+          busy = true;
+          wrap.classList.remove("bounce-up", "bounce-down");
+          void wrap.offsetWidth; // restart animation
+          wrap.classList.add(dy > 0 ? "bounce-up" : "bounce-down");
+          setTimeout(() => { wrap.classList.remove("bounce-up", "bounce-down"); busy = false; }, 420);
         }
-        function gesture(dy) {
-          if (launching || !canHijack() || dy < 12) return;
-          const now = performance.now();
-          if (now - lastAt < 180) return;
-          lastAt = now;
-          if (!armed) {
-            armed = true; rail.classList.add("is-armed");
-            clearTimeout(timer); timer = setTimeout(disarm, 2400);
-          } else { launch(); }
-        }
-        window.addEventListener("wheel", e => gesture(e.deltaY), { passive: true });
+        window.addEventListener("wheel", e => bounce(e.deltaY), { passive: true });
         let ty = null;
         window.addEventListener("touchstart", e => { ty = e.touches[0].clientY; }, { passive: true });
-        window.addEventListener("touchend", e => { if (ty == null) return; const dy = ty - e.changedTouches[0].clientY; ty = null; gesture(dy); }, { passive: true });
-        document.addEventListener("keydown", e => { if (e.key === "ArrowDown" || e.key === "PageDown") gesture(40); });
+        window.addEventListener("touchend", e => { if (ty == null) return; const dy = ty - e.changedTouches[0].clientY; ty = null; bounce(dy); }, { passive: true });
+        document.addEventListener("keydown", e => {
+          if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+          if (e.key === "ArrowDown" || e.key === "PageDown" || e.key === " ") bounce(40);
+          if (e.key === "ArrowUp" || e.key === "PageUp") bounce(-40);
+        });
       })();
 
       const liveEl = document.getElementById("hv-live");
