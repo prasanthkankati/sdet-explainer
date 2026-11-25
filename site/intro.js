@@ -43,7 +43,8 @@
     }
     intro.classList.add("is-leaving");
     root.classList.add("reveal");
-    setTimeout(function () { intro.remove(); root.classList.remove("intro"); }, 850);
+    // Keep the html.intro.reveal state: removing it would re-run page animations and flicker.
+    setTimeout(function () { if (intro.parentNode) intro.parentNode.removeChild(intro); root.classList.add("intro-done"); }, 900);
   }
 
   function skip() { if (!done) leave(); }

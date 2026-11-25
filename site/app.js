@@ -594,6 +594,31 @@
   function initIndex() {
     if (inTopicsDir) return;
 
+    // 0. Rotating hero headline (one of 11, random per load)
+    const titleEl = document.querySelector(".hv-title");
+    if (titleEl) {
+      const H = [
+        `From <code class="hv-code">javac</code> to <span class="hv-accent">job offer</span>.`,
+        `<code class="hv-code">compile</code><span class="hv-arrow">&rarr;</span><code class="hv-code">run</code><span class="hv-arrow">&rarr;</span><span class="hv-accent">get hired</span>.`,
+        `<code class="hv-code">assertTrue(<span class="hv-accent">youUnderstandIt</span>)</code>`,
+        `Every chapter <span class="hv-accent">returns</span> a running program.`,
+        `No stack trace left <span class="hv-accent">unexplained</span>.`,
+        `Read it. Run it. <span class="hv-accent">Remember it.</span>`,
+        `Stop memorising answers. Start <span class="hv-accent">tracing code</span>.`,
+        `One program per chapter. <span class="hv-accent">Zero hand-waving.</span>`,
+        `Learn automation the way the JVM does &mdash; <span class="hv-accent">one line at a time</span>.`,
+        `Built for the interview. <span class="hv-accent">Written for the job.</span>`,
+        `The SDET syllabus, <span class="hv-accent">end to end</span>.`
+      ];
+      let pick = Math.floor(Math.random() * H.length);
+      try {
+        const last = parseInt(sessionStorage.getItem("sdet_hero") || "-1", 10);
+        if (pick === last) pick = (pick + 1) % H.length;
+        sessionStorage.setItem("sdet_hero", String(pick));
+      } catch (e) {}
+      titleEl.innerHTML = H[pick];
+    }
+
     // 1. Continue reading (last read chapter, with title) + Random
     const resumeBtn = document.getElementById("hero-resume-btn");
     if (resumeBtn) {
