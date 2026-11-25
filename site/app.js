@@ -712,39 +712,36 @@
       }, true);
 
       // Scroll-to-launch: the page does not scroll on desktop, so a second downward
-      // scroll gesture unfolds the Java rail and opens the first Java chapter.
+      // scroll gesture opens the first Java chapter with a curtain transition.
       (function initScrollLaunch() {
         const rail = rails.querySelector('.hv-rail[data-track="Java"]');
         if (!rail || !rail.href) return;
-        const hint = document.createElement("div");
-        hint.className = "hv-scroll-hint";
-        hint.innerHTML = '<span class="hv-scroll-hint-arrow">&darr;</span> scroll again to open <b>Java Core</b>';
-        document.body.appendChild(hint);
         let armed = false, timer = null, launching = false, lastAt = 0;
         const canHijack = () => document.documentElement.scrollHeight <= window.innerHeight + 2 && !document.querySelector(".cmd-backdrop.open");
-        function disarm() { armed = false; rail.classList.remove("is-armed"); hint.classList.remove("show"); }
+        function disarm() { armed = false; rail.classList.remove("is-armed"); }
         function launch() {
           if (launching) return; launching = true;
-          clearTimeout(timer); hint.classList.remove("show");
+          clearTimeout(timer);
           const r = rail.getBoundingClientRect();
-          const sx = window.innerWidth / r.width, sy = window.innerHeight / r.height;
-          rail.style.setProperty("--lx", (-r.left) + "px");
-          rail.style.setProperty("--ly", (-r.top) + "px");
-          rail.style.setProperty("--sx", String(sx));
-          rail.style.setProperty("--sy", String(sy));
+          const curtain = document.createElement("div");
+          curtain.className = "hv-curtain";
+          curtain.style.cssText = `top:${r.top}px;left:${r.left}px;width:${r.width}px;height:${r.height}px;`;
+          document.body.appendChild(curtain);
           document.body.classList.add("is-launching");
-          rail.classList.add("is-launching");
           const href = rail.href;
-          setTimeout(() => { location.href = href; }, 620);
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            curtain.classList.add("go");
+            setTimeout(() => { location.href = href; }, 520);
+          }));
         }
         function gesture(dy) {
           if (launching || !canHijack() || dy < 12) return;
           const now = performance.now();
-          if (now - lastAt < 180) return; // one notch per gesture
+          if (now - lastAt < 180) return;
           lastAt = now;
           if (!armed) {
-            armed = true; rail.classList.add("is-armed"); hint.classList.add("show");
-            clearTimeout(timer); timer = setTimeout(disarm, 2600);
+            armed = true; rail.classList.add("is-armed");
+            clearTimeout(timer); timer = setTimeout(disarm, 2400);
           } else { launch(); }
         }
         window.addEventListener("wheel", e => gesture(e.deltaY), { passive: true });
