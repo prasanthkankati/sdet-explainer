@@ -628,26 +628,28 @@
       }
     }
 
-    // 2. Track cards + live stats, rendered from TOPICS (single source of truth)
-    const grid = document.getElementById("hv-grid");
-    if (grid && typeof TOPICS !== "undefined") {
+    // 2. Track rails + live stats, rendered from TOPICS (single source of truth)
+    const rails = document.getElementById("hv-rails");
+    if (rails && typeof TOPICS !== "undefined") {
       const META = {
-        Java:       { name: "Java Core",     color: "var(--java)",   scope: "JVM & memory, OOP, strings, collections, exceptions, lambdas, threads." },
-        Selenium:   { name: "Selenium",      color: "var(--sel)",    scope: "WebDriver sessions, locators, waits, actions, BiDi, Grid, Page Objects." },
-        TestNG:     { name: "TestNG",        color: "var(--testng)", scope: "Lifecycle, annotations, suites, DataProvider, groups, parallel runs." },
-        Playwright: { name: "Playwright",    color: "var(--pw)",     scope: "Setup, test runner, fixtures, locators, Page Object fixtures (TypeScript)." },
-        Manual:     { name: "Manual QA",     color: "var(--man)",    scope: "SDLC/STLC, test levels & types, design techniques, defects, Agile." },
-        Interview:  { name: "Interview Q&A", color: "var(--int)",    scope: "Tiered question banks, one per chapter, linked from the concept page." },
-        TypeScript: { name: "TS / JS",       color: "var(--ts)",     scope: "Types, async/await, modules and tooling for automation code." }
+        Java:       { name: "Java Core",     color: "var(--java)",   scope: "JVM & memory, OOP, strings, collections, exceptions, lambdas, threads" },
+        Selenium:   { name: "Selenium",      color: "var(--sel)",    scope: "WebDriver sessions, locators, waits, actions, BiDi, Grid, Page Objects" },
+        TestNG:     { name: "TestNG",        color: "var(--testng)", scope: "Lifecycle, annotations, suites, DataProvider, groups, parallel runs" },
+        Playwright: { name: "Playwright",    color: "var(--pw)",     scope: "Setup, test runner, fixtures, locators, Page Object fixtures (TS)" },
+        Manual:     { name: "Manual QA",     color: "var(--man)",    scope: "SDLC/STLC, test levels & types, design techniques, defects, Agile" },
+        Interview:  { name: "Interview Q&A", color: "var(--int)",    scope: "Tiered question banks, one per chapter, linked from the concept page" },
+        TypeScript: { name: "TS / JS",       color: "var(--ts)",     scope: "Types, async/await, modules and tooling for automation code" }
       };
       const order = ["Java", "Selenium", "TestNG", "Playwright", "Manual", "Interview", "TypeScript"];
       const byTrack = {};
       TOPICS.forEach(t => { (byTrack[t.track] = byTrack[t.track] || []).push(t); });
+      let lastFile = "";
+      try { const l = JSON.parse(localStorage.getItem("sdet_last_read") || "null"); if (l && l.file) lastFile = l.file; } catch (e) {}
 
       let liveTotal = 0, planTotal = 0, liveTracks = 0;
-      const cards = order.filter(tr => byTrack[tr] || META[tr]).map(tr => {
+      const html = order.filter(tr => byTrack[tr] || META[tr]).map((tr, i) => {
         const m = META[tr] || { name: tr, color: "var(--accent)", scope: "" };
-        const all = byTrack[tr] || [];
+        const all = (byTrack[tr] || []).slice().sort((x, y) => (x.order || 0) - (y.order || 0));
         const live = all.filter(t => t.file && t.status === "done");
         const sections = new Set(all.map(t => t.section)).size;
         liveTotal += live.length; planTotal += Math.max(all.length, live.length);
@@ -655,18 +657,39 @@
         const first = live.length ? "topics/" + live[0].file : "#";
         const queued = live.length === 0;
         const unit = tr === "Interview" ? "banks" : "chapters";
-        const peek = live.slice(0, 3).map(t =>
-          `<li><a href="topics/${t.file}" title="${esc(t.title)}">${esc(t.title)}</a></li>`).join("");
-        return `<div class="hv-card${queued ? " is-queued" : ""}" style="--tc:${m.color}" data-track="${tr}">
-          <div class="hv-card-head">
-            <span class="hv-card-name">${queued ? esc(m.name) : `<a href="${first}">${esc(m.name)}</a>`}</span>
-            ${queued ? `<span class="hv-pill">Queued</span>` : `<span class="hv-card-count">${live.length} ${unit}${sections > 1 ? ` &middot; ${sections} sections` : ""}</span>`}
-          </div>
-          <p class="hv-card-scope">${esc(m.scope)}</p>
-          ${peek ? `<ul class="hv-card-peek">${peek}</ul><a class="hv-card-more" href="${first}">Open track &rarr;</a>` : ""}
+        const idx = String(i + 1).padStart(2, "0");
+        const ticks = (queued ? Array.from({ length: 12 }, () => null) : all).map(t => {
+          if (!t || !t.file || t.status !== "done") return `<span class="hv-tick"></span>`;
+          const cls = "hv-tick on" + (t.file === lastFile ? " is-last-read" : "");
+          return `<a class="${cls}" href="topics/${t.file}" data-title="${esc(t.title)}" title="${esc(t.title)}" aria-label="${esc(t.title)}"></a>`;
+        }).join("");
+        const meta = queued
+          ? `<span class="hv-pill">Queued</span>`
+          : `<span class="hv-rail-count">${live.length} ${unit}${sections > 1 ? ` &middot; ${sections} sections` : ""}</span>
+             <a class="hv-rail-open" href="${first}">Open &rarr;</a>
+             <span class="hv-rail-hint" data-default="${esc(live[0].title)}">${esc(live[0].title)}</span>`;
+        return `<div class="hv-rail${queued ? " is-queued" : ""}" style="--tc:${m.color}" data-track="${tr}">
+          <span class="hv-rail-idx">${idx}</span>
+          <div class="hv-rail-name">${queued ? `<span class="n">${esc(m.name)}</span>` : `<a href="${first}">${esc(m.name)}</a>`}<span class="hv-rail-scope">${esc(m.scope)}</span></div>
+          <div class="hv-ticks">${ticks}</div>
+          <div class="hv-rail-meta">${meta}</div>
         </div>`;
+      }).join("");
+      rails.innerHTML = html;
+
+      // Hovering a tick previews that chapter's title in the rail hint
+      rails.addEventListener("mouseover", e => {
+        const tick = e.target.closest(".hv-tick.on");
+        if (!tick) return;
+        const hint = tick.closest(".hv-rail").querySelector(".hv-rail-hint");
+        if (hint) { hint.textContent = tick.getAttribute("data-title") || ""; hint.classList.add("is-active"); }
       });
-      grid.innerHTML = cards.join("");
+      rails.addEventListener("mouseout", e => {
+        const tick = e.target.closest(".hv-tick.on");
+        if (!tick) return;
+        const hint = tick.closest(".hv-rail").querySelector(".hv-rail-hint");
+        if (hint) { hint.textContent = hint.getAttribute("data-default") || ""; hint.classList.remove("is-active"); }
+      });
 
       const liveEl = document.getElementById("hv-live");
       const trEl = document.getElementById("hv-tracks");
