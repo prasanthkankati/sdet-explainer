@@ -686,12 +686,30 @@
              <span class="hv-rail-arrow" aria-hidden="true">&rarr;&#xFE0E;</span>`;
         const tag = queued ? "div" : "a";
         return `<${tag} class="hv-rail${queued ? " is-queued" : ""}" style="--tc:${m.color}" data-track="${tr}"${queued ? "" : ` href="${first}" aria-label="Open ${esc(m.name)} track"`}>
-          <span class="hv-rail-idx">${idx}</span>
+          <span class="hv-rail-idx"><span>${idx}</span></span>
           <div class="hv-rail-name"><span class="n">${esc(m.name)}</span><span class="hv-rail-scope">${esc(m.scope)}</span></div>
           <div class="hv-rail-meta">${meta}</div>
         </${tag}>`;
       }).join("");
       rails.innerHTML = html;
+
+      // Hover: count ticks up from 0 to its value (odometer), ultra fast
+      rails.addEventListener("mouseenter", e => {
+        const rail = e.target.closest && e.target.closest(".hv-rail:not(.is-queued)");
+        if (!rail) return;
+        const b = rail.querySelector(".hv-rail-count b");
+        if (!b || b.dataset.running) return;
+        const target = parseInt(b.dataset.n || b.textContent, 10);
+        if (!b.dataset.n) b.dataset.n = String(target);
+        b.dataset.running = "1";
+        const t0 = performance.now(), dur = 320;
+        (function tick(now) {
+          const p = Math.min(1, (now - t0) / dur);
+          const eased = 1 - Math.pow(1 - p, 3);
+          b.textContent = String(Math.round(target * eased));
+          if (p < 1) requestAnimationFrame(tick); else { b.textContent = String(target); delete b.dataset.running; }
+        })(t0);
+      }, true);
 
       const liveEl = document.getElementById("hv-live");
       const trEl = document.getElementById("hv-tracks");
