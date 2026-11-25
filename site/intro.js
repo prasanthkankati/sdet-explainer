@@ -1,5 +1,5 @@
 // Launch animation: from pure black, the wordmark types itself, a Signal line loads,
-// then the mark glides into the header and the page staggers in. Once per session.
+// then the mark glides into the header and the page staggers in. Plays on every load.
 (function () {
   var root = document.documentElement;
   var intro = document.getElementById("hv-intro");
@@ -41,7 +41,6 @@
     }
     intro.classList.add("is-leaving");
     root.classList.add("reveal");
-    try { sessionStorage.setItem("sdet_intro", "1"); } catch (e) {}
     setTimeout(function () { intro.remove(); root.classList.remove("intro"); }, 850);
   }
 
