@@ -721,10 +721,7 @@
         function bounce(dy) {
           if (busy || !canBounce() || Math.abs(dy) < 6) return;
           busy = true;
-          wrap.classList.remove("bounce-up", "bounce-down");
-          void wrap.offsetWidth; // restart animation
-          wrap.classList.add(dy > 0 ? "bounce-up" : "bounce-down");
-          setTimeout(() => { wrap.classList.remove("bounce-up", "bounce-down"); busy = false; }, 420);
+          setTimeout(() => { busy = false; }, 250);
           // Forceful scroll: cascade the hover state across the rails as a "look here" cue
           if (Math.abs(dy) >= 45 && !peeking) peekRails(dy > 0);
         }
@@ -744,7 +741,10 @@
           });
           setTimeout(() => { peeking = false; }, list.length * 55 + 600);
         }
-        window.addEventListener("wheel", e => bounce(e.deltaY), { passive: true });
+        // Lock the page: no native scroll at all on the single-screen home
+        window.addEventListener("wheel", e => { if (canBounce()) e.preventDefault(); bounce(e.deltaY); }, { passive: false });
+        window.addEventListener("touchmove", e => { if (canBounce()) e.preventDefault(); }, { passive: false });
+        window.addEventListener("scroll", () => { if (canBounce()) window.scrollTo(0, 0); }, { passive: true });
         let ty = null;
         window.addEventListener("touchstart", e => { ty = e.touches[0].clientY; }, { passive: true });
         window.addEventListener("touchend", e => { if (ty == null) return; const dy = ty - e.changedTouches[0].clientY; ty = null; bounce(dy); }, { passive: true });
