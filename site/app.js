@@ -766,9 +766,9 @@
           const cur = items[i], next = items[(i + 1) % items.length];
           cur.classList.remove("is-on"); cur.classList.add("is-out");
           next.classList.add("is-on");
-          setTimeout(() => cur.classList.remove("is-out"), 450);
+          setTimeout(() => cur.classList.remove("is-out"), 700);
           i = (i + 1) % items.length;
-        }, 2600);
+        }, 3000);
       })();
 
       const liveEl = document.getElementById("hv-live");
