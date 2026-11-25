@@ -665,8 +665,8 @@
         }).join("");
         const meta = queued
           ? `<span class="hv-pill">Queued</span>`
-          : `<span class="hv-rail-count">${live.length} ${unit}${sections > 1 ? ` &middot; ${sections} sections` : ""}</span>
-             <a class="hv-rail-open" href="${first}">Open &rarr;</a>
+          : `<span class="hv-rail-count"><b>${live.length}</b>${unit}${sections > 1 ? ` &middot; ${sections} sections` : ""}</span>
+             <a class="hv-rail-open" href="${first}">Open &rarr;&#xFE0E;</a>
              <span class="hv-rail-hint" data-default="${esc(live[0].title)}">${esc(live[0].title)}</span>`;
         return `<div class="hv-rail${queued ? " is-queued" : ""}" style="--tc:${m.color}" data-track="${tr}">
           <span class="hv-rail-idx">${idx}</span>
