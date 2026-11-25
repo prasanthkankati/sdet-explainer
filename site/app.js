@@ -737,6 +737,22 @@
         });
       })();
 
+      // Stats ticker: one stat at a time, slides right-to-left every 2.6s
+      (function initTicker() {
+        const box = document.getElementById("hv-stats");
+        if (!box) return;
+        const items = Array.from(box.querySelectorAll(".hv-tick-item"));
+        if (items.length < 2) return;
+        let i = 0;
+        setInterval(() => {
+          const cur = items[i], next = items[(i + 1) % items.length];
+          cur.classList.remove("is-on"); cur.classList.add("is-out");
+          next.classList.add("is-on");
+          setTimeout(() => cur.classList.remove("is-out"), 450);
+          i = (i + 1) % items.length;
+        }, 2600);
+      })();
+
       const liveEl = document.getElementById("hv-live");
       const trEl = document.getElementById("hv-tracks");
       const fill = document.getElementById("hv-progress-fill");
