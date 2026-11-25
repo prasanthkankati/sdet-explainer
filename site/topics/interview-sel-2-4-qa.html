@@ -1,0 +1,132 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S2.4 Project Structure &amp; File System</title>
+<link rel="stylesheet" href="../style.css?v=5.8.2">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-project-structure.html">&larr; Back to Concept Page: S2.4 Project Structure &amp; File System: The Full Tree Explained File by File</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S2.4 Question Bank: Project Structure &amp; File System (30 Questions)</h1>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is the standard directory layout of a Maven or Gradle Selenium project?</b><br>
+      Four source folders: <code>src/main/java</code> (framework code), <code>src/main/resources</code> (configuration and logging files), <code>src/test/java</code> (test classes) and <code>src/test/resources</code> (suite files and test data). The build file (<code>pom.xml</code> or <code>build.gradle.kts</code>), <code>README.md</code>, <code>.gitignore</code>, <code>.editorconfig</code> and CI definitions sit at the root; <code>target/</code> or <code>build/</code> receives the output.</li>
+
+      <li><b>What is a source set?</b><br>
+      A group of source and resource folders compiled together with one classpath. The <code>main</code> source set compiles to <code>target/classes</code>; the <code>test</code> source set compiles to <code>target/test-classes</code> with <code>main</code> on its classpath. The dependency is one-way: test sees main, main cannot see test.</li>
+
+      <li><b>What is a resource, and how is it different from a source file?</b><br>
+      A resource is any non-Java file under a <code>resources</code> folder, such as <code>qa.properties</code>, <code>log4j2.xml</code>, <code>testng.xml</code> or <code>login-users.csv</code>. The build tool copies it unchanged to the output folder, so code loads it through the classloader by name, for example <code>getResourceAsStream("config/qa.properties")</code>, instead of through a file path.</li>
+
+      <li><b>Which packages are standard under <code>src/main/java</code> in a Selenium framework?</b><br>
+      <code>pages</code> (page objects), <code>components</code> (reusable page fragments), <code>core/driver</code> (<code>DriverFactory</code>, <code>DriverManager</code>, <code>BrowserType</code>), <code>config</code> (<code>ConfigReader</code>, <code>FrameworkConfig</code>), <code>utils</code> (waits, screenshots, file helpers) and <code>listeners</code> (<code>ITestListener</code>, <code>IRetryAnalyzer</code> implementations). Each has one responsibility.</li>
+
+      <li><b>What goes under <code>src/test</code>?</b><br>
+      <code>src/test/java</code> holds <code>BaseTest</code> and the classes with <code>@Test</code> methods, in a package such as <code>com.example.sdet.tests</code>; <code>src/test/resources</code> holds <code>testng.xml</code>, other suite files and the <code>testdata/</code> folder with CSV, JSON or Excel inputs for <code>@DataProvider</code> methods.</li>
+
+      <li><b>What are <code>target/</code> and <code>build/</code>?</b><br>
+      The output folders of Maven and Gradle respectively. They contain compiled classes, copied resources and test reports (<code>target/surefire-reports</code>, <code>build/reports/tests/test</code>, <code>build/test-results/test</code>). They are recreated by every build, deleted by <code>mvn clean</code> or <code>./gradlew clean</code>, and never committed.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works &amp; Internals (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>How does a file in <code>src/main/resources</code> become available to <code>getResourceAsStream</code>?</b><br>
+      During the <code>process-resources</code> phase (Maven) or the <code>processResources</code> task (Gradle) the file is copied to <code>target/classes</code> or <code>build/resources/main</code>, which is on the runtime classpath. The classloader resolves the name <code>config/qa.properties</code> relative to every classpath root, so the same call works from the IDE, from the command line and from a packaged JAR.</li>
+
+      <li><b>Why must the folder path match the package declaration?</b><br>
+      <code>javac</code> writes <code>com.example.sdet.pages.LoginPage</code> to <code>com/example/sdet/pages/LoginPage.class</code>, and the classloader searches exactly that relative path on the classpath. A source file whose folder does not match its <code>package</code> line is either rejected by the build tool or produces a class that cannot be found at runtime, causing <code>ClassNotFoundException</code>.</li>
+
+      <li><b>How does Surefire decide which classes in <code>src/test/java</code> are tests?</b><br>
+      Without a suite file it scans <code>target/test-classes</code> using the default include patterns <code>**/Test*.java</code>, <code>**/*Test.java</code>, <code>**/*Tests.java</code> and <code>**/*TestCase.java</code>. With <code>&lt;suiteXmlFiles&gt;</code> configured, the naming pattern no longer applies and only what <code>testng.xml</code> lists runs.</li>
+
+      <li><b>What does <code>Files.walk</code> do, and why is it closed in try-with-resources?</b><br>
+      <code>Files.walk(root)</code> returns a lazy <code>Stream&lt;Path&gt;</code> that visits <code>root</code> and every entry below it depth-first, opening directories as the stream is consumed. Each open directory is an operating-system handle, so the stream implements <code>AutoCloseable</code> and must be closed to release them; try-with-resources guarantees that even when the loop throws.</li>
+
+      <li><b>Why does the tree printer collect paths into a map before printing?</b><br>
+      Drawing <code>├──</code> versus <code>└──</code> requires knowing whether an entry is the last child of its parent, which a single depth-first pass cannot know in advance. Grouping every path under <code>p.getParent()</code> with <code>computeIfAbsent</code> gives complete sibling lists, which are then sorted (folders first, then by name) and printed recursively.</li>
+
+      <li><b>What is the dependency direction between the packages of the framework?</b><br>
+      Tests depend on pages and <code>BaseTest</code>; pages depend on the driver abstraction and utilities; the driver factory depends on configuration; listeners depend on utilities and the driver manager. Nothing in <code>main</code> imports from <code>tests</code>, and page objects never import listeners or TestNG assertions. The compiler enforces the main/test boundary; code review enforces the rest.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real-World SDET Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A new engineer asks where to put a helper that parses dates from the UI. Where, and why?</b><br>
+      <code>src/main/java/.../utils/DateUtil.java</code>, because it is stateless, has no page or test knowledge and may be needed by several page objects. If the helper started to reference a specific page it would move into that page or into <code>components</code>; if it only served one test's data setup it would move to <code>src/test/java</code>.</li>
+
+      <li><b>Your suite must run against QA and staging with different URLs. How does the structure support that?</b><br>
+      One properties file per environment in <code>src/main/resources/config/</code>: <code>qa.properties</code> and <code>staging.properties</code> with <code>base.url</code> and host values. <code>ConfigReader</code> picks the file from <code>-Denv=staging</code> and lets system properties override individual keys. The test code and page objects never mention an environment.</li>
+
+      <li><b>Credentials for a test account are needed. Where do they live?</b><br>
+      Not in any committed file. Read them from environment variables or CI secrets with <code>System.getenv("SAUCE_PASSWORD")</code>, optionally with a <code>local.properties</code> file that is listed in <code>.gitignore</code> for developer machines. If a password was ever committed it must be rotated, because Git history retains it.</li>
+
+      <li><b>You are asked to make the framework reusable by a second team. What in the structure makes that possible?</b><br>
+      Because pages, components, driver, config, utils and listeners are in <code>src/main</code>, <code>mvn install</code> or <code>./gradlew publish</code> packages them as a JAR with no test code. The second team declares that JAR as a dependency and writes only <code>src/test</code> content. Had the framework lived under <code>src/test</code>, nothing could be shared without copying.</li>
+
+      <li><b>Screenshots fill the disk on the CI agent after a month. What do you change?</b><br>
+      Write screenshots under <code>target/screenshots</code> (or <code>build/screenshots</code>) so that the <code>clean</code> step removes them on every job, archive them with <code>archiveArtifacts</code> or <code>upload-artifact</code> so they are still viewable from the build page, and keep the folder in <code>.gitignore</code>. Alternatively add a retention step that deletes files older than N days.</li>
+
+      <li><b>The team wants smoke, regression and nightly runs from the same code. How is that laid out?</b><br>
+      Three suite files in <code>src/test/resources</code>: <code>testng-smoke.xml</code>, <code>testng-regression.xml</code>, <code>testng-nightly.xml</code>, each selecting by <code>&lt;groups&gt;</code> or <code>&lt;packages&gt;</code>. The build file reads the suite name from <code>-DsuiteXmlFile</code> (Maven) or <code>-Psuite</code> (Gradle), and the <code>Jenkinsfile</code> exposes it as a parameter. No test class changes.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting, Exceptions &amp; Failure Modes (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b><code>getResourceAsStream("config/qa.properties")</code> returns <code>null</code>. Causes?</b><br>
+      The file is not in a <code>resources</code> folder (for example it is under <code>src/main/java</code>), the name or case differs (<code>QA.properties</code> on a case-sensitive Linux agent), a leading slash is used with <code>ClassLoader.getResourceAsStream</code> (which expects no slash, unlike <code>Class.getResourceAsStream</code>), or the resource was excluded by a <code>&lt;resources&gt;</code> filter in <code>pom.xml</code>. Check <code>target/classes/config/</code> after a build.</li>
+
+      <li><b>Tests pass locally but <code>FileNotFoundException: src/test/resources/testdata/login-users.csv</code> appears on CI. Why?</b><br>
+      The code opens the file by relative path, which depends on the working directory; the CI job runs from a different folder or from a packaged JAR. Load it from the classpath as <code>testdata/login-users.csv</code> through the classloader, which works regardless of the working directory.</li>
+
+      <li><b>Build is green but zero tests ran. Which structural causes do you check?</b><br>
+      Test classes placed in <code>src/main/java</code> (never scanned by Surefire), class names that do not match the default include patterns when no suite file is configured, a <code>testng.xml</code> path that does not exist (Surefire warns, Gradle is silent), or test classes without the <code>public</code> modifier on <code>@Test</code> methods.</li>
+
+      <li><b><code>git status</code> shows hundreds of changed files under <code>target/</code> after every run. What happened and how do you fix it?</b><br>
+      <code>target/</code> was committed before <code>.gitignore</code> contained it; ignore patterns do not affect files already tracked. Add <code>target/</code> to <code>.gitignore</code>, run <code>git rm --cached -r target</code> to untrack it while keeping it on disk, and commit.</li>
+
+      <li><b>A page object class in <code>src/main/java</code> fails to compile with <code>package com.example.sdet.tests does not exist</code>. Why?</b><br>
+      It imports a class from the test source set, usually <code>BaseTest</code> or a test utility. Main code cannot see test code by design. Move the shared code to <code>main</code> (if it is framework logic) or remove the dependency from the page object (if it is test logic).</li>
+
+      <li><b><code>log4j2.xml</code> is in the project but logging prints <code>ERROR StatusLogger No Log4j 2 configuration file found</code>. Cause?</b><br>
+      The file is not on the classpath root: it sits at the project root or under <code>src/main/resources/config/</code> instead of directly in <code>src/main/resources/</code>. Log4j 2 looks for <code>log4j2.xml</code> (or <code>log4j2-test.xml</code> for tests) at the classpath root unless <code>-Dlog4j2.configurationFile</code> points elsewhere.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices &amp; Rapid-Fire (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Page objects in <code>src/main</code> or <code>src/test</code>: which do you choose and when?</b><br>
+      <code>src/main</code> for any framework that will live longer than one release or be shared: it enables packaging, enforces the main/test boundary and keeps TestNG out of page objects. <code>src/test</code> is acceptable for a throwaway suite or a coding exercise; the cost is zero reuse.</li>
+
+      <li><b>Reports and screenshots at the project root or under <code>target/</code>?</b><br>
+      Under <code>target/</code> (or <code>build/</code>) on CI so that every job starts clean and artifacts are archived explicitly; at the root locally when engineers want to compare two runs after <code>mvn clean</code>. Either way both folders are in <code>.gitignore</code>; the decision is about cleanup, not about tracking.</li>
+
+      <li><b>Should <code>testng.xml</code> be at the project root or in <code>src/test/resources</code>?</b><br>
+      <code>src/test/resources</code>: it belongs to the test source set, is copied to the classpath and can be referenced as a resource. Root placement works through a file path and is common in older projects; it is not wrong, only less consistent.</li>
+
+      <li><b>Which five root files does every framework repository commit?</b><br>
+      The build file (<code>pom.xml</code> or <code>build.gradle.kts</code> with <code>settings.gradle.kts</code>), <code>README.md</code>, <code>.gitignore</code>, <code>.editorconfig</code>, and the CI definition (<code>Jenkinsfile</code> or <code>.github/workflows/*.yml</code>).</li>
+
+      <li><b>Name the class-name suffixes used by convention.</b><br>
+      <code>Page</code> for page objects, <code>Component</code> for fragments, <code>Test</code> for test classes, <code>Listener</code> for TestNG listeners, <code>Util</code> or <code>Helper</code> for utilities, <code>Factory</code> and <code>Manager</code> in <code>core/driver</code>.</li>
+
+      <li><b>Which Java API walks a directory tree, and which folders would you skip when printing a project?</b><br>
+      <code>java.nio.file.Files.walk</code>; skip or collapse <code>.git</code>, <code>.idea</code>, <code>target</code>, <code>build</code>, <code>logs</code>, <code>reports</code> and <code>screenshots</code>.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-project-structure.html"><span class="tag Selenium">Selenium</span>&larr; Back to S2.4 Concept Page</a></p>
+    <p><a href="interview-sel-2-3-qa.html">&larr; S2.3 Q&amp;A</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.8.2"></script>
+</body>
+</html>

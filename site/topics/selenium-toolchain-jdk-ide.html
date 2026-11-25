@@ -1,0 +1,310 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 2.1: Toolchain — JDK 17/21, IDE, JAVA_HOME &amp; Verification</title>
+<link rel="stylesheet" href="../style.css?v=5.8.2">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>2.1 Toolchain: JDK 17/21, IDE, JAVA_HOME &amp; Verification Commands</h1>
+
+  <section><h2>1. The toolchain in one minute</h2>
+    <p class="def">A Selenium framework in Java needs four installed pieces before the first test can run: a JDK (Java Development Kit, the compiler plus the runtime), Maven (the build tool that downloads libraries and runs tests), an IDE (the editor that compiles as you type), and a browser. Two environment variables, <code>JAVA_HOME</code> and <code>PATH</code>, connect them. Five commands prove that everything is wired correctly.</p>
+    <ol>
+      <li><b>JDK 17 or 21</b> &mdash; a long-term-support (LTS) version from any OpenJDK vendor. The JDK contains <code>javac</code> (compiler) and <code>java</code> (launcher). A JRE (Java Runtime Environment) alone cannot compile and is not enough.</li>
+      <li><b>Maven 3.9.x</b> &mdash; reads <code>pom.xml</code>, downloads <code>selenium-java</code> and <code>testng</code>, compiles, and runs the suite. Chapter 2.2 covers it in full; this chapter only installs and verifies it.</li>
+      <li><b>IntelliJ IDEA Community</b> &mdash; the standard IDE for this track. It imports the Maven project, uses the JDK you point it at, and ships a TestNG runner.</li>
+      <li><b>Chrome, Edge or Firefox</b> &mdash; any current version. Since Selenium 4.6, Selenium Manager (Chapter 1.1) resolves the matching driver, so no driver download is part of setup.</li>
+    </ol>
+    <p>The verification commands are <code>java -version</code>, <code>javac -version</code>, <code>mvn -v</code>, <code>echo %JAVA_HOME%</code> (Windows) or <code>echo $JAVA_HOME</code> (macOS and Linux), and <code>where java</code> or <code>which java</code>. When all five agree on one JDK, setup is finished.</p>
+  </section>
+
+  <section><h2>2. A complete program</h2>
+    <p>One file, <code>EnvCheck.java</code>, with no dependencies. It asks the running JVM which Java it is, where it is installed, and which machine it is on. Run it on every new laptop and every CI agent: it prints the facts that the rest of this chapter verifies by hand.</p>
+<pre data-file="EnvCheck.java" data-run="envcheck"><code>public class EnvCheck {
+    public static void main(String[] args) {
+
+        // 1. System.getProperty reads a value the JVM filled in at start-up.
+        //    java.version is the exact release of the JVM running this code,
+        //    which is not necessarily the JDK that JAVA_HOME points to.
+        System.out.println("java.version : " + System.getProperty("java.version"));
+        System.out.println("java.vendor  : " + System.getProperty("java.vendor"));
+
+        // 2. java.home is the installation folder of the running JVM.
+        //    Compare it with JAVA_HOME: in a healthy setup they are the same folder.
+        System.out.println("java.home    : " + System.getProperty("java.home"));
+
+        // 3. os.name and os.arch identify the machine. os.arch must be amd64 or
+        //    aarch64 (64-bit); x86 means a 32-bit JDK was installed by mistake.
+        System.out.println("os.name      : " + System.getProperty("os.name"));
+        System.out.println("os.arch      : " + System.getProperty("os.arch"));
+
+        // 4. user.dir is the folder the JVM was started from. Relative paths in
+        //    tests (screenshots, test data) are resolved against it.
+        System.out.println("user.dir     : " + System.getProperty("user.dir"));
+
+        // 5. Runtime.version().feature() is the major number (17, 21) as an int.
+        //    pom.xml's maven.compiler.release must not be higher than this.
+        System.out.println("feature      : " + Runtime.version().feature());
+    }
+}</code></pre>
+    <p>Since Java 11 the launcher can compile and run a single source file in one step, so no separate <code>javac</code> call is needed for a check like this:</p>
+<pre><code class="bash">java EnvCheck.java</code></pre>
+    <p>What it prints on a Windows laptop with Temurin 17 installed:</p>
+<pre data-output="envcheck" data-main="EnvCheck"><code class="bash">java.version : 17.0.13
+java.vendor  : Eclipse Adoptium
+java.home    : C:\Program Files\Eclipse Adoptium\jdk-17.0.13.11-hotspot
+os.name      : Windows 11
+os.arch      : amd64
+user.dir     : C:\Users\priya\projects\sdet-toolchain
+feature      : 17</code></pre>
+    <p>On macOS with Temurin 21 the same program prints <code>java.home : /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home</code>, <code>os.name : Mac OS X</code>, <code>os.arch : aarch64</code> and <code>feature : 21</code>. On Ubuntu it prints <code>java.home : /usr/lib/jvm/java-17-openjdk-amd64</code> and <code>os.name : Linux</code>.</p>
+  </section>
+
+  <section><h2>3. Code details explained</h2>
+    <p><b>System properties are the JVM's own answer, not the shell's.</b> <code>java -version</code> tells you which <code>java</code> the shell found first in <code>PATH</code>. <code>System.getProperty("java.version")</code> tells you which JVM is actually executing your code. On a machine with several JDKs these can differ: Maven starts the JVM named by <code>JAVA_HOME</code>, the IDE starts the Project SDK, and the shell starts whatever is first in <code>PATH</code>. The program reports the truth for whichever launcher started it, which is why it is worth running from Maven (<code>mvn exec:java</code>) and from the IDE as well as from the terminal.</p>
+    <p><b><code>java.home</code> is the folder <code>JAVA_HOME</code> should contain.</b> It is the JDK root, the folder that has <code>bin</code>, <code>lib</code> and <code>release</code> inside it. A frequent error is to set <code>JAVA_HOME</code> to the <code>bin</code> folder; comparing it with <code>java.home</code> exposes that at once.</p>
+    <p><b><code>os.arch</code> catches the 32-bit mistake.</b> A 64-bit JDK reports <code>amd64</code> (Intel and AMD) or <code>aarch64</code> (Apple Silicon, ARM servers). A 32-bit JDK reports <code>x86</code>. A 32-bit JVM cannot address more than about 1.5 GB of heap and cannot be used by IntelliJ or by 64-bit browser drivers, so the only fix is to uninstall it and install the x64 or aarch64 build.</p>
+    <p><b><code>Runtime.version().feature()</code> is the number that must match <code>pom.xml</code>.</b> Chapter 2.2 sets <code>&lt;maven.compiler.release&gt;17&lt;/maven.compiler.release&gt;</code>. If the JDK running Maven is older than that number, the build stops with <code>invalid target release: 17</code>. A newer JDK can always compile for an older release, so JDK 21 with release 17 is fine; the reverse is not.</p>
+    <p><b>Why <code>java EnvCheck.java</code> works without <code>javac</code>.</b> The source-file mode of the launcher (Java 11+) compiles the file in memory and runs it; nothing is written to disk. It is for one-file checks only. A project is always compiled by Maven.</p>
+  </section>
+
+  <section><h2>4. Choosing a JDK: vendor and version</h2>
+    <h3>4.1 Vendors</h3>
+    <p>Every JDK on the market is a build of the same open-source project, OpenJDK. The vendors differ in licence, support window and installer, not in the language or the bytecode they run. A Selenium framework behaves identically on all of them.</p>
+    <table>
+      <tr><th>Build</th><th>Vendor</th><th>Licence and cost</th><th>When it is chosen</th></tr>
+      <tr><td>Eclipse Temurin</td><td>Eclipse Adoptium (formerly AdoptOpenJDK)</td><td>GPLv2 with Classpath Exception; free for any use</td><td>The default choice for automation teams and CI images; the one this track installs</td></tr>
+      <tr><td>Oracle JDK</td><td>Oracle</td><td>Oracle No-Fee Terms and Conditions (NFTC) for 17 and 21; paid support after the free window</td><td>Enterprises with an Oracle support contract</td></tr>
+      <tr><td>Azul Zulu</td><td>Azul</td><td>Free builds; paid support optional</td><td>Teams that need builds for unusual platforms or very old versions</td></tr>
+      <tr><td>Amazon Corretto</td><td>Amazon</td><td>Free, long-term patches</td><td>Teams deploying on AWS</td></tr>
+      <tr><td>Microsoft Build of OpenJDK</td><td>Microsoft</td><td>Free</td><td>Azure pipelines and Windows-centred shops</td></tr>
+    </table>
+    <p>Pick one vendor for the whole team and for CI, and write it in the project README. Mixed vendors do not break anything, but they make <code>java -version</code> output differ between machines and slow down support conversations.</p>
+
+    <h3>4.2 Version: 17 or 21</h3>
+    <p>Java releases a new feature version every six months; only some of them are LTS (long-term support), which means they receive security fixes for years. The LTS versions are 8, 11, 17, 21 and 25. Projects stay on LTS versions.</p>
+    <table>
+      <tr><th></th><th>JDK 17 (LTS, 2021)</th><th>JDK 21 (LTS, 2023)</th></tr>
+      <tr><td>Selenium 4.27 support</td><td>Yes (minimum is Java 11)</td><td>Yes</td></tr>
+      <tr><td>TestNG 7.10 support</td><td>Yes (minimum is Java 11)</td><td>Yes</td></tr>
+      <tr><td>Language features you will use</td><td>Records, <code>var</code>, text blocks, switch expressions, pattern matching for <code>instanceof</code></td><td>All of 17 plus record patterns, pattern matching in <code>switch</code>, sequenced collections, virtual threads</td></tr>
+      <tr><td>Typical use in 2024&ndash;2025</td><td>Most existing enterprise frameworks</td><td>New frameworks and teams that upgraded</td></tr>
+      <tr><td>Recommendation</td><td colspan="2">Install 21 on your machine; set <code>maven.compiler.release</code> to whatever the team's CI runs (17 or 21). A 21 JDK compiles for release 17 without any problem.</td></tr>
+    </table>
+    <p>Java 8 is legacy for this track: Selenium 4 does not run on it. Non-LTS versions (18, 19, 20, 22, 23) stop receiving fixes after six months and should not be used for a framework.</p>
+  </section>
+
+  <section><h2>5. Installing the JDK and Maven on each operating system</h2>
+    <p>Use the package manager of the operating system rather than a downloaded installer: it puts the files in a predictable folder, records the version, and can upgrade or remove cleanly. The commands below install Temurin 17 and Maven 3.9; replace <code>17</code> with <code>21</code> for the newer LTS.</p>
+
+    <h3>5.1 Windows: winget</h3>
+<pre><code class="bash">winget install --id EclipseAdoptium.Temurin.17.JDK -e
+winget install --id Apache.Maven -e</code></pre>
+    <p>The Temurin installer offers to set <code>JAVA_HOME</code> and add <code>bin</code> to <code>PATH</code>; accept both. Installation folder: <code>C:\Program Files\Eclipse Adoptium\jdk-17.0.13.11-hotspot</code>. Open a <b>new</b> terminal afterwards; an existing window keeps the old environment.</p>
+
+    <h3>5.2 macOS: Homebrew</h3>
+<pre><code class="bash">brew install --cask temurin@17
+brew install maven
+/usr/libexec/java_home -V          # lists every installed JDK with its path</code></pre>
+    <p>JDKs are installed under <code>/Library/Java/JavaVirtualMachines/</code>. <code>/usr/libexec/java_home</code> is a macOS tool that returns the path of an installed JDK; it is the standard way to set <code>JAVA_HOME</code> on a Mac (Section 6). On Apple Silicon, Homebrew installs the <code>aarch64</code> build automatically.</p>
+
+    <h3>5.3 macOS and Linux: SDKMAN</h3>
+    <p>SDKMAN is a version manager for JDKs and build tools. It installs everything under <code>~/.sdkman</code> and switches versions per shell or per project, which is the most convenient option when you work on several frameworks with different JDKs.</p>
+<pre><code class="bash">curl -s "https://get.sdkman.io" | bash
+source "$HOME/.sdkman/bin/sdkman-init.sh"
+sdk list java                      # all vendors and versions; "tem" = Temurin
+sdk install java 17.0.13-tem
+sdk install java 21.0.5-tem
+sdk default java 17.0.13-tem       # used by every new shell
+sdk use java 21.0.5-tem            # this shell only
+sdk install maven 3.9.9</code></pre>
+    <p>SDKMAN sets <code>JAVA_HOME</code> and <code>PATH</code> itself. A file named <code>.sdkmanrc</code> in the project folder with the line <code>java=17.0.13-tem</code> makes <code>sdk env</code> switch to that JDK when you enter the folder.</p>
+
+    <h3>5.4 Linux: apt</h3>
+<pre><code class="bash">sudo apt update
+sudo apt install -y openjdk-17-jdk maven
+sudo update-alternatives --config java    # choose when several JDKs are installed</code></pre>
+    <p>Debian and Ubuntu install to <code>/usr/lib/jvm/java-17-openjdk-amd64</code>. The package <code>openjdk-17-jre</code> is the runtime only; the suffix <code>-jdk</code> is required. For Temurin on Linux, add the Adoptium repository and install <code>temurin-17-jdk</code>. <code>update-alternatives</code> changes which <code>java</code> the symbolic link <code>/usr/bin/java</code> points to; it does not set <code>JAVA_HOME</code>.</p>
+  </section>
+
+  <section><h2>6. JAVA_HOME versus PATH</h2>
+    <p>Both are environment variables: named values that the operating system passes to every program it starts. They answer two different questions.</p>
+    <table>
+      <tr><th></th><th><code>PATH</code></th><th><code>JAVA_HOME</code></th></tr>
+      <tr><td>Question it answers</td><td>When I type <code>java</code>, which file runs?</td><td>Where is the JDK installed?</td></tr>
+      <tr><td>Read by</td><td>The shell and the operating system</td><td>Maven, Gradle, Jenkins, IntelliJ's Maven runner, many scripts</td></tr>
+      <tr><td>Value</td><td>A list of folders, searched left to right; must contain the JDK's <code>bin</code> folder</td><td>One folder: the JDK root (the parent of <code>bin</code>), never <code>bin</code> itself</td></tr>
+      <tr><td>If wrong</td><td><code>'java' is not recognized</code>, or an old JDK answers</td><td><code>mvn</code> uses a different JDK than the shell, or refuses to start</td></tr>
+    </table>
+    <p>The order inside <code>PATH</code> matters. The shell takes the first folder that contains a <code>java</code> executable and stops searching. Oracle's Windows installer adds <code>C:\Program Files\Common Files\Oracle\Java\javapath</code> at the front of <code>PATH</code>; if an older Oracle runtime was ever installed, that entry wins over the Temurin folder and <code>java -version</code> reports the old version.</p>
+    <p>The standard pattern is to set <code>JAVA_HOME</code> once and derive <code>PATH</code> from it, so there is one place to change when you switch JDK.</p>
+
+    <h3>6.1 Windows</h3>
+    <p>Permanent setting through the user interface: Start &rarr; "Edit the system environment variables" &rarr; Environment Variables. Under <b>System variables</b> create <code>JAVA_HOME</code> with the JDK root, then edit <code>Path</code>, add <code>%JAVA_HOME%\bin</code> and move it to the top. From a command prompt the same can be done with <code>setx</code>, which writes to the registry and affects new windows only:</p>
+<pre><code class="bash">setx /M JAVA_HOME "C:\Program Files\Eclipse Adoptium\jdk-17.0.13.11-hotspot"
+setx /M PATH "%JAVA_HOME%\bin;%PATH%"</code></pre>
+    <p><code>/M</code> writes the machine-wide variable (requires an administrator prompt); without it the variable is per user. Close and reopen every terminal and the IDE afterwards.</p>
+
+    <h3>6.2 macOS (zsh)</h3>
+    <p>Append to <code>~/.zshrc</code>, then run <code>source ~/.zshrc</code> or open a new terminal:</p>
+<pre><code class="bash">export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+export PATH="$JAVA_HOME/bin:$PATH"</code></pre>
+    <p><code>java_home -v 17</code> resolves to the newest installed 17.x JDK, so a patch upgrade needs no edit. Change <code>17</code> to <code>21</code> to switch.</p>
+
+    <h3>6.3 Linux (bash)</h3>
+    <p>Append to <code>~/.bashrc</code> (per user) or create <code>/etc/profile.d/java.sh</code> (all users):</p>
+<pre><code class="bash">export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+export PATH="$JAVA_HOME/bin:$PATH"</code></pre>
+    <p>On a CI agent these lines belong in the agent's environment configuration, not in a login file, because the agent process does not run a login shell.</p>
+  </section>
+
+  <section><h2>7. Verification commands and their expected output</h2>
+    <p>Run all five in one new terminal. Each answers one question, and the whole set must name the same JDK folder and version. The transcript below is from the Windows laptop of Section 2.</p>
+<pre><code class="bash">C:\Users\priya&gt;java -version
+openjdk version "17.0.13" 2024-10-15
+OpenJDK Runtime Environment Temurin-17.0.13+11 (build 17.0.13+11)
+OpenJDK 64-Bit Server VM Temurin-17.0.13+11 (build 17.0.13+11, mixed mode, sharing)
+
+C:\Users\priya&gt;javac -version
+javac 17.0.13
+
+C:\Users\priya&gt;echo %JAVA_HOME%
+C:\Program Files\Eclipse Adoptium\jdk-17.0.13.11-hotspot
+
+C:\Users\priya&gt;where java
+C:\Program Files\Eclipse Adoptium\jdk-17.0.13.11-hotspot\bin\java.exe
+
+C:\Users\priya&gt;mvn -v
+Apache Maven 3.9.9 (8e8579a9e76f7d015ee5ec7bfcdc97d260186937)
+Maven home: C:\Program Files\Apache\Maven\apache-maven-3.9.9
+Java version: 17.0.13, vendor: Eclipse Adoptium, runtime: C:\Program Files\Eclipse Adoptium\jdk-17.0.13.11-hotspot
+Default locale: en_GB, platform encoding: UTF-8
+OS name: "windows 11", version: "10.0", arch: "amd64", family: "windows"</code></pre>
+    <p>The same five on macOS or Linux:</p>
+<pre><code class="bash">$ java -version
+openjdk version "21.0.5" 2024-10-15 LTS
+OpenJDK Runtime Environment Temurin-21.0.5+11 (build 21.0.5+11-LTS)
+OpenJDK 64-Bit Server VM Temurin-21.0.5+11 (build 21.0.5+11-LTS, mixed mode, sharing)
+
+$ javac -version
+javac 21.0.5
+
+$ echo $JAVA_HOME
+/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
+
+$ which java
+/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java
+
+$ mvn -v
+Apache Maven 3.9.9 (8e8579a9e76f7d015ee5ec7bfcdc97d260186937)
+Maven home: /opt/homebrew/Cellar/maven/3.9.9/libexec
+Java version: 21.0.5, vendor: Eclipse Adoptium, runtime: /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
+Default locale: en_IN, platform encoding: UTF-8
+OS name: "mac os x", version: "15.1", arch: "aarch64", family: "mac"</code></pre>
+    <p>How to read each answer:</p>
+    <table>
+      <tr><th>Command</th><th>Proves</th><th>Lines to check</th></tr>
+      <tr><td><code>java -version</code></td><td>A JVM is on <code>PATH</code></td><td>Version number; the words <code>64-Bit Server VM</code>; vendor build name (<code>Temurin</code>)</td></tr>
+      <tr><td><code>javac -version</code></td><td>It is a JDK, not a JRE, and the compiler on <code>PATH</code> matches the JVM</td><td>Same version as <code>java -version</code></td></tr>
+      <tr><td><code>echo %JAVA_HOME%</code> / <code>echo $JAVA_HOME</code></td><td>The variable is set and points to the JDK root</td><td>Folder ends in the JDK name, not in <code>\bin</code>; no trailing backslash or quotes</td></tr>
+      <tr><td><code>where java</code> / <code>which java</code></td><td>Which executable the shell found first</td><td>Must be inside <code>JAVA_HOME</code>. <code>where</code> on Windows lists every match in <code>PATH</code> order; a second line pointing at <code>javapath</code> or an old JDK means the order must be fixed</td></tr>
+      <tr><td><code>mvn -v</code></td><td>Maven starts and shows which JDK <b>it</b> uses</td><td><code>Java version</code> and <code>runtime</code> must equal the lines above; <code>arch</code> must be <code>amd64</code> or <code>aarch64</code></td></tr>
+    </table>
+    <p><code>mvn -v</code> is the most informative single command: it prints Maven's version, the JDK it resolved through <code>JAVA_HOME</code>, the platform encoding and the architecture in one block. When a colleague's build behaves differently from yours, compare this block first.</p>
+  </section>
+
+  <section><h2>8. IDE setup</h2>
+    <h3>8.1 IntelliJ IDEA Community Edition</h3>
+    <p>The free edition contains everything a Selenium project needs: Java editing, Maven integration, a debugger, and bundled TestNG and JUnit runners. Install it with <code>winget install JetBrains.IntelliJIDEA.Community</code>, <code>brew install --cask intellij-idea-ce</code>, or the JetBrains Toolbox. Then:</p>
+    <ol>
+      <li><b>Open the Maven project.</b> File &rarr; Open &rarr; select the folder that contains <code>pom.xml</code> (or the file itself) &rarr; "Open as Project". IntelliJ reads the POM, downloads dependencies into <code>~/.m2</code> and builds its module model from it. Never use "New Project" and copy files in; the POM is the source of truth.</li>
+      <li><b>Project SDK.</b> File &rarr; Project Structure (<code>Ctrl+Alt+Shift+S</code>, <code>Cmd+;</code> on macOS) &rarr; Project &rarr; SDK. Choose the installed JDK; "Add SDK &rarr; Download JDK" lets IntelliJ fetch Temurin if the list is empty. "Language level" should follow <code>maven.compiler.release</code>; IntelliJ sets it from the POM automatically.</li>
+      <li><b>Maven settings.</b> Settings &rarr; Build, Execution, Deployment &rarr; Build Tools &rarr; Maven. "Maven home path" can be the bundled Maven or your installed 3.9.9; both work. Under Importing, "JDK for importer" and under Runner, "JRE" should be the same JDK as the Project SDK, otherwise code compiles in the IDE and fails in Maven or the other way round.</li>
+      <li><b>Reload after every POM change.</b> The Maven tool window (right edge) has a "Reload All Maven Projects" button; the floating refresh icon that appears in the editor after editing <code>pom.xml</code> does the same. Red imports after adding a dependency almost always mean the reload has not happened.</li>
+      <li><b>TestNG is bundled.</b> Settings &rarr; Plugins &rarr; Installed shows "TestNG" under the bundled section; nothing to install. With <code>testng</code> in the POM, a green run arrow appears next to every <code>@Test</code> method and class, and right-clicking <code>testng.xml</code> offers "Run". The IDE runner uses the IDE's classpath, not Surefire, so a suite that passes in the IDE must also be run once with <code>mvn test</code> before it is called done.</li>
+      <li><b>Terminal inside the IDE.</b> The built-in terminal inherits the IDE's environment. If you changed <code>JAVA_HOME</code> after starting IntelliJ, restart the IDE, not only the terminal tab.</li>
+    </ol>
+
+    <h3>8.2 Eclipse IDE</h3>
+    <p>Download "Eclipse IDE for Java Developers", which includes the m2e Maven plugin. Import with File &rarr; Import &rarr; Maven &rarr; Existing Maven Projects. Set the JDK under Window &rarr; Preferences &rarr; Java &rarr; Installed JREs (add the JDK folder and tick it), and the compiler level under Java &rarr; Compiler. TestNG is not bundled: install "TestNG for Eclipse" from Help &rarr; Eclipse Marketplace. Eclipse is still common in long-running enterprise projects; new teams mostly start on IntelliJ.</p>
+
+    <h3>8.3 Visual Studio Code</h3>
+    <p>Install the "Extension Pack for Java" (Microsoft), which brings the language server, Maven support and the "Test Runner for Java" that discovers TestNG tests. Point it at JDKs in <code>settings.json</code> with <code>"java.configuration.runtimes"</code>, and set <code>"java.jdt.ls.java.home"</code> if the language server itself needs a specific JDK. VS Code is lighter than IntelliJ and adequate for editing, but refactoring and debugging support for large frameworks is weaker.</p>
+  </section>
+
+  <section><h2>9. Common failures and how to diagnose them</h2>
+    <table>
+      <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+      <tr><td><code>'java' is not recognized as an internal or external command</code> / <code>java: command not found</code></td><td>No JDK, or its <code>bin</code> folder is not in <code>PATH</code>, or the terminal was opened before the variable was set</td><td>Install; add <code>%JAVA_HOME%\bin</code> or <code>$JAVA_HOME/bin</code> to <code>PATH</code>; open a new terminal</td></tr>
+      <tr><td><code>java -version</code> works, <code>javac -version</code> is not found</td><td>Only a JRE is installed, or <code>PATH</code> points at a JRE folder</td><td>Install the JDK package (<code>-jdk</code>, not <code>-jre</code>); point <code>PATH</code> at the JDK's <code>bin</code></td></tr>
+      <tr><td><code>java -version</code> says 1.8 but <code>JAVA_HOME</code> is JDK 17</td><td>Multiple JDKs; an older entry (often <code>Oracle\Java\javapath</code>) comes earlier in <code>PATH</code></td><td>Move <code>%JAVA_HOME%\bin</code> to the top of <code>PATH</code> or delete the stale entry; confirm with <code>where java</code></td></tr>
+      <tr><td><code>mvn -v</code> shows a different Java than <code>java -version</code></td><td>Maven reads <code>JAVA_HOME</code>; the shell reads <code>PATH</code>; they point to different installs</td><td>Set <code>JAVA_HOME</code> to the intended JDK and derive <code>PATH</code> from it</td></tr>
+      <tr><td><code>The JAVA_HOME environment variable is not defined correctly ... JAVA_HOME should point to a JDK not a JRE</code></td><td><code>JAVA_HOME</code> ends in <code>\bin</code>, has a trailing backslash or quotes, or points to a JRE</td><td>Set it to the JDK root exactly as <code>java.home</code> printed it</td></tr>
+      <tr><td><code>java -version</code> lacks the words <code>64-Bit</code>; <code>os.arch</code> prints <code>x86</code></td><td>A 32-bit JDK was downloaded</td><td>Uninstall; install the x64 (Intel/AMD) or aarch64 (ARM, Apple Silicon) build</td></tr>
+      <tr><td>Apple Silicon Mac: builds are slow, <code>os.arch</code> prints <code>x86_64</code></td><td>An Intel JDK is running under Rosetta translation</td><td>Install the aarch64 build (<code>brew install --cask temurin@17</code> does this)</td></tr>
+      <tr><td><code>error: invalid target release: 21</code> from Maven</td><td><code>maven.compiler.release</code> is higher than the JDK Maven runs on</td><td>Upgrade the JDK in <code>JAVA_HOME</code>, or lower the release</td></tr>
+      <tr><td><code>UnsupportedClassVersionError ... class file version 65.0 ... up to 61.0</code></td><td>Code compiled for 21 is run on a 17 JVM (often: IDE on 21, Maven on 17)</td><td>Align the JDKs or set <code>release</code> to the lower version</td></tr>
+      <tr><td>IntelliJ shows red imports while <code>mvn test</code> passes</td><td>Project SDK not set, or the Maven project not reloaded after a POM change</td><td>Set the SDK; click "Reload All Maven Projects"</td></tr>
+      <tr><td>Variable set, but nothing changed</td><td>Environment is copied into a process at start; the running terminal or IDE still holds the old copy</td><td>Close and reopen the terminal and the IDE</td></tr>
+    </table>
+  </section>
+
+  <section><h2>10. The toolchain in a Selenium framework</h2>
+    <p>The same toolchain must exist in three places: every engineer's laptop, the CI agent, and any Docker image the suite runs in. Frameworks make this reproducible in four ways. First, the Java version is fixed in <code>pom.xml</code> through <code>maven.compiler.release</code>, so the build fails loudly rather than silently producing different bytecode. Second, the Maven version is fixed with the Maven Wrapper (<code>mvn wrapper:wrapper</code> creates <code>mvnw</code> and <code>mvnw.cmd</code>, which download the pinned Maven on first use), so <code>./mvnw clean test</code> behaves identically everywhere. Third, CI declares the JDK explicitly: the GitHub Actions step <code>actions/setup-java@v4</code> with <code>distribution: temurin</code> and <code>java-version: 17</code>, or the Jenkins "JDK installations" tool. Fourth, the README lists the exact five verification commands and their expected first lines so that a new team member can check a machine in two minutes.</p>
+    <p>A CI agent needs the JDK, not a JRE, because <code>mvn test</code> compiles before it runs; and it needs a browser installed, because Selenium Manager resolves drivers, not browsers, unless configured to (Chapter 1.4).</p>
+  </section>
+
+  <section><h2>11. Common mistakes</h2>
+    <ul>
+      <li>Installing a JRE, or the <code>-jre</code> package, and discovering at the first <code>mvn test</code> that there is no compiler.</li>
+      <li>Setting <code>JAVA_HOME</code> to the <code>bin</code> folder, or with a trailing backslash or surrounding quotes, which breaks Maven's start-up script.</li>
+      <li>Leaving an old Oracle <code>javapath</code> or JDK 8 entry ahead of the new JDK in <code>PATH</code>, so <code>java -version</code> and <code>mvn -v</code> disagree.</li>
+      <li>Downloading the 32-bit (x86) installer on a 64-bit machine, or the x64 build on an Apple Silicon Mac.</li>
+      <li>Testing the new environment in a terminal or IDE that was opened before the variables were changed.</li>
+      <li>Using a non-LTS version (for example 22 or 23) because it is the newest download on the vendor page.</li>
+      <li>Trusting the green arrow in IntelliJ as proof that the build works; only <code>mvn test</code> proves that, because CI runs Maven, not the IDE.</li>
+    </ul>
+  </section>
+
+  <section><h2>12. Rules to remember</h2>
+    <ol>
+      <li>Install a JDK, never only a JRE; pick an LTS version (17 or 21) from one vendor for the whole team.</li>
+      <li><code>PATH</code> is for the shell and lists folders; <code>JAVA_HOME</code> is for build tools and holds one folder, the JDK root.</li>
+      <li>Set <code>JAVA_HOME</code> once and put <code>$JAVA_HOME/bin</code> (or <code>%JAVA_HOME%\bin</code>) at the front of <code>PATH</code>.</li>
+      <li>Verify with five commands: <code>java -version</code>, <code>javac -version</code>, <code>echo JAVA_HOME</code>, <code>where</code>/<code>which java</code>, <code>mvn -v</code>; all must name the same JDK.</li>
+      <li><code>mvn -v</code> tells you which JDK Maven uses; <code>java -version</code> tells you which JDK the shell uses; they can differ.</li>
+      <li>A newer JDK compiles for an older <code>release</code>; an older JVM never runs newer class files.</li>
+      <li>Environment variables are read when a process starts: reopen terminals and the IDE after changing them.</li>
+    </ol>
+  </section>
+
+  <section><h2>13. Interview questions</h2>
+    <p><b>Q1. What is the difference between <code>JAVA_HOME</code> and <code>PATH</code>?</b><br><code>PATH</code> is a list of folders the shell searches to find a command such as <code>java</code>; it must contain the JDK's <code>bin</code> folder. <code>JAVA_HOME</code> is a single folder, the JDK installation root, read by Maven, Gradle, Jenkins and IDEs to decide which JDK to use.</p>
+    <p><b>Q2. Which JDK version and vendor does your framework use, and why?</b><br>Temurin 17 (or 21) because it is a free, long-term-support OpenJDK build that Selenium 4 and TestNG 7 support, and the same build is available as a CI container image.</p>
+    <p><b>Q3. <code>java -version</code> shows 17 but Maven fails with <code>invalid target release: 21</code>. What is wrong?</b><br>Maven runs the JDK in <code>JAVA_HOME</code>, which is older than the <code>maven.compiler.release</code> value 21. Either <code>JAVA_HOME</code> points to a 17 JDK while <code>PATH</code> finds another, or the POM asks for a newer release than any installed JDK. <code>mvn -v</code> shows which JDK Maven resolved.</p>
+    <p><b>Q4. Why can a JRE not be used for a Selenium project?</b><br>A JRE has the JVM and class library but no <code>javac</code>. Maven must compile <code>src/test/java</code> before Surefire can run it, so the build fails with "No compiler is provided in this environment".</p>
+    <p><b>Q5. How do you check whether a 32-bit or 64-bit JDK is installed?</b><br><code>java -version</code> prints <code>64-Bit Server VM</code> for a 64-bit JDK; <code>System.getProperty("os.arch")</code> prints <code>amd64</code> or <code>aarch64</code> for 64-bit and <code>x86</code> for 32-bit.</p>
+    <p><b>Q6. You set <code>JAVA_HOME</code> but <code>echo %JAVA_HOME%</code> prints <code>%JAVA_HOME%</code>. Why?</b><br>The variable does not exist in this process. Either the terminal was opened before the variable was created, or it was set for a different user scope. Open a new terminal; if it still fails, check the System versus User variables dialog.</p>
+    <p><b>Q7. What does <code>mvn -v</code> tell you that <code>java -version</code> does not?</b><br>The Maven version, the Maven home folder, the JDK Maven itself resolved through <code>JAVA_HOME</code>, the platform encoding and the OS architecture. It is the fastest way to see a mismatch between the shell's JDK and Maven's JDK.</p>
+    <p><b>Q8. Can you compile with JDK 21 and run on JDK 17?</b><br>Only if the code was compiled with <code>--release 17</code> (set through <code>maven.compiler.release</code>). Class files produced for 21 (version 65) are rejected by a 17 JVM with <code>UnsupportedClassVersionError</code>.</p>
+    <p><b>Q9. How do you keep several JDKs on one machine without conflicts?</b><br>Install them side by side, set <code>JAVA_HOME</code> per project or per shell (SDKMAN's <code>sdk use</code>, macOS <code>java_home -v</code>, or an <code>.sdkmanrc</code> file), and never put more than one JDK <code>bin</code> folder in <code>PATH</code>.</p>
+    <p><b>Q10. Do you need to install TestNG in IntelliJ?</b><br>No. The TestNG plugin is bundled with IntelliJ IDEA Community. The project still needs the <code>testng</code> dependency in <code>pom.xml</code>; the plugin only supplies the runner and the green arrows.</p>
+    <p><b>Q11. The suite passes in IntelliJ but fails in Jenkins with compilation errors. Where do you look first?</b><br>At the JDK on each side: IntelliJ's Project SDK versus the agent's <code>JAVA_HOME</code>, and at <code>maven.compiler.release</code>. The IDE may be compiling with a newer language level than the POM declares. Running <code>mvn clean test</code> locally reproduces what Jenkins does.</p>
+    <p><b>Q12. Why should <code>JAVA_HOME</code> not end with <code>\bin</code>?</b><br>Maven's start script appends <code>/bin/java</code> to <code>JAVA_HOME</code> itself. With <code>bin</code> already included it looks for <code>...\bin\bin\java.exe</code>, finds nothing, and reports that <code>JAVA_HOME</code> is not defined correctly.</p>
+    <p><a class="qa-chip" href="interview-sel-2-1-qa.html"><span class="tag Interview">Interview</span>S2.1 Question Bank (30 Questions) &rarr;</a></p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.8.2"></script>
+</body>
+</html>

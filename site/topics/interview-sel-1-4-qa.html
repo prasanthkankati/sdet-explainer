@@ -1,0 +1,132 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S1.4 Driver Resolution &mdash; All Ways</title>
+<link rel="stylesheet" href="../style.css?v=5.8.2">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-manager-guide.html">&larr; Back to Concept Page: S1.4 Driver Resolution &mdash; All Ways: Selenium Manager, WebDriverManager, System.setProperty, PATH, Service Executable</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S1.4 Question Bank: Driver Resolution &mdash; All Ways (30 Questions)</h1>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a browser driver and why does Selenium need one?</b><br>
+      A browser driver is a separate executable such as <code>chromedriver</code>, <code>geckodriver</code> or <code>msedgedriver</code> that implements the W3C WebDriver protocol for one browser. Selenium sends HTTP commands to it and the driver translates them into the browser's internal automation protocol. Without the driver process, the Java library has no way to control the browser.</li>
+
+      <li><b>What is driver resolution?</b><br>
+      It is the step, performed inside the driver constructor, in which Selenium determines the file-system path of the driver executable before starting it. The result is stored in a <code>DriverService</code>, which launches the process on a free port. Resolution decides where the file comes from; it does not change how the session behaves afterwards.</li>
+
+      <li><b>Name the five ways to supply a driver path in Selenium Java.</b><br>
+      Selenium Manager (automatic), the WebDriverManager library, the <code>webdriver.&lt;browser&gt;.driver</code> system property, an executable placed on the operating-system <code>PATH</code>, and an explicit <code>DriverService.Builder().usingDriverExecutable(File)</code>. Only the first requires no action from the engineer.</li>
+
+      <li><b>What is Selenium Manager?</b><br>
+      A command-line binary written in Rust, shipped inside the <code>selenium-manager</code> JAR that <code>selenium-java</code> depends on, available since Selenium 4.6. Selenium extracts and runs it when no explicit path is configured; it detects the browser, resolves and caches the matching driver, and returns its path as JSON. It can also download a browser when one is missing.</li>
+
+      <li><b>What is WebDriverManager and who maintains it?</b><br>
+      An open-source Java library (<code>io.github.bonigarcia:webdrivermanager</code>) by Boni Garc&iacute;a that downloads the matching driver and sets the <code>webdriver.chrome.driver</code> system property. It was the standard solution before Selenium 4.6 and is still present in many older frameworks. On current Selenium it duplicates what Selenium Manager already does.</li>
+
+      <li><b>What does the <code>webdriver.chrome.driver</code> system property do?</b><br>
+      It tells Selenium the absolute path of a hand-downloaded <code>chromedriver</code>. It can be set with <code>System.setProperty</code> in code or with <code>-Dwebdriver.chrome.driver=...</code> on the command line. Selenium 4 still honours it, but it is the legacy Selenium 3 mechanism because it performs no version matching.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works / Internals (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>In what order does Selenium check the sources of the driver path?</b><br>
+      The <code>DriverFinder</code> class checks the service's explicit executable first, then the system property, then runs Selenium Manager. Selenium Manager in turn checks <code>PATH</code>, then its metadata cache and driver cache, and only then downloads. The first source that produces a path wins.</li>
+
+      <li><b>How does Selenium Manager decide which driver version to download?</b><br>
+      It detects the installed browser version by running the browser with <code>--version</code> or reading the Windows registry, then queries the vendor endpoint (Chrome for Testing for Chrome, Microsoft's endpoint for Edge, GitHub releases for geckodriver) for the matching driver. The answer is stored in <code>se-metadata.json</code> with a time-to-live so repeated runs avoid the network.</li>
+
+      <li><b>Where is the Selenium Manager cache and how is it organised?</b><br>
+      By default <code>~/.cache/selenium</code> on Linux and macOS and <code>%USERPROFILE%\.cache\selenium</code> on Windows. Inside are <code>se-metadata.json</code>, an optional <code>se-config.toml</code>, the extracted <code>manager/&lt;version&gt;/selenium-manager</code> binary, and one folder per driver, platform and version, for example <code>chromedriver/linux64/131.0.6778.108/chromedriver</code>.</li>
+
+      <li><b>What happens when a driver is found on <code>PATH</code> but its version differs from the browser?</b><br>
+      Since Selenium 4.11, Selenium Manager compares the two major versions and logs a warning that names both versions and recommends deleting the <code>PATH</code> driver. It still uses the <code>PATH</code> driver, so the session then fails with <code>SessionNotCreatedException</code>. The engineer must remove or update the file.</li>
+
+      <li><b>How does WebDriverManager interact with Selenium Manager when both are present?</b><br>
+      <code>WebDriverManager.chromedriver().setup()</code> runs first and sets <code>webdriver.chrome.driver</code>. Because the system property has higher precedence, Selenium Manager is never invoked for that JVM. Any proxy or cache problem must then be debugged in WebDriverManager, not in Selenium.</li>
+
+      <li><b>What does Selenium do once a path is resolved?</b><br>
+      It validates that the file exists and is executable, builds or reuses a <code>DriverService</code>, starts the process on a free port (or the configured one) and waits for it to answer on <code>http://localhost:&lt;port&gt;/status</code>. The <code>RemoteWebDriver</code> part of the driver object then sends the <code>new session</code> request with the options as W3C capabilities.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real-World SDET Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>Your Jenkins agent has no internet access. How do you make Chrome tests run there?</b><br>
+      Resolve once on a connected machine with <code>selenium-manager --browser chrome --cache-path ./seed</code>, copy the folder to the agent, set <code>SE_CACHE_PATH</code> to that folder and <code>SE_OFFLINE=true</code>. Alternatively bake a matching <code>chromedriver</code> into the agent image on <code>PATH</code>, as the official <code>selenium/standalone-chrome</code> image does.</li>
+
+      <li><b>Downloads fail behind the corporate proxy although Maven works. Why, and what is the fix?</b><br>
+      Maven reads its own <code>settings.xml</code> proxy, but Selenium Manager is a separate native process that does not read JVM or Maven proxy settings. Set <code>SE_PROXY=http://user:pass@proxy.corp:8080</code> in the pipeline environment, or put <code>proxy = "..."</code> in <code>se-config.toml</code>, or point <code>SE_DRIVER_MIRROR_URL</code> at an internal mirror.</li>
+
+      <li><b>Chrome auto-updated overnight on every laptop and the suite failed. Which resolution way was in use?</b><br>
+      A manual one: a system property, a <code>PATH</code> driver or a service executable pointing at the previous version. With Selenium Manager the next run would detect the new browser version, find no cached driver for it and download the match. The fix is to remove the manual path and let Manager resolve.</li>
+
+      <li><b>Security policy forbids executables outside <code>/opt/approved</code>. How do you comply without hard-coding paths in tests?</b><br>
+      Read the path from configuration in the driver factory and build a <code>ChromeDriverService.Builder().usingDriverExecutable(new File(path))</code> only when it is present. Tests never see the path, laptops without the property still use Selenium Manager, and the locked-down host sets <code>DRIVER_PATH</code> or <code>-Ddriver.path</code>.</li>
+
+      <li><b>You need to test against Chrome 130 while laptops have 131 installed. What do you do?</b><br>
+      Set <code>options.setBrowserVersion("130")</code> or <code>SE_BROWSER_VERSION=130</code>. Selenium Manager downloads Chrome for Testing 130 and the matching <code>chromedriver</code> 130 into the cache and returns both paths, so the session starts that browser instead of the installed one.</li>
+
+      <li><b>A teammate's test passes locally but the Docker CI run says <code>NoSuchDriverException</code>. What do you check first?</b><br>
+      Whether the container's home folder is writable and whether <code>SE_CACHE_PATH</code> is set, because Manager must write its cache; then whether a <code>System.setProperty</code> with a laptop path exists in the code; then run <code>selenium-manager --browser chrome --debug</code> inside the container to see the exact failure.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting, Exceptions &amp; Failure Modes (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>What does <code>SessionNotCreatedException: This version of ChromeDriver only supports Chrome version 128. Current browser version is 131</code> mean?</b><br>
+      The driver process that started is major version 128 and refused to drive Chrome 131. It proves a stale driver was supplied by a manual source, since Selenium Manager would have matched versions. Locate the source with the precedence order: service executable, system property, <code>PATH</code>.</li>
+
+      <li><b>What does <code>NoSuchDriverException: Unable to obtain: chromedriver</code> indicate?</b><br>
+      Resolution itself failed: either a configured path does not exist (the message continues with <code>The driver executable does not exist</code>) or Selenium Manager could not resolve or download a driver, in which case its error text follows. The exception is thrown by the constructor before any browser starts.</li>
+
+      <li><b>Manager hangs for a long time and then fails in CI. What is the likely cause?</b><br>
+      A blocked download: the agent cannot reach <code>googlechromelabs.github.io</code> or <code>storage.googleapis.com</code> and waits for the timeout. Set <code>SE_PROXY</code> if a proxy exists, <code>SE_OFFLINE=true</code> with a pre-seeded cache if not, and reduce <code>--timeout</code> to fail fast.</li>
+
+      <li><b>How do you get verbose output from Selenium Manager inside a Java run?</b><br>
+      Set <code>SE_DEBUG=true</code> (or <code>SE_TRACE=true</code>) in the environment; Manager's log lines are then forwarded through Selenium's <code>java.util.logging</code> logger. Outside Java, run the binary directly with <code>--debug</code> to see the same steps.</li>
+
+      <li><b>Deleting <code>~/.cache/selenium</code> fixed a resolution problem. Why can that happen?</b><br>
+      <code>se-metadata.json</code> caches browser-to-driver answers for the TTL period (3600 seconds by default). A partially downloaded driver or an outdated metadata entry can keep being reused until the TTL expires. Deleting the folder, or running <code>--clear-cache</code> / <code>--clear-metadata</code>, forces fresh resolution.</li>
+
+      <li><b>A test suite leaves dozens of <code>chromedriver</code> processes running. Is that a resolution problem?</b><br>
+      No, it is a lifecycle problem: <code>driver.quit()</code> was not called, or <code>driver.close()</code> was used instead. Resolution only decides which executable starts; ending the process requires <code>quit()</code>, ideally in an <code>@AfterMethod(alwaysRun = true)</code> or a <code>finally</code> block.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices &amp; Rapid-Fire (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Why should a new framework avoid adding WebDriverManager?</b><br>
+      It introduces a second resolution mechanism that overrides the built-in one through the system property, adds a dependency to keep current, and provides nothing Selenium Manager lacks on 4.6+. Two mechanisms eventually disagree and double the debugging surface.</li>
+
+      <li><b>Why place the driver-path decision in the driver factory rather than in a base test?</b><br>
+      The factory is the single place that turns configuration into a <code>WebDriver</code>, so environment differences (offline agent, approved path, remote Grid) are handled once. Tests and page objects then depend only on the <code>WebDriver</code> interface and run unchanged everywhere.</li>
+
+      <li><b>Which environment variable disables all network access for Selenium Manager?</b><br>
+      <code>SE_OFFLINE=true</code>.</li>
+
+      <li><b>Which environment variable moves the Selenium Manager cache?</b><br>
+      <code>SE_CACHE_PATH</code>, or <code>cache-path</code> in <code>se-config.toml</code>.</li>
+
+      <li><b>Which builder method sets an explicit executable, and which source does it override?</b><br>
+      <code>usingDriverExecutable(File)</code> on <code>ChromeDriverService.Builder</code> (and the other service builders); it overrides both the system property and Selenium Manager for that instance.</li>
+
+      <li><b>Which Selenium version introduced Selenium Manager, and from which version did it check <code>PATH</code> drivers against the browser version?</b><br>
+      Introduced in 4.6; <code>PATH</code> version checking and browser download arrived in 4.11.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-manager-guide.html"><span class="tag Selenium">Selenium</span>&larr; Back to S1.4 Concept Page</a></p>
+    <p><a href="interview-sel-1-5-qa.html">S1.5 Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.8.2"></script>
+</body>
+</html>

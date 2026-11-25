@@ -1,11 +1,11 @@
-﻿# Progress Tracker (Current Version: `v5.8.1`)
+﻿# Progress Tracker (Current Version: `v5.9.0`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
-## Selenium / UI Automation Track: 25 of 93 Published — Redesigned Syllabus (S1–S17)
+## Selenium / UI Automation Track: 31 of 93 Published (11 Story-Format + 11 Question Banks) — Redesigned Syllabus (S1–S17)
 Full plan: Selenium every component every way (S1–S11), Framework design & code quality (S12–S13), Build & run (S14), Grid/Docker/parallel (S15), CI/CD (S16), Strategy & hybrid (S17). All 93 chapters are listed in `site/topics.js` (25 `done`, 68 `planned`, shown greyed in the doctree). Existing 25 pages are mapped to the new numbering and will be republished in the story format (commented program + Code details explained + all-the-ways sections).
-- **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 · 1.3 · 1.4 ✓ · 1.5
-- **S2 Project Setup & Structure (6):** 2.1 · 2.2 ✓ · 2.3 · 2.4 · 2.5 ✓ · 2.6 ✓
+- **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 ✓ · 1.3 ✓ · 1.4 ✓ · 1.5 ✓ — all in story format + 30-Q banks
+- **S2 Project Setup & Structure (6):** 2.1 ✓ · 2.2 ✓ · 2.3 ✓ · 2.4 ✓ · 2.5 ✓ · 2.6 ✓ — all in story format + 30-Q banks
 - **S3 Launching & Configuring the Driver (7):** 3.1 ✓ · 3.2 ✓ · 3.3 · 3.4 · 3.5 ✓ · 3.6 · 3.7
 - **S4 Locators (9):** 4.1 ✓ · 4.2–4.6 · 4.7 ✓ · 4.8 · 4.9
 - **S5 Element Interaction (7):** 5.1 · 5.2 ✓ · 5.3 · 5.4 ✓ · 5.5 · 5.6 · 5.7
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-11-25 (`v5.9.0`):** Published **Selenium S1 + S2 complete (11 chapters)** in the story format — 1.2 W3C protocol trace, 1.3 browser drivers, 1.4 driver resolution (all 5 ways), 1.5 Selenium IDE, 2.1 toolchain, 2.2 Maven, 2.3 Gradle, 2.4 project structure, 2.5 first script, 2.6 TestNG & JUnit 5 runners — plus **11 new question banks (`interview-sel-*-qa.html`, 30 questions × 5 tiers = 330 Q&As)** linked by `qa-chip` and indexed under `I-SEL1`/`I-SEL2`. Doctree shows planned chapters with a SOON tag.
 - **2026-11-25 (`v5.8.1`):** Published **Selenium 1.1 Selenium Project: WebDriver, IDE, Grid & Manager** in the story format (concepts → architecture → versions/bindings/limits → commented program → Code details explained → framework → mistakes → rules → 11 interview questions). Fixed duplicated Q10–Q12 in Java 1.1.
 - **2026-11-25 (`v5.8.0`):** **Selenium track redesigned to 93 chapters / 17 sections** (`site/topics.js`): Selenium every component & every way, framework engineering, build & run, Grid/Docker/parallel, CI/CD, strategy. 25 existing pages mapped to new numbers; 68 planned entries visible as queued in the doctree. Fixed home scroll-lock leaking into chapter pages (`v5.7.6`).
 - **2026-11-25 (`v5.3.0`):** **Launch animation** on the homepage (`site/intro.js`): from a pure-black screen the wordmark types itself character by character (`SDET` white, `/` Signal, `Explainer` grey) with the blinking underscore, a Signal progress line sweeps in, then the mark glides and scales into its header position while the hero, actions and track rails stagger in. Runs once per browser session, skipped for `prefers-reduced-motion`, click/key to skip. Wordmark finalised as **`SDET/Explainer_`** (v5.2.2–v5.2.6: arrow/slash iterations, nav spacing and vertical centring). Cache `?v=5.3.0`.

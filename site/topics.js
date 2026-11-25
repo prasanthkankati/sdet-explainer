@@ -532,20 +532,22 @@ const TOPICS = [
     section: "S1. Selenium Platform & Protocol",
     order: 2,
     title: "1.2 W3C WebDriver Protocol: One click() Traced over HTTP",
-    file: "",
+    file: "selenium-w3c-protocol-trace.html",
     summary: "Session creation, command/response JSON, endpoints, JSON Wire (legacy) vs W3C, how the driver executable sits between Java and the browser.",
     keywords: "w3c webdriver, json wire protocol, http commands, session endpoint, chromedriver, protocol trace",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
     section: "S1. Selenium Platform & Protocol",
     order: 3,
     title: "1.3 Browser Drivers: chromedriver, geckodriver, msedgedriver, safaridriver",
-    file: "",
+    file: "selenium-browser-drivers.html",
     summary: "How each driver is obtained and versioned, version coupling with the browser, headless modes per browser, driver logs.",
     keywords: "chromedriver, geckodriver, msedgedriver, safaridriver, driver version, headless",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
@@ -563,20 +565,22 @@ const TOPICS = [
     section: "S1. Selenium Platform & Protocol",
     order: 5,
     title: "1.5 Selenium IDE & Record-Playback: Where It Fits and Its Limits",
-    file: "",
+    file: "selenium-ide-record-playback.html",
     summary: "Recording, .side files, export to Java, side-runner; why delivered frameworks are engineered code, not recordings.",
     keywords: "selenium ide, record and playback, side file, side runner, export java",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
     section: "S2. Project Setup & Structure",
     order: 1,
     title: "2.1 Toolchain: JDK 17/21, IDE, JAVA_HOME & Verification Commands",
-    file: "",
+    file: "selenium-toolchain-jdk-ide.html",
     summary: "Installing and verifying Java and the IDE on Windows, macOS and Linux; java -version, javac, mvn -v, common PATH mistakes.",
     keywords: "jdk 17, jdk 21, java_home, intellij, eclipse, mvn -v, path",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
@@ -594,20 +598,22 @@ const TOPICS = [
     section: "S2. Project Setup & Structure",
     order: 3,
     title: "2.3 Gradle Project from Zero: build.gradle(.kts), useTestNG & Wrapper",
-    file: "",
+    file: "selenium-gradle-project.html",
     summary: "Groovy vs Kotlin DSL, test task with TestNG, system properties, wrapper, running from CLI and IDE.",
     keywords: "gradle, build.gradle, kotlin dsl, usetestng, gradle wrapper",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
     section: "S2. Project Setup & Structure",
     order: 4,
     title: "2.4 Project Structure & File System: The Full Tree Explained File by File",
-    file: "",
+    file: "selenium-project-structure.html",
     summary: "src/main vs src/test, pages/tests/utils/config/data/listeners packages, resources, reports/, screenshots/, logs/, .gitignore, naming conventions.",
     keywords: "project structure, src/test/java, resources, page objects package, gitignore, folder structure",
-    status: "planned"
+    status: "done",
+    date: "2026-11-25"
   },
   {
     track: "Selenium",
@@ -1681,6 +1687,128 @@ const TOPICS = [
   },
 
   // ==================== TRACK 6: INTERVIEW Q&A (SERIES-WISE SYLLABUS QUESTION BANK) ====================
+  // ---- Interview: Selenium (UI Automation) new syllabus S1–S17 ----
+  {
+    track: "Interview",
+    section: "I-SEL1. Selenium: Platform & Protocol Q&A",
+    order: 1,
+    title: "S1.1 Q&A: Selenium Project: WebDriver, IDE, Grid & Manager (30 Questions)",
+    file: "interview-sel-1-1-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S1.1, selenium project: webdriver, ide, grid & manager",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL1. Selenium: Platform & Protocol Q&A",
+    order: 2,
+    title: "S1.2 Q&A: W3C WebDriver Protocol Traced over HTTP (30 Questions)",
+    file: "interview-sel-1-2-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S1.2, w3c webdriver protocol traced over http",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL1. Selenium: Platform & Protocol Q&A",
+    order: 3,
+    title: "S1.3 Q&A: Browser Drivers: chromedriver, geckodriver, msedgedriver, safaridriver (30 Questions)",
+    file: "interview-sel-1-3-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S1.3, browser drivers: chromedriver, geckodriver, msedgedriver, safaridriver",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL1. Selenium: Platform & Protocol Q&A",
+    order: 4,
+    title: "S1.4 Q&A: Driver Resolution — Selenium Manager, WebDriverManager, setProperty, PATH, Service (30 Questions)",
+    file: "interview-sel-1-4-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S1.4, driver resolution — selenium manager, webdrivermanager, setproperty, path, service",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL1. Selenium: Platform & Protocol Q&A",
+    order: 5,
+    title: "S1.5 Q&A: Selenium IDE & Record-Playback (30 Questions)",
+    file: "interview-sel-1-5-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S1.5, selenium ide & record-playback",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL2. Selenium: Project Setup & Structure Q&A",
+    order: 1,
+    title: "S2.1 Q&A: Toolchain: JDK, IDE, JAVA_HOME & Verification (30 Questions)",
+    file: "interview-sel-2-1-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S2.1, toolchain: jdk, ide, java_home & verification",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL2. Selenium: Project Setup & Structure Q&A",
+    order: 2,
+    title: "S2.2 Q&A: Maven Project from Zero: pom.xml, Scopes, BOM & Surefire (30 Questions)",
+    file: "interview-sel-2-2-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S2.2, maven project from zero: pom.xml, scopes, bom & surefire",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL2. Selenium: Project Setup & Structure Q&A",
+    order: 3,
+    title: "S2.3 Q&A: Gradle Project from Zero: build.gradle.kts, useTestNG & Wrapper (30 Questions)",
+    file: "interview-sel-2-3-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S2.3, gradle project from zero: build.gradle.kts, usetestng & wrapper",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL2. Selenium: Project Setup & Structure Q&A",
+    order: 4,
+    title: "S2.4 Q&A: Project Structure & File System (30 Questions)",
+    file: "interview-sel-2-4-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S2.4, project structure & file system",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL2. Selenium: Project Setup & Structure Q&A",
+    order: 5,
+    title: "S2.5 Q&A: First Script Anatomy: main() Program (30 Questions)",
+    file: "interview-sel-2-5-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S2.5, first script anatomy: main() program",
+    status: "done",
+    date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL2. Selenium: Project Setup & Structure Q&A",
+    order: 6,
+    title: "S2.6 Q&A: Running with a Test Runner: TestNG & JUnit 5 (30 Questions)",
+    file: "interview-sel-2-6-qa.html",
+    summary: "30 interview questions across 5 tiers: core definitions, internals, real-world SDET scenarios, troubleshooting & failure modes, design choices & rapid-fire.",
+    keywords: "selenium interview questions S2.6, running with a test runner: testng & junit 5",
+    status: "done",
+    date: "2026-11-25"
+  },
   {
     track: "Interview",
     section: "I-M1. Manual Testing: SDLC, STLC & Fundamentals Q&A",
