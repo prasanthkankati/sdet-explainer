@@ -4,15 +4,17 @@
   var root = document.documentElement;
   var intro = document.getElementById("hv-intro");
   if (!intro) return;
-  if (!root.classList.contains("intro")) { intro.remove(); return; }
+  root.classList.add("intro");
+  // Safety: never trap the page behind the overlay.
+  setTimeout(function () { if (!done) leave(); }, 4500);
 
+  var html = "", i = 0, done = false;
   var txt = document.getElementById("hv-intro-text");
   var mark = document.getElementById("hv-intro-mark");
   var chars = [];
   [["SDET", "w1"], ["/", "s"], ["Explainer", "w2"]].forEach(function (p) {
     for (var i = 0; i < p[0].length; i++) chars.push([p[0][i], p[1]]);
   });
-  var html = "", i = 0, done = false;
 
   function type() {
     if (done) return;
