@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.8.0`)
+﻿# Progress Tracker (Current Version: `v5.8.1`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-11-25 (`v5.8.1`):** Published **Selenium 1.1 Selenium Project: WebDriver, IDE, Grid & Manager** in the story format (concepts → architecture → versions/bindings/limits → commented program → Code details explained → framework → mistakes → rules → 11 interview questions). Fixed duplicated Q10–Q12 in Java 1.1.
 - **2026-11-25 (`v5.8.0`):** **Selenium track redesigned to 93 chapters / 17 sections** (`site/topics.js`): Selenium every component & every way, framework engineering, build & run, Grid/Docker/parallel, CI/CD, strategy. 25 existing pages mapped to new numbers; 68 planned entries visible as queued in the doctree. Fixed home scroll-lock leaking into chapter pages (`v5.7.6`).
 - **2026-11-25 (`v5.3.0`):** **Launch animation** on the homepage (`site/intro.js`): from a pure-black screen the wordmark types itself character by character (`SDET` white, `/` Signal, `Explainer` grey) with the blinking underscore, a Signal progress line sweeps in, then the mark glides and scales into its header position while the hero, actions and track rails stagger in. Runs once per browser session, skipped for `prefers-reduced-motion`, click/key to skip. Wordmark finalised as **`SDET/Explainer_`** (v5.2.2–v5.2.6: arrow/slash iterations, nav spacing and vertical centring). Cache `?v=5.3.0`.
 - **2026-11-25 (`v5.2.0`):** **Final wordmark `/ SDET / Explainer`** (Signal slashes, Explainer in grey) on the homepage and as the home link on every chapter page (replaces the house icon; `/ SDET` only on narrow screens). **Simplified track rails:** per-chapter tick strip replaced by one slim progress bar per track (published / planned) with count and sections; hover hint and header hint removed. Cache `?v=5.2.0`.
