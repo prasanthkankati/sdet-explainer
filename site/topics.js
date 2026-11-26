@@ -884,10 +884,11 @@ const TOPICS = [
     section: "S5. Element Interaction",
     order: 7,
     title: "5.7 Files: Upload via sendKeys, Hidden Inputs, LocalFileDetector on Grid, Downloads & Verification",
-    file: "",
+    file: "selenium-files-upload-download.html",
     summary: "Uploading without OS dialogs, drag-drop uploads, download prefs, waiting for a file, verifying contents; why Robot and AutoIT are avoided.",
     keywords: "file upload, input type file, sendKeys path, LocalFileDetector, download directory, file download verification, robot class",
-    status: "planned"
+    status: "done",
+    date: "2026-11-26"
   },
   {
     track: "Selenium",
