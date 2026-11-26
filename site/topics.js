@@ -840,10 +840,11 @@ const TOPICS = [
     section: "S5. Element Interaction",
     order: 3,
     title: "5.3 Typing — All Ways: sendKeys, clear(), Keys Chords, JS Value + Input Event, Clipboard, contenteditable, Slow Typing",
-    file: "",
+    file: "selenium-typing-all-ways.html",
     summary: "Seven ways to enter text, why clear() sometimes does nothing, React/Angular controlled inputs, select-all-and-type pattern.",
     keywords: "sendKeys, clear, Keys.chord, contenteditable, clipboard paste, input event, controlled input",
-    status: "planned"
+    status: "done",
+    date: "2026-11-26"
   },
   {
     track: "Selenium",
