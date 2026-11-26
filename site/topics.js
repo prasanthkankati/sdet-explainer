@@ -906,10 +906,11 @@ const TOPICS = [
     section: "S6. Browser Interaction",
     order: 2,
     title: "6.2 Windows & Tabs — All Ways: Handle Iteration, switchTo().newWindow, Switch by Title/URL, numberOfWindowsToBe, Close & Return; Window Size/Position",
-    file: "",
+    file: "selenium-windows-tabs-all-ways.html",
     summary: "Every switching pattern, Selenium 4 newWindow(TAB/WINDOW), returning to the parent, manage().window() maximize/fullscreen/size.",
     keywords: "window handles, getWindowHandles, switchTo().window, newWindow, WindowType.TAB, numberOfWindowsToBe, maximize, setSize",
-    status: "planned"
+    status: "done",
+    date: "2026-11-26"
   },
   {
     track: "Selenium",

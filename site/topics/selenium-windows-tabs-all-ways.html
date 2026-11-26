@@ -1,0 +1,1164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 6.2: Windows &amp; Tabs: All Ways to Switch, newWindow, Close &amp; Return, Window Size</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>6.2 Windows and Tabs: Switching, newWindow, Close and Return, Window Size</h1>
+
+  <section><h2>1. Windows and tabs in one minute</h2>
+    <p class="def">Some links and buttons open a page in a <b>new tab</b> or a <b>new window</b>. Your test can only work in one of them at a time. This chapter shows how the test moves between them, how it opens its own, how it closes them, and how it changes a window's size.</p>
+    <p>Four words appear in every part of this chapter.</p>
+    <ul>
+      <li>A <b>window</b> is a browser window on the screen. It has its own title bar.</li>
+      <li>A <b>tab</b> is one page inside a window. One window can hold many tabs.</li>
+      <li>A <b>window handle</b> is a short text that names one tab or window, for example <code>E11698AA9B21D40FD43F1C8A48952B5D</code>. The browser creates it. Your test uses it to say "go to this one".</li>
+      <li>The <b>current window</b> is the tab or window that receives your commands. People also call it the window that has "focus". Every <code>findElement</code>, <code>click</code> or <code>getTitle</code> runs there.</li>
+    </ul>
+    <p>The key fact of the chapter is this one.</p>
+    <p><b>When a click opens a new tab, the driver does not move to it.</b> The driver stays on the old tab until your code switches. So the steps are always the same.</p>
+    <ol>
+      <li>Save the handle of the window you are on. It is called the <b>parent</b>.</li>
+      <li>Click the link or button that opens the new tab.</li>
+      <li>Wait until the browser has two windows.</li>
+      <li>Find the new handle and switch to it.</li>
+      <li>Do the work in the new tab.</li>
+      <li>Close the new tab, and switch back to the parent.</li>
+    </ol>
+    <p>The methods for these steps are short.</p>
+    <table>
+      <tr><th>Method</th><th>What it does</th></tr>
+      <tr><td><code>driver.getWindowHandle()</code></td><td>Returns the handle of the current window</td></tr>
+      <tr><td><code>driver.getWindowHandles()</code></td><td>Returns the handles of all open windows, as a <code>Set</code></td></tr>
+      <tr><td><code>driver.switchTo().window(handle)</code></td><td>Makes that window the current window</td></tr>
+      <tr><td><code>driver.switchTo().newWindow(WindowType.TAB)</code></td><td>Opens a new empty tab and switches to it (Selenium 4)</td></tr>
+      <tr><td><code>ExpectedConditions.numberOfWindowsToBe(2)</code></td><td>A wait condition: "there are exactly 2 windows"</td></tr>
+      <tr><td><code>driver.close()</code></td><td>Closes the current window only</td></tr>
+      <tr><td><code>driver.quit()</code></td><td>Closes all windows and ends the session</td></tr>
+      <tr><td><code>driver.manage().window()</code></td><td>Gives the size, position, maximize, minimize and fullscreen methods</td></tr>
+    </table>
+    <p><b>A word on waiting.</b> Step 3 uses a <code>WebDriverWait</code>. That is a Selenium object that checks a condition again and again, about every half second. It returns as soon as the condition is true. If the time runs out first, it throws <code>TimeoutException</code>. Section 10 shows it in detail.</p>
+    <p><b>How to read the output references.</b> Section 12 has one complete program, and its output has numbered lines. Sections 2 to 11 point to those lines, for example "output line 3 in Section 12". You can look at the line now, or read on and come back to it later.</p>
+    <p>The sections below explain each method, starting from what a handle is.</p>
+  </section>
+
+  <section><h2>2. Window, tab and handle: the basics</h2>
+    <p><b>For Selenium, a tab and a window are the same thing.</b> A person sees a difference. A tab sits next to other tabs. A window has its own frame on the screen. But the rules that Selenium follows treat both the same way. Both have a handle. Both are reached with <code>switchTo().window()</code>. Both are closed with <code>close()</code>.</p>
+    <p>The rules come from a public standard called <b>W3C WebDriver</b>. It defines the messages that Selenium sends to the browser (Chapter 5.1, Section 3, explains these messages). The standard uses the long name <b>top-level browsing context</b> for "a tab or a window". This chapter just says "window" for both, unless the difference matters.</p>
+    <p><b>What a handle is.</b> A handle is a <code>String</code>. The browser gives one to every window when the window is created. It has these properties.</p>
+    <ul>
+      <li>It is unique inside your browser session. Two windows never share a handle.</li>
+      <li>It stays the same while the window is open. Navigating to another page in that window does not change it.</li>
+      <li>It stops working when the window is closed.</li>
+      <li>It is new on every run. The program in Section 12 printed a different handle each time it ran.</li>
+      <li>Its format is up to the browser driver. In this chapter's runs, chromedriver returned 32 letters and digits. Firefox's driver uses a different format. So never read meaning into a handle. Only compare it with <code>equals()</code>.</li>
+    </ul>
+    <p><b>What a session is.</b> A <b>session</b> is one running browser controlled by one <code>WebDriver</code> object. It starts with <code>new ChromeDriver()</code> and ends with <code>quit()</code>. All the windows that this browser opens belong to that session. Another <code>WebDriver</code> object has its own session, its own windows and its own handles.</p>
+  </section>
+
+  <section><h2>3. The current window, and why the driver does not follow new tabs</h2>
+    <p><b>The driver always has one current window.</b> When the session starts, it is the first window. Every command that touches a page goes to the current window. That includes finding elements, clicking, reading the title and taking a screenshot.</p>
+    <p><b>Only your code changes the current window.</b> Two methods do it.</p>
+    <ul>
+      <li><code>switchTo().window(handle)</code> moves to an existing window.</li>
+      <li><code>switchTo().newWindow(...)</code> creates a window and moves to it.</li>
+    </ul>
+    <p><b>Why a new tab does not take over.</b> Suppose you click a link and the browser opens a new tab. A person sees the new tab in front. The driver does not. It keeps sending commands to the old tab. Output line 3 in Section 12 proves it. After the click there were 2 windows, but <code>getTitle()</code> still returned <i>Main Page</i>.</p>
+    <p>The standard is built this way on purpose. A page can open windows at any moment, for example an advert, a chat window or a delayed popup. If the driver jumped to every new window, your next command would land in a window you did not choose. With the current design, your test decides where each command goes.</p>
+    <p><b>The current window is not the same as the tab in front.</b> The Selenium documentation says it directly. When a link opens a new window, the browser may show it in front, but WebDriver does not know which window the operating system thinks is active. Do not reason from what you see on the screen. Reason from the handle you switched to.</p>
+    <p><b>What happens when the current window closes.</b> If the current window is closed, the driver does not pick another one. It now has no current window. Every command that needs a page fails with <code>NoSuchWindowException</code>. Output line 18 in Section 12 shows this. A few commands still work, because they do not need a current window.</p>
+    <ul>
+      <li><code>getWindowHandles()</code> still works. Output line 19 in Section 12 shows it.</li>
+      <li><code>switchTo().window(handle)</code> still works, so you can always recover. Output line 22 in Section 12 shows it.</li>
+      <li><code>quit()</code> still works, because it ends the whole session.</li>
+    </ul>
+  </section>
+
+  <section><h2>4. How a page opens and closes windows</h2>
+    <p>To test windows, you must know how a page opens them. There are two common ways, and both appear in the program's test page.</p>
+    <p><b>A link with target="_blank".</b></p>
+<pre><code>&lt;a id="help" href="help.html" target="_blank"&gt;Open help&lt;/a&gt;</code></pre>
+    <ul>
+      <li><code>&lt;a&gt;</code> is a link. <code>href</code> is the address it points to.</li>
+      <li><code>target</code> says where to open that address. The value <code>_blank</code> means "in a new tab or window".</li>
+      <li>Without <code>target="_blank"</code>, the link would open the page in the same tab, and no new window would appear.</li>
+    </ul>
+    <p><b>A button that calls window.open.</b></p>
+<pre><code>&lt;button id="report" onclick="window.open('report.html', '_blank')"&gt;Open report&lt;/button&gt;</code></pre>
+    <ul>
+      <li><code>onclick</code> is an attribute that holds a small piece of <b>JavaScript</b>. JavaScript is the programming language that runs inside web pages. The browser runs this code when the button is clicked.</li>
+      <li><code>window</code> is the JavaScript object for the current browser tab.</li>
+      <li><code>window.open(address, target)</code> asks the browser to open <code>address</code>. With the target <code>'_blank'</code>, it opens in a new tab or window.</li>
+      <li>Real sites use this for payment pages, login pages from other companies and "print" views.</li>
+    </ul>
+    <p><b>A button that calls window.close.</b></p>
+<pre><code>&lt;button id="done" onclick="window.close()"&gt;Done&lt;/button&gt;</code></pre>
+    <p><code>window.close()</code> closes the tab the code runs in. Browsers allow it for a tab that was opened by a link or by <code>window.open</code>. Payment and login popups often close themselves this way when they finish. Section 17 shows what that does to a test.</p>
+    <p><b>A window with a name.</b></p>
+<pre><code>&lt;button id="named" onclick="window.open('report.html', 'report')"&gt;Open named report&lt;/button&gt;</code></pre>
+    <p>Here the second argument of <code>window.open</code> is not <code>'_blank'</code> but a name, <code>'report'</code>. The browser gives the new window that name. The next time the page opens something with the same name, the browser does not create a new window. It loads the page into the window that already has that name. So the second click on this button does not add a window. Output line 25 in Section 12 shows this. Some real sites open their "print" or "report" views this way.</p>
+    <p><b>A frame.</b></p>
+<pre><code>&lt;iframe id="box" srcdoc="&lt;p id='inside'&gt;Text in the frame&lt;/p&gt;"&gt;&lt;/iframe&gt;</code></pre>
+    <p>An <code>&lt;iframe&gt;</code> is a page inside the page. The <code>srcdoc</code> attribute holds the HTML of that inner page. Elements inside a frame can only be found after <code>driver.switchTo().frame(...)</code>. Chapter 6.3 covers frames. This chapter uses the frame only to show that a window switch leaves the frame (Section 7).</p>
+    <p><b>The popup blocker.</b> Normal browsers block <code>window.open</code> when no person caused it, so that pages cannot flood you with adverts. Under chromedriver this blocker is normally switched off. In a separate check for this chapter, a <code>window.open</code> started by a timer, with no click at all, still opened a window. So in Chrome tests, suspect the popup blocker only when the browser is set up by a company policy or a custom profile.</p>
+    <p><b>about:blank.</b> This is the address of an empty page. A new window that has no page yet shows <code>about:blank</code>. Output lines 10 and 11 in Section 12 show it for windows opened with <code>newWindow</code>.</p>
+  </section>
+
+  <section><h2>5. How Selenium talks to the browser about windows</h2>
+    <p>Each window method sends one message to chromedriver. chromedriver is the separate program that controls Chrome for Selenium (Chapter 5.1, Section 3). Each message has three parts.</p>
+    <ul>
+      <li>An <b>HTTP method</b> says what kind of request it is. <code>GET</code> asks for data. <code>POST</code> sends data or starts an action. <code>DELETE</code> removes something.</li>
+      <li>An <b>address</b> says what the request is about, for example <code>/session/{sessionId}/window</code>. <code>{sessionId}</code> is replaced by the real ID of your session.</li>
+      <li>Some messages have a <b>body</b>. The body is the data sent with the message. It is written in <b>JSON</b>, a simple text format such as <code>{"handle": "E116..."}</code>.</li>
+    </ul>
+    <p>These are the messages for this chapter.</p>
+    <table>
+      <tr><th>Java method</th><th>Message sent</th><th>Name in the standard</th></tr>
+      <tr><td><code>getWindowHandle()</code></td><td><code>GET /session/{sessionId}/window</code></td><td>Get Window Handle</td></tr>
+      <tr><td><code>getWindowHandles()</code></td><td><code>GET /session/{sessionId}/window/handles</code></td><td>Get Window Handles</td></tr>
+      <tr><td><code>switchTo().window(h)</code></td><td><code>POST /session/{sessionId}/window</code> with the body <code>{"handle": "..."}</code></td><td>Switch To Window</td></tr>
+      <tr><td><code>switchTo().newWindow(type)</code></td><td><code>POST /session/{sessionId}/window/new</code> with the body <code>{"type": "tab"}</code> or <code>{"type": "window"}</code></td><td>New Window</td></tr>
+      <tr><td><code>close()</code></td><td><code>DELETE /session/{sessionId}/window</code></td><td>Close Window</td></tr>
+      <tr><td><code>quit()</code></td><td><code>DELETE /session/{sessionId}</code></td><td>Delete Session</td></tr>
+      <tr><td><code>getSize()</code>, <code>getPosition()</code></td><td><code>GET /session/{sessionId}/window/rect</code></td><td>Get Window Rect</td></tr>
+      <tr><td><code>setSize()</code>, <code>setPosition()</code></td><td><code>POST /session/{sessionId}/window/rect</code></td><td>Set Window Rect</td></tr>
+      <tr><td><code>maximize()</code>, <code>minimize()</code>, <code>fullscreen()</code></td><td><code>POST .../window/maximize</code>, <code>.../window/minimize</code>, <code>.../window/fullscreen</code></td><td>Maximize, Minimize, Fullscreen Window</td></tr>
+    </table>
+    <p>Three things in this table explain later behaviour.</p>
+    <ul>
+      <li><b>Switch To Window sends a handle.</b> There is no message for "switch by title" or "switch by URL". To switch by title, your code must visit each window and read its title. Section 15 shows how.</li>
+      <li><b>Close Window and Delete Session are different messages.</b> One removes a window. The other removes the whole session. Section 9 explains the difference.</li>
+      <li><b>"Rect" is short for rectangle.</b> The standard keeps a window's size and position together as four numbers: <code>x</code>, <code>y</code>, <code>width</code> and <code>height</code>. Java splits them into two objects, <code>Point</code> and <code>Dimension</code>.</li>
+    </ul>
+  </section>
+
+  <section><h2>6. getWindowHandle and getWindowHandles in detail</h2>
+    <h3>6.1 getWindowHandle()</h3>
+    <p>In Java it looks like this: <code>String getWindowHandle()</code>. It returns the handle of the current window.</p>
+    <ul>
+      <li>Call it <b>before</b> you open anything, and keep the result in a variable such as <code>parent</code>. That is your way back.</li>
+      <li>If you call it after a switch, it returns the new window's handle, not the parent's.</li>
+      <li>If the current window was closed, it throws <code>NoSuchWindowException</code>.</li>
+    </ul>
+    <h3>6.2 getWindowHandles()</h3>
+    <p>In Java it looks like this: <code>Set&lt;String&gt; getWindowHandles()</code>. It returns the handles of all open windows in the session.</p>
+    <p><b>What a Set is.</b> A <code>Set</code> is a Java collection with two rules.</p>
+    <ul>
+      <li>It never holds the same value twice. That suits handles, which are unique.</li>
+      <li>The <code>Set</code> type does not promise any order. It has no <code>get(0)</code> and no "last item".</li>
+    </ul>
+    <p>You read a <code>Set</code> with a loop, <code>contains()</code> or <code>size()</code>.</p>
+    <p><b>What Selenium actually returns.</b> Output line 2 in Section 12 shows that the object is a <code>LinkedHashSet</code>. That is a kind of <code>Set</code> that keeps items in the order they were added. Selenium adds the handles in the order chromedriver sent them.</p>
+    <p><b>The order is still not guaranteed.</b> The W3C standard does not say in which order the browser must list the windows. Chrome usually lists them in the order they were opened, but that is the driver's choice, not a rule. A driver update or a different browser may list them differently. So code like "the last handle is the new window" works by luck. The ways in Section 15 find the new window without depending on order.</p>
+    <p><b>The Set does not update itself.</b> It is a copy made when you call the method. If a window opens later, the old <code>Set</code> does not change. Call <code>getWindowHandles()</code> again to see the current windows.</p>
+    <p><b>It works without a current window.</b> After the current window closes, this method still answers. Output line 19 in Section 12 shows a size of 3 right after the current window was closed. That is what makes recovery possible.</p>
+  </section>
+
+  <section><h2>7. switchTo().window in detail</h2>
+    <p><code>driver.switchTo()</code> returns an object of type <code>TargetLocator</code>. "Target locator" means "the thing that chooses where commands go". It has methods for windows, frames (Chapter 6.3) and alerts (Chapter 6.4). For windows it has <code>window(...)</code> and <code>newWindow(...)</code>.</p>
+    <p>In Java the method looks like this: <code>WebDriver window(String nameOrHandle)</code>.</p>
+    <ul>
+      <li>You pass a handle. The window with that handle becomes the current window.</li>
+      <li>It returns the same <code>driver</code> object, so you can write <code>driver.switchTo().window(h).getTitle()</code>.</li>
+      <li>It does not wait for the page in that window to load. If the window was just opened, its page may still be loading.</li>
+      <li>If no window has that handle, it throws <code>NoSuchWindowException</code>. Output line 20 in Section 12 shows this for a closed window.</li>
+    </ul>
+    <p><b>The parameter name says "name or handle".</b> A window <b>name</b> is the name a page gives a window with the second argument of <code>window.open(url, 'report')</code> (Section 4). Selenium accepts that name too. Output line 26 in Section 12 shows <code>switchTo().window("report")</code> reaching the window named <code>report</code>. Handles are still the better choice, because most windows have no name.</p>
+    <p><b>A title is not a name and not a handle.</b> <code>driver.switchTo().window("Report Page")</code> fails, even when a window with that title is open. Output line 23 in Section 12 shows the exception. To switch by title, use way 3 in Section 15.</p>
+    <p><b>Two different messages for the same exception.</b> In this chapter's runs, the message depended on the driver's current window, not on the handle.</p>
+    <ul>
+      <li>When the current window was already closed, every failing command said <code>no such window: target window already closed</code>. Output lines 18 and 20 in Section 12 show it.</li>
+      <li>When the current window was open, a bad handle gave only <code>no such window</code>. Output line 23 shows it, and a separate check that switched to a closed handle from an open window gave the same short message.</li>
+    </ul>
+    <p>So the long message tells you that your own current window is gone.</p>
+    <p><b>A failed switch does not move the driver.</b> In this run, the driver had no current window, the switch to a closed handle failed, and the driver still had no current window afterwards (Section 12, output line 21). After any failed switch, switch to a handle you know is open, such as the parent.</p>
+    <p><b>A window switch leaves any frame.</b> After <code>switchTo().window(...)</code>, commands go to the top page of that window, never into a frame. If you were working inside an iframe before you opened the popup, you are no longer inside it when you come back. Output line 27 in Section 12 shows it. Inside the frame, the program found the frame's text. After switching back to the parent, it found the main page's link but not the frame's text. Call <code>switchTo().frame(...)</code> again after you return (Chapter 6.3).</p>
+  </section>
+
+  <section><h2>8. switchTo().newWindow in detail</h2>
+    <p>Selenium 4 added this method. Your test uses it when <b>the test itself</b> wants a second tab or window. No link and no click are involved.</p>
+    <p>In Java it looks like this: <code>WebDriver newWindow(WindowType typeHint)</code>.</p>
+    <p><b>What WindowType is.</b> <code>WindowType</code> is an <b>enum</b>. An enum is a Java type with a fixed list of values. This one has exactly two.</p>
+    <ul>
+      <li><code>WindowType.TAB</code> asks for a new tab in the same window.</li>
+      <li><code>WindowType.WINDOW</code> asks for a new, separate window.</li>
+    </ul>
+    <p>You import it from <code>org.openqa.selenium.WindowType</code>.</p>
+    <p><b>What happens, step by step.</b></p>
+    <ol>
+      <li>Selenium sends <code>POST /session/{sessionId}/window/new</code> with <code>{"type": "tab"}</code>.</li>
+      <li>The browser creates an empty tab. Its address is <code>about:blank</code>.</li>
+      <li>The browser sends back the new handle.</li>
+      <li>Selenium switches to that handle before the method returns.</li>
+    </ol>
+    <p>So after <code>newWindow</code>, you are already in the new tab. Output line 10 in Section 12 proves it. The URL is <code>about:blank</code>, and the current handle is no longer the parent. Next you call <code>driver.get(url)</code> to load a page there.</p>
+    <p><b>The type is a hint.</b> The parameter is called <code>typeHint</code> because the standard allows the browser to create the other kind if it cannot create the one you asked for. Chrome honours it. Your test should not depend on the difference anyway, because both kinds behave the same for Selenium.</p>
+    <p><b>What a new tab shares, and what it does not.</b> A site can keep data in the browser in three places.</p>
+    <ul>
+      <li>A <b>cookie</b> is a small piece of data the site stores, often to remember that you are logged in. All windows of a session share cookies.</li>
+      <li><b>localStorage</b> is a store of keys and values that the site's JavaScript can write. All tabs of the same site share it.</li>
+      <li><b>sessionStorage</b> is a similar store, but it belongs to one tab only. A new tab starts with an empty one.</li>
+    </ul>
+    <p>Output line 28 in Section 12 shows the difference. The program wrote <code>user</code> to localStorage and <code>token</code> to sessionStorage on the main tab. In a new tab of the same site, localStorage still had <code>asha</code>, but sessionStorage returned <code>null</code>.</p>
+    <p>So if a site keeps its login in a cookie or in localStorage, the new tab is logged in too. If it keeps the login token in sessionStorage, the new tab shows the user as logged out. That is not a bug in your test. Chapter 6.5 covers cookies and storage.</p>
+  </section>
+
+  <section><h2>9. close() and quit() in detail</h2>
+    <h3>9.1 close()</h3>
+    <p>In Java it looks like this: <code>void close()</code>. It closes the <b>current</b> window only.</p>
+    <ul>
+      <li>The other windows stay open, and their handles still work.</li>
+      <li>The driver does not switch anywhere. It now has no current window. Your next line must be <code>switchTo().window(...)</code>. Output line 18 in Section 12 shows what happens without it.</li>
+      <li>If it was the last open window, the browser closes and the session ends. The next command throws <code>NoSuchSessionException</code> with the message <code>invalid session id</code>. Output line 30 in Section 12 shows this.</li>
+      <li>Even then, the chromedriver program keeps running until you call <code>quit()</code>. A separate check for this chapter listed the running programs. After <code>close()</code> on the last window, Chrome was gone but chromedriver was still running. After <code>quit()</code>, both were gone.</li>
+    </ul>
+    <p><b>The order of close and switch matters.</b> First close, then switch. If you switch to the parent first and then call <code>close()</code>, you close the parent, because <code>close()</code> always closes the current window.</p>
+    <h3>9.2 quit()</h3>
+    <p>In Java it looks like this: <code>void quit()</code>. It ends the whole session.</p>
+    <ul>
+      <li>It closes every window, whichever one is current.</li>
+      <li>It stops the browser and the chromedriver program.</li>
+      <li>After it, the <code>driver</code> object cannot be used again. Any call throws <code>NoSuchSessionException</code> with the message <code>Session ID is null. Using WebDriver after calling quit()?</code> Output line 29 in Section 12 shows this.</li>
+      <li>It works even when the driver has no current window, so it needs no switch first.</li>
+    </ul>
+    <p><b>Why teardown uses quit().</b> Teardown is the code that runs after each test, for example a TestNG method marked <code>@AfterMethod</code>. If teardown calls <code>close()</code>, any extra windows stay open, and the chromedriver program keeps running even when the last window closes. A <b>CI server</b> (continuous integration) is a machine that runs your tests automatically after every code change. On a CI server, these leftover programs pile up and use the memory. <code>quit()</code> cleans up everything.</p>
+  </section>
+
+  <section><h2>10. Waiting for a new window: numberOfWindowsToBe</h2>
+    <p><b>Why a wait is needed.</b> <code>click()</code> returns as soon as the browser has received the click. The browser then needs a short moment to create the new window. If you read <code>getWindowHandles()</code> in that moment, you get only 1 handle. Your loop finds no new window, and the test fails or stays on the wrong window.</p>
+    <p><b>The condition.</b> <code>ExpectedConditions.numberOfWindowsToBe(int expectedNumberOfWindows)</code> is a ready-made wait condition from Selenium. It is true when <code>getWindowHandles().size()</code> equals the number you give. You use it with an explicit wait (Chapter 5.1, Section 6).</p>
+<pre><code>WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+wait.until(ExpectedConditions.numberOfWindowsToBe(2));</code></pre>
+    <ul>
+      <li><code>until</code> checks the window count again and again, about every half second.</li>
+      <li>As soon as the count is 2, it returns, and your code continues.</li>
+      <li>If the count never reaches 2 in 10 seconds, it throws <code>TimeoutException</code>. Output line 24 in Section 12 shows the real message: <code>Expected condition failed: waiting for number of open windows to be 5, but was: 3</code>. The message names the count it saw, which helps you find the cause.</li>
+    </ul>
+    <p><b>Exactly, not at least.</b> The condition wants the exact number. If the click opens two windows, the count goes from 1 to 3 and never equals 2. The wait times out. When the number of new windows can vary, use the condition from way 2 in Section 15 instead.</p>
+    <p><b>The window comes before its page.</b> A new window exists before its page has loaded. For a moment its URL is <code>about:blank</code> and its title is empty. So after switching, wait for the page as well, for example with <code>ExpectedConditions.titleIs("Help Page")</code> or <code>urlContains("help")</code>. The program does this in Block 5.</p>
+    <p><b>Your own condition, written as a lambda.</b> Sometimes no ready-made condition fits. Then you write the condition yourself as a <b>lambda</b>, a short function written in place.</p>
+<pre><code>wait.until(d -&gt; d.getWindowHandles().size() &gt; 1);</code></pre>
+    <p><code>d -&gt; ...</code> means "take the driver, call it <code>d</code>, and work out what follows the arrow". The wait calls this function again and again. It stops when the function returns <code>true</code>. A lambda can also have a body in braces <code>{ ... }</code> with several lines and a <code>return</code>. Ways 3 and 4 in Section 15 use that form. Java Chapter 5.6 covers lambdas in full.</p>
+    <p><b>Do not use Thread.sleep.</b> <code>Thread.sleep(2000)</code> pauses for 2 seconds whatever happens. It is too long when the window is fast, and too short on a slow CI machine. A wait returns as soon as the window is there.</p>
+  </section>
+
+  <section><h2>11. Window size and position: manage().window()</h2>
+    <p><code>driver.manage()</code> returns an object that holds the driver's settings, such as timeouts, cookies and the window. Its <code>window()</code> method returns an object of type <code>WebDriver.Window</code>. The dot in that name means <code>Window</code> is an interface declared inside the <code>WebDriver</code> interface. Every method on it acts on the <b>current</b> window.</p>
+    <p>Two small Java classes hold the numbers. Both are in <code>org.openqa.selenium</code>.</p>
+    <ul>
+      <li><code>Dimension</code> holds a size. You create it with <code>new Dimension(width, height)</code> and read it with <code>getWidth()</code> and <code>getHeight()</code>. It prints as <code>(800, 600)</code>.</li>
+      <li><code>Point</code> holds a position. You create it with <code>new Point(x, y)</code> and read it with <code>getX()</code> and <code>getY()</code>. <code>x</code> is the distance from the left edge of the screen, and <code>y</code> is the distance from the top. It prints as <code>(100, 50)</code>.</li>
+    </ul>
+    <p>All numbers are in <b>pixels</b>, the small dots that make up the screen.</p>
+    <p><b>What headless means.</b> <b>Headless</b> Chrome runs without showing any window on the screen. The pages still load and work. CI servers use it, because they usually have no screen. You turn it on with <code>ChromeOptions</code>, the object that holds start-up settings for Chrome. The line is <code>options.addArguments("--headless=new")</code>. The program in Section 12 runs headless, so the table shows what headless Chrome did. The numbers refer to output lines in Section 12.</p>
+    <p>These are the methods.</p>
+    <table>
+      <tr><th>Method</th><th>What it does</th><th>What headless Chrome did in this run</th></tr>
+      <tr><td><code>getSize()</code></td><td>Returns the outer size of the window as a <code>Dimension</code></td><td><code>(1280, 900)</code>, the size given at start (line 12)</td></tr>
+      <tr><td><code>setSize(Dimension)</code></td><td>Changes the outer size</td><td>Exactly <code>(800, 600)</code> (line 13)</td></tr>
+      <tr><td><code>getPosition()</code></td><td>Returns the top-left corner as a <code>Point</code></td><td><code>(20, 20)</code> for the new window (line 12)</td></tr>
+      <tr><td><code>setPosition(Point)</code></td><td>Moves the window</td><td>Exactly <code>(100, 50)</code> (line 14)</td></tr>
+      <tr><td><code>maximize()</code></td><td>Asks for the largest size the screen allows</td><td>No error. Size stayed <code>(800, 600)</code>, position became <code>(0, 0)</code> (line 15)</td></tr>
+      <tr><td><code>fullscreen()</code></td><td>Asks for full-screen mode, like pressing F11</td><td>Threw <code>WebDriverException</code> (line 16)</td></tr>
+      <tr><td><code>minimize()</code></td><td>Asks to hide the window in the taskbar</td><td>No error. Size stayed <code>(800, 600)</code> (line 17)</td></tr>
+    </table>
+    <p><b>Outer size is not the page size.</b> <code>getSize()</code> measures the whole window, including the tab strip and the address bar. The page itself gets less space. The page area is called the <b>viewport</b>. You read it with JavaScript, through <code>window.innerWidth</code> and <code>window.innerHeight</code>. In line 13 the window was 800 &times; 600, but the page area was 800 &times; 457.</p>
+    <p><b>Why the viewport matters.</b> <b>CSS</b> is the code that sets how a page looks. Many sites use CSS rules that switch to a phone layout when the viewport is narrow. In that layout, menus are often folded away behind a button. Those rules look at the viewport, not at the outer size.</p>
+    <p><b>What headless does.</b> Headless Chrome draws nothing on a real screen, so it has no real desktop to maximize into. The list below is what Chrome 158 did in <code>--headless=new</code> mode in this run.</p>
+    <ul>
+      <li><code>setSize</code> and <code>setPosition</code> gave exactly the numbers asked for.</li>
+      <li><code>maximize()</code> did not make the window bigger. It only moved it to <code>(0, 0)</code>.</li>
+      <li><code>fullscreen()</code> failed with <code>unknown error: failed to change window state to 'fullscreen', current state is 'normal'</code>.</li>
+      <li><code>minimize()</code> returned without an error.</li>
+    </ul>
+    <p>Other Chrome versions and headed Chrome may behave differently. So in CI, set the size you need, at start or with <code>setSize</code>. Do not rely on <code>maximize()</code>.</p>
+    <p><b>Setting the size at start.</b> <code>options.addArguments("--window-size=1280,900")</code> gives the first window that size. The program uses it. Without it, headless Chrome picks its own default size, and a site may then show its phone layout.</p>
+  </section>
+
+  <section><h2>12. A complete program</h2>
+    <p>The program writes three small pages to a temporary folder and opens the first one. It needs no internet, so it gives the same result on every machine, except the handle in line 1. It needs Java 17 or newer and Selenium 4.</p>
+    <p>The pages are these.</p>
+    <ul>
+      <li><b>main.html</b> has the title <i>Main Page</i>. It has a link with <code>target="_blank"</code> to <i>help.html</i>, a button that calls <code>window.open('report.html', '_blank')</code>, a button that opens <i>report.html</i> in a window named <code>report</code>, and a small iframe.</li>
+      <li><b>help.html</b> has the title <i>Help Page</i>. It has a <i>Done</i> button that calls <code>window.close()</code>, like a payment popup that closes itself.</li>
+      <li><b>report.html</b> has the title <i>Report Page</i>.</li>
+    </ul>
+    <p>Section 4 explains every piece of HTML and JavaScript in these pages. Each numbered output line proves one point from Sections 2 to 11.</p>
+<pre data-file="WindowsDemo.java" data-run="windows-demo"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.Dimension;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.NoSuchSessionException;
+import org.openqa.selenium.NoSuchWindowException;
+import org.openqa.selenium.Point;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebDriverException;
+import org.openqa.selenium.WindowType;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.HashSet;
+import java.util.Set;
+
+public class WindowsDemo {
+    public static void main(String[] args) throws Exception {
+        // Block 1: three small pages in a temporary folder.
+        Path dir = Files.createTempDirectory("windows");
+        Files.writeString(dir.resolve("main.html"), """
+            &lt;html&gt;&lt;head&gt;&lt;title&gt;Main Page&lt;/title&gt;&lt;/head&gt;&lt;body&gt;
+              &lt;a id="help" href="help.html" target="_blank"&gt;Open help&lt;/a&gt;
+              &lt;button id="report" onclick="window.open('report.html', '_blank')"&gt;Open report&lt;/button&gt;
+              &lt;button id="named" onclick="window.open('report.html', 'report')"&gt;Open named report&lt;/button&gt;
+              &lt;iframe id="box" srcdoc="&lt;p id='inside'&gt;Text in the frame&lt;/p&gt;"&gt;&lt;/iframe&gt;
+            &lt;/body&gt;&lt;/html&gt;
+            """);
+        Files.writeString(dir.resolve("help.html"), """
+            &lt;html&gt;&lt;head&gt;&lt;title&gt;Help Page&lt;/title&gt;&lt;/head&gt;&lt;body&gt;
+              &lt;h1&gt;Help&lt;/h1&gt;
+              &lt;button id="done" onclick="window.close()"&gt;Done&lt;/button&gt;
+            &lt;/body&gt;&lt;/html&gt;
+            """);
+        Files.writeString(dir.resolve("report.html"), """
+            &lt;html&gt;&lt;head&gt;&lt;title&gt;Report Page&lt;/title&gt;&lt;/head&gt;&lt;body&gt;&lt;h1&gt;Report&lt;/h1&gt;&lt;/body&gt;&lt;/html&gt;
+            """);
+
+        // Block 2: start Chrome without a visible window, with a known window size.
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1280,900");
+        WebDriver driver = new ChromeDriver(options);
+        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(5));
+        try {
+            driver.get(dir.resolve("main.html").toUri().toString());
+
+            // Block 3: one handle for the current window, a Set for all windows.
+            String parent = driver.getWindowHandle();
+            System.out.println("1.  getWindowHandle()          -&gt; " + parent);
+            Set&lt;String&gt; handles = driver.getWindowHandles();
+            System.out.println("2.  getWindowHandles()         -&gt; size " + handles.size()
+                    + ", type " + handles.getClass().getSimpleName());
+
+            // Block 4: a link with target="_blank" opens a new tab. The driver stays where it was.
+            driver.findElement(By.id("help")).click();
+            wait.until(ExpectedConditions.numberOfWindowsToBe(2));
+            System.out.println("3.  after the click            -&gt; handles " + driver.getWindowHandles().size()
+                    + ", title " + driver.getTitle()
+                    + ", still parent " + driver.getWindowHandle().equals(parent));
+
+            // Block 5: switch by going through the handles. The new one is "not the parent".
+            for (String handle : driver.getWindowHandles()) {
+                if (!handle.equals(parent)) {
+                    driver.switchTo().window(handle);
+                    break;
+                }
+            }
+            wait.until(ExpectedConditions.titleIs("Help Page"));
+            System.out.println("4.  switched by iteration      -&gt; " + driver.getTitle()
+                    + ", " + fileName(driver.getCurrentUrl()));
+
+            // Block 6: close the child, then switch back to the parent.
+            driver.close();
+            driver.switchTo().window(parent);
+            System.out.println("5.  close() + switch back      -&gt; handles " + driver.getWindowHandles().size()
+                    + ", title " + driver.getTitle());
+
+            // Block 7: open two windows. The button runs window.open, the link uses target="_blank".
+            driver.findElement(By.id("report")).click();
+            wait.until(ExpectedConditions.numberOfWindowsToBe(2));
+            driver.findElement(By.id("help")).click();
+            wait.until(ExpectedConditions.numberOfWindowsToBe(3));
+            System.out.println("6.  two more windows opened    -&gt; handles " + driver.getWindowHandles().size()
+                    + ", title " + driver.getTitle());
+
+            // Block 8: switch by title. The loop runs inside wait.until, so it is retried.
+            wait.until(d -&gt; {
+                for (String handle : d.getWindowHandles()) {
+                    d.switchTo().window(handle);
+                    if (d.getTitle().equals("Report Page")) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+            System.out.println("7.  switched by title          -&gt; " + driver.getTitle());
+
+            // Block 9: switch by URL.
+            wait.until(d -&gt; {
+                for (String handle : d.getWindowHandles()) {
+                    d.switchTo().window(handle);
+                    if (d.getCurrentUrl().endsWith("/help.html")) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+            System.out.println("8.  switched by URL            -&gt; " + fileName(driver.getCurrentUrl()));
+
+            // Block 10: the page closes its own window (window.close()). The driver still points at it.
+            driver.findElement(By.id("done")).click();
+            wait.until(ExpectedConditions.numberOfWindowsToBe(2));
+            try {
+                driver.getTitle();
+            } catch (NoSuchWindowException e) {
+                System.out.println("9.  page closed itself, getTitle -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+            driver.switchTo().window(parent);
+
+            // Block 11: Selenium 4 opens a new tab and switches to it.
+            driver.switchTo().newWindow(WindowType.TAB);
+            System.out.println("10. newWindow(TAB)             -&gt; handles " + driver.getWindowHandles().size()
+                    + ", url " + driver.getCurrentUrl()
+                    + ", is parent " + driver.getWindowHandle().equals(parent));
+
+            // Block 12: a new window, then its size and position.
+            driver.switchTo().newWindow(WindowType.WINDOW);
+            String extra = driver.getWindowHandle();
+            System.out.println("11. newWindow(WINDOW)          -&gt; handles " + driver.getWindowHandles().size()
+                    + ", url " + driver.getCurrentUrl());
+            WebDriver.Window window = driver.manage().window();
+            System.out.println("12. size " + window.getSize() + ", position " + window.getPosition());
+            window.setSize(new Dimension(800, 600));
+            Object inner = ((JavascriptExecutor) driver).executeScript("return window.innerWidth + 'x' + window.innerHeight;");
+            System.out.println("13. setSize(800, 600)          -&gt; size " + window.getSize() + ", inside the page " + inner);
+            window.setPosition(new Point(100, 50));
+            System.out.println("14. setPosition(100, 50)       -&gt; position " + window.getPosition());
+            window.maximize();
+            System.out.println("15. maximize()                 -&gt; size " + window.getSize() + ", position " + window.getPosition());
+            try {
+                window.fullscreen();
+                System.out.println("16. fullscreen()               -&gt; size " + window.getSize());
+            } catch (WebDriverException e) {
+                System.out.println("16. fullscreen()               -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+            try {
+                window.minimize();
+                System.out.println("17. minimize()                 -&gt; size " + window.getSize());
+            } catch (WebDriverException e) {
+                System.out.println("17. minimize()                 -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+
+            // Block 13: close() and no switch back. The next command has no window to run in.
+            driver.close();
+            try {
+                driver.getTitle();
+            } catch (NoSuchWindowException e) {
+                System.out.println("18. close(), no switch, getTitle -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+            System.out.println("19. getWindowHandles() still   -&gt; size " + driver.getWindowHandles().size());
+
+            // Block 14: switch to a handle whose window is closed.
+            try {
+                driver.switchTo().window(extra);
+            } catch (NoSuchWindowException e) {
+                System.out.println("20. switch to a closed handle  -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+            try {
+                System.out.println("21. after the failed switch    -&gt; driver is on " + driver.getTitle());
+            } catch (NoSuchWindowException e) {
+                System.out.println("21. after the failed switch    -&gt; driver still has no window");
+            }
+
+            // Block 15: the parent handle is still valid.
+            driver.switchTo().window(parent);
+            Set&lt;String&gt; others = new HashSet&lt;&gt;(driver.getWindowHandles());
+            others.remove(parent);
+            System.out.println("22. back on parent             -&gt; " + driver.getTitle()
+                    + ", other windows open " + others.size());
+
+            // Block 16: a page title is not a handle.
+            try {
+                driver.switchTo().window("Report Page");
+            } catch (NoSuchWindowException e) {
+                System.out.println("23. switchTo().window(\"Report Page\") -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+
+            // Block 17: waiting for a window count that never comes.
+            try {
+                new WebDriverWait(driver, Duration.ofSeconds(1)).until(ExpectedConditions.numberOfWindowsToBe(5));
+            } catch (TimeoutException e) {
+                System.out.println("24. wait for 5 windows         -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+
+            // Block 18: a named window is reused. The second click opens no new window.
+            int before = driver.getWindowHandles().size();
+            driver.findElement(By.id("named")).click();
+            wait.until(ExpectedConditions.numberOfWindowsToBe(before + 1));
+            driver.findElement(By.id("named")).click();
+            try {
+                // Give a second new window 1 second to appear. None should.
+                new WebDriverWait(driver, Duration.ofSeconds(1))
+                        .until(ExpectedConditions.numberOfWindowsToBe(before + 2));
+            } catch (TimeoutException expected) {
+                // the expected result: no second window
+            }
+            System.out.println("25. named window, two clicks   -&gt; handles before " + before
+                    + ", after " + driver.getWindowHandles().size());
+            driver.switchTo().window("report");
+            System.out.println("26. switchTo().window(\"report\") -&gt; " + driver.getTitle());
+            driver.switchTo().window(parent);
+
+            // Block 19: a window switch leaves any frame you were in.
+            driver.switchTo().frame("box");
+            System.out.println("27. inside the frame           -&gt; " + driver.findElement(By.id("inside")).getText());
+            driver.switchTo().window(parent);
+            System.out.println("    after switchTo().window(parent) -&gt; link found "
+                    + !driver.findElements(By.id("help")).isEmpty()
+                    + ", frame text found " + !driver.findElements(By.id("inside")).isEmpty());
+
+            // Block 20: what a new tab shares with the old one.
+            JavascriptExecutor js = (JavascriptExecutor) driver;
+            js.executeScript("localStorage.setItem('user', 'asha'); sessionStorage.setItem('token', 'abc');");
+            driver.switchTo().newWindow(WindowType.TAB);
+            driver.get(dir.resolve("main.html").toUri().toString());
+            System.out.println("28. new tab, same site         -&gt; localStorage " + js.executeScript("return localStorage.getItem('user');")
+                    + ", sessionStorage " + js.executeScript("return sessionStorage.getItem('token');"));
+            driver.close();
+            driver.switchTo().window(parent);
+        } finally {
+            // Block 21: quit() closes every window and ends the session.
+            driver.quit();
+        }
+        try {
+            driver.getTitle();
+        } catch (NoSuchSessionException e) {
+            System.out.println("29. getTitle() after quit()    -&gt; " + e.getClass().getSimpleName());
+            System.out.println("    message: " + e.getMessage().split("\n")[0]);
+        }
+
+        // Block 22: a second browser with one window. close() on the only window.
+        WebDriver single = new ChromeDriver(options);
+        try {
+            single.get(dir.resolve("main.html").toUri().toString());
+            single.close();
+            try {
+                single.getTitle();
+            } catch (WebDriverException e) {
+                System.out.println("30. close() on the last window, then getTitle -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+        } finally {
+            single.quit();
+        }
+    }
+
+    // The last part of a URL, for example "help.html".
+    static String fileName(String url) {
+        return url.substring(url.lastIndexOf('/') + 1);
+    }
+}</code></pre>
+    <p>Run it from the Maven project of Chapter 2.2. <code>exec:java</code> is a Maven command that runs a Java class, and <code>-Dexec.mainClass=WindowsDemo</code> tells it which class has the <code>main</code> method.</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=WindowsDemo</code></pre>
+    <p>What it prints (the handle in line 1 is different on every run):</p>
+<pre data-output="windows-demo" data-main="WindowsDemo"><code class="bash">1.  getWindowHandle()          -&gt; E11698AA9B21D40FD43F1C8A48952B5D
+2.  getWindowHandles()         -&gt; size 1, type LinkedHashSet
+3.  after the click            -&gt; handles 2, title Main Page, still parent true
+4.  switched by iteration      -&gt; Help Page, help.html
+5.  close() + switch back      -&gt; handles 1, title Main Page
+6.  two more windows opened    -&gt; handles 3, title Main Page
+7.  switched by title          -&gt; Report Page
+8.  switched by URL            -&gt; help.html
+9.  page closed itself, getTitle -&gt; NoSuchWindowException
+    message: no such window: target window already closed
+10. newWindow(TAB)             -&gt; handles 3, url about:blank, is parent false
+11. newWindow(WINDOW)          -&gt; handles 4, url about:blank
+12. size (1280, 900), position (20, 20)
+13. setSize(800, 600)          -&gt; size (800, 600), inside the page 800x457
+14. setPosition(100, 50)       -&gt; position (100, 50)
+15. maximize()                 -&gt; size (800, 600), position (0, 0)
+16. fullscreen()               -&gt; WebDriverException
+    message: unknown error: failed to change window state to 'fullscreen', current state is 'normal'
+17. minimize()                 -&gt; size (800, 600)
+18. close(), no switch, getTitle -&gt; NoSuchWindowException
+    message: no such window: target window already closed
+19. getWindowHandles() still   -&gt; size 3
+20. switch to a closed handle  -&gt; NoSuchWindowException
+    message: no such window: target window already closed
+21. after the failed switch    -&gt; driver still has no window
+22. back on parent             -&gt; Main Page, other windows open 2
+23. switchTo().window("Report Page") -&gt; NoSuchWindowException
+    message: no such window
+24. wait for 5 windows         -&gt; TimeoutException
+    message: Expected condition failed: waiting for number of open windows to be 5, but was: 3
+25. named window, two clicks   -&gt; handles before 3, after 4
+26. switchTo().window("report") -&gt; Report Page
+27. inside the frame           -&gt; Text in the frame
+    after switchTo().window(parent) -&gt; link found true, frame text found false
+28. new tab, same site         -&gt; localStorage asha, sessionStorage null
+29. getTitle() after quit()    -&gt; NoSuchSessionException
+    message: Session ID is null. Using WebDriver after calling quit()?
+30. close() on the last window, then getTitle -&gt; NoSuchSessionException
+    message: invalid session id</code></pre>
+    <p>This output comes from a real run with Selenium 4.52.0 and Chrome 158 in headless mode on Linux.</p>
+  </section>
+
+  <section><h2>13. Code details explained</h2>
+    <h3>The Java syntax first</h3>
+    <ul>
+      <li><b>The text block.</b> <code>"""</code> starts and ends a text block, a string that can span many lines (Java 15 and newer). Each page's HTML is one text block.</li>
+      <li><b>The temporary folder.</b> <code>Files.createTempDirectory("windows")</code> creates an empty folder in the system's temp area. <code>dir.resolve("main.html")</code> gives the path of a file inside it. The three pages are in one folder, so the link <code>href="help.html"</code> finds its page.</li>
+      <li><b>The file URL.</b> <code>toUri().toString()</code> turns a path into an address that starts with <code>file:///</code>. A browser can open it like a web address.</li>
+      <li><b>The lambda in wait.until.</b> <code>wait.until(d -&gt; { ... })</code> passes a short function to the wait. <code>d</code> is the driver. The wait calls the function again and again until it returns <code>true</code> or time runs out. Java Chapter 5.6 covers lambdas.</li>
+      <li><b>The cast to JavascriptExecutor.</b> <code>((JavascriptExecutor) driver).executeScript("...")</code> runs JavaScript in the current window and returns its result to Java. The cast is needed because the type <code>WebDriver</code> does not declare <code>executeScript</code>. Chapter 9.1 covers it.</li>
+      <li><b>The message line.</b> <code>e.getMessage().split("\n")[0]</code> prints only the first line of an exception message. The other lines hold session details.</li>
+      <li><b>The class name.</b> <code>e.getClass().getSimpleName()</code> gives the short name of an object's class, such as <code>NoSuchWindowException</code>. Line 2 uses it on the <code>Set</code> to show which kind of <code>Set</code> Selenium returned.</li>
+      <li><b>An expected timeout.</b> In Block 18 the program catches <code>TimeoutException</code> and does nothing with it. There, the timeout is the expected result. It proves that no second window appeared.</li>
+      <li><b>try and finally.</b> The code in <code>finally</code> runs even if the code in <code>try</code> throws. So <code>driver.quit()</code> always runs.</li>
+      <li><b>fileName().</b> This small method cuts a URL after its last <code>/</code>. The full <code>file:///</code> address contains a random temp folder name, so the program prints only <code>help.html</code>.</li>
+    </ul>
+    <h3>Each output line</h3>
+    <p><b>Line 1 shows a handle.</b> It is 32 letters and digits. It means nothing by itself. The program stores it in <code>parent</code> before anything else happens.</p>
+    <p><b>Line 2 shows the Set.</b> One window is open, so the size is 1. The object is a <code>LinkedHashSet</code>, which keeps the order in which chromedriver sent the handles. The type you program against is still <code>Set</code>, which promises no order.</p>
+    <p><b>Line 3 proves that the driver does not follow.</b> The click on the <code>target="_blank"</code> link opened a second tab. The wait made sure it existed, so the count is 2. But the title is still <i>Main Page</i>, and the current handle still equals <code>parent</code>.</p>
+    <p><b>Line 4 shows switching by going through the handles.</b> The loop looked at each handle and switched to the first one that was not <code>parent</code>. With exactly two windows, that is the new one. Then <code>titleIs("Help Page")</code> waited for its page to load. The title and the file name confirm the switch.</p>
+    <p><b>Line 5 shows close and return.</b> <code>close()</code> closed the help tab. <code>switchTo().window(parent)</code> moved back. One window is left, and it is <i>Main Page</i>.</p>
+    <p><b>Line 6 shows two ways a page opens windows.</b> The button ran <code>window.open</code>, and the link used <code>target="_blank"</code>. Three windows are open. The driver is still on <i>Main Page</i>, because neither click moved it.</p>
+    <p><b>Line 7 shows switching by title.</b> The loop switched to each window and read its title until it found <i>Report Page</i>. The loop runs inside <code>wait.until</code>, so if a page is still loading, the whole loop is tried again.</p>
+    <p><b>Line 8 shows switching by URL.</b> The same loop, but it compares <code>getCurrentUrl()</code>. It stopped on the window whose address ends with <code>/help.html</code>.</p>
+    <p><b>Line 9 shows a page that closes its own window.</b> The program clicked <i>Done</i>, and <code>window.close()</code> closed the help tab. The driver was still pointing at that tab. So <code>getTitle()</code> threw <code>NoSuchWindowException</code> with <code>no such window: target window already closed</code>. The program then switched to <code>parent</code>.</p>
+    <p><b>Line 10 shows newWindow(TAB).</b> The count is 3: main, report and the new tab. The help tab is gone. The URL is <code>about:blank</code>, and the current handle is not the parent. So <code>newWindow</code> both created the tab and switched to it.</p>
+    <p><b>Line 11 shows newWindow(WINDOW).</b> A fourth window, again empty and already current.</p>
+    <p><b>Lines 12 to 17 show size and position.</b> They are explained in Section 11. The new window started at the size from <code>--window-size</code>. <code>setSize</code> and <code>setPosition</code> were exact. The page area was smaller than the outer window. <code>maximize()</code> only moved the window. <code>fullscreen()</code> failed in headless. <code>minimize()</code> returned without error.</p>
+    <p><b>Line 18 shows close() without a switch.</b> The program closed the current window and then called <code>getTitle()</code>. The driver had no current window, so it threw <code>NoSuchWindowException</code>.</p>
+    <p><b>Line 19 shows that getWindowHandles still works.</b> Right after the error, the method answered with 3 handles. This is how a test recovers.</p>
+    <p><b>Lines 20 and 21 show a switch to a closed window.</b> The handle in <code>extra</code> belonged to the window that was just closed. The switch threw <code>NoSuchWindowException</code>. Afterwards the driver still had no current window. A stored handle is only useful while its window is open.</p>
+    <p><b>Line 22 shows that the parent handle survived everything.</b> The program switched back with the handle saved in line 1. Two other windows are still open, the report and the tab. The program found them by copying the <code>Set</code> and removing <code>parent</code>.</p>
+    <p><b>Line 23 shows that a title is not a handle.</b> A window titled <i>Report Page</i> was open, but <code>switchTo().window("Report Page")</code> still threw <code>NoSuchWindowException</code> with the short message <code>no such window</code>.</p>
+    <p><b>Line 24 shows a window wait that times out.</b> The program waited 1 second for 5 windows. Only 3 were open, so <code>until</code> threw <code>TimeoutException</code>. The message names both numbers.</p>
+    <p><b>Line 25 shows that a named window is reused.</b> Three windows were open. The first click on the <i>named</i> button opened a fourth window, named <code>report</code>. The second click loaded the same page into that same window, so the count stayed at 4. The program gave a fifth window 1 second to appear, and none did. A test that waits for a new window after the second click would time out.</p>
+    <p><b>Line 26 shows a switch by window name.</b> <code>switchTo().window("report")</code> found the window by the name that <code>window.open</code> gave it. Compare line 23, where a title failed.</p>
+    <p><b>Line 27 shows that a window switch leaves a frame.</b> Inside the iframe, the program read <i>Text in the frame</i>. Then it switched to the parent window, which it was already in. The main page's link was found, and the frame's text was not. The driver was back on the top page, outside the frame.</p>
+    <p><b>Line 28 shows what a new tab shares.</b> On the main tab the program stored <code>user</code> in localStorage and <code>token</code> in sessionStorage. In a new tab of the same site, localStorage returned <code>asha</code>, and sessionStorage returned <code>null</code>. Section 8 explains why.</p>
+    <p><b>Line 29 shows the driver after quit().</b> <code>quit()</code> closed the three remaining windows and ended the session. The next call threw <code>NoSuchSessionException</code> with a message that suggests the cause.</p>
+    <p><b>Line 30 shows close() on the last window.</b> A second browser had one window. <code>close()</code> closed it, and the session ended with it. The next call threw <code>NoSuchSessionException</code> with <code>invalid session id</code>. The <code>quit()</code> in its <code>finally</code> block ran after that without an error.</p>
+  </section>
+
+  <section><h2>14. Comparisons</h2>
+    <h3>14.1 getWindowHandle vs getWindowHandles</h3>
+    <table>
+      <tr><th>Point</th><th><code>getWindowHandle()</code></th><th><code>getWindowHandles()</code></th></tr>
+      <tr><td>Returns</td><td>One <code>String</code></td><td>A <code>Set&lt;String&gt;</code></td></tr>
+      <tr><td>Covers</td><td>The current window only</td><td>Every open window in the session</td></tr>
+      <tr><td>After the current window closed</td><td>Throws <code>NoSuchWindowException</code></td><td>Still works</td></tr>
+      <tr><td>Order</td><td>Not relevant</td><td>Not guaranteed</td></tr>
+      <tr><td>Typical use</td><td>Save the parent before opening a window</td><td>Find the new window, count windows</td></tr>
+    </table>
+    <p><b>Returns and covers.</b> The singular method answers "where am I?". The plural method answers "what is open?". You need both. The first gives you the way back, and the second gives you the new window.</p>
+    <p><b>After the current window closed.</b> Only the plural method still answers. So recovery code always starts with <code>getWindowHandles()</code> or with a switch to a saved handle.</p>
+    <p><b>Order.</b> The singular method returns one value, so order does not apply. The plural method returns a <code>Set</code>, so never pick an item by position.</p>
+    <p><b>Typical use.</b> Call <code>getWindowHandle()</code> once, before the click. Call <code>getWindowHandles()</code> after the wait.</p>
+
+    <h3>14.2 close() vs quit()</h3>
+    <table>
+      <tr><th>Point</th><th><code>close()</code></th><th><code>quit()</code></th></tr>
+      <tr><td>Closes</td><td>The current window only</td><td>Every window</td></tr>
+      <tr><td>Session</td><td>Keeps running, unless it was the last window</td><td>Ends</td></tr>
+      <tr><td>Browser and chromedriver</td><td>Keep running. If it was the last window, Chrome closes but chromedriver keeps running until <code>quit()</code></td><td>Both stop</td></tr>
+      <tr><td>Current window afterwards</td><td>None. You must switch</td><td>Nothing can be used</td></tr>
+      <tr><td>Next command</td><td><code>NoSuchWindowException</code> without a switch, or <code>NoSuchSessionException</code> if it was the last window</td><td><code>NoSuchSessionException</code></td></tr>
+      <tr><td>Use in</td><td>A test step, to close a popup</td><td>Teardown, at the end of every test</td></tr>
+    </table>
+    <p><b>Closes.</b> <code>close()</code> is aimed at one window, always the current one. <code>quit()</code> does not care which window is current.</p>
+    <p><b>Session, browser and chromedriver.</b> As long as one window is open, <code>close()</code> leaves the session alive. Closing the last window ends it, as output line 30 shows. Chrome then closes, but chromedriver keeps running until <code>quit()</code> (Section 9.1). <code>quit()</code> always ends it and stops the programs.</p>
+    <p><b>Current window afterwards.</b> After <code>close()</code> the driver points at nothing. That is the reason for the rule "close, then switch".</p>
+    <p><b>Next command.</b> These are the exact errors from output lines 18, 29 and 30. The exception name tells you which mistake happened.</p>
+    <p><b>Use in.</b> Close popups in the test. End the session in teardown with <code>quit()</code>.</p>
+
+    <h3>14.3 switchTo().window vs switchTo().newWindow</h3>
+    <table>
+      <tr><th>Point</th><th><code>switchTo().window(handle)</code></th><th><code>switchTo().newWindow(type)</code></th></tr>
+      <tr><td>Window</td><td>Must already exist</td><td>Created by the call</td></tr>
+      <tr><td>Who opens it</td><td>The page, or an earlier call</td><td>The test</td></tr>
+      <tr><td>Starts on</td><td>Whatever page the window shows</td><td><code>about:blank</code></td></tr>
+      <tr><td>Selenium version</td><td>All versions</td><td>Selenium 4 and newer</td></tr>
+    </table>
+    <p><b>Window and who opens it.</b> Use <code>window()</code> to reach a window that the application opened. Use <code>newWindow()</code> when the test needs an extra tab that the application would not open.</p>
+    <p><b>Starts on.</b> After <code>newWindow()</code> you still have to call <code>get(url)</code>.</p>
+    <p><b>Selenium version.</b> Old Selenium 3 projects open tabs with JavaScript instead (way 7 in Section 15).</p>
+  </section>
+
+  <section><h2>15. All the ways to reach and leave a window</h2>
+    <p>These are all the ways. The first four reach a window that the page opened. The next three open a window from the test. The last two leave a window.</p>
+    <ol>
+      <li>Go through the handles and take the one that is not the parent</li>
+      <li>Set difference: handles after the click minus handles before</li>
+      <li>Switch by title</li>
+      <li>Switch by URL</li>
+      <li><code>switchTo().newWindow(WindowType.TAB)</code> or <code>WINDOW</code></li>
+      <li>Ctrl+click a link with the <code>Actions</code> class</li>
+      <li><code>window.open</code> through <code>JavascriptExecutor</code></li>
+      <li>Close the window and switch back</li>
+      <li>Switch back without closing</li>
+    </ol>
+    <p>The examples use the program's pages. Ways 1, 3, 4, 5, 8 and 9 are proven by the program's output in Section 12. Ways 2, 6 and 7 were not run on their own. The helper in Section 19 uses way 2, and that helper was run and passed its checks.</p>
+
+    <h3>15.1 Not the parent</h3>
+<pre><code>String parent = driver.getWindowHandle();
+driver.findElement(By.id("help")).click();
+wait.until(ExpectedConditions.numberOfWindowsToBe(2));
+
+for (String handle : driver.getWindowHandles()) {
+    if (!handle.equals(parent)) {
+        driver.switchTo().window(handle);
+        break;
+    }
+}
+wait.until(ExpectedConditions.titleIs("Help Page"));</code></pre>
+    <p><b>How it works.</b> With exactly two windows, the one that is not the parent must be the new one. The order of the <code>Set</code> does not matter.</p>
+    <p><b>Use it when</b> one click opens one window and only the parent was open before. This is the most common case.</p>
+    <p><b>Do not use it when</b> other windows were already open. Then "not the parent" matches more than one window, and the loop takes whichever comes first. Use way 2.</p>
+    <p><b>Watch out.</b> Without the <code>numberOfWindowsToBe</code> wait, the loop may see only the parent and switch to nothing.</p>
+
+    <h3>15.2 Set difference</h3>
+<pre><code>Set&lt;String&gt; before = driver.getWindowHandles();
+driver.findElement(By.id("help")).click();
+wait.until(d -&gt; d.getWindowHandles().size() &gt; before.size());
+
+Set&lt;String&gt; opened = new HashSet&lt;&gt;(driver.getWindowHandles());
+opened.removeAll(before);              // only the new handles are left
+driver.switchTo().window(opened.iterator().next());</code></pre>
+    <p><b>How it works.</b> You save all handles before the click. After the click, you copy the new <code>Set</code> into a <code>HashSet</code> and call <code>removeAll(before)</code>. What remains are the windows that appeared because of the click. <code>iterator().next()</code> takes the first item of a <code>Set</code>. With one new window, that is the one.</p>
+    <p><b>Why the copy.</b> <code>removeAll</code> changes the <code>Set</code> it is called on. Making your own <code>HashSet</code> first means you never change an object that Selenium returned.</p>
+    <p><b>Use it when</b> other windows may already be open, or when the click can open more than one window. It is the most reliable way, so framework helpers use it.</p>
+    <p><b>When several windows are new.</b> Then <code>iterator().next()</code> gives any one of them, because a <code>Set</code> has no order. Loop over <code>opened</code> instead, and pick the window you need by its URL or title.</p>
+<pre><code>for (String handle : opened) {
+    driver.switchTo().window(handle);
+    if (driver.getCurrentUrl().contains("payments.example.com")) {
+        break;               // stay on this window
+    }
+}</code></pre>
+    <p>If the new pages may still be loading, put this loop inside <code>wait.until</code>, as ways 3 and 4 do.</p>
+    <p><b>Do not use it when</b> the test opens the window itself. <code>newWindow</code> already switches for you.</p>
+    <p><b>Watch out.</b> When the click must open exactly one window, wait for <code>before.size() + 1</code> instead of <code>&gt;</code>. Then a click that opens two windows fails the wait instead of passing by accident.</p>
+
+    <h3>15.3 Switch by title</h3>
+<pre><code>wait.until(d -&gt; {
+    for (String handle : d.getWindowHandles()) {
+        d.switchTo().window(handle);
+        if (d.getTitle().equals("Report Page")) {
+            return true;
+        }
+    }
+    return false;
+});</code></pre>
+    <p><b>How it works.</b> There is no "switch by title" message in the standard. So the loop switches to each window and reads its title. It stops on the match. The loop is the condition of a wait. If the new page has no title yet, the loop returns <code>false</code>, and the wait tries again half a second later.</p>
+    <p><b>Use it when</b> several windows are open and you know the title of the one you want, for example the payment page among three windows.</p>
+    <p><b>Do not use it when</b> the parent and the new window have the same title. Many single-page applications keep one title for every screen. Use the URL or way 2.</p>
+    <p><b>Watch out.</b> If no window matches, the loop leaves the driver on the last window it visited, and the wait throws <code>TimeoutException</code>. The helper in Section 19 saves the starting handle and switches back to it before it rethrows. Titles can also change with the language of the site, so they are a weaker key than the URL.</p>
+
+    <h3>15.4 Switch by URL</h3>
+<pre><code>wait.until(d -&gt; {
+    for (String handle : d.getWindowHandles()) {
+        d.switchTo().window(handle);
+        if (d.getCurrentUrl().endsWith("/help.html")) {
+            return true;
+        }
+    }
+    return false;
+});</code></pre>
+    <p><b>How it works.</b> The same loop as way 3, with <code>getCurrentUrl()</code>. Use <code>contains</code>, <code>endsWith</code> or <code>startsWith</code> on a stable part of the address, such as the domain or the path.</p>
+    <p><b>Use it when</b> the new window belongs to another site, such as a payment provider or a login page, whose address you know.</p>
+    <p><b>Watch out.</b> A login or payment page often goes through several addresses before it settles. Match the part that stays the same, for example the domain, not the full address.</p>
+    <p><b>A related shortcut, by window name.</b> If the page opened the window with a name, as in <code>window.open(url, 'report')</code>, then <code>driver.switchTo().window("report")</code> reaches it directly. Output line 26 in Section 12 shows it. Most popups have no name, so this works only when you know the page sets one.</p>
+
+    <h3>15.5 newWindow</h3>
+<pre><code>String parent = driver.getWindowHandle();
+driver.switchTo().newWindow(WindowType.TAB);     // now on an empty tab
+driver.get("https://example.com/orders");        // load a page in it
+// ... work in the tab ...
+driver.close();
+driver.switchTo().window(parent);</code></pre>
+    <p><b>How it works.</b> Section 8 explains it. The test creates the tab, and Selenium switches to it.</p>
+    <p><b>Use it when</b> the test needs a second page at the same time. Examples are an admin page to approve an order while the customer page stays open, or a check that a logged-in user stays logged in on a second tab.</p>
+    <p><b>Do not use it when</b> you are testing that the application's own link opens a new tab. Then you must click that link (ways 1 to 4).</p>
+
+    <h3>15.6 Ctrl+click with Actions</h3>
+<pre><code>Platform platform = ((HasCapabilities) driver).getCapabilities().getPlatformName();
+Keys modifier = platform.is(Platform.MAC) ? Keys.COMMAND : Keys.CONTROL;
+new Actions(driver)
+        .keyDown(modifier)
+        .click(driver.findElement(By.linkText("Orders")))
+        .keyUp(modifier)
+        .perform();
+// then find the new tab with way 2</code></pre>
+    <p><b>How it works.</b> In a browser, holding Ctrl (Command on a Mac) while clicking a link opens it in a new background tab.</p>
+    <ul>
+      <li>The <code>Actions</code> class sends key presses and mouse actions (Chapter 8.1). <code>keyDown</code> presses the key, <code>click</code> clicks, <code>keyUp</code> releases, and <code>perform()</code> sends them all.</li>
+      <li><code>Keys</code> is a Selenium enum that holds the keyboard keys, such as <code>Keys.CONTROL</code> and <code>Keys.COMMAND</code>.</li>
+      <li><code>condition ? a : b</code> is Java's short "if". It gives <code>a</code> when the condition is true, otherwise <code>b</code>.</li>
+      <li>The first line asks the browser session which operating system the <b>browser</b> runs on. <code>HasCapabilities</code> is the interface that gives the session's details. On Selenium Grid the browser can run on another machine than your Java code. So ask the session, not <code>Platform.getCurrent()</code>, which describes the machine that runs Java.</li>
+      <li>The imports are <code>org.openqa.selenium.HasCapabilities</code>, <code>org.openqa.selenium.Keys</code>, <code>org.openqa.selenium.Platform</code> and <code>org.openqa.selenium.interactions.Actions</code>.</li>
+    </ul>
+    <p><b>Use it when</b> you want to keep the current page and open a normal link in a new tab.</p>
+    <p><b>Do not use it when</b> the element is a button or uses JavaScript to navigate. The browser only applies Ctrl+click to real links with an <code>href</code>. This way was not run for this chapter.</p>
+
+    <h3>15.7 window.open through JavascriptExecutor</h3>
+<pre><code>Set&lt;String&gt; before = driver.getWindowHandles();
+((JavascriptExecutor) driver).executeScript("window.open(arguments[0], '_blank');", "https://example.com/report");
+wait.until(d -&gt; d.getWindowHandles().size() &gt; before.size());
+// then find the new handle with way 2</code></pre>
+    <p><b>How it works.</b> The test runs the same <code>window.open</code> call that the program's button runs. <code>arguments[0]</code> is the first value passed after the script, here the address. The script does not return a handle, so you find it with way 2.</p>
+    <p><b>Use it when</b> you are on Selenium 3, where <code>newWindow</code> does not exist.</p>
+    <p><b>Do not use it when</b> Selenium 4 is available. <code>newWindow</code> does the same job, returns the handle and switches for you. This exact snippet was not run for this chapter. The program's button runs the same <code>window.open</code> call from the page, and it opened a window.</p>
+
+    <h3>15.8 Close and switch back</h3>
+<pre><code>driver.close();                       // closes the current window
+driver.switchTo().window(parent);     // always the very next line</code></pre>
+    <p><b>Use it when</b> you are done with the popup. These two lines always go together, in this order. Output line 5 shows them working, and line 18 shows what happens when the second line is missing.</p>
+    <p><b>Watch out.</b> An exception between the two lines leaves the driver with no current window. The helper in Section 19 puts the return in a <code>finally</code> block so it always runs.</p>
+    <p><b>Watch out for frames.</b> If the button that opened the popup was inside an iframe, you are no longer in that iframe after the switch back. A window switch always lands on the top page (output line 27). Call <code>switchTo().frame(...)</code> again before you touch elements in the frame.</p>
+
+    <h3>15.9 Switch back without closing</h3>
+<pre><code>driver.switchTo().window(parent);     // the child stays open in the background</code></pre>
+    <p><b>Use it when</b> you need the child again later, for example a report window you check after each step. Keep its handle in a variable.</p>
+    <p><b>Watch out.</b> Open windows pile up. Each one uses memory, and way 1 stops working because more than one window is "not the parent". Close what you no longer need.</p>
+
+    <h3>15.10 Which way to use</h3>
+    <table>
+      <tr><th>Situation</th><th>Way</th></tr>
+      <tr><td>One click opens one window, only the parent was open</td><td>1, not the parent</td></tr>
+      <tr><td>Other windows already open, or the count can vary</td><td>2, set difference</td></tr>
+      <tr><td>Several windows, you know the page</td><td>4 by URL, or 3 by title</td></tr>
+      <tr><td>The test needs its own second page</td><td>5, <code>newWindow</code></td></tr>
+      <tr><td>Selenium 3 project</td><td>7, <code>window.open</code></td></tr>
+      <tr><td>Done with the window</td><td>8, close and switch back</td></tr>
+    </table>
+  </section>
+
+  <section><h2>16. Timing in practice</h2>
+    <p>Window code has three waiting points. Missing any of them makes a test fail only sometimes, which is the hardest kind of failure to debug.</p>
+    <ol>
+      <li><b>Wait for the window to exist.</b> After the click, wait with <code>numberOfWindowsToBe(n)</code>, or with "size greater than before". Without this wait, the handle loop runs on a <code>Set</code> of one.</li>
+      <li><b>Wait for the page inside it.</b> After the switch, wait with <code>titleIs</code>, <code>titleContains</code>, <code>urlContains</code> or the visibility of an element. <code>driver.get()</code> waits for a page to load, but a page opened by a click is not loaded by your code, so nothing waited for it.</li>
+      <li><b>Wait for a window to close.</b> When the page closes its own popup, for example after a payment, wait with <code>numberOfWindowsToBe(1)</code> before you switch back and continue. Otherwise you may switch while the popup is still closing.</li>
+    </ol>
+    <p><b>The implicit wait does not help here.</b> An implicit wait is a driver setting that makes <code>findElement</code> retry for a set time (Chapter 7.2). It only affects finding elements. It does not wait for windows to open or close.</p>
+    <p><b>Choose the timeout for the slowest real case.</b> A payment page from another company may take several seconds to appear on a test environment. A timeout of 10 to 20 seconds is common for these windows. The wait still returns as soon as the window is there.</p>
+  </section>
+
+  <section><h2>17. Real situations at work</h2>
+    <h3>17.1 A payment popup</h3>
+    <p>An online shop opens the payment provider in a new window. The tester fills in a test card, clicks <i>Pay</i>, and the popup closes itself. Then the shop shows "Order confirmed".</p>
+<pre><code>WindowHelper windows = new WindowHelper(driver, Duration.ofSeconds(15));   // Section 19
+String parent = driver.getWindowHandle();
+driver.findElement(By.id("pay-now")).click();
+wait.until(ExpectedConditions.numberOfWindowsToBe(2));
+windows.switchToWindowWhere(d -&gt; d.getCurrentUrl().contains("payments.example.com"));   // way 4
+
+driver.findElement(By.id("card-number")).sendKeys("4111111111111111");
+driver.findElement(By.id("pay")).click();
+
+wait.until(ExpectedConditions.numberOfWindowsToBe(1));     // the popup closed itself
+driver.switchTo().window(parent);                          // the driver must be moved back
+wait.until(ExpectedConditions.visibilityOfElementLocated(By.id("order-confirmed")));</code></pre>
+    <p>The key step is the switch after the popup closes. The driver was pointing at the popup. Output line 9 shows what happens if you forget it. Do not call <code>close()</code> here, because the window is already gone. This snippet was not run, because it needs a real payment page.</p>
+
+    <h3>17.2 A login window from another company</h3>
+    <p>"Sign in with Google" or a company login often opens in a popup. The standard behind it is called <b>OAuth</b>. It lets one site ask another site, such as Google, to confirm who the user is. After a successful login, the popup closes itself and the main page shows the user as logged in. The steps are the same as for payment. Two extra points apply.</p>
+    <ul>
+      <li>The popup goes through several addresses before it settles. Match the stable part of the URL, such as the domain.</li>
+      <li>Real login providers often block automated logins. They may also ask for a <b>second factor</b>, an extra proof such as a code sent to a phone. So teams usually test this flow against a test login server. Most other tests skip the popup. They log in by calling the application's login API directly, which is a web address that code can call without a page, and then put the returned login cookie into the browser.</li>
+    </ul>
+
+    <h3>17.3 A PDF or "view invoice" link in a new tab</h3>
+    <p>A link opens an invoice PDF in a new tab. Chrome shows PDFs in its own viewer. Selenium cannot read the PDF's text through <code>findElement</code>.</p>
+    <ul>
+      <li>Switch to the tab and check <code>getCurrentUrl()</code>, for example that it ends with <code>.pdf</code> or contains the invoice number.</li>
+      <li>To check the content, download the file over HTTP and read it with a PDF library. That is outside Selenium.</li>
+      <li>Often it is enough to check the link without clicking it. <code>getDomAttribute("href")</code> gives the address, and <code>getDomAttribute("target")</code> gives <code>_blank</code> (Chapter 5.4).</li>
+    </ul>
+
+    <h3>17.4 A failed test leaves the driver on the wrong window</h3>
+    <p>A check fails inside a popup. The exception skips the lines that close it and switch back. If the next test reuses the same browser, it starts in the popup, and its first <code>findElement</code> fails for no clear reason. One failure becomes many.</p>
+    <p>Three habits stop this.</p>
+    <ul>
+      <li>Put the return in a <code>finally</code> block, as the helper in Section 19 does. The helper was run with a failing check inside the child, and the driver still came back to the parent.</li>
+      <li>Give each test a fresh browser and call <code>quit()</code> in teardown.</li>
+      <li>If browsers are reused between tests, close all windows except the first one in teardown. The helper's <code>closeAllExcept</code> does that.</li>
+    </ul>
+    <p><b>The failure screenshot is missing.</b> Many frameworks take a screenshot when a test fails, often in a TestNG listener (a class that TestNG calls on events such as a failure). If the driver still points at a popup that has closed, the screenshot call itself throws <code>NoSuchWindowException</code>, and the report has no picture. Before the screenshot, switch to a window that is still open, for example the first item of <code>getWindowHandles()</code>. Also put the screenshot call in its own <code>try</code>/<code>catch</code>, so a failed screenshot never hides the real failure.</p>
+
+    <h3>17.5 Parallel runs</h3>
+    <p>When tests run at the same time on several threads, each thread must have its own <code>WebDriver</code>. Teams store it in a <code>ThreadLocal</code>, a Java holder that gives each thread its own value (Chapter 3.6). Then each thread has its own session, its own windows and its own current window. A switch on one thread cannot affect another thread.</p>
+    <p>If tests see windows they never opened, the driver is shared between threads. A common cause is a <code>static WebDriver</code> field. The fix is in the driver setup, not in the window code.</p>
+
+    <h3>17.6 The window size in CI</h3>
+    <p>CI machines usually run Chrome headless. Without a size, the window may be small, and the site shows its phone layout. Elements that the test expects are then hidden in a menu. Set the size at start with <code>--window-size=1920,1080</code>. Do not depend on <code>maximize()</code>, which did not enlarge the headless window in this chapter's run (output line 15).</p>
+
+    <h3>17.7 A button that works once, then times out</h3>
+    <p>A <i>Report</i> button opens a window. The first click works. On the second click, <code>numberOfWindowsToBe(3)</code> times out. The usual cause is a named window. The page calls <code>window.open(url, 'report')</code>, so the second click reuses the window that is already open (output line 25). Do not wait for a new window here. Switch to the existing window by URL, or by its name, and check that it shows the new page.</p>
+
+    <h3>17.8 A click inside an iframe opens the popup</h3>
+    <p>Payment forms are often inside an iframe. The test switches into the frame, clicks <i>Pay</i>, handles the popup and switches back to the parent window. The next <code>findElement</code> for a field in the frame fails. The window switch put the driver on the top page, outside the frame (output line 27). Switch into the frame again with <code>switchTo().frame(...)</code> after you return.</p>
+
+    <h3>17.9 Download links</h3>
+    <p>A link that serves a file can open a tab that closes again almost at once. The window count can then go 1, 2, 1. A wait for 2 windows passes on one run and fails on the next. For downloads, do not wait for windows. Check that the file appears in the download folder. This case was not reproduced for this chapter.</p>
+  </section>
+
+  <section><h2>18. Exceptions</h2>
+    <table>
+      <tr><th>Exception and real message</th><th>When it happens</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>NoSuchWindowException</code><br><code>no such window: target window already closed</code></td><td>Any page command right after <code>close()</code>, or after the page closed its own window</td><td>The driver still points at the closed window. It never picks a new one</td><td>Switch to a known handle right after <code>close()</code>. After a self-closing popup, wait for the count to drop, then switch</td></tr>
+      <tr><td><code>NoSuchWindowException</code><br><code>no such window: target window already closed</code></td><td><code>switchTo().window(h)</code> with a handle whose window is closed</td><td>Handles stop working when the window closes, but the <code>String</code> stays in your variable</td><td>Read <code>getWindowHandles()</code> again before switching. Check with <code>contains(h)</code></td></tr>
+      <tr><td><code>NoSuchWindowException</code><br><code>no such window</code></td><td><code>switchTo().window("Report Page")</code></td><td>The method takes a handle. A title is not a handle</td><td>Switch by title with a loop (way 3)</td></tr>
+      <tr><td><code>TimeoutException</code><br><code>Expected condition failed: waiting for number of open windows to be 5, but was: 3</code></td><td><code>wait.until(numberOfWindowsToBe(n))</code></td><td>The window was not opened, a named window was reused, or more windows opened than expected</td><td>See the checklist below</td></tr>
+      <tr><td><code>NoSuchSessionException</code><br><code>Session ID is null. Using WebDriver after calling quit()?</code></td><td>Any call after <code>quit()</code></td><td>The session is over</td><td>Create a new driver. Do not share a driver that another test may quit</td></tr>
+      <tr><td><code>NoSuchSessionException</code><br><code>invalid session id</code></td><td>Any call after <code>close()</code> on the last window</td><td>Closing the last window ends the session</td><td>Use <code>close()</code> only for extra windows. Use <code>quit()</code> to end</td></tr>
+      <tr><td><code>WebDriverException</code><br><code>unknown error: failed to change window state to 'fullscreen', current state is 'normal'</code></td><td><code>fullscreen()</code> in headless Chrome</td><td>Headless Chrome has no real screen to go full screen on</td><td>Use <code>setSize</code> or <code>--window-size</code> instead</td></tr>
+    </table>
+    <p>All messages above are copied from the program's run. The first line of each message is shown. The full message also lists the session and browser details.</p>
+    <p><b>Checklist when numberOfWindowsToBe times out.</b></p>
+    <ol>
+      <li>Read the "but was" number in the message. If it is the old count, no window opened.</li>
+      <li>Check that the click landed. An overlay or a disabled button can swallow it.</li>
+      <li>Check the link with <code>getDomAttribute("target")</code>. If the team removed <code>target="_blank"</code>, the page now opens in the same tab.</li>
+      <li>Check whether the application now shows a dialog inside the page instead of a window. That is an element, not a window.</li>
+      <li>Check whether the page opens a named window that is already open (Section 17.7).</li>
+      <li>If the number is higher than expected, the action opened more windows. Use way 2 with "greater than before".</li>
+    </ol>
+    <p><b>Exceptions not seen in this run.</b> On a very old chromedriver or Selenium Grid node, <code>newWindow</code> can fail because the command is not known. On your own machine, Selenium Manager downloads a current driver for you (Chapter 1.4). On Selenium Grid, the people who run the Grid must update the driver on each node. This case was not reproduced here.</p>
+  </section>
+
+  <section><h2>19. Windows in a framework</h2>
+    <p>A <b>page object</b> is a class that holds the locators and actions of one page, such as <code>CheckoutPage</code> (Chapter 12.2). Page objects should not repeat handle loops. A team keeps one helper class for windows, and page objects call it.</p>
+    <p>The helper below was compiled and run against the program's pages. It passed five checks.</p>
+    <ul>
+      <li>A normal popup: the work ran, the popup closed, and the driver was back on the parent.</li>
+      <li>A check that failed inside the popup: the failure reached the caller, and the driver was still back on the parent.</li>
+      <li>A popup that closed itself during the work: the driver was back on the parent.</li>
+      <li><code>switchToWindowWhere</code> with no match: it threw <code>TimeoutException</code> and left the driver on the window it started on.</li>
+      <li><code>closeAllExcept</code>: only the kept window was left.</li>
+    </ul>
+<pre data-file="WindowHelper.java"><code>import org.openqa.selenium.NoSuchWindowException;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+import java.time.Duration;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+
+public class WindowHelper {
+    private final WebDriver driver;
+    private final Duration timeout;
+
+    public WindowHelper(WebDriver driver, Duration timeout) {
+        this.driver = driver;
+        this.timeout = timeout;
+    }
+
+    // Runs the action, waits for exactly one new window, switches to it, returns its handle.
+    public String openAndSwitch(Runnable action) {
+        Set&lt;String&gt; before = driver.getWindowHandles();
+        action.run();
+        new WebDriverWait(driver, timeout)
+                .withMessage("expected " + (before.size() + 1) + " windows after the action")
+                .until(d -&gt; d.getWindowHandles().size() == before.size() + 1);
+        Set&lt;String&gt; opened = new HashSet&lt;&gt;(driver.getWindowHandles());
+        opened.removeAll(before);
+        String child = opened.iterator().next();
+        driver.switchTo().window(child);
+        return child;
+    }
+
+    // Switches to the first window that matches, retrying until the timeout.
+    // On a timeout, it goes back to the window it started on, then rethrows.
+    public void switchToWindowWhere(Predicate&lt;WebDriver&gt; match) {
+        String start = driver.getWindowHandle();
+        try {
+            new WebDriverWait(driver, timeout)
+                    .withMessage("no window matched")
+                    .until(d -&gt; {
+                        for (String handle : d.getWindowHandles()) {
+                            d.switchTo().window(handle);
+                            if (match.test(d)) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    });
+        } catch (TimeoutException e) {
+            if (driver.getWindowHandles().contains(start)) {
+                driver.switchTo().window(start);
+            }
+            throw e;
+        }
+    }
+
+    // Opens a window, runs the work in it, then always closes it and returns.
+    public void inNewWindow(Runnable action, Consumer&lt;WebDriver&gt; work) {
+        String parent = driver.getWindowHandle();
+        String child = openAndSwitch(action);
+        try {
+            work.accept(driver);
+        } finally {
+            try {
+                if (driver.getWindowHandles().contains(child)) {
+                    driver.switchTo().window(child);
+                    driver.close();
+                }
+            } catch (NoSuchWindowException alreadyClosing) {
+                // the popup was closing itself at the same moment; nothing left to close
+            } finally {
+                driver.switchTo().window(parent);
+            }
+        }
+    }
+
+    // Closes every window except the one to keep, then switches to it.
+    public void closeAllExcept(String keep) {
+        for (String handle : driver.getWindowHandles()) {
+            if (!handle.equals(keep)) {
+                try {
+                    driver.switchTo().window(handle);
+                    driver.close();
+                } catch (NoSuchWindowException alreadyClosed) {
+                    // closed by the page in the meantime
+                }
+            }
+        }
+        driver.switchTo().window(keep);
+    }
+}</code></pre>
+    <p><b>The Java types in this helper.</b> <code>Runnable</code> comes from <code>java.lang</code>, so it needs no import. <code>Consumer</code> and <code>Predicate</code> come from <code>java.util.function</code>, as the imports show.</p>
+    <ul>
+      <li><code>Runnable</code> is a Java interface for "a piece of code with no input and no result". Its one method is <code>run()</code>. The caller passes the click as a lambda, such as <code>() -&gt; driver.findElement(payNow).click()</code>. <code>()</code> means the lambda takes no input.</li>
+      <li><code>Consumer&lt;WebDriver&gt;</code> is a Java interface for "a piece of code that takes a <code>WebDriver</code> and returns nothing". Its one method is <code>accept(driver)</code>. The caller passes the work to do inside the popup.</li>
+      <li><code>Predicate&lt;WebDriver&gt;</code> is a Java interface for "a yes-or-no test on a <code>WebDriver</code>". Its one method is <code>test(driver)</code>. The caller passes, for example, <code>d -&gt; d.getCurrentUrl().contains("payments")</code>.</li>
+      <li><code>withMessage(...)</code> adds your own text to the <code>TimeoutException</code>, so a failure says what was expected.</li>
+    </ul>
+    <p><b>Why inNewWindow is built this way.</b></p>
+    <ul>
+      <li>The outer <code>finally</code> block always runs. So the cleanup runs even when a check inside the popup fails.</li>
+      <li>The cleanup itself must never throw. In Java, an exception thrown inside <code>finally</code> replaces the exception that was already on its way. The real test failure would be lost, and the report would show a confusing window error instead.</li>
+      <li>A popup that closes itself can still be listed by <code>getWindowHandles()</code> for a moment while it is closing. Then <code>switchTo()</code> or <code>close()</code> on it throws <code>NoSuchWindowException</code>. The inner <code>try</code>/<code>catch</code> swallows exactly that exception, because there is nothing left to close.</li>
+      <li>The inner <code>finally</code> switches to the parent whatever happened. So the driver always ends on the parent.</li>
+      <li>The <code>contains(child)</code> check skips <code>close()</code> in the normal case where the popup already closed itself.</li>
+      <li>The <code>switchTo().window(child)</code> before <code>close()</code> makes sure the popup is closed, not some other window the work may have switched to.</li>
+      <li>The driver is passed in, not taken from a static field. So the helper works with a <code>ThreadLocal</code> driver in parallel runs.</li>
+    </ul>
+    <p><b>Why switchToWindowWhere goes back on a timeout.</b> When no window matches, the loop has already switched through every window. Without the <code>catch</code>, the driver would stay on whichever window it checked last. The helper saves the starting handle, switches back to it if it is still open, and then rethrows the <code>TimeoutException</code>, so the test still fails.</p>
+    <p><b>A page object that uses it.</b> The page object shows what the user does and hides every handle.</p>
+<pre><code>public class CheckoutPage {
+    private final WebDriver driver;
+    private final WindowHelper windows;
+    private final By payNow = By.id("pay-now");
+
+    public CheckoutPage(WebDriver driver) {
+        this.driver = driver;
+        this.windows = new WindowHelper(driver, Duration.ofSeconds(15));
+    }
+
+    // Opens the payment window, pays, and returns on the checkout page.
+    public void payWithCard(String cardNumber) {
+        windows.inNewWindow(
+                () -&gt; driver.findElement(payNow).click(),
+                popup -&gt; {
+                    popup.findElement(By.id("card-number")).sendKeys(cardNumber);
+                    popup.findElement(By.id("pay")).click();
+                });
+    }
+}</code></pre>
+    <p><b>Teardown in the base test class.</b> A <b>base test class</b> is a class that all test classes extend. It holds the setup and teardown code they share. TestNG's <code>@AfterMethod(alwaysRun = true)</code> marks a method that runs after every test, even a failed one. With a <code>ThreadLocal</code> driver (Section 17.5), teardown looks like this.</p>
+<pre><code>private static final ThreadLocal&lt;WebDriver&gt; DRIVER = new ThreadLocal&lt;&gt;();
+
+@AfterMethod(alwaysRun = true)
+public void tearDown() {
+    WebDriver driver = DRIVER.get();
+    if (driver != null) {
+        driver.quit();       // closes every window, whatever is current
+    }
+    DRIVER.remove();         // the next test on this thread gets no dead driver
+}</code></pre>
+    <p><code>DRIVER.get()</code> returns this thread's driver. <code>DRIVER.remove()</code> clears it. Test runners reuse threads, so without <code>remove()</code> the next test on the same thread could pick up the driver that was just quit.</p>
+    <p>The <code>CheckoutPage</code> and teardown snippets show the pattern. They were not run, because they need a real shop page and TestNG.</p>
+    <p><b>A convention for page objects.</b> A method that switches windows should say in its comment where it leaves the driver. <code>payWithCard</code> returns on the checkout page. A method that leaves the driver in a popup should say so in its name, for example <code>openInvoiceTab()</code>.</p>
+  </section>
+
+  <section><h2>20. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Working after a click as if the driver moved to the new tab</td><td>Elements are not found, because the driver is still on the old page</td><td>Switch with one of the ways in Section 15</td></tr>
+      <tr><td>Reading handles right after the click, with no wait</td><td>The <code>Set</code> has one handle, and the switch goes nowhere</td><td><code>numberOfWindowsToBe(2)</code> first</td></tr>
+      <tr><td>Taking "the last handle" as the new window</td><td>Works until the order changes</td><td>Not the parent, or set difference</td></tr>
+      <tr><td>Saving the parent handle after the switch</td><td>"Parent" holds the child's handle, and you cannot return</td><td>Call <code>getWindowHandle()</code> before the click</td></tr>
+      <tr><td><code>close()</code> without a switch</td><td><code>NoSuchWindowException</code> on the next command</td><td><code>switchTo().window(parent)</code> as the next line</td></tr>
+      <tr><td>Switch first, then <code>close()</code></td><td>The parent closes, not the popup</td><td>Close first, then switch</td></tr>
+      <tr><td>Calling <code>close()</code> on a popup that closed itself</td><td><code>NoSuchWindowException</code></td><td>Wait for the count to drop, then switch only</td></tr>
+      <tr><td>Cleanup code in <code>finally</code> that can throw</td><td>The window error replaces the real test failure in the report</td><td>Catch <code>NoSuchWindowException</code> in the cleanup, as the helper does</td></tr>
+      <tr><td><code>switchTo().window("Page title")</code></td><td><code>NoSuchWindowException: no such window</code></td><td>Loop over handles and compare titles</td></tr>
+      <tr><td>Reading the title right after the switch</td><td>Empty title or <code>about:blank</code>, and the test fails sometimes</td><td>Wait for the title or URL</td></tr>
+      <tr><td>Waiting for a new window when the page reuses a named window</td><td><code>TimeoutException</code> on the second click</td><td>Switch to the existing window by URL or name</td></tr>
+      <tr><td>Expecting to still be inside an iframe after a window switch</td><td>Elements in the frame are not found</td><td>Switch into the frame again</td></tr>
+      <tr><td><code>close()</code> in teardown</td><td>Leftover windows. On the last window, the session ends but chromedriver keeps running</td><td><code>quit()</code></td></tr>
+      <tr><td>Relying on <code>maximize()</code> in headless CI</td><td>The window does not grow, and the site shows its phone layout</td><td><code>--window-size</code> or <code>setSize</code></td></tr>
+      <tr><td>Return lines not in <code>finally</code></td><td>A failure leaves the driver in the popup for later steps</td><td>A helper with <code>finally</code></td></tr>
+    </table>
+  </section>
+
+  <section><h2>21. Rules to remember</h2>
+    <ol>
+      <li>For Selenium, a tab and a window are the same thing, and each one has a handle.</li>
+      <li>A click that opens a new window does not move the driver. Only <code>switchTo()</code> moves it.</li>
+      <li>Save the parent handle with <code>getWindowHandle()</code> before the action that opens a window.</li>
+      <li>After every action that opens a window, wait for the window count. Never use <code>Thread.sleep</code>.</li>
+      <li>After every switch to a new window, wait for its title or URL before you read the page.</li>
+      <li><code>getWindowHandles()</code> returns a <code>Set</code> with no guaranteed order. Find the new window by elimination or by set difference.</li>
+      <li><code>switchTo().window()</code> takes a handle or a window name, never a title. To switch by title or URL, loop over the handles inside a wait.</li>
+      <li><code>close()</code> closes only the current window and leaves the driver with no window. Switch on the very next line.</li>
+      <li>When the page closes its own popup, wait for the count to drop and switch back. Do not call <code>close()</code>.</li>
+      <li>A window switch always lands on the top page. Switch into a frame again after you return.</li>
+      <li><code>quit()</code> ends the session from any window and stops chromedriver. Teardown always uses <code>quit()</code>.</li>
+      <li><code>switchTo().newWindow()</code> creates an empty tab or window and switches to it. Call <code>get(url)</code> next. A new tab shares cookies and localStorage, but not sessionStorage.</li>
+      <li>Set window sizes with <code>--window-size</code> or <code>setSize</code>. In headless Chrome, <code>maximize()</code> did not enlarge the window and <code>fullscreen()</code> failed.</li>
+    </ol>
+  </section>
+
+  <section><h2>22. Interview questions</h2>
+    <p><b>Q1. What is a window handle, and how is getWindowHandle different from getWindowHandles?</b><br>A handle is a <code>String</code> that the browser gives to each tab or window in a session. It stays the same while the window is open and stops working when it closes. Its format depends on the driver, so I only compare handles with <code>equals()</code>. <code>getWindowHandle()</code> returns the current window's handle. <code>getWindowHandles()</code> returns a <code>Set</code> of all open windows, and only it still works after the current window was closed.</p>
+    <p><b>Q2. Why does getWindowHandles return a Set and not a List? Is the order fixed?</b><br>Handles are unique, so a <code>Set</code> fits. The W3C standard does not define an order, and the <code>Set</code> type promises none. Selenium Java returns a <code>LinkedHashSet</code> in the order the driver sent, and Chrome usually lists windows in opening order, but that is not a rule. I never pick the new window by position.</p>
+    <p><b>Q3. You click a link, a new tab opens, and the next findElement fails. Why?</b><br>The driver did not move to the new tab. It still sends commands to the old one. I wait for <code>numberOfWindowsToBe(2)</code>, switch to the handle that is not the parent, and wait for the new page's title.</p>
+    <p><b>Q4. Walk me through handling a popup from start to end.</b><br>Save the parent handle. Click. Wait for 2 windows. Switch to the handle that is not the parent. Wait for its title or URL. Do the work. Call <code>close()</code>. Switch back to the parent. In a framework, the return is in a <code>finally</code> block.</p>
+    <p><b>Q5. What is the difference between close() and quit(), and what happens after close() without a switch?</b><br><code>close()</code> closes only the current window. The driver then has no current window, and the next page command throws <code>NoSuchWindowException</code> with <code>no such window: target window already closed</code>. If it was the last window, the session ends, but chromedriver keeps running. <code>quit()</code> closes every window, stops the browser and chromedriver, and ends the session. Teardown uses <code>quit()</code>.</p>
+    <p><b>Q6. How do you switch to a window by its title?</b><br>Not with <code>switchTo().window("title")</code>, which takes a handle or a window name and throws <code>NoSuchWindowException</code>. I loop over <code>getWindowHandles()</code>, switch to each, compare <code>getTitle()</code>, and stop on the match. I run that loop inside <code>wait.until</code>, because a new page has no title for a moment.</p>
+    <p><b>Q7. What does switchTo().newWindow do, and when do you use it instead of clicking a link?</b><br>It was added in Selenium 4. It asks the browser for a new tab (<code>WindowType.TAB</code>) or window (<code>WindowType.WINDOW</code>). The window starts on <code>about:blank</code>, and Selenium switches to it before returning. Then I call <code>get(url)</code>. I use it when the test itself needs a second page, for example an admin page next to the customer page. If I am testing that the application's link opens a new tab, I must click the link.</p>
+    <p><b>Q8. One click opens two windows. How do you handle that?</b><br><code>numberOfWindowsToBe(2)</code> would never be true, because the count jumps from 1 to 3. I save the handles before the click, wait until the count is <code>before.size() + 2</code>, copy the new <code>Set</code>, remove the old handles, and pick the window I need by URL or title.</p>
+    <p><b>Q9. A payment popup closes itself after payment. What does your test do?</b><br>It waits for <code>numberOfWindowsToBe(1)</code> and then switches to the parent. It does not call <code>close()</code>, because the window is already gone. Without the switch, the next command throws <code>NoSuchWindowException</code>.</p>
+    <p><b>Q10. A check fails inside a popup, and then many later tests fail. Why, and how do you fix it?</b><br>The failure skipped the code that closes the popup and switches back. The next steps ran in the popup. I put the return in a <code>finally</code> block inside a helper, give each test a fresh browser, and call <code>quit()</code> in <code>@AfterMethod(alwaysRun = true)</code>.</p>
+    <p><b>Q11. Your popup helper sometimes reports NoSuchWindowException instead of the real assertion error. Why?</b><br>The <code>close()</code> in the helper's <code>finally</code> block ran while the popup was closing itself, and it threw. An exception thrown in <code>finally</code> replaces the original one, so the assertion error was lost. I catch <code>NoSuchWindowException</code> in the cleanup and switch to the parent in an inner <code>finally</code>.</p>
+    <p><b>Q12. numberOfWindowsToBe(2) times out only in CI. What do you check?</b><br>The "but was" number in the message, to see whether any window opened. Whether the click landed, for example under an overlay. Whether the link still has <code>target="_blank"</code>. Whether the page reuses a named window. Whether the window size made the site show a different layout. I also add a clear message with <code>withMessage</code>.</p>
+    <p><b>Q13. The Report button works once. The second click times out on numberOfWindowsToBe. Why?</b><br>The page opens the report with a window name, like <code>window.open(url, 'report')</code>. The second click loads the page into the window that is already open, so the count does not grow. I switch to the existing window by URL or by its name and check its content.</p>
+    <p><b>Q14. After returning from a popup, elements inside an iframe are not found. Why?</b><br>A window switch puts the driver on the top page of that window, outside any frame. I switch into the frame again with <code>switchTo().frame(...)</code>.</p>
+    <p><b>Q15. Failure screenshots are missing for popup tests. Why?</b><br>When the test failed, the driver pointed at a popup that had closed. The screenshot call threw <code>NoSuchWindowException</code>. My listener switches to an open handle first, and the screenshot call sits in its own <code>try</code>/<code>catch</code>.</p>
+    <p><b>Q16. A new tab opened with newWindow shows the user as logged out. Why?</b><br>All tabs share cookies and localStorage, but sessionStorage belongs to one tab. If the site keeps its login token in sessionStorage, a new tab starts without it. I log in again in that tab, or use the original tab.</p>
+    <p><b>Q17. How do window handles behave in parallel runs?</b><br>Handles and the current window belong to one session, and one session belongs to one <code>WebDriver</code>. With one driver per thread, kept in a <code>ThreadLocal</code>, each thread sees only its own windows. If a test sees windows it did not open, the driver is shared, which is a setup bug.</p>
+    <p><b>Q18. Why not use maximize() in CI, and what is the viewport?</b><br>Headless Chrome has no real screen. In my run, <code>maximize()</code> did not enlarge the window, and <code>fullscreen()</code> threw <code>WebDriverException</code>. I set <code>--window-size=1920,1080</code> at start, or call <code>setSize</code>. The viewport is the area the page gets, read with <code>window.innerWidth</code> and <code>innerHeight</code>. It is smaller than <code>getSize()</code>, which includes the browser's bars. Layouts react to the viewport.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>
