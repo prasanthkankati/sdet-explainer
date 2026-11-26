@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.9.2`)
+﻿# Progress Tracker (Current Version: `v5.9.3`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-11-26 (`v5.9.3`):** **Focus mode on chapter pages:** after 4 seconds without scrolling, mouse movement, typing or touch, the navbar, doctree and "On this page" column fade out so only the page remains; any interaction brings them back instantly. It does not hide while the pointer or keyboard focus is on those panels, while search or the mobile drawer is open, or while text is selected. `Alt+F` turns it off/on (remembered). Layout does not move. Tested headless at 1920 and 430 px.
 - **2026-11-26 (`v5.9.2`):** Published **Selenium 5.1 Finding Elements** in the new basics-to-advanced depth standard: DOM and document order, WebElement as a W3C element reference, `SearchContext` (what it declares, who implements it, wire endpoints), `findElement` and `findElements` in detail, acting on one vs many, all six loop styles, driver vs element scope (`.//` trap), implicit-wait timing, exceptions table, framework helpers; one 16-step program run for real (Selenium 4.52.0, Chrome 158 headless), reviewed by four agents (beginner reader, understanding check, thinker, practical SDET) and fixed. Site-wide CSS fix: tables and long code no longer overflow the reading column (verified on all 188 pages at 1920, 1366 and 430 px). Question bank S5.1 pending rewrite.
 - **2026-11-25 (`v5.9.1`):** Published **Selenium S3 + S4 complete (16 chapters)**: 3.1 constructors & lifecycle, 3.2 Options (10 ways), 3.3 Service classes, 3.4 Capabilities, 3.5 RemoteWebDriver, 3.6 Driver factory styles (8 ways, parallel proof), 3.7 Timeouts & page load strategy (measured); 4.1 By strategies, 4.2–4.3 CSS L1/L2, 4.4–4.6 XPath L1/axes/advanced, 4.7 Relative locators, 4.8 Locator code styles (10 ways), 4.9 Hard cases & TableHelper — plus **16 question banks (480 Q&As)** under `I-SEL3`/`I-SEL4`. Cache `?v=5.9.1`.
 - **2026-11-25 (`v5.9.0`):** Published **Selenium S1 + S2 complete (11 chapters)** in the story format — 1.2 W3C protocol trace, 1.3 browser drivers, 1.4 driver resolution (all 5 ways), 1.5 Selenium IDE, 2.1 toolchain, 2.2 Maven, 2.3 Gradle, 2.4 project structure, 2.5 first script, 2.6 TestNG & JUnit 5 runners — plus **11 new question banks (`interview-sel-*-qa.html`, 30 questions × 5 tiers = 330 Q&As)** linked by `qa-chip` and indexed under `I-SEL1`/`I-SEL2`. Doctree shows planned chapters with a SOON tag.

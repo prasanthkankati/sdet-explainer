@@ -1140,3 +1140,69 @@ function highlight(src) {
   }
   return out + esc(src.slice(last));
 }
+
+/* ============================================================
+   v5.9.3 Focus mode (chapter pages only)
+   After a few seconds without scrolling, moving the mouse, typing
+   or touching, the navbar, doctree and "On this page" column fade
+   out so only the page remains. Any interaction brings them back.
+   Alt+F turns focus mode off/on (remembered in localStorage).
+   ============================================================ */
+(function () {
+  const IDLE_MS = 4000;
+  const KEY = "sdet_focus_mode";
+  const CHROME = ".se-navbar, .se-sidebar, .se-toc, .se-mob-chapter-bar, .se-mob-toc";
+
+  let tries = 0;
+  function start() {
+    const body = document.body;
+    if (!body) return;
+    // The chapter layout is built after topics.js loads, so "in-chapter" can appear a moment
+    // after DOMContentLoaded. Re-check for up to 10 seconds, then give up (e.g. on the home page).
+    if (!body.classList.contains("in-chapter")) {
+      if (++tries < 50) setTimeout(start, 200);
+      return;
+    }
+    let timer = null;
+
+    const enabled = () => localStorage.getItem(KEY) !== "off";
+    const busy = () => {
+      if (body.classList.contains("mob-tree-open") || body.classList.contains("cmd-open")) return true;
+      if (document.querySelector(".term-pop.open")) return true;
+      const a = document.activeElement;
+      if (a && a.closest && a.closest(CHROME)) return true;
+      if ([...document.querySelectorAll(CHROME)].some(el => el.matches(":hover"))) return true;
+      const sel = window.getSelection ? String(window.getSelection()) : "";
+      return sel.length > 0;
+    };
+    const arm = () => { clearTimeout(timer); timer = setTimeout(hide, IDLE_MS); };
+    function hide() {
+      if (enabled() && !busy()) body.classList.add("focus-idle");
+      else arm();
+    }
+    const wake = () => {
+      if (body.classList.contains("focus-idle")) body.classList.remove("focus-idle");
+      arm();
+    };
+
+    ["mousemove", "mousedown", "wheel", "scroll", "keydown", "touchstart", "focusin"].forEach(ev =>
+      window.addEventListener(ev, wake, { passive: true, capture: true }));
+
+    document.addEventListener("keydown", e => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "f" || e.key === "F")) {
+        e.preventDefault();
+        localStorage.setItem(KEY, enabled() ? "off" : "on");
+        body.classList.remove("focus-idle");
+        arm();
+      }
+    });
+
+    arm();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(start, 0));
+  } else {
+    setTimeout(start, 0);
+  }
+})();
