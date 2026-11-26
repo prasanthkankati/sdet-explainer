@@ -818,10 +818,11 @@ const TOPICS = [
     section: "S5. Element Interaction",
     order: 1,
     title: "5.1 Finding Elements: findElement vs findElements, Driver vs Element Scope, SearchContext",
-    file: "",
-    summary: "Single vs list lookups, scoping a search to a parent element, NoSuchElementException vs empty list, timing of lookups.",
-    keywords: "findElement, findElements, SearchContext, NoSuchElementException, element scope",
-    status: "planned"
+    file: "selenium-finding-elements.html",
+    summary: "DOM and document order, WebElement as a reference, SearchContext, single vs list lookups, acting on one vs many, every loop style, driver vs element scope (.// trap), implicit wait timing, exceptions.",
+    keywords: "findElement, findElements, SearchContext, WebElement reference, document order, NoSuchElementException, empty list, element scope, xpath .//, iterate list, stale element, InvalidSelectorException",
+    status: "done",
+    date: "2026-11-26"
   },
   {
     track: "Selenium",
