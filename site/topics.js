@@ -927,10 +927,11 @@ const TOPICS = [
     section: "S6. Browser Interaction",
     order: 4,
     title: "6.4 Alerts: alert/confirm/prompt; accept, dismiss, getText, sendKeys; UnhandledAlertException",
-    file: "",
+    file: "selenium-alerts.html",
     summary: "JavaScript dialogs, alertIsPresent, unhandledPromptBehavior capability, why custom modals are not alerts.",
     keywords: "alert, confirm, prompt, switchTo().alert, accept, dismiss, UnhandledAlertException, alertIsPresent",
-    status: "planned"
+    status: "done",
+    date: "2026-11-26"
   },
   {
     track: "Selenium",

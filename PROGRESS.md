@@ -1,15 +1,15 @@
-﻿# Progress Tracker (Current Version: `v5.9.8`)
+﻿# Progress Tracker (Current Version: `v5.9.9`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
-## Selenium / UI Automation Track: 52 of 93 Published (27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
+## Selenium / UI Automation Track: 53 of 93 Published (27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
 Full plan: Selenium every component every way (S1–S11), Framework design & code quality (S12–S13), Build & run (S14), Grid/Docker/parallel (S15), CI/CD (S16), Strategy & hybrid (S17). All 93 chapters are listed in `site/topics.js` (25 `done`, 68 `planned`, shown greyed in the doctree). Existing 25 pages are mapped to the new numbering and will be republished in the story format (commented program + Code details explained + all-the-ways sections).
 - **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 ✓ · 1.3 ✓ · 1.4 ✓ · 1.5 ✓ — all in story format + 30-Q banks
 - **S2 Project Setup & Structure (6):** 2.1 ✓ · 2.2 ✓ · 2.3 ✓ · 2.4 ✓ · 2.5 ✓ · 2.6 ✓ — all in story format + 30-Q banks
 - **S3 Launching & Configuring the Driver (7):** 3.1–3.7 ✓ — all in story format + 30-Q banks
 - **S4 Locators (9):** 4.1–4.9 ✓ — all in story format + 30-Q banks
 - **S5 Element Interaction (7):** 5.1 ✓ (basics-to-advanced rewrite, 2026-11-26; bank pending) · 5.2 ✓ · 5.3 ✓ · 5.4 ✓ · 5.5 ✓ · 5.6 ✓ · 5.7 ✓
-- **S6 Browser Interaction (6):** 6.1 ✓ · 6.2 · 6.3 ✓ · 6.4 · 6.5 · 6.6 ✓
+- **S6 Browser Interaction (6):** 6.1 ✓ · 6.2 · 6.3 ✓ · 6.4 ✓ · 6.5 · 6.6 ✓
 - **S7 Synchronisation (6):** 7.1 · 7.2 ✓ · 7.3 ✓ · 7.4 ✓ · 7.5 · 7.6
 - **S8 Actions (4):** 8.1 ✓ · 8.2 ✓ · 8.3 · 8.4
 - **S9 JavaScript & Shadow DOM (3)** · **S10 BiDi/CDP (4):** 10.1 ✓ · 10.3 ✓ · **S11 Exceptions/Debugging/Migration (4):** 11.2 ✓
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-11-26 (`v5.9.9`):** Published **Selenium 6.4 Alerts** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-11-26 (`v5.9.8`):** **No intro animation when returning home from a chapter.** Tapping the logo, pressing Alt+H, Back or any home link on a chapter page now shows the home page directly; a direct visit or reload of the home page still plays the intro. Also fixed 6.3: the real method is `setUnhandledPromptBehaviour` (British spelling).
 - **2026-11-26 (`v5.9.7`):** Published **Selenium 5.7 Files: Upload & Download** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-11-26 (`v5.9.6`):** Published **Selenium 5.6 Checkboxes, Radios, Toggles, Sliders & Date Pickers** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
