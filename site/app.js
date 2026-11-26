@@ -1206,3 +1206,19 @@ function highlight(src) {
     setTimeout(start, 0);
   }
 })();
+
+/* ============================================================
+   v5.9.8 Return to home without the intro animation
+   When a chapter page is left (logo, Alt+H, Back, any link), set a
+   one-time flag; intro.js on the home page reads it and shows the
+   home page directly. A direct visit to the home page still plays it.
+   ============================================================ */
+(function () {
+  if (!/\/topics\/[^\/]+\.html$/.test(location.pathname)) return;
+  const mark = () => { try { sessionStorage.setItem("sdet_skip_intro", "1"); } catch (e) {} };
+  window.addEventListener("pagehide", mark);
+  document.addEventListener("click", e => {
+    const a = e.target.closest && e.target.closest("a[href]");
+    if (a && /(^|\/)index\.html(\?|#|$)/.test(a.getAttribute("href"))) mark();
+  }, true);
+})();

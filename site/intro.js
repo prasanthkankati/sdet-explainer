@@ -1,10 +1,19 @@
 // Launch animation: from pure black, the wordmark types itself, a Signal line loads,
-// then the mark glides into the header and the page staggers in. Plays on every load.
+// then the mark glides into the header and the page staggers in. Plays on a direct visit;
+// skipped when the reader returns from a chapter page.
 (function () {
   var root = document.documentElement;
   var intro = document.getElementById("hv-intro");
   if (!intro) return;
-  if (/[?&]nointro\b/.test(location.search)) { intro.parentNode.removeChild(intro); root.classList.add("reveal", "intro-done"); return; }
+  // Skip the animation when the reader comes back from a chapter page (logo, Alt+H, Back, links).
+  // app.js sets this one-time flag when a chapter page is left; a direct visit still plays the intro.
+  var fromChapter = false;
+  try {
+    fromChapter = sessionStorage.getItem("sdet_skip_intro") === "1";
+    sessionStorage.removeItem("sdet_skip_intro");
+  } catch (e) {}
+  if (!fromChapter && /\/topics\/[^\/?#]+\.html/.test(document.referrer || "")) fromChapter = true;
+  if (fromChapter || /[?&]nointro\b/.test(location.search)) { intro.parentNode.removeChild(intro); root.classList.add("reveal", "intro-done"); return; }
   root.classList.add("intro");
   // Safety: never trap the page behind the overlay.
   setTimeout(function () { if (!done) leave(); }, 4500);

@@ -84,6 +84,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.5** | 2026-11-26 | Selenium 5.3 Published | 5.3 Typing rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-typing-all-ways.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.6** | 2026-11-26 | Selenium 5.6 Published | 5.6 Checkboxes, Radios, Toggles, Sliders & Date Pickers rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-checkbox-radio-slider-datepicker.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.7** | 2026-11-26 | Selenium 5.7 Published | 5.7 Files: Upload & Download rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-files-upload-download.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.8** | 2026-11-26 | Home Without Intro From Chapters | Leaving a chapter page sets a one-time sessionStorage flag (pagehide + home-link clicks); intro.js skips the animation when it sees the flag or a chapter referrer. Direct visit/reload still animates. Verified headless: logo, Back, Alt+H skip; direct and reload play. 6.3 method name fixed to setUnhandledPromptBehaviour. | `site/intro.js`, `site/app.js`, `site/topics/selenium-webdriver-frames-alerts-cookies.html`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

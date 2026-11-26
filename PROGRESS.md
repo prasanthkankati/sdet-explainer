@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.9.7`)
+﻿# Progress Tracker (Current Version: `v5.9.8`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-11-26 (`v5.9.8`):** **No intro animation when returning home from a chapter.** Tapping the logo, pressing Alt+H, Back or any home link on a chapter page now shows the home page directly; a direct visit or reload of the home page still plays the intro. Also fixed 6.3: the real method is `setUnhandledPromptBehaviour` (British spelling).
 - **2026-11-26 (`v5.9.7`):** Published **Selenium 5.7 Files: Upload & Download** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-11-26 (`v5.9.6`):** Published **Selenium 5.6 Checkboxes, Radios, Toggles, Sliders & Date Pickers** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-11-26 (`v5.9.5`):** Published **Selenium 5.3 Typing** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
