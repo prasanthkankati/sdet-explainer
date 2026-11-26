@@ -873,10 +873,11 @@ const TOPICS = [
     section: "S5. Element Interaction",
     order: 6,
     title: "5.6 Checkboxes, Radios, Toggles, Sliders & Date Pickers",
-    file: "",
+    file: "selenium-checkbox-radio-slider-datepicker.html",
     summary: "Idempotent toggle pattern with isSelected, radio groups, sliders via Actions drag, three date-picker strategies.",
     keywords: "checkbox, radio button, isSelected, toggle, slider, date picker",
-    status: "planned"
+    status: "done",
+    date: "2026-11-26"
   },
   {
     track: "Selenium",

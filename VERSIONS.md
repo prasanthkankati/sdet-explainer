@@ -82,6 +82,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.3** | 2026-11-26 | Focus Mode (Reading UI) | Chapter pages fade out the navbar, doctree and right TOC after 4 s idle; any scroll, mouse move, key or touch restores them. Skips hiding while hovering/focusing those panels, with search or drawer open, or text selected. `Alt+F` toggles it (localStorage). Opacity-only, no layout shift; reduced-motion respected. | `site/app.js`, `site/style.css`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.4** | 2026-11-26 | Selenium 5.5 Published | 5.5 Dropdowns rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-dropdowns-all-ways.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.5** | 2026-11-26 | Selenium 5.3 Published | 5.3 Typing rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-typing-all-ways.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.6** | 2026-11-26 | Selenium 5.6 Published | 5.6 Checkboxes, Radios, Toggles, Sliders & Date Pickers rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-checkbox-radio-slider-datepicker.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
