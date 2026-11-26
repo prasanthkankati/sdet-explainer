@@ -1005,10 +1005,11 @@ const TOPICS = [
     section: "S7. Synchronisation",
     order: 5,
     title: "7.5 Wait Utility Styles — All Ways: Static Helper, BasePage Wrappers, Retry Loop, Awaitility, Wait-for-AJAX, Decorators",
-    file: "",
+    file: "selenium-wait-utility-styles.html",
     summary: "How frameworks centralise waiting; jQuery.active, document.readyState, Angular testabilities; retry decorators.",
     keywords: "wait utility, wait helper, retry loop, awaitility, document.readyState, jQuery.active, wait for ajax",
-    status: "planned"
+    status: "done",
+    date: "2026-11-26"
   },
   {
     track: "Selenium",
