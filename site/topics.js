@@ -961,10 +961,11 @@ const TOPICS = [
     section: "S7. Synchronisation",
     order: 1,
     title: "7.1 Why UI Tests Flake: Script vs Page Timing, AJAX, Animations, Lazy Load, Re-render",
-    file: "",
+    file: "selenium-why-tests-flake.html",
     summary: "Each failure cause reproduced with a small page and the fix that addresses it; the mental model behind every wait.",
     keywords: "flaky tests, synchronization, ajax, animation, lazy loading, re-render, race condition",
-    status: "planned"
+    status: "done",
+    date: "2026-11-26"
   },
   {
     track: "Selenium",

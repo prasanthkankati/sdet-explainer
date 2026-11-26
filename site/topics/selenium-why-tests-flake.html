@@ -1,0 +1,1333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 7.1: Why UI Tests Flake: Your Test vs the Page, AJAX, Animations, Lazy Load, Re-render</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>7.1 Why UI Tests Flake: Your Test vs the Page, AJAX, Animations, Lazy Load, Re-render</h1>
+
+  <section><h2>1. Why UI tests flake in one minute</h2>
+    <p class="def">A <b>flaky test</b> is a test that sometimes passes and sometimes fails, while nobody changed the code or the application. In UI tests the most common cause is timing. The test acts on the page before the page is ready for that action.</p>
+    <p>Three words appear in every part of this chapter.</p>
+    <ul>
+      <li>A <b>UI test</b> is a test that drives the user interface, the screens a user sees. Here it means a Selenium test that clicks and types in a browser.</li>
+      <li>A <b>script</b> is a small program written in JavaScript. The page itself runs scripts. They add elements, change text, enable buttons and start animations.</li>
+      <li><b>Timing</b> is the order in which things happen. Your test does one thing, and the page's scripts do another thing. Which one happens first decides whether the test passes.</li>
+    </ul>
+    <p>So two programs work on the same page at the same time.</p>
+    <ul>
+      <li>Your test sends commands to the browser, one after another, as fast as it can.</li>
+      <li>The page's scripts keep changing the page, on their own schedule.</li>
+    </ul>
+    <p>Nothing makes them wait for each other. On a fast laptop the page may be ready in time. On a busy build server it may not. That is why the same test passes on one run and fails on the next.</p>
+    <p>This chapter reproduces six timing causes on purpose. For each one it shows the failing code, the real exception, and the fix.</p>
+    <table>
+      <tr><th>Cause</th><th>What goes wrong</th><th>Fix</th></tr>
+      <tr><td>An element is added after a delay</td><td>The test looks for it before it exists</td><td>Wait until it is visible</td></tr>
+      <tr><td>A button is enabled after a server answer</td><td>The test clicks it while it is disabled, and nothing happens</td><td>Wait until it is clickable</td></tr>
+      <tr><td>An element moves during an animation</td><td>The click lands on something else</td><td>Wait until it stops moving</td></tr>
+      <tr><td>Content loads only after a scroll</td><td>It never appears, however long you wait</td><td>Scroll first, then wait</td></tr>
+      <tr><td>A list is drawn again</td><td>An element found earlier stops working</td><td>Wait for the old element to go, then find it again</td></tr>
+      <tr><td>A loading layer covers the page</td><td>The click hits the layer, not the button</td><td>Wait until the layer is gone</td></tr>
+    </table>
+    <p>Behind all six fixes is one idea. Before each step, decide what state the page must be in. Then wait for exactly that state. Section 6 explains this idea, and the rest of the chapter applies it.</p>
+    <p>Timing is not the only cause. Tests that share data, depend on each other or share one browser also flake, and no wait fixes them. Section 14 covers those causes.</p>
+  </section>
+
+  <section><h2>2. Two programs on one page</h2>
+    <p>To see why timing matters, you need to know what runs where.</p>
+    <p><b>Your test runs in Java.</b> Each Selenium call, such as <code>findElement</code> or <code>click</code>, becomes one message to chromedriver. chromedriver is the separate program that controls Chrome (Chapter 5.1, Section 3). Java waits for the answer, then runs your next line. It does not wait for anything else.</p>
+    <p><b>The page runs JavaScript.</b> JavaScript is the programming language of web pages. The browser runs it inside the page. A page often starts work that finishes later.</p>
+    <ul>
+      <li>It asks the server for data and draws the data when it arrives.</li>
+      <li>It plays an animation that moves an element across the screen.</li>
+      <li>It waits until you scroll down, and only then loads more content.</li>
+      <li>It throws away part of the page and draws it again with new data.</li>
+    </ul>
+    <p><b>The two do not know about each other.</b> chromedriver answers each message right away, with the page as it is at that moment. It does not know that a script will add your element 300 milliseconds later. A millisecond is one thousandth of a second.</p>
+    <p>Here is a timeline of one failing step. Time runs downward.</p>
+<pre><code>Your test                              The page
+---------                              --------
+driver.get(url) returns                page has loaded, a script starts a 1.5 s timer
+findElement(By.id("result"))           the result does not exist yet
+  -&gt; NoSuchElementException
+                                       1.5 s later: the script adds the result</code></pre>
+    <p>If the timer had been shorter, or the test slower, the find would have worked. The code is the same. Only the timing differs.</p>
+    <p><b>Why the result changes between runs.</b> The page's timing depends on things your test does not control.</p>
+    <ul>
+      <li>How fast the server answers today.</li>
+      <li>How busy the machine's processor is. A build server often runs many tests at once.</li>
+      <li>Whether the browser has a window or runs headless, which means without a window.</li>
+    </ul>
+    <p>Your test's timing also changes. Logging, a debugger or a slower machine make it slower. That is why a flaky test often passes when you run it alone or step through it, and fails in the full suite.</p>
+  </section>
+
+  <section><h2>3. What "the page has loaded" means</h2>
+    <p>Many testers believe that <code>driver.get(url)</code> waits until the page is ready. It does not. It waits until the page has <b>loaded</b>, and that is a much smaller promise.</p>
+    <p><b>How the browser loads a page.</b></p>
+    <ol>
+      <li>It downloads the HTML and builds the DOM, the tree of elements (Chapter 5.1, Section 2).</li>
+      <li>It runs the scripts written in the page.</li>
+      <li>It downloads images, style sheets and other files the page needs.</li>
+      <li>When all of that is done, it marks the page as loaded.</li>
+    </ol>
+    <p>The browser keeps this state in a property called <code>document.readyState</code>. A property is a named value that belongs to an object. <code>document</code> is the object that represents the whole page in JavaScript. <code>readyState</code> has three values.</p>
+    <ul>
+      <li><code>loading</code> means the HTML is still being read.</li>
+      <li><code>interactive</code> means the DOM is built, but images and other files are still loading.</li>
+      <li><code>complete</code> means everything in step 1 to step 3 has finished.</li>
+    </ul>
+    <p><b>What driver.get waits for.</b> How long <code>driver.get</code> waits is set by the <b>page load strategy</b>. There are three strategies.</p>
+    <ul>
+      <li><code>normal</code> is the default. <code>driver.get</code> returns when <code>readyState</code> is <code>complete</code>.</li>
+      <li><code>eager</code> returns when <code>readyState</code> is <code>interactive</code>. The DOM is built, but images may still be loading.</li>
+      <li><code>none</code> does not wait for the page at all. <code>driver.get</code> returns as soon as the browser has started to open the address.</li>
+    </ul>
+    <p>None of the three makes the application ready. They only decide how much of the loading Selenium waits for.</p>
+    <p><b>What it does not wait for.</b> A script can start work that ends later. It can set a timer, ask the server for data or start an animation. The page is marked <code>complete</code> while that work is still running. Selenium has no way to know that the work exists, so it does not wait for it.</p>
+    <p>So "the page has loaded" means "the HTML and its files are in". It does not mean "the application has finished its work". Section 8 shows a page that is <code>complete</code> while the element the test needs does not exist yet.</p>
+    <p><b>When driver.get hangs.</b> With <code>normal</code>, one slow file holds up <code>driver.get</code>. On test servers this is often an analytics or advertising script from another company. An analytics script is code that reports what users do on the page. The <b>page load timeout</b> is the longest time <code>driver.get</code> may wait. Its default is 300 seconds. When it runs out, <code>driver.get</code> throws <code>TimeoutException</code>. You can set both in code.</p>
+<pre><code>ChromeOptions options = new ChromeOptions();
+options.setPageLoadStrategy(PageLoadStrategy.EAGER);             // return at "interactive"
+WebDriver driver = new ChromeDriver(options);
+driver.manage().timeouts().pageLoadTimeout(Duration.ofSeconds(30));   // fail after 30 s, not 300 s</code></pre>
+    <ul>
+      <li><code>PageLoadStrategy</code> is a Selenium enum with the values <code>NORMAL</code>, <code>EAGER</code> and <code>NONE</code>. An enum is a Java type with a fixed list of named values.</li>
+      <li><code>setPageLoadStrategy</code> must be called on the options before the driver starts.</li>
+      <li><code>pageLoadTimeout</code> can be changed at any time on a running driver.</li>
+    </ul>
+    <p>Use <code>eager</code> only when a slow file you do not need holds up every page. Your test must then wait for its own elements, which it should do anyway. A short page load timeout turns a hang of five minutes into a clear failure after 30 seconds.</p>
+    <p><b>The same is true after a click.</b> When <code>click()</code> returns, the browser has delivered the click. Any work that the click starts, such as a server call, is still running. The next line of your test starts at once. There is one case where <code>click()</code> waits longer. If the click opens a new page, chromedriver usually waits for that page to load, as <code>driver.get</code> does. It still does not wait for the new page's scripts to finish their work.</p>
+  </section>
+
+  <section><h2>4. Six ways a page changes after it has loaded</h2>
+    <p>Each cause below is one kind of work that a page does after <code>readyState</code> is <code>complete</code>. The program in Section 8 builds one small page for each.</p>
+
+    <h3>4.1 An element is added after a delay</h3>
+    <p>A script creates a new element some time after the page has loaded. Search results, a welcome message and a table filled with data all appear this way. Until the script runs, the element is not in the DOM, so no locator can find it.</p>
+
+    <h3>4.2 A button is enabled after an AJAX call</h3>
+    <p><b>AJAX</b> means that the page asks the server for data in the background, without loading a new page. The name comes from "Asynchronous JavaScript and XML". <b>Asynchronous</b> means "the page does not stop and wait for the answer". It carries on, and it handles the answer when it arrives. Today the data is usually JSON, not XML, but the name stayed. <b>JSON</b> is a plain-text format for data, such as <code>{"price": 20}</code>.</p>
+    <p>A common pattern is a button that starts <b>disabled</b>. A disabled button is drawn grey and ignores clicks. The page enables it only after the server has answered, for example after it has checked the stock or the price. A test that clicks too early clicks a button that ignores it.</p>
+
+    <h3>4.3 An element moves during an animation</h3>
+    <p>An <b>animation</b> changes how an element looks over a period of time. Menus slide in, dialogs fade in, and cards move into place. Most animations are written in CSS, the language that styles a page. While an element moves, its position on the screen changes many times per second.</p>
+    <p>Selenium clicks at a point on the screen, as Section 5 explains. If the element is moving, that point can be covered by another element, or the element can leave the point before the click lands.</p>
+
+    <h3>4.4 Content loads only after a scroll</h3>
+    <p><b>Lazy loading</b> means that the page loads a part only when the user is about to see it. Reviews at the bottom of a product page, images further down and the next page of an endless list often load this way. The page waits until the area is scrolled into the visible part of the window. Only then does it ask the server and draw the content.</p>
+    <p>The visible part of the window is called the <b>viewport</b>. Content below the viewport does not exist in the DOM until the user scrolls to it. Waiting does not help, because nothing starts the load.</p>
+    <p><b>How this becomes flaky.</b> The page in Section 8 fails every time without a scroll, so it is not flaky. Real lazy pages flake because the area is in the viewport on some runs and not on others.</p>
+    <ul>
+      <li>Headless Chrome starts with a small window unless you set a size. On your laptop the window is big, so the reviews are in view at once and load by themselves. On the build server the window is small, the reviews are below it, and they never load.</li>
+      <li>An earlier step may scroll the page on some runs. For example, a click near the bottom scrolls the page, and the reviews load. When that step takes another path, nothing scrolls.</li>
+    </ul>
+
+    <h3>4.5 A list is drawn again</h3>
+    <p>To <b>re-render</b> means to draw part of the page again. When you sort a table, filter a list or type in a search box, many pages throw away the old elements and create new ones. The new elements can look exactly like the old ones, but they are different objects in the DOM.</p>
+    <p>A <code>WebElement</code> holds a reference to one exact element (Chapter 5.1, Section 4). When that element is thrown away, the reference breaks. Using it throws <code>StaleElementReferenceException</code>. There is a second, quieter problem. If you read the list before the new one is drawn, you read the old data, and no error tells you.</p>
+    <p>Not every page throws its elements away. Pages built with React, Vue or Angular often keep the same elements and only move them or change their text. Then nothing breaks, but the old-data problem stays. Section 12.4 shows how to handle both kinds.</p>
+
+    <h3>4.6 A loading layer covers the page</h3>
+    <p>While a page is busy, it often shows a <b>spinner</b>, a small turning icon. Many pages put the spinner on an <b>overlay</b>. An overlay is an element that lies on top of the whole page, often half see-through. It stops the user from clicking while the page works.</p>
+    <p>The buttons under the overlay are still in the DOM, still visible and still enabled. But a click at their position hits the overlay first. Cookie banners, chat pop-ups and toast messages cause the same problem. A <b>toast</b> is a short message that appears in a corner and disappears after a few seconds.</p>
+  </section>
+
+  <section><h2>5. What Selenium does when it finds, reads and clicks</h2>
+    <p>Each Selenium command checks the page once, at the moment it arrives. Knowing exactly what each command checks tells you which cause it can hit.</p>
+
+    <h3>5.1 Finding</h3>
+    <p><code>findElement</code> runs your locator on the DOM as it is now. The <b>implicit wait</b> is a driver setting that makes every find keep trying for a while when nothing matches. Its default is zero. With zero, <code>findElement</code> checks only once. If nothing matches, it throws <code>NoSuchElementException</code> at once (Chapter 5.1, Section 7). It does not know that the element will exist a moment later.</p>
+
+    <h3>5.2 Reading</h3>
+    <p><code>getText()</code>, <code>isEnabled()</code> and the other read methods return the value at that moment. If the page is about to change the value, you read the old one. No exception warns you.</p>
+
+    <h3>5.3 Clicking</h3>
+    <p><code>click()</code> does more than most people think. The W3C WebDriver standard defines these steps. W3C WebDriver is the public standard that all browser drivers follow (Chapter 5.1, Section 3).</p>
+    <ol>
+      <li>The driver scrolls the element into the viewport, if it is not there already.</li>
+      <li>It works out the element's <b>in-view center point</b>. That is the middle of the part of the element that is inside the viewport. The point is measured in pixels from the top-left corner of the viewport.</li>
+      <li>It asks the browser which element is on top at that point. If the top element is not your element or something inside it, the click stops here with <code>ElementClickInterceptedException</code>.</li>
+      <li>It moves the mouse to the point, presses the button and releases it. The browser turns the press and release into a click on the element.</li>
+    </ol>
+    <p>Three facts follow from these steps. Section 8 proves each one.</p>
+    <ul>
+      <li><b>A covered element cannot be clicked.</b> Step 3 checks what is on top. An overlay, a sticky header or an element sliding past makes the click fail. A <b>sticky header</b> is a bar at the top of the page that stays in place while the page scrolls, so it can cover an element that was scrolled up to the top.</li>
+      <li><b>A disabled button swallows the click without an error.</b> Steps 1 to 4 all succeed. But the browser does not deliver a click to a disabled button, so the page's code never runs. <code>click()</code> returns normally, and your test carries on as if it had worked.</li>
+      <li><b>A moving element can be at a different place by step 4.</b> The point is worked out once. If the element keeps moving, the check can fail, or the click can land next to the element.</li>
+    </ul>
+    <p><b>chromedriver tries again briefly.</b> Line 15 of the program's output shows that the intercepted click took about one second before it threw. chromedriver had kept trying for that second before it gave up. This is chromedriver's own behaviour. It is not part of the standard, and other drivers do not promise it. Never rely on it. A spinner that stays for 2 seconds still breaks the click.</p>
+
+    <h3>5.4 What none of the commands do</h3>
+    <p>No command waits for the page's scripts to finish. No command knows whether an animation is running or whether a server call is open. Only you know what the page needs to finish before the next step. You tell Selenium with a wait.</p>
+  </section>
+
+  <section><h2>6. The mental model behind every wait</h2>
+    <p>Every flaky timing step has the same shape. It is a race between your test and the page.</p>
+    <ol>
+      <li>Your next action needs the page to be in a certain <b>state</b>. A state is a fact about the page, such as "the result exists", "the button is enabled" or "the spinner is gone".</li>
+      <li>The page reaches that state at some time that you cannot predict.</li>
+      <li>If your action runs first, it fails or does the wrong thing. If the page wins, the action works.</li>
+    </ol>
+    <p><b>What a wait is.</b> A wait asks one question again and again until the answer is yes or a time limit runs out. The question is called the <b>condition</b>.</p>
+<pre><code>WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+WebElement result = wait.until(ExpectedConditions.visibilityOfElementLocated(By.id("result")));</code></pre>
+    <ul>
+      <li><code>WebDriverWait</code> is the Selenium class that does the asking. <code>Duration.ofSeconds(10)</code> is the time limit.</li>
+      <li><code>until</code> checks the condition about every half second. As soon as the condition is true, it returns, so it waits no longer than needed.</li>
+      <li>If the time limit runs out, it throws <code>TimeoutException</code>.</li>
+      <li><code>ExpectedConditions</code> is a Selenium class full of ready-made conditions. Chapter 7.3 lists them all.</li>
+    </ul>
+    <p><b>What a condition is in Java.</b> Each ready-made condition is an <code>ExpectedCondition</code>. <code>ExpectedCondition</code> is a Selenium interface. An object of it is a function that receives the driver and returns a value. The value means "not yet" when it is <code>false</code> or <code>null</code>. Any other value means "done". The type is written <code>ExpectedCondition&lt;T&gt;</code>. The <code>T</code> in angle brackets is a <b>generic type</b>. It names the kind of value the condition returns, for example <code>ExpectedCondition&lt;WebElement&gt;</code> or <code>ExpectedCondition&lt;Boolean&gt;</code>. You can also write your own condition as a short function, as Section 8 does.</p>
+    <p><b>What until returns.</b> <code>until</code> returns the value of the condition at the moment it said "done".</p>
+    <ul>
+      <li>For <code>visibilityOfElementLocated</code>, that value is the visible <code>WebElement</code>. So you can click or read the returned element right away, as the example above does.</li>
+      <li>For a condition of type <code>Boolean</code>, such as <code>textToBe</code>, it returns <code>true</code>.</li>
+      <li>For your own function, it returns whatever your function returned, once that was not <code>false</code> and not <code>null</code>.</li>
+    </ul>
+    <p><b>A wait removes the race.</b> Your action now runs only after the page has reached the state. A fast page and a slow page both pass. The slow page just takes longer.</p>
+    <p><b>The condition must match the state your action needs.</b> This is the whole skill. A wait for the wrong condition returns too early, and the test is still flaky. Section 8 shows two examples.</p>
+    <ul>
+      <li>A wait for "clickable" returns while a spinner still covers the button, because "clickable" only checks visible and enabled.</li>
+      <li>A wait for the reviews runs out, because the reviews only load after a scroll, and the test never scrolls.</li>
+    </ul>
+    <p><b>Ask three questions before each step.</b></p>
+    <ol>
+      <li>What must be true on the page for my next action to work?</li>
+      <li>What can I check that proves it is true? Good signals are an element appearing, a spinner going away, a text changing, a count reaching a number or an old element being removed.</li>
+      <li>Does the page need an action from me first, such as a scroll or a hover? If so, do that action, then wait.</li>
+    </ol>
+    <p><b>Why a fixed pause is not a wait.</b> <code>Thread.sleep(2000)</code> stops your test for 2 seconds, whatever the page does. If the page needs 2.5 seconds today, the test fails. If the page needs 0.2 seconds, you have wasted 1.8 seconds, on every run of every test. A sleep does not check anything, so it cannot know when the page is ready. It moves the race, it does not end it.</p>
+    <p><b>The three kinds of real wait.</b> Selenium has three. Chapters 7.2 to 7.4 cover each one in full.</p>
+    <ul>
+      <li>The <b>implicit wait</b> is the driver setting from Section 5.1. It makes every find keep trying for a while when nothing matches. It can only wait for "exists". It cannot wait for enabled, not covered or not moving.</li>
+      <li>The <b>explicit wait</b> is <code>WebDriverWait</code> with a condition, at one place in your code. It can wait for any condition you can write.</li>
+      <li><b>FluentWait</b> is the class that <code>WebDriverWait</code> is built on. It lets you set how often to check and which exceptions to ignore while checking.</li>
+    </ul>
+    <p><b>Why frameworks never mix the implicit and the explicit wait.</b> Frameworks keep the implicit wait at zero and use explicit waits. Selenium's documentation warns that mixing the two makes wait times unpredictable. Here is why.</p>
+    <ul>
+      <li>An explicit wait checks its condition again and again. Most conditions call <code>findElement</code> inside.</li>
+      <li>With an implicit wait of 10 seconds, each of those finds can itself wait up to 10 seconds when nothing matches.</li>
+      <li>So an explicit wait of 15 seconds does not end at 15 seconds. A check that starts at second 14 can run until second 24. Selenium's documentation gives the example of a timeout after 20 seconds.</li>
+      <li>Waits for absence get slow too. <code>invisibilityOfElementLocated</code> on an element that is already gone calls a find that matches nothing. That find waits the full 10 seconds before the condition can say "gone".</li>
+    </ul>
+  </section>
+
+  <section><h2>7. The six test pages, explained</h2>
+    <p>The program in Section 8 writes six small pages. Each page has a short script that creates one cause on purpose. This section explains every piece of HTML, JavaScript and CSS in them, so that you can read the pages without another resource.</p>
+
+    <h3>7.1 JavaScript words used in the pages</h3>
+    <ul>
+      <li><code>&lt;script&gt; ... &lt;/script&gt;</code> holds JavaScript. The browser runs it while it reads the page.</li>
+      <li><code>document.getElementById('box')</code> returns the element whose id is <code>box</code>. It is the page's own version of <code>By.id("box")</code>.</li>
+      <li><code>function () { ... }</code> is a function without a name. It is a block of code that is not run now. It is handed to something else that runs it later.</li>
+      <li><code>setTimeout(function () { ... }, 1500)</code> runs that function once, 1500 milliseconds later. The page does not stop while it waits. Real pages do not use <code>setTimeout</code> to fake a delay. Here it stands in for a slow server, because it gives the same effect and needs no server.</li>
+      <li><code>element.innerHTML = '...'</code> replaces everything inside the element with new HTML. The old child elements are thrown away. New ones are created from the text.</li>
+      <li><code>element.textContent = 'Paid'</code> replaces the text inside the element.</li>
+      <li><code>element.disabled = false</code> turns the <code>disabled</code> setting off, so the button accepts clicks again.</li>
+      <li><code>element.onclick = function () { ... }</code> sets the code that runs when the element is clicked.</li>
+      <li><code>element.style.display = 'none'</code> hides the element. It stays in the DOM, but it is not drawn.</li>
+      <li><code>var box = ...</code> stores a value in a variable called <code>box</code>.</li>
+    </ul>
+
+    <h3>7.2 HTML and CSS words used in the pages</h3>
+    <ul>
+      <li><code>&lt;style&gt; ... &lt;/style&gt;</code> holds CSS rules. Each rule starts with a selector, such as <code>nav</code> or <code>#card</code>, and lists styles in curly braces.</li>
+      <li><code>&lt;nav&gt;</code> is the HTML element for a menu. Here it is the dark side menu.</li>
+      <li><code>&lt;button id="pay" disabled&gt;</code> is a button that starts disabled. The word <code>disabled</code> alone is enough to switch the setting on.</li>
+      <li><code>position: fixed</code> pins an element to one place in the viewport. It stays there when the page scrolls. With <code>top: 0; left: 0; width: 100%; height: 100%</code>, it covers the whole viewport.</li>
+      <li><code>background: #333</code> sets the background colour. <code>#333</code> is dark grey. <code>color: #fff</code> sets the text colour to white.</li>
+      <li><code>z-index: 10</code> sets the drawing order. An element with a higher number is drawn on top. Without it, the browser decides the order from the HTML and from other styles. In a first version of the program, the menu had no <code>z-index</code>. The sliding card was drawn on top of the menu, and the click worked. Which element is on top is what decides an intercepted click.</li>
+      <li><code>margin: 100px 0 0 300px</code> sets the empty space outside the element, in the order top, right, bottom, left. So the card starts 100 pixels from the top and 300 pixels from the left, clear of the 250-pixel menu.</li>
+      <li><code>rgba(255,255,255,0.8)</code> is a colour. The first three numbers mean white. The last number means 80 percent solid, so the page shows through a little.</li>
+      <li><code>@keyframes slide { from { ... } to { ... } }</code> defines an animation called <code>slide</code>. It says how the element looks at the start and at the end. The browser fills in the steps between.</li>
+      <li><code>transform: translateX(-200px)</code> draws the element 200 pixels to the left of its normal place. It moves only the drawing. Other elements do not move to make room.</li>
+      <li><code>animation: slide 4s linear</code> plays the <code>slide</code> animation once, over 4 seconds, at a constant speed. It starts when the page is shown.</li>
+      <li><code>height: 3000px</code> makes an element 3000 pixels tall. The program uses it to push the reviews far below the first screen.</li>
+      <li><code>min-height: 50px</code> makes the empty reviews box at least 50 pixels tall. It gives the box a size before the reviews arrive, so it takes up space at the bottom of the page and can be scrolled into view.</li>
+    </ul>
+
+    <h3>7.3 The IntersectionObserver in the lazy page</h3>
+    <p>The lazy page uses a browser feature called <code>IntersectionObserver</code>. Real sites use it for lazy loading. It watches an element and calls a function when the element enters or leaves the viewport. "Intersection" means the overlap between the element and the viewport.</p>
+<pre><code>new IntersectionObserver(function (entries, observer) {
+  if (entries[0].isIntersecting) {     // the box is now in the viewport
+    observer.disconnect();             // stop watching, so the load happens once
+    setTimeout(function () {           // pretend the server needs half a second
+      box.innerHTML = '&lt;p class="review"&gt;Great&lt;/p&gt;...';
+    }, 500);
+  }
+}).observe(box);                       // start watching the reviews box</code></pre>
+    <ul>
+      <li><code>new IntersectionObserver(function ...)</code> creates the watcher and gives it the function to call.</li>
+      <li><code>.observe(box)</code> tells it which element to watch.</li>
+      <li>The browser calls the function once at the start, and again each time the box enters or leaves the viewport. <code>entries[0]</code> describes the box at that moment.</li>
+      <li><code>isIntersecting</code> is <code>true</code> when the box is in the viewport.</li>
+      <li><code>observer.disconnect()</code> stops the watching.</li>
+    </ul>
+    <p>The key point is that only scrolling calls the function with <code>isIntersecting</code> set to <code>true</code>. Selenium's find and wait commands do not scroll. So, without a scroll, the reviews are never created.</p>
+
+    <h3>7.4 What each page does</h3>
+    <ol>
+      <li><b>DELAYED</b> adds <code>&lt;p id="result"&gt;</code> 1.5 seconds after the page has loaded.</li>
+      <li><b>AJAX</b> has a Pay button that starts disabled. A timer enables it after 1.5 seconds, in place of a server answer. A click on the enabled button sets the status to <i>Paid</i>.</li>
+      <li><b>ANIMATION</b> has a dark side menu, 250 pixels wide, fixed on the left and drawn on top. A card with a Buy button slides in from under the menu to its place at 300 pixels from the left. The slide takes 4 seconds.</li>
+      <li><b>LAZY</b> has a 3000-pixel block of text and a reviews box below it. The box gets three reviews half a second after it is scrolled into view.</li>
+      <li><b>RERENDER</b> has a fruit list in the order Cherry, Apple, Banana. One second after a click on Sort, the script replaces all list items with new ones in the order Apple, Banana, Cherry, and sets the status to <i>Sorted</i>.</li>
+      <li><b>OVERLAY</b> has a Submit button and a white layer that covers the whole page. The layer is hidden after 4 seconds.</li>
+    </ol>
+  </section>
+
+  <section><h2>8. A complete program</h2>
+    <p>The program writes each page to a temporary file and opens it. It needs no internet, so it gives the same result on any machine. It needs Java 17 or newer.</p>
+    <p>For each cause, it does three things.</p>
+    <ol>
+      <li>It runs the naive code, the code a beginner writes without thinking about timing.</li>
+      <li>It prints the real exception and the first line of its message. Where the naive code fails silently, it prints what it read instead.</li>
+      <li>It runs the fixed code and prints the result.</li>
+    </ol>
+    <p>The <code>try</code> and <code>catch</code> blocks only let the program show each failure and carry on. In a real test, these failures would fail the test. Section 9 explains every line of the output.</p>
+<pre data-file="FlakyCausesDemo.java" data-run="why-tests-flake"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.ElementClickInterceptedException;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.NoSuchElementException;
+import org.openqa.selenium.Rectangle;
+import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.interactions.Actions;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+
+public class FlakyCausesDemo {
+
+    // Cause 1: the result is added 1.5 seconds after the page has loaded.
+    static final String DELAYED = """
+        &lt;html&gt;&lt;body&gt;
+          &lt;h1&gt;Search&lt;/h1&gt;
+          &lt;div id="box"&gt;&lt;/div&gt;
+          &lt;script&gt;
+            setTimeout(function () {
+              document.getElementById('box').innerHTML = '&lt;p id="result"&gt;Results loaded&lt;/p&gt;';
+            }, 1500);
+          &lt;/script&gt;
+        &lt;/body&gt;&lt;/html&gt;
+        """;
+
+    // Cause 2: the Pay button starts disabled. A pretend server answer enables it after 1.5 seconds.
+    static final String AJAX = """
+        &lt;html&gt;&lt;body&gt;
+          &lt;button id="pay" disabled&gt;Pay&lt;/button&gt;
+          &lt;p id="status"&gt;Not paid&lt;/p&gt;
+          &lt;script&gt;
+            document.getElementById('pay').onclick = function () {
+              document.getElementById('status').textContent = 'Paid';
+            };
+            setTimeout(function () {
+              document.getElementById('pay').disabled = false;
+            }, 1500);
+          &lt;/script&gt;
+        &lt;/body&gt;&lt;/html&gt;
+        """;
+
+    // Cause 3: the card slides in from under a fixed side menu for 4 seconds.
+    static final String ANIMATION = """
+        &lt;html&gt;&lt;head&gt;&lt;style&gt;
+          nav   { position: fixed; left: 0; top: 0; width: 250px; height: 100%; background: #333; color: #fff; z-index: 10; }
+          #card { margin: 100px 0 0 300px; animation: slide 4s linear; }
+          @keyframes slide { from { transform: translateX(-200px); } to { transform: translateX(0); } }
+        &lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+          &lt;nav&gt;Menu&lt;/nav&gt;
+          &lt;div id="card"&gt;
+            &lt;button id="buy"&gt;Buy&lt;/button&gt;
+            &lt;p id="status"&gt;Not bought&lt;/p&gt;
+          &lt;/div&gt;
+          &lt;script&gt;
+            document.getElementById('buy').onclick = function () {
+              document.getElementById('status').textContent = 'Bought';
+            };
+          &lt;/script&gt;
+        &lt;/body&gt;&lt;/html&gt;
+        """;
+
+    // Cause 4: the reviews load only when their box is scrolled into view.
+    static final String LAZY = """
+        &lt;html&gt;&lt;body&gt;
+          &lt;h1&gt;Product&lt;/h1&gt;
+          &lt;div style="height: 3000px"&gt;Long description&lt;/div&gt;
+          &lt;div id="reviews" style="min-height: 50px"&gt;&lt;/div&gt;
+          &lt;script&gt;
+            var box = document.getElementById('reviews');
+            new IntersectionObserver(function (entries, observer) {
+              if (entries[0].isIntersecting) {
+                observer.disconnect();
+                setTimeout(function () {
+                  box.innerHTML = '&lt;p class="review"&gt;Great&lt;/p&gt;&lt;p class="review"&gt;Good&lt;/p&gt;&lt;p class="review"&gt;Okay&lt;/p&gt;';
+                }, 500);
+              }
+            }).observe(box);
+          &lt;/script&gt;
+        &lt;/body&gt;&lt;/html&gt;
+        """;
+
+    // Cause 5: Sort replaces every list item with new ones, 1 second after the click.
+    static final String RERENDER = """
+        &lt;html&gt;&lt;body&gt;
+          &lt;button id="sort"&gt;Sort A-Z&lt;/button&gt;
+          &lt;ul id="fruits"&gt;&lt;li&gt;Cherry&lt;/li&gt;&lt;li&gt;Apple&lt;/li&gt;&lt;li&gt;Banana&lt;/li&gt;&lt;/ul&gt;
+          &lt;p id="status"&gt;Not sorted&lt;/p&gt;
+          &lt;script&gt;
+            document.getElementById('sort').onclick = function () {
+              setTimeout(function () {
+                document.getElementById('fruits').innerHTML = '&lt;li&gt;Apple&lt;/li&gt;&lt;li&gt;Banana&lt;/li&gt;&lt;li&gt;Cherry&lt;/li&gt;';
+                document.getElementById('status').textContent = 'Sorted';
+              }, 1000);
+            };
+          &lt;/script&gt;
+        &lt;/body&gt;&lt;/html&gt;
+        """;
+
+    // Cause 6: a loading layer covers the whole page for 4 seconds.
+    static final String OVERLAY = """
+        &lt;html&gt;&lt;head&gt;&lt;style&gt;
+          #spinner { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,255,255,0.8); }
+        &lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+          &lt;button id="submit"&gt;Submit&lt;/button&gt;
+          &lt;p id="status"&gt;Not submitted&lt;/p&gt;
+          &lt;div id="spinner"&gt;Loading...&lt;/div&gt;
+          &lt;script&gt;
+            document.getElementById('submit').onclick = function () {
+              document.getElementById('status').textContent = 'Submitted';
+            };
+            setTimeout(function () {
+              document.getElementById('spinner').style.display = 'none';
+            }, 4000);
+          &lt;/script&gt;
+        &lt;/body&gt;&lt;/html&gt;
+        """;
+
+    public static void main(String[] args) throws Exception {
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1280,800");
+        WebDriver driver = new ChromeDriver(options);
+        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+        try {
+            // ---------- Cause 1: element added after a delay ----------
+            System.out.println("Cause 1: element added after a delay");
+            open(driver, DELAYED);
+            Object state = ((JavascriptExecutor) driver).executeScript("return document.readyState");
+            System.out.println("1.  readyState right after get()     -&gt; " + state);
+            try {
+                driver.findElement(By.id("result"));
+            } catch (NoSuchElementException e) {
+                System.out.println("2.  naive findElement(#result)       -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + firstLine(e));
+            }
+            WebElement result = wait.until(ExpectedConditions.visibilityOfElementLocated(By.id("result")));
+            System.out.println("3.  fixed: wait for visibility       -&gt; " + result.getText());
+
+            // ---------- Cause 2: button enabled after an AJAX-like call ----------
+            System.out.println("Cause 2: button enabled after an AJAX-like call");
+            open(driver, AJAX);
+            WebElement pay = driver.findElement(By.id("pay"));
+            pay.click();
+            String status = driver.findElement(By.id("status")).getText();
+            System.out.println("4.  naive click on disabled #pay     -&gt; no exception, isEnabled "
+                    + pay.isEnabled() + ", status [" + status + "]");
+            try {
+                if (!status.equals("Paid")) {
+                    throw new AssertionError("expected status [Paid] but found [" + status + "]");
+                }
+            } catch (AssertionError e) {
+                System.out.println("5.  naive check after the click      -&gt; AssertionError: " + e.getMessage());
+            }
+            wait.until(ExpectedConditions.elementToBeClickable(By.id("pay"))).click();
+            System.out.println("6.  fixed: elementToBeClickable      -&gt; status ["
+                    + driver.findElement(By.id("status")).getText() + "]");
+
+            // ---------- Cause 3: element moving during a CSS animation ----------
+            System.out.println("Cause 3: button moving during a CSS animation");
+            open(driver, ANIMATION);
+            try {
+                driver.findElement(By.id("buy")).click();
+            } catch (ElementClickInterceptedException e) {
+                System.out.println("7.  naive click while it slides      -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + firstLine(e));
+            }
+            WebElement buy = driver.findElement(By.id("buy"));
+            Rectangle[] last = { null };
+            wait.until(d -&gt; {
+                Rectangle now = buy.getRect();
+                boolean stopped = now.equals(last[0]);
+                last[0] = now;
+                return stopped;
+            });
+            buy.click();
+            System.out.println("8.  fixed: wait until it stops       -&gt; status ["
+                    + driver.findElement(By.id("status")).getText() + "]");
+
+            // ---------- Cause 4: content loaded only after a scroll ----------
+            System.out.println("Cause 4: lazy load after scroll");
+            open(driver, LAZY);
+            By review = By.cssSelector("#reviews .review");
+            try {
+                driver.findElement(review);
+            } catch (NoSuchElementException e) {
+                System.out.println("9.  naive find without scrolling     -&gt; " + e.getClass().getSimpleName());
+            }
+            try {
+                new WebDriverWait(driver, Duration.ofSeconds(3))
+                        .until(ExpectedConditions.presenceOfElementLocated(review));
+            } catch (TimeoutException e) {
+                System.out.println("10. naive 3 s wait, no scroll        -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + firstLine(e));
+            }
+            new Actions(driver).scrollToElement(driver.findElement(By.id("reviews"))).perform();
+            int count = wait.until(ExpectedConditions.numberOfElementsToBe(review, 3)).size();
+            System.out.println("11. fixed: scroll, then wait         -&gt; " + count + " reviews");
+
+            // ---------- Cause 5: list re-rendered, old reference goes stale ----------
+            System.out.println("Cause 5: list re-rendered");
+            open(driver, RERENDER);
+            By firstFruit = By.cssSelector("#fruits li");
+            WebElement first = driver.findElement(firstFruit);
+            driver.findElement(By.id("sort")).click();
+            System.out.println("12. read right after the click       -&gt; " + first.getText() + " (old order, no error)");
+            wait.until(ExpectedConditions.textToBe(By.id("status"), "Sorted"));
+            try {
+                first.getText();
+            } catch (StaleElementReferenceException e) {
+                System.out.println("13. same reference after re-render   -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + firstLine(e));
+            }
+            driver.navigate().refresh();
+            WebElement oldFirst = driver.findElement(firstFruit);
+            driver.findElement(By.id("sort")).click();
+            wait.until(ExpectedConditions.stalenessOf(oldFirst));
+            System.out.println("14. fixed: stalenessOf, find again   -&gt; " + driver.findElement(firstFruit).getText());
+
+            // ---------- Cause 6: overlay covering the button ----------
+            System.out.println("Cause 6: overlay covering the button");
+            open(driver, OVERLAY);
+            WebElement submit = driver.findElement(By.id("submit"));
+            long start = System.nanoTime();
+            try {
+                submit.click();
+            } catch (ElementClickInterceptedException e) {
+                long ms = (System.nanoTime() - start) / 1_000_000;
+                System.out.println("15. naive click under the spinner    -&gt; " + e.getClass().getSimpleName()
+                        + " after " + ms + " ms");
+                System.out.println("    message: " + firstLine(e));
+            }
+            try {
+                wait.until(ExpectedConditions.elementToBeClickable(By.id("submit"))).click();
+            } catch (ElementClickInterceptedException e) {
+                System.out.println("16. elementToBeClickable, then click -&gt; " + e.getClass().getSimpleName());
+            }
+            wait.until(ExpectedConditions.invisibilityOfElementLocated(By.id("spinner")));
+            driver.findElement(By.id("submit")).click();
+            System.out.println("17. fixed: wait for spinner to hide  -&gt; status ["
+                    + driver.findElement(By.id("status")).getText() + "]");
+        } finally {
+            driver.quit();
+        }
+    }
+
+    // Writes the HTML to a temporary file and opens it in the browser.
+    static void open(WebDriver driver, String html) throws Exception {
+        Path page = Files.createTempFile("flaky", ".html");
+        Files.writeString(page, html);
+        driver.get(page.toUri().toString());
+    }
+
+    // The first line of an exception message. The other lines hold session details.
+    static String firstLine(Throwable e) {
+        return e.getMessage().split("\n")[0];
+    }
+}</code></pre>
+    <p>Run it from the Maven project of Chapter 2.2.</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=FlakyCausesDemo</code></pre>
+    <ul>
+      <li><code>mvn</code> starts Maven, the build tool. <code>-q</code> means quiet, so Maven prints only the program's own output.</li>
+      <li><code>compile</code> compiles the Java files. <code>exec:java</code> then runs a class with a <code>main</code> method.</li>
+      <li><code>-Dexec.mainClass=FlakyCausesDemo</code> tells <code>exec:java</code> which class to run.</li>
+    </ul>
+    <p>What it prints:</p>
+<pre data-output="why-tests-flake" data-main="FlakyCausesDemo"><code class="bash">Cause 1: element added after a delay
+1.  readyState right after get()     -&gt; complete
+2.  naive findElement(#result)       -&gt; NoSuchElementException
+    message: no such element: Unable to locate element: {"method":"css selector","selector":"#result"}
+3.  fixed: wait for visibility       -&gt; Results loaded
+Cause 2: button enabled after an AJAX-like call
+4.  naive click on disabled #pay     -&gt; no exception, isEnabled false, status [Not paid]
+5.  naive check after the click      -&gt; AssertionError: expected status [Paid] but found [Not paid]
+6.  fixed: elementToBeClickable      -&gt; status [Paid]
+Cause 3: button moving during a CSS animation
+7.  naive click while it slides      -&gt; ElementClickInterceptedException
+    message: element click intercepted: Element &lt;button id="buy"&gt;...&lt;/button&gt; is not clickable at point (131, 110). Other element would receive the click: &lt;nav&gt;...&lt;/nav&gt;
+8.  fixed: wait until it stops       -&gt; status [Bought]
+Cause 4: lazy load after scroll
+9.  naive find without scrolling     -&gt; NoSuchElementException
+10. naive 3 s wait, no scroll        -&gt; TimeoutException
+    message: Expected condition failed: waiting for presence of element found by By.cssSelector: #reviews .review
+11. fixed: scroll, then wait         -&gt; 3 reviews
+Cause 5: list re-rendered
+12. read right after the click       -&gt; Cherry (old order, no error)
+13. same reference after re-render   -&gt; StaleElementReferenceException
+    message: stale element reference: stale element not found in the current frame
+14. fixed: stalenessOf, find again   -&gt; Apple
+Cause 6: overlay covering the button
+15. naive click under the spinner    -&gt; ElementClickInterceptedException after 1089 ms
+    message: element click intercepted: Element &lt;button id="submit"&gt;...&lt;/button&gt; is not clickable at point (36, 18). Other element would receive the click: &lt;div id="spinner"&gt;...&lt;/div&gt;
+16. elementToBeClickable, then click -&gt; ElementClickInterceptedException
+17. fixed: wait for spinner to hide  -&gt; status [Submitted]</code></pre>
+    <p>Two numbers can differ on your run. The numbers in <code>at point (131, 110)</code> are the pixel position of the button at the moment of the click, and the button is moving. The <code>1089 ms</code> in line 15 is a measured time, so it changes a little on every run.</p>
+  </section>
+
+  <section><h2>9. Code details explained</h2>
+    <h3>The Java syntax first</h3>
+    <ul>
+      <li><b>The pages as constants.</b> <code>static final String DELAYED = """ ... """;</code> stores one page. <code>"""</code> starts and ends a text block, a string that can span many lines (Java 15 and newer). <code>static</code> means the value belongs to the class, not to one object. <code>final</code> means it is set once and never changes.</li>
+      <li><b>The window size.</b> <code>"--window-size=1280,800"</code> gives headless Chrome a fixed window size. The positions on the page are then the same on every run. <code>--headless=new</code> runs Chrome without a window.</li>
+      <li><b>One wait object.</b> <code>new WebDriverWait(driver, Duration.ofSeconds(10))</code> creates the wait once, with a limit of 10 seconds. The program reuses it for every fix. A wait returns as soon as its condition is true, so the limit is a maximum, not a delay.</li>
+      <li><b>Running JavaScript from Java.</b> <code>((JavascriptExecutor) driver).executeScript("return document.readyState")</code> runs one line of JavaScript inside the page and gives back its result. <code>JavascriptExecutor</code> is a Selenium interface with the method <code>executeScript</code>. <code>ChromeDriver</code> implements it, but the variable has the type <code>WebDriver</code>, which does not have the method. The cast <code>(JavascriptExecutor) driver</code> tells Java to treat the same object as a <code>JavascriptExecutor</code>. The <code>return</code> in the script decides what comes back. The result comes back as an <code>Object</code>, here the string <code>complete</code>. Chapter 9.1 covers <code>executeScript</code> in full.</li>
+      <li><b>Printing the exception name.</b> <code>e.getClass().getSimpleName()</code> gives the short name of the exception's class. <code>getClass()</code> returns the class of the object. <code>getSimpleName()</code> returns its name without the package, so you see <code>NoSuchElementException</code> instead of <code>org.openqa.selenium.NoSuchElementException</code>.</li>
+      <li><b>The silent failure made loud.</b> <code>throw new AssertionError("expected status [Paid] but found [" + status + "]")</code> fails on purpose when the status is wrong. The program avoids a test framework, so it throws the error itself. In a TestNG test you would write <code>Assert.assertEquals(status, "Paid")</code>, which throws the same kind of error. Do not use Java's <code>assert</code> keyword for this. Java skips <code>assert</code> lines unless the program is started with the <code>-ea</code> option, so the check would silently do nothing.</li>
+      <li><b>A wait with your own condition.</b> <code>wait.until(d -&gt; { ... })</code> passes a <b>lambda</b>, a short function written in place. <code>d</code> is the driver, which <code>until</code> hands in on every check. The wait runs the function about every half second. When the function returns <code>true</code>, the wait ends. When it returns <code>false</code>, the wait checks again later.</li>
+      <li><b>Remembering a value between checks.</b> <code>Rectangle[] last = { null };</code> is an array with one slot. A lambda may read a local variable, but it may not assign a new value to it. A slot inside an array can change, so the lambda stores the previous position in <code>last[0]</code>.</li>
+      <li><b>Rectangle.</b> <code>buy.getRect()</code> returns a <code>Rectangle</code>, a Selenium class with the element's x, y, width and height in pixels. <code>now.equals(last[0])</code> is <code>true</code> only when all four numbers are the same as at the previous check. The first time, <code>last[0]</code> is <code>null</code>, so the answer is <code>false</code>.</li>
+      <li><b>Scrolling like a user.</b> <code>new Actions(driver).scrollToElement(element).perform()</code> scrolls the page until the element is in the viewport. <code>Actions</code> is the Selenium class for low-level user input, such as mouse moves, key presses and the mouse wheel. <code>scrollToElement</code> adds a mouse-wheel scroll to the list of actions. <code>perform()</code> sends the list to the browser.</li>
+      <li><b>A shorter wait for one step.</b> <code>new WebDriverWait(driver, Duration.ofSeconds(3))</code> creates a second wait with a 3-second limit. The program uses it to show a wait that runs out.</li>
+      <li><b>Getting the list back.</b> <code>driver.navigate().refresh()</code> reloads the page, like pressing F5. The fruit list is then unsorted again, so the fix can start from the same state as the naive code.</li>
+      <li><b>Measuring the click.</b> <code>System.nanoTime()</code> returns a time in nanoseconds, a billionth of a second each. The program reads it before and after the click. The difference divided by <code>1_000_000</code> is the time in milliseconds. The underscores only make the number easier to read. The button is found before the timer starts, so only the click is measured.</li>
+      <li><b>The two helpers.</b> <code>open</code> writes the HTML to a temporary file and opens it. <code>page.toUri().toString()</code> turns the file path into a <code>file:</code> address that the browser understands. <code>firstLine</code> returns the first line of an exception message. The other lines hold session details.</li>
+    </ul>
+
+    <h3>Each output line</h3>
+    <p><b>Cause 1, lines 1 to 3. An element added after a delay.</b></p>
+    <ul>
+      <li>Line 1 shows that the browser says the page is <code>complete</code>. <code>driver.get</code> waited for this state and returned.</li>
+      <li>Line 2 shows that the result still did not exist. <code>findElement</code> checked once and threw <code>NoSuchElementException</code>. The message names the locator. You wrote <code>By.id("result")</code>, and Selenium sent it as the CSS selector <code>#result</code> (Chapter 5.1, Section 3). Lines 1 and 2 together prove that "loaded" does not mean "ready".</li>
+      <li>Line 3 shows the fix. <code>visibilityOfElementLocated</code> checked again and again. After about 1.5 seconds the script added the result, the condition became true, and the wait returned the element.</li>
+    </ul>
+    <p><b>Cause 2, lines 4 to 6. A button enabled after an AJAX-like call.</b></p>
+    <ul>
+      <li>Line 4 is the most dangerous result in the program. <code>click()</code> on the disabled button threw nothing. <code>isEnabled()</code> was <code>false</code>, and the status was still <i>Not paid</i>. The click was swallowed, exactly as Section 5.3 says.</li>
+      <li>Line 5 shows where such a test fails. It fails at the check after the click, with a message about the status, not about the button. In a real test the check may come many steps later, which makes the real cause hard to find.</li>
+      <li>Line 6 shows the fix. <code>elementToBeClickable</code> waits until the element is visible and enabled, and then returns it. The click then reached the page's code, and the status became <i>Paid</i>.</li>
+    </ul>
+    <p><b>Cause 3, lines 7 and 8. A button moving during a CSS animation.</b></p>
+    <ul>
+      <li>Line 7 shows <code>ElementClickInterceptedException</code>. Read the message in three parts. <code>Element &lt;button id="buy"&gt;...&lt;/button&gt;</code> is the element you wanted. <code>is not clickable at point (131, 110)</code> is the in-view center point, in pixels. <code>Other element would receive the click: &lt;nav&gt;...&lt;/nav&gt;</code> names the element that is on top at that point. The button was sliding under the menu.</li>
+      <li>The button was visible and enabled the whole time. So <code>elementToBeClickable</code> would not have helped. The problem is position, not state.</li>
+      <li>Line 8 shows the fix. The custom condition compared the button's rectangle at two checks in a row. It returned <code>true</code> only when the button had stopped moving. The click then worked, and the status became <i>Bought</i>.</li>
+    </ul>
+    <p><b>Cause 4, lines 9 to 11. Lazy load after a scroll.</b></p>
+    <ul>
+      <li>Line 9 shows that a find right after loading throws <code>NoSuchElementException</code>, as in cause 1.</li>
+      <li>Line 10 shows the important difference. A 3-second wait did not help either. It threw <code>TimeoutException</code>, and the message names the condition and the locator. The reviews were never created, because nothing scrolled the box into view. Waiting longer would fail the same way.</li>
+      <li>Line 11 shows the fix in two steps. The scroll brought the box into the viewport, and the page started its load. Then <code>numberOfElementsToBe(review, 3)</code> waited until exactly three reviews existed. We know this page draws three, so we wait for three. A wait for "at least one" could return while a page that adds reviews one by one is still adding them. In a real app the count is often unknown. Section 16 shows what to wait for then.</li>
+    </ul>
+    <p><b>Cause 5, lines 12 to 14. A list drawn again.</b></p>
+    <ul>
+      <li>Line 12 shows a silent wrong answer. Right after the click on Sort, the old first item was read. It said <i>Cherry</i>, the old order, and no error appeared. The script had not replaced the list yet. A test that checks the sort order at this moment reads the old list.</li>
+      <li>Line 13 shows the same reference after the redraw. The program first waited for the status <i>Sorted</i>, so the redraw had happened. Then <code>getText()</code> on the old reference threw <code>StaleElementReferenceException</code>. The message says <i>stale element not found in the current frame</i>. A <b>frame</b> is a page shown inside another page, written with an <code>&lt;iframe&gt;</code> tag. The <b>current frame</b> is the page or frame that Selenium is working in now. Here there are no iframes, so it is the whole page. The message means that the element the reference points to is no longer in that page.</li>
+      <li>Line 14 shows the fix. The program reloaded the page, took a reference to the first item and clicked Sort. <code>stalenessOf(oldFirst)</code> waited until that old item had been removed from the page. That removal is the proof that the new list is in. A fresh <code>findElement</code> then returned <i>Apple</i>.</li>
+    </ul>
+    <p><b>Cause 6, lines 15 to 17. An overlay covering the button.</b></p>
+    <ul>
+      <li>Line 15 shows the click hitting the overlay. The message says <code>Other element would receive the click: &lt;div id="spinner"&gt;...&lt;/div&gt;</code>. The line also shows that the click took 1089 milliseconds before it threw. A plain check of what is on top takes a few milliseconds. The extra second is chromedriver trying again, as Section 5.3 says. The overlay stayed for 4 seconds, so the retry did not save the click.</li>
+      <li>Line 16 proves that <code>elementToBeClickable</code> is not enough. The wait returned at once, because the button was visible and enabled. The click then failed the same way. "Clickable" in Selenium means "visible and enabled". It does not mean "nothing covers it".</li>
+      <li>Line 17 shows the fix. <code>invisibilityOfElementLocated(By.id("spinner"))</code> waited until the layer was hidden. The click then reached the button, and the status became <i>Submitted</i>.</li>
+    </ul>
+  </section>
+
+  <section><h2>10. The six causes side by side</h2>
+    <table>
+      <tr><th>Cause</th><th>What the test meets</th><th>What you see</th><th>Wait that fixes it</th><th>What does not fix it</th></tr>
+      <tr><td>Element added after a delay</td><td>The element is not in the DOM yet</td><td><code>NoSuchElementException</code></td><td><code>visibilityOfElementLocated</code></td><td>Checking <code>readyState</code></td></tr>
+      <tr><td>Button enabled after AJAX</td><td>The button is there but disabled</td><td>No exception. A later check fails</td><td><code>elementToBeClickable</code></td><td><code>visibilityOfElementLocated</code></td></tr>
+      <tr><td>Animation</td><td>The element is moving</td><td><code>ElementClickInterceptedException</code>, or a click in the wrong place</td><td>Wait until the position stops changing</td><td><code>elementToBeClickable</code></td></tr>
+      <tr><td>Lazy load</td><td>The content is not created until a scroll</td><td><code>NoSuchElementException</code>, then <code>TimeoutException</code></td><td>Scroll, then <code>numberOfElementsToBe</code></td><td>A longer wait</td></tr>
+      <tr><td>Re-render</td><td>The old element was replaced, or its content changed</td><td>Old data with no error, or <code>StaleElementReferenceException</code></td><td><code>stalenessOf(old)</code> then find again, or a wait for the new content</td><td>Catching the exception and going on</td></tr>
+      <tr><td>Overlay</td><td>Another element covers the target</td><td><code>ElementClickInterceptedException</code></td><td><code>invisibilityOfElementLocated(overlay)</code></td><td><code>elementToBeClickable</code></td></tr>
+    </table>
+    <p><b>Element added after a delay.</b> The DOM simply does not have the element yet. Any wait that checks for the element fixes it. Prefer visibility over presence when you will read or click the element, because a present element can still be hidden. Checking <code>readyState</code> does not help, because the page was already <code>complete</code> in line 1.</p>
+    <p><b>Button enabled after AJAX.</b> The element exists and is visible from the start, so a visibility wait returns at once and the click is still swallowed. Only a condition that checks "enabled" fits. <code>elementToBeClickable</code> checks visible and enabled together. The danger of this cause is that it shows no exception at the click.</p>
+    <p><b>Animation.</b> A moving element is visible and enabled, so the usual conditions pass. The state you need is "not moving". Selenium has no ready-made condition for it, so you write one, or you wait for a sign that the animation has ended, or you turn animations off in the test environment (Section 12).</p>
+    <p><b>Lazy load.</b> This cause needs an action, not just time. The page loads the content only after a scroll. So the fix has two steps. Scroll first, then wait. A longer wait only makes the test slower before it fails.</p>
+    <p><b>Re-render.</b> This cause has two faces. Before the redraw, you read old data and get no error. After the redraw, the old reference throws. When the page creates new elements, <code>stalenessOf</code> solves both, because it waits for the redraw to happen, and then you find fresh elements. When the page keeps its elements and only changes their text, nothing goes stale and <code>stalenessOf</code> runs out of time. Then wait for the new content itself, for example the first item's text. Catching <code>StaleElementReferenceException</code> and carrying on hides the problem. Retrying the find can be right, but only when the retry finds the element again (Section 12.8).</p>
+    <p><b>Overlay.</b> The target is ready, but something else is on top. The state you need is about the other element, so you wait for the overlay to become invisible or to be removed. <code>elementToBeClickable</code> on the target does not look at other elements, as line 16 proved.</p>
+
+    <h3>Thread.sleep, implicit wait, explicit wait and FluentWait</h3>
+    <table>
+      <tr><th>Point</th><th><code>Thread.sleep</code></th><th>Implicit wait</th><th>Explicit wait</th><th>FluentWait</th></tr>
+      <tr><td>What it waits for</td><td>Nothing. A fixed time</td><td>An element to exist, on every find</td><td>Any condition, at one step</td><td>Any condition, at one step</td></tr>
+      <tr><td>Stops early when ready</td><td>No</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+      <tr><td>Can wait for enabled, not covered, not moving</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td></tr>
+      <tr><td>How often it checks</td><td>Does not check</td><td>Set by the driver</td><td>Every 500 ms by default</td><td>You choose</td></tr>
+      <tr><td>Exceptions ignored while checking</td><td>None</td><td>None</td><td><code>NoSuchElementException</code> by default</td><td>You choose</td></tr>
+      <tr><td>Use it</td><td>Almost never</td><td>Keep it at 0 in frameworks</td><td>For almost every wait</td><td>When you need your own polling or ignored exceptions</td></tr>
+    </table>
+    <p><b>What it waits for.</b> A sleep checks nothing. The implicit wait checks only one thing, that a find matches. The explicit wait and FluentWait check whatever condition you give them, which is what each of the six causes needs.</p>
+    <p><b>Stops early when ready.</b> The three real waits return as soon as the condition is true. A sleep always takes its full time. That is why sleeps make suites slow.</p>
+    <p><b>Enabled, not covered, not moving.</b> Only a condition can describe these states. Cause 2, cause 3 and cause 6 cannot be fixed by the implicit wait, because their element already exists.</p>
+    <p><b>How often it checks.</b> <code>WebDriverWait</code> checks every 500 milliseconds unless you change it with <code>pollingEvery</code>. FluentWait makes you choose. Chapter 7.4 shows both.</p>
+    <p><b>Exceptions ignored.</b> While a <code>WebDriverWait</code> checks, a <code>NoSuchElementException</code> thrown inside the condition counts as "not yet", not as a failure. FluentWait lets you add others, such as <code>StaleElementReferenceException</code>.</p>
+    <p><b>Use it.</b> Explicit waits are the default tool. FluentWait is the same tool with more settings. A sleep is acceptable only when there is truly nothing to check, which is very rare.</p>
+  </section>
+
+  <section><h2>11. From the exception to the cause</h2>
+    <p>When a test fails only sometimes, the exception name tells you which cause to look for.</p>
+    <table>
+      <tr><th>You see</th><th>Likely cause</th><th>First thing to check</th></tr>
+      <tr><td><code>NoSuchElementException</code> on a find that works when you rerun it</td><td>Element added after a delay, or lazy load</td><td>Is there a wait before the find? Does the content need a scroll?</td></tr>
+      <tr><td><code>TimeoutException</code> on a wait</td><td>The condition never became true. The locator is wrong, a scroll or click is missing, or the app is really broken</td><td>The screenshot at failure time, and the condition in the message</td></tr>
+      <tr><td><code>ElementClickInterceptedException</code></td><td>Overlay, banner, toast, sticky header or animation</td><td>The "Other element would receive the click" part of the message</td></tr>
+      <tr><td><code>StaleElementReferenceException</code></td><td>Re-render or page reload after the element was found</td><td>Which action between the find and the use changed the page</td></tr>
+      <tr><td><code>ElementNotInteractableException</code></td><td>The element is hidden, has no size or is disabled, for example a dialog that is still opening or a field that is not enabled yet</td><td>Was the element visible and enabled at that moment?</td></tr>
+      <tr><td>No exception, but a later check fails</td><td>A click on a disabled button, or old data read before a redraw</td><td>Was the button enabled? Was the list redrawn when you read it?</td></tr>
+    </table>
+    <p><b>NoSuchElementException.</b> If the same locator works on a rerun, the locator is right and the timing is wrong. Add a wait for the element, and check whether the page needs a scroll to load it.</p>
+    <p><b>TimeoutException.</b> The wait gave the page time, and the state still did not arrive. So more time is rarely the answer. Look at what the page showed at that moment. Often a step before the wait did not happen, such as a scroll or a click that was swallowed. If the screenshot shows an error message from the app, the app failed, not the test (Section 13.9).</p>
+    <p><b>ElementClickInterceptedException.</b> The message names the element on top. A <code>div</code> with a name like <i>spinner</i>, <i>overlay</i> or <i>backdrop</i> points to cause 6. A <b>backdrop</b> is the dark, half see-through layer that a dialog puts behind itself to cover the rest of the page. A menu or header that the target moves under points to cause 3. A cookie or chat box points to a banner that the test should close first.</p>
+    <p><b>StaleElementReferenceException.</b> Find the action that ran between the find and the use. A click, a sort, a filter, typing or a reload are the usual ones. Find the element again after that action, after a wait that proves the redraw happened.</p>
+    <p><b>ElementNotInteractableException.</b> The element is in the DOM, but it cannot take a click or typed keys right now. It may be hidden, have no size yet, or be a disabled field. A <code>sendKeys</code> on a disabled field throws this exception with the message <i>element not interactable</i>. Wait for visibility before a click, and for clickable before typing.</p>
+    <p><b>No exception.</b> These are the hardest, because the failure shows up later and far away. When a check fails with a surprising value, ask whether the action before it really did anything.</p>
+  </section>
+
+  <section><h2>12. Every way to fix a timing problem</h2>
+    <p>There are twelve ways that testers use. The first nine are good fixes when they match the cause. The last three are weak or wrong, and each one explains why.</p>
+    <ol>
+      <li>Wait for presence or visibility</li>
+      <li>Wait for clickable</li>
+      <li>Wait for an application signal</li>
+      <li>Wait for the old element to go stale, or for the new content</li>
+      <li>Do the trigger action, then wait</li>
+      <li>Wait until movement stops</li>
+      <li>Turn off animations in the test environment</li>
+      <li>Retry the action a limited number of times</li>
+      <li>FluentWait that ignores exceptions</li>
+      <li>The implicit wait</li>
+      <li><code>Thread.sleep</code></li>
+      <li>A JavaScript click</li>
+    </ol>
+    <p>The snippets in this section were compiled against Selenium 4.52, but they were not run as part of the program in Section 8. Only the program's output is real output.</p>
+
+    <h3>12.1 Wait for presence or visibility</h3>
+<pre><code>WebElement result = wait.until(ExpectedConditions.visibilityOfElementLocated(By.id("result")));
+WebElement hidden = wait.until(ExpectedConditions.presenceOfElementLocated(By.id("token")));</code></pre>
+    <p><b>How it works.</b> <code>presenceOfElementLocated</code> waits until the element is in the DOM. <code>visibilityOfElementLocated</code> waits until it is in the DOM and drawn with a size above zero. Both return the element.</p>
+    <p><b>Use it when</b> the element appears after a delay, which is cause 1. Use visibility before you read or click. Use presence only for elements that are meant to stay hidden. An example is a hidden input that holds a token. A <b>token</b> is a long random string that the server puts in the page, for example to check that a form really came from its own page.</p>
+    <p><b>Do not use it when</b> the element already exists but is not ready, as in causes 2, 3 and 6.</p>
+    <p><b>Watch out.</b> Both return the element at that moment. If the page redraws it afterwards, the returned element can go stale.</p>
+
+    <h3>12.2 Wait for clickable</h3>
+<pre><code>wait.until(ExpectedConditions.elementToBeClickable(By.id("pay"))).click();</code></pre>
+    <p><b>How it works.</b> It waits until the element is visible and <code>isEnabled()</code> is <code>true</code>, then returns it.</p>
+    <p><b>Use it when</b> a button or field is disabled until the page is ready, which is cause 2.</p>
+    <p><b>Do not use it when</b> the problem is an overlay or an animation. Line 16 proved it returns while the button is covered.</p>
+    <p><b>Watch out.</b> Some pages do not use the real <code>disabled</code> setting. They only add a CSS class such as <code>btn-disabled</code> and ignore clicks in their code. <code>isEnabled()</code> then returns <code>true</code> too early. Then wait for that class to go away, with <code>ExpectedConditions.not(ExpectedConditions.attributeContains(by, "class", "btn-disabled"))</code>. <code>not</code> turns a condition around, so the wait ends when the class is no longer there.</p>
+
+    <h3>12.3 Wait for an application signal</h3>
+<pre><code>wait.until(ExpectedConditions.invisibilityOfElementLocated(By.cssSelector(".spinner")));
+wait.until(ExpectedConditions.textToBe(By.id("status"), "Saved"));
+wait.until(ExpectedConditions.urlContains("/orders/"));
+wait.until(ExpectedConditions.numberOfElementsToBe(By.cssSelector(".row"), 10));</code></pre>
+    <p><b>How it works.</b> You wait for a sign that the page itself gives when it has finished. A spinner going away, a status text, a new URL and a row count are common signs. <code>invisibilityOfElementLocated</code> returns <code>true</code> when the element is hidden and also when it is not in the DOM at all.</p>
+    <p><b>Use it when</b> an overlay blocks the page (cause 6), or when the next step needs a whole piece of work to finish, not just one element.</p>
+    <p><b>Do not use it when</b> the signal can come before the real work is done. Some apps hide the spinner before they draw the data.</p>
+    <p><b>Watch out.</b> A spinner that has not appeared yet is also "invisible". If you wait for invisibility right after a click, the wait can pass before the spinner even shows. Then give the spinner a short time to appear first, and after that wait for it to go.</p>
+<pre><code>By spinner = By.cssSelector(".spinner");
+driver.findElement(By.id("save")).click();
+try {
+    new WebDriverWait(driver, Duration.ofSeconds(2))
+            .until(ExpectedConditions.visibilityOfElementLocated(spinner));
+} catch (TimeoutException e) {
+    // No spinner within 2 s. The work was very fast, or it shows no spinner.
+}
+wait.until(ExpectedConditions.invisibilityOfElementLocated(spinner));</code></pre>
+    <ol>
+      <li>The short wait gives the spinner up to 2 seconds to appear.</li>
+      <li>If the spinner never appears, the short wait throws <code>TimeoutException</code>. The <code>catch</code> block accepts that and carries on. The spinner may have come and gone between two checks, or this action shows no spinner.</li>
+      <li>The second wait then waits for the spinner to go.</li>
+    </ol>
+    <p>This pattern costs 2 seconds on every action that shows no spinner. So a wait for the result of the action is better whenever there is one, such as the text <i>Saved</i> or the new URL.</p>
+
+    <p><b>Windows, alerts and frames.</b> Three more signals come from the browser, not from the page's elements.</p>
+<pre><code>wait.until(ExpectedConditions.numberOfWindowsToBe(2));                               // a new tab or window opened
+Alert alert = wait.until(ExpectedConditions.alertIsPresent());                       // a browser alert box appeared
+wait.until(ExpectedConditions.frameToBeAvailableAndSwitchToIt(By.id("payment")));   // the frame is there, and the driver is now inside it</code></pre>
+    <ul>
+      <li><code>numberOfWindowsToBe(2)</code> waits until the browser has two tabs or windows. A link that opens a new tab needs this before you switch to the new tab.</li>
+      <li><code>alertIsPresent()</code> waits for a browser alert box, the grey box that a page opens with JavaScript's <code>alert()</code> or <code>confirm()</code>. It returns an <code>Alert</code> object, a Selenium interface with <code>accept()</code>, <code>dismiss()</code> and <code>getText()</code>.</li>
+      <li><code>frameToBeAvailableAndSwitchToIt(by)</code> waits until the iframe exists and can be entered, and then moves the driver into it. Payment forms are often iframes that load later than the page.</li>
+    </ul>
+
+    <p><b>How do you wait for AJAX?</b> Interviewers ask this often. Selenium cannot see the page's server calls. It has no command that says "all calls are finished". So wait for the change that the call makes on the screen. Examples are the new data, a status text, an enabled button or a spinner that goes away.</p>
+    <p>Older advice uses a script that asks jQuery how many calls are open. jQuery is an old JavaScript library that many sites used for AJAX.</p>
+<pre><code>wait.until(d -&gt; (Boolean) ((JavascriptExecutor) d)
+        .executeScript("return window.jQuery !== undefined &amp;&amp; jQuery.active === 0"));</code></pre>
+    <p><code>window.jQuery !== undefined</code> checks that the page has jQuery at all. <code>jQuery.active</code> is the number of calls jQuery has open. <code>&amp;&amp;</code> means "and", and <code>===</code> means "is equal to". This works only on pages that make every call through jQuery. Calls made with the browser's own <code>fetch</code> function, which modern apps use, are not counted. And "no calls open" can be true for a moment before the next call starts. The screen signal is more reliable.</p>
+
+    <h3>12.4 Wait for the old element to go stale, or for the new content</h3>
+<pre><code>WebElement oldFirst = driver.findElement(By.cssSelector("#fruits li"));
+driver.findElement(By.id("sort")).click();
+wait.until(ExpectedConditions.stalenessOf(oldFirst));
+String first = driver.findElement(By.cssSelector("#fruits li")).getText();
+
+// When the app keeps its elements and only changes their text:
+wait.until(ExpectedConditions.textToBe(By.cssSelector("#fruits li"), "Apple"));</code></pre>
+    <p><b>How it works.</b> <code>stalenessOf</code> keeps using the old reference. It returns <code>true</code> as soon as the reference throws <code>StaleElementReferenceException</code>, which means the old element is gone. <code>textToBe</code> finds the element again on every check and compares its text, so it works whether or not the element was replaced.</p>
+    <p><b>Use it when</b> an action redraws a list or a part of the page, which is cause 5. Sorting, filtering, paging and searching are the usual cases. Use <code>stalenessOf</code> when the app creates new elements. Use a content wait when it keeps them.</p>
+    <p><b>Do not use it when</b> you have not checked how your app redraws. Many React, Vue and Angular apps keep the same elements and move them when you sort. Then nothing goes stale, and <code>stalenessOf</code> runs out of time. To check, run the action once in the test and see whether an old reference throws.</p>
+    <p><b>Watch out.</b> Take the old reference <i>before</i> the action. A reference taken after the redraw is already the new element. A content wait needs a value that is different before and after. If the list was already sorted, "first item is Apple" is true at once.</p>
+
+    <h3>12.5 Do the trigger action, then wait</h3>
+<pre><code>new Actions(driver).scrollToElement(driver.findElement(By.id("reviews"))).perform();
+wait.until(ExpectedConditions.numberOfElementsToBe(By.cssSelector("#reviews .review"), 3));
+
+new Actions(driver).moveToElement(driver.findElement(By.id("menu"))).perform();   // hover
+wait.until(ExpectedConditions.visibilityOfElementLocated(By.linkText("Orders")));</code></pre>
+    <p><b>How it works.</b> Some content appears only after a user action, such as a scroll or a hover. You do that action first, then wait for the result. <code>moveToElement</code> moves the mouse over an element, which is what a hover is.</p>
+    <p><b>Use it when</b> content loads on scroll (cause 4), or a menu opens on hover.</p>
+    <p><b>Do not use it when</b> the content loads by itself. An extra scroll can move other elements and cause new problems.</p>
+    <p><b>Watch out.</b> For an endless list, one scroll is not enough. Scroll, wait for the count to grow, and repeat until the count stops growing. Set a maximum number of rounds so a broken page cannot trap the loop.</p>
+
+    <h3>12.6 Wait until movement stops</h3>
+<pre><code>WebElement buy = driver.findElement(By.id("buy"));
+Rectangle[] last = { null };
+wait.until(d -&gt; {
+    Rectangle now = buy.getRect();
+    boolean stopped = now.equals(last[0]);
+    last[0] = now;
+    return stopped;
+});
+
+// Another way: ask the browser whether any animation is still running.
+wait.until(d -&gt; (Boolean) ((JavascriptExecutor) d)
+        .executeScript("return document.getAnimations().every(a =&gt; a.playState !== 'running')"));</code></pre>
+    <p><b>How it works.</b> The first form compares the element's position at two checks in a row, half a second apart. The second form asks the browser about its CSS animations and transitions. A <b>transition</b> is a CSS effect that animates the change of one style value, for example a colour that fades from grey to blue over 0.3 seconds when a class changes. The script has four parts.</p>
+    <ul>
+      <li><code>document.getAnimations()</code> returns a list of the page's CSS animations and transitions.</li>
+      <li><code>a =&gt; a.playState !== 'running'</code> is a short JavaScript function. It receives one animation, <code>a</code>, and is true when that animation is not running. <code>playState</code> is <code>'running'</code>, <code>'paused'</code>, <code>'finished'</code> or <code>'idle'</code>. <code>!==</code> means "is not equal to".</li>
+      <li><code>.every(...)</code> is true when the function is true for every item in the list. It is also true for an empty list.</li>
+      <li><code>(Boolean)</code> in Java is a cast. <code>executeScript</code> returns an <code>Object</code>, and the wait needs a <code>Boolean</code>, so the cast tells Java what the value is.</li>
+    </ul>
+    <p><b>Use it when</b> an element slides, grows or fades into place before you click it, which is cause 3.</p>
+    <p><b>Do not use it when</b> the page has an animation that never ends, such as a spinning logo. The second form is then never true, and the wait throws <code>TimeoutException</code> after its 10 seconds. Use the first form on your element instead.</p>
+    <p><b>Watch out.</b> Do not count the list with <code>getAnimations().length === 0</code>. An animation that keeps its last frame after it ends, which CSS calls <code>animation-fill-mode: forwards</code>, stays in the list with the state <code>'finished'</code>. So the list may never be empty. The first form can be fooled by an animation that pauses for longer than one check. Animations that a script draws step by step, instead of CSS, do not appear in <code>getAnimations()</code>.</p>
+
+    <h3>12.7 Turn off animations in the test environment</h3>
+<pre><code>((JavascriptExecutor) driver).executeScript(
+    "var s = document.createElement('style');"
+  + "s.textContent = '*, *::before, *::after {"
+  + " animation-duration: 0s !important; animation-delay: 0s !important;"
+  + " transition-duration: 0s !important; transition-delay: 0s !important; }';"
+  + "document.head.appendChild(s);");</code></pre>
+    <p><b>How it works.</b> The script adds a style rule to the page that makes every CSS animation and transition take zero seconds.</p>
+    <ul>
+      <li><code>document.createElement('style')</code> makes a new <code>&lt;style&gt;</code> element. It is not on the page yet.</li>
+      <li><code>s.textContent = '...'</code> puts the CSS rule inside it.</li>
+      <li><code>document.head.appendChild(s)</code> adds the element to the end of the page's <code>&lt;head&gt;</code>. From that moment the rule applies.</li>
+      <li><code>*</code> means "every element". <code>*::before</code> and <code>*::after</code> are extra parts that CSS can draw before and after an element's content, such as an icon. They can be animated too, so the rule covers them.</li>
+      <li><code>animation-duration: 0s</code> and <code>transition-duration: 0s</code> make each animation end at once. The delays are set to 0 so nothing waits to start.</li>
+      <li><code>!important</code> makes this rule win over the page's own rules.</li>
+    </ul>
+    <p>Elements then jump straight to the last frame of their animation, which is where they would end up. Do not use <code>animation: none</code> instead. It removes the animation and leaves the element in its plain style. A fade-in that starts at opacity 0 then stays invisible. While writing this chapter we tried both rules on such a fade-in. <code>animation: none</code> left it at opacity 0, and the 0-second rule left it at opacity 1.</p>
+    <p><b>Use it when</b> animations cause many flaky clicks and the animations themselves are not what you test. Many teams ask the developers for a test setting that turns animations off, which is cleaner than a script.</p>
+    <p><b>Do not use it when</b> you test the animation. Also take care when the app's code waits for an "animation finished" event. With a 0-second animation the browser still sends <code>animationend</code>. But a 0-second transition is never started, so <code>transitionend</code> is never sent, and an app that waits for it can get stuck.</p>
+    <p><b>Watch out.</b> The rule lives in the current page only. You must add it again after every page load.</p>
+
+    <h3>12.8 Retry the action a limited number of times</h3>
+<pre><code>for (int attempt = 1; ; attempt++) {
+    try {
+        driver.findElement(By.cssSelector("#cart .remove")).click();   // find again on every attempt
+        break;
+    } catch (StaleElementReferenceException e) {
+        if (attempt == 3) {
+            throw e;
+        }
+    }
+}</code></pre>
+    <p><b>How it works.</b> If the click throws a stale reference, the loop finds the element again and tries once more. After the third failure it throws, so a real bug is not hidden. <code>for (int attempt = 1; ; attempt++)</code> has no stop condition. The loop ends only through <code>break</code> or <code>throw</code>.</p>
+    <p><b>Use it when</b> the page redraws at moments you cannot detect, and a fresh find always fixes it. Chapter 7.6 covers stale-element retries in full.</p>
+    <p><b>Do not use it when</b> a wait for a clear signal is possible. A retry without a fresh find is useless, because the same stale reference throws again.</p>
+    <p><b>Watch out.</b> Never retry an action that may have worked once already, such as "Place order". A click that threw after the page received it can create two orders.</p>
+
+    <h3>12.9 FluentWait that ignores exceptions</h3>
+<pre><code>Wait&lt;WebDriver&gt; fluent = new FluentWait&lt;&gt;(driver)
+        .withTimeout(Duration.ofSeconds(10))
+        .pollingEvery(Duration.ofMillis(200))
+        .ignoring(StaleElementReferenceException.class);
+String total = fluent.until(d -&gt; d.findElement(By.id("total")).getText());</code></pre>
+    <p><b>The syntax, part by part.</b></p>
+    <ul>
+      <li><code>Wait</code> is the Selenium interface with the <code>until</code> method. <code>FluentWait</code> and <code>WebDriverWait</code> both implement it.</li>
+      <li><code>&lt;WebDriver&gt;</code> is a generic type. It says what the wait hands to your function on every check. Here it is the driver, so <code>d</code> in the lambda is a <code>WebDriver</code>.</li>
+      <li><code>new FluentWait&lt;&gt;(driver)</code> creates the wait. The empty <code>&lt;&gt;</code> tells Java to take the type from the left side, so it means <code>FluentWait&lt;WebDriver&gt;</code>.</li>
+      <li><code>withTimeout</code> sets the time limit. <code>pollingEvery</code> sets how often to check. <code>ignoring</code> names an exception that counts as "not yet". Each method returns the same wait, so the calls can be chained with dots.</li>
+      <li><code>StaleElementReferenceException.class</code> is the Java object that names the exception class. <code>ignoring</code> needs the class itself, not an exception object.</li>
+    </ul>
+    <p><b>How it works.</b> <code>FluentWait</code> runs the function every 200 milliseconds. If the function throws <code>StaleElementReferenceException</code>, the wait treats it as "not yet" and tries again. Each try finds the element again inside the function, so each try gets a fresh reference. <code>until</code> returns the text once the function returns it. Chapter 7.4 covers FluentWait in full.</p>
+    <p><b>Use it when</b> a value sits in a part of the page that redraws often, and you need its current value.</p>
+    <p><b>Do not use it when</b> a ready-made <code>ExpectedConditions</code> method already fits.</p>
+    <p><b>Watch out.</b> Ignoring an exception only works if the function finds the element again. A function that uses an element found outside it fails on every try.</p>
+
+    <h3>12.10 The implicit wait</h3>
+<pre><code>driver.manage().timeouts().implicitlyWait(Duration.ofSeconds(10));</code></pre>
+    <p><b>How it works.</b> Every find that matches nothing keeps trying for up to 10 seconds. Chapter 7.2 covers it in full.</p>
+    <p><b>Use it when</b> you write a quick script, and only cause 1 matters.</p>
+    <p><b>Do not use it when</b> you build a framework. It cannot wait for enabled, covered, moving, redrawn or lazy content. It also makes every absence check wait the full time (Chapter 5.1, Section 15). Mixed with explicit waits, it makes them run longer than their limit, as Section 6 explains.</p>
+    <p><b>Watch out.</b> It hides cause 1 well enough that people believe their timing is solved. Then causes 2 to 6 keep failing.</p>
+
+    <h3>12.11 Thread.sleep</h3>
+<pre><code>Thread.sleep(3000);   // not a fix</code></pre>
+    <p><b>How it works.</b> It stops the Java thread for 3 seconds. It does not look at the page.</p>
+    <p><b>Use it when</b> you are investigating. A sleep before a failing step tells you whether the problem is timing at all. Remove it once you know the cause.</p>
+    <p><b>Do not use it when</b> you write a real test. Section 6 explains why. It is too short on a slow day, and it wastes time on a fast day.</p>
+    <p><b>Watch out.</b> Sleeps add up. 200 tests with 5 sleeps of 2 seconds each cost more than half an hour per run.</p>
+
+    <h3>12.12 A JavaScript click</h3>
+<pre><code>((JavascriptExecutor) driver).executeScript("arguments[0].click();", button);</code></pre>
+    <p><b>How it works.</b> It runs the element's click in JavaScript. <code>arguments[0]</code> is the first value passed after the script, here <code>button</code>. No mouse is involved, so the "what is on top" check of Section 5.3 is skipped. Chapter 9.1 covers it.</p>
+    <p><b>Use it when</b> no user could click the element in any other way and you only need to start its code. Some teams use it for elements that a fixed footer always covers in a small window.</p>
+    <p><b>Do not use it when</b> you want to fix an overlay or an animation. It makes the exception go away, but a real user would still hit the overlay. Your test then passes while the page is broken for users.</p>
+    <p><b>Watch out.</b> It does not scroll, move the mouse or move the keyboard focus the way a real click does. Pages that react to those events behave differently, so the test can pass for the wrong reason.</p>
+  </section>
+
+  <section><h2>13. Real situations at work</h2>
+    <p>These are the timing problems that testers meet most often on real projects, with the fix for each. The TestNG snippets here were not compiled for this chapter, because TestNG was not part of the program's setup. The Selenium snippets were compiled against Selenium 4.52.</p>
+
+    <h3>13.1 It passes on my machine and fails in CI</h3>
+    <p>CI means continuous integration, the build server that runs the tests on every change. It is usually slower and busier than your laptop, and it runs headless. A step that wins the race on your laptop loses it there. Do not raise timeouts first. Find the step that fails, read its exception, and use Section 11 to name the cause. Then add the wait that matches the cause.</p>
+    <p>To see the failure on your own machine, copy the CI conditions. Run headless with the same window size as CI, run the whole suite instead of one test, and run tests in parallel if CI does.</p>
+
+    <h3>13.2 The click "worked" but nothing happened</h3>
+    <p>The click returned with no error, and the next check failed. Three timing causes fit. The button was still disabled (cause 2). The list was redrawn just as you clicked (cause 5). The element moved and the click landed beside it (cause 3). Wait for clickable, for the redraw, or for the movement to stop. Then check that the click had its effect, such as a new status or a new URL. Section 13.3 describes a fourth cause.</p>
+
+    <h3>13.3 The button is drawn, but the page's JavaScript is not ready</h3>
+    <p>Some apps send a finished page from the server, so the browser can draw it at once. Next.js and other server-rendering setups for React work this way. The buttons are visible and enabled, but their click code is not attached yet. The page's JavaScript is still downloading. Attaching the code to the server-drawn page is called <b>hydration</b>.</p>
+    <p>A click before hydration ends reaches a button with no click code, so nothing happens. <code>elementToBeClickable</code> passes, because the button is visible and enabled. No exception appears.</p>
+    <ul>
+      <li>The best fix is a ready signal from the app. Ask the developers to set an attribute when hydration ends, such as <code>data-ready="true"</code> on the <code>&lt;body&gt;</code>. Then wait for it with <code>ExpectedConditions.attributeToBe(By.tagName("body"), "data-ready", "true")</code>.</li>
+      <li>Without a signal, click and wait for the effect with a short wait. If the effect does not come, click once more. Do this only for clicks that are safe to repeat, never for "Place order".</li>
+    </ul>
+
+    <h3>13.4 Cookie banners, chat pop-ups and toasts</h3>
+    <p>A cookie banner covers the bottom of the page on the first visit. A chat pop-up appears after 5 seconds. A toast covers a button for 3 seconds after each save. All three cause <code>ElementClickInterceptedException</code>.</p>
+    <p>There are two ways to deal with the cookie banner.</p>
+    <ol>
+      <li>Close it once, right after opening the site, by clicking its Accept button.</li>
+      <li>Set the cookie that the site stores when a user accepts. Then the banner never appears.</li>
+    </ol>
+    <p>A <b>cookie</b> is a small named value that the browser stores for one site and sends back to that site on every request. To find the right name, accept the banner by hand and look in Chrome's DevTools, on the Application tab, under Cookies.</p>
+<pre><code>driver.get("https://shop.example.com/");                              // 1. open a page on the site first
+driver.manage().addCookie(new Cookie("cookie_consent", "accepted"));  // 2. add the cookie
+driver.navigate().refresh();                                          // 3. reload, so the page reads it</code></pre>
+    <ul>
+      <li>Step 1 is needed because the browser accepts a cookie only for the site that is open. Adding it before any page is open, or for another site, throws <code>InvalidCookieDomainException</code>.</li>
+      <li><code>new Cookie("cookie_consent", "accepted")</code> creates a cookie with a name and a value. <code>cookie_consent</code> is an example. Use your site's own name and value.</li>
+      <li>Step 3 is needed because the page already decided to show the banner when it loaded. The reload makes it read the cookie.</li>
+    </ul>
+    <p>For a chat pop-up, ask for a test setting that turns it off, or close it when it appears. For toasts, wait for them to be invisible before clicking near them.</p>
+
+    <h3>13.5 Typing into a field that is not ready</h3>
+    <p>Some forms enable their fields only after they load data. Some redraw a field when its value changes. Three things can go wrong.</p>
+    <ul>
+      <li>Typing into a disabled field throws <code>ElementNotInteractableException</code>.</li>
+      <li>A redraw while you type throws <code>StaleElementReferenceException</code> halfway.</li>
+      <li>The page fills the field with its loaded data after you typed, so your text is replaced or partly lost. No exception appears. <code>elementToBeClickable</code> does not catch this, because the field was enabled when you typed.</li>
+    </ul>
+    <p>So wait for clickable before typing, and check the value after typing.</p>
+<pre><code>WebElement field = wait.until(ExpectedConditions.elementToBeClickable(By.id("search")));
+field.sendKeys("laptop");
+wait.until(ExpectedConditions.attributeToBe(By.id("search"), "value", "laptop"));</code></pre>
+    <p><code>attributeToBe</code> waits until the field's value is exactly the text you typed. If it times out, the page changed your text. Find the signal that the form has finished loading its data, and wait for it before you type. If real users lose letters too, report it as a bug.</p>
+    <p>To read the value yourself, use <code>field.getDomProperty("value")</code>. Do not use <code>getText()</code>. <code>getText()</code> returns the text between an element's start and end tags. An input field has no text there, so <code>getText()</code> returns an empty string. What a user typed is stored in the field's <code>value</code> property, and <code>getDomProperty("value")</code> reads it.</p>
+
+    <h3>13.6 Search as you type</h3>
+    <p>The page shows old results while it fetches new ones. A test that reads results right after typing reads the old ones and may pass by mistake. If the page creates new result elements, take a reference to an old result before typing and wait for <code>stalenessOf</code> it. If you are not sure, wait until every result contains the search word. The <code>textsWhen</code> method in Section 16 does exactly that.</p>
+
+    <h3>13.7 Dialogs that fade out</h3>
+    <p>You click Close on a dialog, and then click a button behind it. The dialog takes 300 milliseconds to fade out, and during that time it still covers the page. The second click is intercepted. Wait for the dialog, or its backdrop, to be invisible before the next click.</p>
+
+    <h3>13.8 A flaky test that fails once in 20 runs</h3>
+    <p>You cannot fix what you cannot see. Make the failure happen more often, and collect evidence when it does.</p>
+    <ol>
+      <li>Run the single test many times in a row, under CI conditions (Section 13.1). In TestNG, <code>@Test(invocationCount = 50)</code> runs it 50 times.</li>
+      <li>On every failure, save a screenshot, the page HTML from <code>driver.getPageSource()</code> and the exception message. The listener below does this.</li>
+      <li>Read the exception name and map it to a cause with Section 11.</li>
+      <li>Add the matching fix, then run the same number of runs again.</li>
+    </ol>
+<pre><code>public class EvidenceOnFailure implements ITestListener {
+    @Override
+    public void onTestFailure(ITestResult result) {
+        WebDriver driver = DriverManager.get();   // this test's driver (Section 14)
+        try {
+            Path dir = Files.createDirectories(Path.of("target", "evidence"));
+            File shot = ((TakesScreenshot) driver).getScreenshotAs(OutputType.FILE);
+            Files.copy(shot.toPath(), dir.resolve(result.getName() + ".png"), StandardCopyOption.REPLACE_EXISTING);
+            Files.writeString(dir.resolve(result.getName() + ".html"), driver.getPageSource());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}</code></pre>
+    <ul>
+      <li><code>ITestListener</code> is a TestNG interface. TestNG calls its methods when tests start, pass or fail. <code>onTestFailure</code> runs right after a test fails, while the browser still shows the failing page.</li>
+      <li><code>ITestResult</code> describes the test that just ran. <code>getName()</code> returns the method name, used here as the file name.</li>
+      <li><code>TakesScreenshot</code> is a Selenium interface that <code>ChromeDriver</code> implements. The cast gives access to <code>getScreenshotAs</code>.</li>
+      <li><code>OutputType.FILE</code> asks for the screenshot as a temporary PNG file. <code>Files.copy</code> moves it to the evidence folder. <code>Files.createDirectories</code> creates the folder if it is missing.</li>
+      <li><code>IOException</code> is the checked exception that file methods throw. The interface method cannot declare it, so the code wraps it in <code>UncheckedIOException</code>.</li>
+      <li>Register the listener with <code>@Listeners(EvidenceOnFailure.class)</code> on the test class, or in <code>testng.xml</code>.</li>
+    </ul>
+    <p><b>How many runs prove a fix?</b> No number proves it for certain. A test that fails once in 20 runs still passes 50 runs in a row about 8 percent of the time, with no fix at all. After 100 passing runs, that chance is below 1 percent. So treat 50 clean runs as good evidence, and 100 as strong evidence.</p>
+
+    <h3>13.9 A wait times out and the screenshot shows an error message</h3>
+    <p>The wait for the next page ran out. The screenshot shows a red toast that says "Something went wrong". This time the app failed, not the test. Do not add a wait or raise the timeout. Look at the browser console and the server logs for the failed call, for example an HTTP 500 answer, which means the server hit an error. File a bug with the screenshot and the time of the failure. A test that catches a real intermittent bug is doing its job.</p>
+
+    <h3>13.10 driver.get hangs on the test server</h3>
+    <p><code>driver.get</code> takes minutes on the staging server, the shared test copy of the site, and then throws <code>TimeoutException</code>. The usual reason is an analytics or advertising script that loads slowly from another company's server. Set a page load timeout of about 30 seconds, so the hang fails fast. If the slow file is not needed for the test, switch to the <code>eager</code> strategy (Section 3). The cleanest fix is a test setting that turns those scripts off, which the developers can add.</p>
+
+    <h3>13.11 Retries, quarantine and the flaky rate</h3>
+    <p>A <b>retry rule</b> runs a failed test again, and counts it as passed if the second run passes. TestNG has one, the <code>IRetryAnalyzer</code> interface.</p>
+<pre><code>public class RetryOnce implements IRetryAnalyzer {
+    private int retries = 0;
+
+    @Override
+    public boolean retry(ITestResult result) {
+        if (retries &lt; 1) {
+            retries++;
+            System.out.println("RETRY " + result.getName());   // log every retry, so none is hidden
+            return true;                                         // run the test again
+        }
+        return false;                                            // give up, the failure stands
+    }
+}
+
+@Test(retryAnalyzer = RetryOnce.class)
+public void checkout() { ... }</code></pre>
+    <ul>
+      <li>TestNG calls <code>retry</code> after the test fails. Returning <code>true</code> means "run it again". Returning <code>false</code> means "report the failure".</li>
+      <li>The counter allows one retry. <code>@Test(retryAnalyzer = RetryOnce.class)</code> attaches the rule to one test.</li>
+      <li>With JUnit, Maven's Surefire plugin has the same feature, the <code>rerunFailingTestsCount</code> setting, for example <code>mvn test -Dsurefire.rerunFailingTestsCount=1</code>. Surefire supports it for JUnit, not for TestNG.</li>
+    </ul>
+    <p>A retry makes the report green, but it leaves the cause in place. It can also hide a real bug that appears only sometimes. So teams use three habits with it.</p>
+    <ul>
+      <li><b>Quarantine.</b> A known flaky test moves to a separate group, for example <code>@Test(groups = "quarantine")</code>. The main run leaves that group out, and a separate job still runs it. Every quarantined test has a ticket and an owner.</li>
+      <li><b>The flaky rate.</b> Count how often each test needed a retry or failed and then passed with no code change. A test whose rate grows gets fixed first.</li>
+      <li><b>A time limit.</b> A retry or a quarantine is allowed only for a short time, such as one sprint, while someone fixes the cause.</li>
+    </ul>
+    <p>If your lead wants retries just to turn the pipeline green, agree to them only with these habits. Log every retry, open a ticket for every flaky test, and fix the cause.</p>
+  </section>
+
+  <section><h2>14. Flakiness that is not page timing</h2>
+    <p>Timing is the most common cause, but not the only one. The causes below make tests flaky too, and no wait fixes them. Look for them when a test fails only in the full suite, only in parallel, or only at certain times.</p>
+    <table>
+      <tr><th>Cause</th><th>Sign</th><th>Fix</th></tr>
+      <tr><td>Shared test data</td><td>Fails when another test changed the same user, cart or record</td><td>Each test creates its own data</td></tr>
+      <tr><td>Tests that depend on run order</td><td>Passes in the usual order, fails when run alone or in another order</td><td>Each test sets up everything it needs</td></tr>
+      <tr><td>One driver shared by parallel tests</td><td>Fails only in parallel runs. Actions land in the wrong browser</td><td>One driver per thread with <code>ThreadLocal</code></td></tr>
+      <tr><td>An unstable test server or outside service</td><td>The screenshot shows an error message. The server log shows errors</td><td>File a bug. Replace outside services with test versions</td></tr>
+      <tr><td>Window size and layout</td><td>Fails only headless or only in CI</td><td>Set the same window size everywhere</td></tr>
+      <tr><td>Date, time and time zone</td><td>Fails near midnight, at month end or on one machine</td><td>Use fixed dates in test data. Set the time zone</td></tr>
+    </table>
+    <p><b>Shared test data.</b> Two tests log in as the same user. One empties the cart while the other is checking it. Each test should create its own data, for example a new user with a unique name such as <code>user_</code> plus the current time in milliseconds. Creating data through the app's API, its interface for programs, is faster than through the screens.</p>
+    <p><b>Tests that depend on run order.</b> A test expects to be logged in, because the test before it logged in. It passes in the usual order and fails when it runs alone. Run any flaky test alone first. If it fails alone, it depends on another test. Make it log in and prepare its own state.</p>
+    <p><b>One driver shared by parallel tests.</b> A framework keeps the driver in a <code>static</code> field, and tests run in several threads at once. A <b>thread</b> is one line of work inside a Java program. All threads then use the same browser, so one test types into another test's page. The fix is one driver per thread.</p>
+<pre><code>public final class DriverManager {
+    private static final ThreadLocal&lt;WebDriver&gt; DRIVER = new ThreadLocal&lt;&gt;();
+
+    public static void start() {
+        DRIVER.set(new ChromeDriver());   // call in @BeforeMethod
+    }
+
+    public static WebDriver get() {
+        return DRIVER.get();              // the driver of the current thread
+    }
+
+    public static void stop() {
+        DRIVER.get().quit();              // call in @AfterMethod
+        DRIVER.remove();
+    }
+}</code></pre>
+    <p><code>ThreadLocal</code> is a Java class that keeps a separate value for each thread. <code>set</code> stores the value for the current thread, and <code>get</code> returns the value of the current thread only. <code>remove</code> clears it, so a reused thread does not get an old, closed driver.</p>
+    <p><b>An unstable test server or outside service.</b> The test server is slow or returns errors now and then, or a payment or email service from another company is down. The screenshot shows an error from the app, as in Section 13.9. This is not a test problem. File a bug, and ask for test versions of outside services, which give fixed answers.</p>
+    <p><b>Window size and layout.</b> Headless Chrome starts with a small window, so the site may show its mobile layout, with a different menu and hidden elements. The same test then passes on a laptop and fails in CI. Set <code>--window-size=1920,1080</code>, or another fixed size, in every environment.</p>
+    <p><b>Date, time and time zone.</b> A test checks that an order shows "today", and it runs at 23:59:59. Or the server and the CI machine are in different time zones. Use fixed dates in the test data, and set the same time zone on the test machines.</p>
+  </section>
+
+  <section><h2>15. Exceptions</h2>
+    <p>These are the exceptions and silent failures this chapter produced or described. Each message in the block below is copied from the program's output in Section 8.</p>
+    <table>
+      <tr><th>Exception</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>NoSuchElementException</code></td><td><code>findElement</code> finds nothing</td><td>The element is not created yet, or it needs a scroll to load</td><td>Wait for visibility. Scroll first for lazy content</td></tr>
+      <tr><td><code>TimeoutException</code></td><td><code>wait.until(...)</code> runs out of time, or <code>driver.get</code> passes the page load timeout</td><td>The condition never became true. A trigger action may be missing, or the app failed</td><td>Check the condition, the locator, the steps before the wait and the screenshot</td></tr>
+      <tr><td><code>ElementClickInterceptedException</code></td><td><code>click()</code></td><td>Another element is on top at the click point. It is often an overlay, a banner, a toast, a header or a moving element</td><td>Wait for the other element to go, or for the movement to stop</td></tr>
+      <tr><td><code>StaleElementReferenceException</code></td><td>Any call on an element found earlier</td><td>The page redrew or reloaded that element</td><td>Wait for <code>stalenessOf</code> after the action, then find again</td></tr>
+      <tr><td><code>ElementNotInteractableException</code></td><td><code>click()</code> or <code>sendKeys()</code></td><td>The element is hidden, has no size, or is a disabled field</td><td>Wait for visibility, or for clickable before typing</td></tr>
+      <tr><td>No exception</td><td><code>click()</code> on a disabled button, or before hydration</td><td>The browser does not deliver clicks to disabled buttons. Before hydration the button has no click code</td><td>Wait for <code>elementToBeClickable</code> or the app's ready signal, and check the effect of the click</td></tr>
+      <tr><td><code>AssertionError</code></td><td>A later check</td><td>An earlier action did nothing, or old data was read</td><td>Find the action before the check that did not take effect</td></tr>
+    </table>
+    <p>The real messages from the program look like this.</p>
+<pre><code class="bash">no such element: Unable to locate element: {"method":"css selector","selector":"#result"}
+Expected condition failed: waiting for presence of element found by By.cssSelector: #reviews .review
+element click intercepted: Element &lt;button id="buy"&gt;...&lt;/button&gt; is not clickable at point (131, 110). Other element would receive the click: &lt;nav&gt;...&lt;/nav&gt;
+stale element reference: stale element not found in the current frame
+element click intercepted: Element &lt;button id="submit"&gt;...&lt;/button&gt; is not clickable at point (36, 18). Other element would receive the click: &lt;div id="spinner"&gt;...&lt;/div&gt;</code></pre>
+    <p><b>Read the intercepted message to the end.</b> The useful part is after "Other element would receive the click". It names the element that is in the way, and that tells you what to wait for.</p>
+    <p><b>The timeout message names your condition.</b> "waiting for presence of element found by By.cssSelector: #reviews .review" tells you which wait ran out and what it was looking for. The program printed only the first line of the message.</p>
+    <p><b>ElementNotInteractableException was not produced by this program.</b> It appears in Chapter 5.1, where a hidden element is clicked. It belongs here because a dialog that is still opening can be hidden or have no size for a moment, and because a field that is still disabled throws it on <code>sendKeys</code>.</p>
+  </section>
+
+  <section><h2>16. Timing in a framework</h2>
+    <p>A framework should make the right wait the easy choice. Put the waits in a base class, so that page objects and tests never call <code>findElement</code> or <code>click</code> bare. A <b>page object</b> is a class that holds the locators and actions of one page (Chapter 12.2). A <b>base class</b> holds the code that all page objects share.</p>
+    <p>The class below, and the page object after it, were compiled against Selenium 4.52 for this chapter. They were not run against a real site. The spinner locator <code>.loading-overlay</code> is an example. Use your application's own.</p>
+<pre><code>public abstract class BasePage {
+    private static final By SPINNER = By.cssSelector(".loading-overlay");
+
+    protected final WebDriver driver;
+    protected final WebDriverWait wait;
+
+    protected BasePage(WebDriver driver) {
+        this.driver = driver;
+        this.wait = new WebDriverWait(driver, Duration.ofSeconds(10));   // implicit wait stays 0
+    }
+
+    // The app's "I am busy" layer is not shown at this moment.
+    // Blind spot: right after a click, the spinner may not have appeared yet.
+    protected void waitUntilIdle() {
+        wait.until(ExpectedConditions.invisibilityOfElementLocated(SPINNER));
+    }
+
+    // Use right after an action that starts work. Gives the spinner 2 s to appear, then waits for it to go.
+    protected void waitForBusyCycle() {
+        try {
+            new WebDriverWait(driver, Duration.ofSeconds(2))
+                    .until(ExpectedConditions.visibilityOfElementLocated(SPINNER));
+        } catch (TimeoutException e) {
+            // No spinner within 2 s. The work was very fast, or this action shows no spinner.
+        }
+        waitUntilIdle();
+    }
+
+    // Visible. Use before reading text.
+    protected WebElement visible(By by) {
+        waitUntilIdle();
+        return wait.until(ExpectedConditions.visibilityOfElementLocated(by));
+    }
+
+    // Idle, then visible and enabled, then click. Retries twice on the two timing exceptions.
+    // Only for clicks that are safe to repeat.
+    protected void click(By by) {
+        for (int attempt = 1; ; attempt++) {
+            waitUntilIdle();
+            try {
+                wait.until(ExpectedConditions.elementToBeClickable(by)).click();
+                return;
+            } catch (StaleElementReferenceException | ElementClickInterceptedException e) {
+                if (attempt == 3) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    // For actions that must happen exactly once, such as Place order. No retry.
+    protected void clickOnce(By by) {
+        waitUntilIdle();
+        wait.until(ExpectedConditions.elementToBeClickable(by)).click();
+    }
+
+    // Clicks, then waits for the change that proves the click worked.
+    protected void clickAndWaitFor(By by, ExpectedCondition&lt;?&gt; effect) {
+        click(by);
+        wait.until(effect);
+    }
+
+    // Runs an action that re-creates a list, waits until the old first item is gone, then reads the new texts.
+    // Only for apps that throw the old elements away. Check this once in your app.
+    protected List&lt;String&gt; textsAfterRedraw(By items, Runnable action) {
+        WebElement oldFirst = visible(items);
+        action.run();
+        wait.until(ExpectedConditions.stalenessOf(oldFirst));
+        waitUntilIdle();
+        return driver.findElements(items).stream().map(WebElement::getText).toList();
+    }
+
+    // Reads the texts of a list again and again until they pass a check. Works whether the app
+    // re-creates the elements or reuses them.
+    protected List&lt;String&gt; textsWhen(By items, Predicate&lt;List&lt;String&gt;&gt; ready) {
+        return wait.until(d -&gt; {
+            try {
+                List&lt;String&gt; texts = d.findElements(items).stream().map(WebElement::getText).toList();
+                return ready.test(texts) ? texts : null;
+            } catch (StaleElementReferenceException e) {
+                return null;   // the list was redrawn while we read it, so read it again
+            }
+        });
+    }
+}</code></pre>
+    <p><b>The Java in it.</b></p>
+    <ul>
+      <li><code>abstract</code> means you cannot create a <code>BasePage</code> directly, only extend it. <code>protected</code> means subclasses can use the member. <code>final</code> on a field means it is set once, in the constructor.</li>
+      <li><code>catch (StaleElementReferenceException | ElementClickInterceptedException e)</code> is a <b>multi-catch</b>. One <code>catch</code> handles either exception.</li>
+      <li><code>ExpectedCondition&lt;?&gt;</code> means "a condition that returns any kind of value". The <code>?</code> is a wildcard. <code>clickAndWaitFor</code> does not use the value, so it accepts every condition.</li>
+      <li><code>Runnable</code> is a Java interface for "a piece of code to run later". Its only method is <code>run()</code>. The caller passes a lambda, such as <code>() -&gt; click(SORT_BY_NAME)</code>.</li>
+      <li><code>Predicate&lt;List&lt;String&gt;&gt;</code> is a Java interface for "a check that answers true or false". Its method <code>test</code> receives a list of strings here. The caller passes a lambda, such as <code>names -&gt; !names.isEmpty()</code>.</li>
+      <li><code>ready.test(texts) ? texts : null</code> is the conditional operator. If the check passes, the lambda returns the texts, and the wait ends with them. If not, it returns <code>null</code>, which means "not yet".</li>
+      <li><code>.stream().map(WebElement::getText).toList()</code> turns the list of elements into a list of their texts (Chapter 5.1, Section 12).</li>
+    </ul>
+    <p><b>Why each method is built this way.</b></p>
+    <ul>
+      <li><code>waitUntilIdle</code> handles cause 6 before every action, in one place. It has the blind spot from Section 12.3. Right after a click, the spinner may not have appeared yet, so the wait passes at once. That is why it runs <i>before</i> actions, not as proof that an action finished.</li>
+      <li><code>waitForBusyCycle</code> is for the moment right after an action. It gives the spinner 2 seconds to appear, then waits for it to go. It costs up to 2 seconds when no spinner comes, so use it only where the app really shows one.</li>
+      <li><code>visible</code> handles cause 1.</li>
+      <li><code>click</code> handles causes 1, 2 and 6 with the waits. The retry covers the short moments that no signal shows, such as a redraw or an animation. Each attempt finds the element again, because <code>elementToBeClickable(by)</code> runs the locator again. It stops after three attempts, so a real bug still fails the test. Both caught exceptions mean that the click did not happen, so a retry cannot click twice.</li>
+      <li><code>clickOnce</code> is for actions that must happen exactly once, such as "Place order". It waits but never retries.</li>
+      <li><code>clickAndWaitFor</code> clicks and then waits for the change that proves the click worked. It catches a swallowed click right away, at the click, instead of many steps later.</li>
+      <li><code>textsAfterRedraw</code> handles cause 5 for apps that create new elements. It returns strings, which never go stale. On an app that keeps its elements, its <code>stalenessOf</code> wait times out.</li>
+      <li><code>textsWhen</code> handles cause 5 for every app. It reads the texts again and again until they pass your check. A redraw in the middle of a read counts as "not yet".</li>
+    </ul>
+    <p>A page object built on it reads like the test step. The <code>By</code> fields hold the locators of that page.</p>
+<pre><code>public class ShopPage extends BasePage {
+    private static final By PRODUCT_NAMES = By.cssSelector(".product .name");
+    private static final By SORT_BY_NAME = By.id("sort-name");
+    private static final By SEARCH_BOX = By.id("search");
+    private static final By RESULT_NAMES = By.cssSelector(".result .name");
+    private static final By REVIEWS_BOX = By.id("reviews");
+    private static final By REVIEW = By.cssSelector("#reviews .review");
+    private static final By ADD_TO_CART = By.id("add");
+    private static final By CART_COUNT = By.id("cart-count");
+    private static final By PLACE_ORDER = By.id("place-order");
+
+    public ShopPage(WebDriver driver) {
+        super(driver);
+    }
+
+    public List&lt;String&gt; sortByName() {
+        return textsAfterRedraw(PRODUCT_NAMES, () -&gt; click(SORT_BY_NAME));   // this app re-creates the rows
+    }
+
+    public List&lt;String&gt; search(String word) {
+        visible(SEARCH_BOX).sendKeys(word);
+        return textsWhen(RESULT_NAMES,
+                names -&gt; !names.isEmpty() &amp;&amp; names.stream().allMatch(n -&gt; n.contains(word)));
+    }
+
+    public int loadAllReviews() {
+        new Actions(driver).scrollToElement(visible(REVIEWS_BOX)).perform();   // trigger first (cause 4)
+        waitForBusyCycle();                                                       // the app loads them behind its spinner
+        return wait.until(ExpectedConditions.numberOfElementsToBeMoreThan(REVIEW, 0)).size();
+    }
+
+    public void addToCart() {
+        clickAndWaitFor(ADD_TO_CART, ExpectedConditions.textToBe(CART_COUNT, "1"));
+    }
+
+    public void placeOrder() {
+        clickOnce(PLACE_ORDER);
+        wait.until(ExpectedConditions.urlContains("/orders/"));
+    }
+}</code></pre>
+    <ul>
+      <li><code>search</code> waits until there is at least one result and every result contains the word. <code>allMatch</code> is true when the check is true for every item. This works whether the app re-creates the results or reuses them.</li>
+      <li><code>loadAllReviews</code> shows what to wait for when the count is unknown. The program in Section 8 knew there were three reviews. A real product can have any number. So the method first waits for the app's own loading signal to come and go. Only then does it wait for at least one review. <code>numberOfElementsToBeMoreThan(REVIEW, 0)</code> waits until more than zero reviews exist and returns them as a list. On its own, it could return while the reviews are still arriving. The loading signal makes sure they are all in.</li>
+      <li><code>addToCart</code> checks the click's effect, the cart count, in the same step.</li>
+      <li><code>placeOrder</code> uses <code>clickOnce</code>, so a retry can never create a second order.</li>
+    </ul>
+    <p><b>What the framework should not contain.</b> No <code>Thread.sleep</code>. No implicit wait above zero. No <code>WebElement</code> fields that are kept between steps, because they go stale. Store <code>By</code> values instead, and find the element when you need it. No <code>static</code> driver shared by parallel tests (Section 14).</p>
+  </section>
+
+  <section><h2>17. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Believing <code>driver.get</code> waits for the app</td><td>Finds fail right after the page loads</td><td>Wait for the element or signal the next step needs</td></tr>
+      <tr><td><code>Thread.sleep</code> as the fix</td><td>Still fails on slow days, wastes time on fast days</td><td>An explicit wait for the matching condition</td></tr>
+      <tr><td>Raising the timeout when a wait runs out</td><td>The test fails the same way, only slower</td><td>Find the missing step, such as a scroll or a swallowed click</td></tr>
+      <tr><td>Clicking a button without waiting for enabled</td><td>The click is swallowed with no error</td><td><code>elementToBeClickable</code>, then check the effect</td></tr>
+      <tr><td>Using <code>elementToBeClickable</code> against an overlay</td><td>It returns at once, and the click is intercepted</td><td>Wait for the overlay to be invisible</td></tr>
+      <tr><td>Clicking an element that is still sliding in</td><td><code>ElementClickInterceptedException</code>, or a click beside it</td><td>Wait until it stops moving, or turn animations off</td></tr>
+      <tr><td>Turning animations off with <code>animation: none</code></td><td>Fade-in elements stay invisible</td><td>Set the durations to <code>0s</code> instead</td></tr>
+      <tr><td>Waiting for lazy content without scrolling</td><td><code>TimeoutException</code></td><td>Scroll to it first, then wait</td></tr>
+      <tr><td>Reading a list right after sort or filter</td><td>Old data is read, and the test passes by mistake</td><td>Wait for <code>stalenessOf</code> an old item, or for the new content, then read</td></tr>
+      <tr><td><code>stalenessOf</code> on an app that reuses its elements</td><td>The wait always times out</td><td>Wait for the new content instead</td></tr>
+      <tr><td>Keeping a <code>WebElement</code> across an action that redraws</td><td><code>StaleElementReferenceException</code></td><td>Find it again after the action</td></tr>
+      <tr><td>Catching <code>StaleElementReferenceException</code> and going on</td><td>The step silently does nothing</td><td>Find again and retry, with a limit, or wait for the redraw</td></tr>
+      <tr><td>A JavaScript click to beat an overlay</td><td>The test passes while users are blocked</td><td>Wait for the overlay, or close the banner</td></tr>
+      <tr><td>Waiting for spinner invisibility right after a click</td><td>The wait passes before the spinner even appears</td><td>Wait for it to appear briefly, then to go away, or wait for the result instead</td></tr>
+      <tr><td>An implicit wait mixed with explicit waits</td><td>Waits run longer than their limit, and absence checks are slow</td><td>Implicit wait 0, explicit waits everywhere</td></tr>
+      <tr><td>Retries that only turn the pipeline green</td><td>Flaky tests and real intermittent bugs stay hidden</td><td>Log every retry, quarantine with a ticket, fix the cause</td></tr>
+      <tr><td>A <code>static</code> driver in parallel runs</td><td>Tests act in each other's browsers</td><td>One driver per thread with <code>ThreadLocal</code></td></tr>
+      <tr><td>Tests that share users or data</td><td>Fail only in the full suite</td><td>Each test creates its own data</td></tr>
+    </table>
+  </section>
+
+  <section><h2>18. Rules to remember</h2>
+    <ol>
+      <li>The most common cause of a flaky UI test is a race between your test and the page's scripts, and a wait removes the race.</li>
+      <li>When a test fails only in parallel, only in the full suite or only at certain times, look first at shared data, run order and a shared driver. No wait fixes those.</li>
+      <li><code>driver.get</code> and <code>click</code> return when the browser has done its part. They never wait for the work that the page's scripts start.</li>
+      <li>Before each step, name the state the page must be in, and wait for exactly that state.</li>
+      <li>Wait for visibility when an element is added late, and for clickable when a button is enabled late.</li>
+      <li>"Clickable" means visible and enabled. It does not see overlays, movement or missing click code.</li>
+      <li>A click on a disabled button throws nothing, so check that every important click had its effect.</li>
+      <li>When content needs a scroll or a hover, do that action first. Waiting alone never creates it.</li>
+      <li>After an action that redraws a list, wait for <code>stalenessOf</code> an old item if the app creates new elements, or for the new content if it reuses them.</li>
+      <li>When a click is intercepted, read the message to the end. It names the element you must wait for.</li>
+      <li>Selenium cannot see server calls. To wait for AJAX, wait for the change the call makes on the screen.</li>
+      <li>Never fix timing with <code>Thread.sleep</code>, a bigger timeout or a JavaScript click.</li>
+      <li>Keep the implicit wait at 0, keep waits in a base class, and store <code>By</code> values, not elements.</li>
+      <li>A retry is a short-term measure. Log it, give the test a ticket, and fix the cause.</li>
+    </ol>
+  </section>
+
+  <section><h2>19. Interview questions</h2>
+    <p><b>Q1. What is a flaky test, and what usually causes it in UI testing?</b><br>A flaky test passes on some runs and fails on others with no code change. In UI tests the most common cause is timing. The test acts before the page's scripts have finished, for example before an element exists, before a button is enabled or while a spinner covers the page. Other causes are shared test data, tests that depend on run order, a driver shared by parallel tests and an unstable test server.</p>
+    <p><b>Q2. Does driver.get() wait until the page is ready?</b><br>No. With the default page load strategy, <code>normal</code>, it waits until <code>document.readyState</code> is <code>complete</code>. <code>eager</code> returns at <code>interactive</code>, and <code>none</code> does not wait. Scripts can still be adding elements, waiting for server answers or running animations after that. Selenium does not know about that work.</p>
+    <p><b>Q3. Why is Thread.sleep a bad fix?</b><br>It waits a fixed time and checks nothing. If the page is slower than the sleep, the test still fails. If the page is faster, the time is wasted on every run. An explicit wait checks the condition and returns as soon as it is true.</p>
+    <p><b>Q4. What does elementToBeClickable check?</b><br>That the element is visible and enabled. It does not check whether another element covers it, whether it is moving, or whether its click code is attached yet. So it fixes a button that is enabled late, but not an overlay or an animation.</p>
+    <p><b>Q5. You click a button, no exception is thrown, but nothing happens. What do you check?</b><br>First, whether the button was disabled at the time of the click. A click on a disabled button is swallowed with no error. Then whether the page redrew the button just then, whether it was still moving, or whether a server-rendered page had not finished hydration. I add the matching wait and check the effect of the click, such as a status text or a URL.</p>
+    <p><b>Q6. How do you handle ElementClickInterceptedException?</b><br>I read the message to the end. "Other element would receive the click" names the element in the way. If it is a spinner or overlay, I wait for it to be invisible. If it is a banner, I close it or set its cookie. If the target was moving, I wait for it to stop or turn animations off. I do not switch to a JavaScript click, because a real user would still be blocked.</p>
+    <p><b>Q7. A wait for reviews at the bottom of the page always times out, but the reviews show when you scroll by hand. Why?</b><br>The reviews are lazy loaded. The page creates them only when their area enters the viewport. Selenium's finds and waits do not scroll. I scroll to the area with <code>Actions.scrollToElement</code>, then wait for the reviews.</p>
+    <p><b>Q8. What causes StaleElementReferenceException, and how do you fix it properly?</b><br>The element I found earlier was removed from the page. A reload, a sort, a filter or any redraw does that, even if the new element looks the same. If the app creates new elements, I take a reference to an old element before the action, wait for <code>stalenessOf</code> it after the action, and then find the element again. If the app reuses its elements, I wait for the new content instead.</p>
+    <p><b>Q9. Your sort test fails now and then, and the failure shows the old, unsorted order. Sorting works when you try it by hand. Why?</b><br>The test reads the table before the page has redrawn it, so on some runs it reads the old rows. I wait for proof of the redraw before I read. That is <code>stalenessOf</code> the old first row when the app creates new rows, or a wait for the expected first value when it reuses them.</p>
+    <p><b>Q10. Why do you keep the implicit wait at zero?</b><br>It can only wait for "exists", so it cannot fix disabled, covered, moving or redrawn elements. It makes absence checks wait the full time. And mixed with explicit waits, every find inside an explicit wait also waits the implicit time, so waits run longer than their limit. Explicit waits cover every case.</p>
+    <p><b>Q11. How do you click an element that slides into place?</b><br>I wait until its position stops changing, by comparing <code>getRect()</code> at two checks in a row. Another option is to wait until no animation in <code>document.getAnimations()</code> has the state <code>running</code>. If animations cause many problems, I ask for a test setting that turns them off, or set all animation durations to 0 seconds.</p>
+    <p><b>Q12. A spinner wait passes, but the next click is still intercepted by the spinner. Why?</b><br>The wait ran before the spinner appeared. A spinner that has not appeared yet already counts as invisible. I first give the spinner a short wait to appear, inside a try and catch for <code>TimeoutException</code>, then wait for it to go away. Better still, I wait for the result of the action instead of the spinner.</p>
+    <p><b>Q13. A test passes locally but fails in CI with NoSuchElementException. What do you do?</b><br>I look at the screenshot and page source from the failure. If the locator works on a rerun, it is timing, because the CI machine is slower and headless. I add an explicit wait for the state the step needs. I also set a real window size, because a small headless window can show a different layout. To reproduce, I run locally under the same conditions as CI.</p>
+    <p><b>Q14. When is a retry acceptable?</b><br>Inside a step, when the page redraws at moments I cannot detect and finding the element again always fixes it. The retry must find the element again on every attempt and stop after a few tries. At the test level, a retry rule such as TestNG's <code>IRetryAnalyzer</code> is acceptable only for a short time, with every retry logged and a ticket for the cause. I never retry an action that must happen once, such as placing an order.</p>
+    <p><b>Q15. What is the difference between presenceOfElementLocated and visibilityOfElementLocated?</b><br>Presence waits until the element is in the DOM. Visibility waits until it is in the DOM and drawn with a size above zero. I use visibility before reading or clicking, because a present element can still be hidden.</p>
+    <p><b>Q16. How do you work on a flaky test that fails once in 20 runs?</b><br>I run it many times in a row under CI conditions, for example with TestNG's <code>invocationCount</code>. A listener saves a screenshot, the page source and the exception on every failure. The exception name points to the cause. After the fix, I run it 50 to 100 times. 50 clean runs are good evidence, but such a test passes 50 runs about 8 percent of the time even without a fix, so 100 runs are stronger.</p>
+    <p><b>Q17. How does your framework prevent timing problems?</b><br>A base class has <code>visible</code>, <code>click</code>, <code>clickOnce</code>, <code>clickAndWaitFor</code> and methods that read a list after a redraw. Every action waits for the app's spinner to go away, then for the element's state. The click retries a few times on stale and intercepted with a fresh find, but actions like "Place order" never retry. The implicit wait is zero, page objects store <code>By</code> values, and each thread has its own driver.</p>
+    <p><b>Q18. Typing into a search box sometimes loses the first letters. Why?</b><br>A disabled field would throw <code>ElementNotInteractableException</code>, so the field was enabled. Most often the page's script set the field's value after I had typed, for example when its data finished loading. Or the page redrew the field while I typed. I wait for the form's ready signal before typing, and afterwards I wait for the value with <code>attributeToBe(by, "value", text)</code>. I read it with <code>getDomProperty("value")</code>, because <code>getText()</code> is empty for an input.</p>
+    <p><b>Q19. How do you wait for an AJAX call to finish?</b><br>Selenium cannot see the page's server calls. So I wait for the change the call makes on the screen, such as new data, a status text, an enabled button or a spinner going away. A script check like <code>jQuery.active === 0</code> works only on pages that use jQuery for every call, and it misses calls made with <code>fetch</code>.</p>
+    <p><b>Q20. A test passes alone but fails when the suite runs in 4 threads. What do you look for?</b><br>Shared state. First a <code>static</code> driver that all threads use, which I replace with a <code>ThreadLocal</code> driver. Then shared test data, such as one user for all tests, which I replace with data each test creates. Then any test that depends on another test having run first.</p>
+    <p><b>Q21. Your lead wants retries so the pipeline turns green. What do you say?</b><br>I agree only for a short time and with rules. Every retry is logged. Each flaky test goes to quarantine with a ticket and an owner, and we fix the root cause. A retry can also hide a real bug in the app that appears only sometimes, so we track the flaky rate.</p>
+    <p><b>Q22. A wait times out, and the screenshot shows an error toast from the app. What do you do?</b><br>The app failed, not the test. I do not add a wait. I check the browser console and the server logs for a failed call, such as an HTTP 500 answer, and file a bug with the screenshot and the time.</p>
+    <p><b>Q23. driver.get hangs for minutes on the staging server. Why, and what do you do?</b><br>With the <code>normal</code> strategy, it waits for every file, and a slow analytics or advertising script holds it up. I set a page load timeout of about 30 seconds so it fails fast. If the test does not need that file, I use the <code>eager</code> strategy. The cleanest fix is a test setting that turns those scripts off.</p>
+    <p><b>Q24. A button on a server-rendered React page ignores the first click, but elementToBeClickable passes. Why?</b><br>The page was drawn by the server, but hydration had not finished, so the button had no click code yet. It was visible and enabled, so <code>elementToBeClickable</code> passed. I wait for a ready signal from the app, such as a <code>data-ready</code> attribute. Without one, I check the click's effect and click once more, only if the action is safe to repeat.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

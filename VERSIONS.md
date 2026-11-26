@@ -89,6 +89,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.10** | 2026-11-26 | Selenium 6.2 Published | 6.2 Windows & Tabs rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-windows-tabs-all-ways.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.11** | 2026-11-26 | Selenium 6.5 Published | 6.5 Cookies & Web Storage rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-cookies-web-storage.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.12** | 2026-11-26 | Fix Script Crash on TestNG/Playwright Pages | app.js ran initAll() synchronously when topics.js was preloaded, hitting the temporal dead zone of later consts (KW, SHORTCUT_MAP) and aborting the script. initAll now runs after evaluation (setTimeout 0). 0 console errors across 190 pages; intro skip and focus mode verified on TestNG pages. | `site/app.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.13** | 2026-11-26 | Selenium 7.1 Published | 7.1 Why UI Tests Flake rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-why-tests-flake.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
