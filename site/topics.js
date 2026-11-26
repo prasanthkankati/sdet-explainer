@@ -939,10 +939,11 @@ const TOPICS = [
     section: "S6. Browser Interaction",
     order: 5,
     title: "6.5 Cookies & Web Storage: Cookie.Builder, Add/Get/Delete, Login by Cookie, localStorage & sessionStorage",
-    file: "",
+    file: "selenium-cookies-web-storage.html",
     summary: "Cookie API, domain and path pitfalls, skipping login via cookies, reading and writing web storage through JavaScript.",
     keywords: "cookies, Cookie.Builder, addCookie, getCookies, deleteAllCookies, localStorage, sessionStorage, login by cookie",
-    status: "planned"
+    status: "done",
+    date: "2026-11-26"
   },
   {
     track: "Selenium",

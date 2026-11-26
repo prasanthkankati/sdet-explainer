@@ -87,6 +87,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.8** | 2026-11-26 | Home Without Intro From Chapters | Leaving a chapter page sets a one-time sessionStorage flag (pagehide + home-link clicks); intro.js skips the animation when it sees the flag or a chapter referrer. Direct visit/reload still animates. Verified headless: logo, Back, Alt+H skip; direct and reload play. 6.3 method name fixed to setUnhandledPromptBehaviour. | `site/intro.js`, `site/app.js`, `site/topics/selenium-webdriver-frames-alerts-cookies.html`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.9** | 2026-11-26 | Selenium 6.4 Published | 6.4 Alerts rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-alerts.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.10** | 2026-11-26 | Selenium 6.2 Published | 6.2 Windows & Tabs rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-windows-tabs-all-ways.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.11** | 2026-11-26 | Selenium 6.5 Published | 6.5 Cookies & Web Storage rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-cookies-web-storage.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

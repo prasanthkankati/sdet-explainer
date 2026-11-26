@@ -1,0 +1,1494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 6.5: Cookies &amp; Web Storage: Cookie.Builder, Add/Get/Delete, Login by Cookie, localStorage &amp; sessionStorage</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>6.5 Cookies &amp; Web Storage: Cookie.Builder, Add/Get/Delete, Login by Cookie, localStorage &amp; sessionStorage</h1>
+
+  <section><h2>1. Cookies and web storage in one minute</h2>
+    <p class="def">A website needs to remember things about you, for example that you are logged in. It keeps these small facts in your browser. A <b>cookie</b> is one such fact that the browser sends back to the website with every request. <b>Web storage</b> is a place for facts that stay in the browser and are never sent by themselves.</p>
+    <p>Four words need a short explanation.</p>
+    <ul>
+      <li>A <b>browser</b> is the program that shows web pages, such as Chrome.</li>
+      <li>A <b>server</b> is the program on the other side that sends the pages. The website runs on it.</li>
+      <li>A <b>request</b> is one message from the browser to the server, such as "give me the page <code>/account</code>". The server's reply is the <b>response</b>.</li>
+      <li><b>JavaScript</b> is the programming language that runs inside a web page. Web storage is read and written by JavaScript.</li>
+    </ul>
+    <p>Selenium gives you two different tools for these two places.</p>
+    <ul>
+      <li>For cookies, Selenium has real methods. You reach them through <code>driver.manage()</code>: <code>addCookie</code>, <code>getCookies</code>, <code>getCookieNamed</code>, <code>deleteCookieNamed</code>, <code>deleteCookie</code> and <code>deleteAllCookies</code>.</li>
+      <li>For web storage, Selenium has no method. You run a line of JavaScript in the page with <code>JavascriptExecutor</code>, for example <code>localStorage.getItem('lang')</code>.</li>
+    </ul>
+    <p>Testers care for one reason. Logging in through the form takes several seconds in every test. If you put the right cookie or token into the browser, the site treats the browser as logged in. A <b>token</b> is a string that proves who you are. Some sites keep it in web storage instead of a cookie. The test then starts on the page it needs. This is called <b>login by cookie</b>, and it is the main reason this chapter exists.</p>
+    <p>One rule causes most of the errors in this area. You can add a cookie only for the site that is open in the browser right now. So you always open a page of the site first, then add the cookie, then reload.</p>
+  </section>
+
+  <section><h2>2. Why cookies exist: HTTP forgets</h2>
+    <p>The browser and the server talk with <b>HTTP</b>. HTTP is a set of rules for requests and responses. A request is a few lines of text, called <b>headers</b>, plus an optional body. A header is one line with a name and a value, such as <code>Host: shop.example.com</code>.</p>
+    <p><b>Every request starts with a method word.</b> The three you will see in this chapter are these.</p>
+    <ul>
+      <li><code>GET</code> asks for something, such as a page.</li>
+      <li><code>POST</code> sends data, such as a filled-in login form.</li>
+      <li><code>DELETE</code> asks the server to remove something.</li>
+    </ul>
+    <p>Selenium's own messages to the browser driver use the same words (Chapter 5.1, Section 3).</p>
+    <p><b>Every response starts with a status number.</b></p>
+    <ul>
+      <li><code>200</code> means "OK, here is the page".</li>
+      <li><code>404</code> means "there is no such page". A <b>404 page</b> is the small page a site shows for an unknown address.</li>
+      <li><code>302</code> means a <b>redirect</b>. The server tells the browser to open another address, and the browser does it at once. Sites use it to send logged-out users to <code>/login</code>.</li>
+    </ul>
+    <p><b>HTTP is stateless.</b> "Stateless" means the server does not remember earlier requests. Each request arrives alone. If you log in with request 1, request 2 carries no sign of it. Without help, the server cannot know that request 2 comes from the same person.</p>
+    <p><b>The cookie is the help.</b> Here is the whole mechanism, step by step.</p>
+    <ol>
+      <li>You submit the login form. The browser sends the user name and password to the server.</li>
+      <li>The server checks them. It creates a <b>login session</b>, which is a record on the server that says "session S-1001 belongs to alice". The random string <code>S-1001</code> is the <b>session id</b>.</li>
+      <li>The server puts a <code>Set-Cookie</code> header in its response, for example <code>Set-Cookie: session_id=S-1001; Path=/; HttpOnly</code>. This header tells the browser "store a cookie named <code>session_id</code> with the value <code>S-1001</code>".</li>
+      <li>The browser stores the cookie in its <b>cookie store</b>, which is the browser's list of all cookies.</li>
+      <li>On every later request to the same site, the browser adds a <code>Cookie</code> header by itself, for example <code>Cookie: session_id=S-1001</code>.</li>
+      <li>The server reads the header, looks up <code>S-1001</code>, and finds alice. The page says "Welcome alice".</li>
+    </ol>
+    <p>Two facts follow from these steps. Both are the basis of login by cookie.</p>
+    <ul>
+      <li><b>The server trusts the cookie, not the form.</b> Any browser that sends <code>session_id=S-1001</code> is treated as alice. It does not matter how the cookie got into the browser.</li>
+      <li><b>The <code>Cookie</code> header carries only names and values.</b> The other parts of a cookie, such as its path or expiry, stay in the browser. They decide <i>when</i> the browser sends the cookie, but they are not sent.</li>
+    </ul>
+    <p>The program in Section 9 runs a tiny server that works exactly like this. Output lines 1 and 2 show the page before and after the cookie exists.</p>
+  </section>
+
+  <section><h2>3. Every part of a cookie</h2>
+    <p>A cookie has a name, a value and six settings. The settings are called <b>attributes</b>. The browser uses them to decide which requests get the cookie and who may read it.</p>
+    <p>Here is the list first. Each one is explained below.</p>
+    <ol>
+      <li>Name</li>
+      <li>Value</li>
+      <li>Domain</li>
+      <li>Path</li>
+      <li>Expiry</li>
+      <li>Secure</li>
+      <li>HttpOnly</li>
+      <li>SameSite</li>
+    </ol>
+
+    <h3>3.1 Name and value</h3>
+    <p>The <b>name</b> identifies the cookie, such as <code>session_id</code>. The <b>value</b> is the text stored under it, such as <code>S-1001</code>. Both are plain text.</p>
+    <p>A site can hold many cookies, but only one cookie with a given name for the same domain and path. Adding a cookie with an existing name replaces the old value.</p>
+
+    <h3>3.2 Domain</h3>
+    <p>The <b>domain</b> says which website the cookie belongs to. The browser sends a cookie only to its own domain.</p>
+    <p>A <b>host</b> is the name of one server in a web address. In <code>https://shop.example.com/cart</code>, the host is <code>shop.example.com</code>. In the program the host is <code>127.0.0.1</code>.</p>
+    <p>There are two kinds of domain setting.</p>
+    <ul>
+      <li><b>No Domain attribute.</b> The cookie is a <b>host-only cookie</b>. It is sent only to the exact host that set it. A cookie set by <code>shop.example.com</code> is not sent to <code>api.example.com</code>. Most session cookies are host-only. All cookies in the program are host-only, and Selenium reports their domain as <code>127.0.0.1</code> (output line 4).</li>
+      <li><b>A Domain attribute, such as <code>Domain=example.com</code>.</b> The cookie is sent to that domain and to every host under it, such as <code>shop.example.com</code> and <code>api.example.com</code>. Browsers usually report such a cookie with a dot in front, as <code>.example.com</code>.</li>
+    </ul>
+    <p><b>A site can set cookies only for itself or a parent domain.</b> A <b>parent domain</b> is what is left after you remove the first part of a host. <code>example.com</code> is the parent of <code>shop.example.com</code>. So <code>shop.example.com</code> may set a cookie for <code>example.com</code>. It may not set one for <code>other.com</code>. Selenium follows the same rule. Output line 12 shows Chrome refusing a cookie for <code>example.com</code> while the open page is on <code>127.0.0.1</code>.</p>
+    <p><b>The port is not part of the domain.</b> A <b>port</b> is the number after the colon in an address, such as <code>8080</code> in <code>localhost:8080</code>. Cookies ignore it. A cookie set by <code>localhost:8080</code> is also sent to <code>localhost:3000</code>. This is a standard browser rule. The program does not test it. The scheme, <code>http</code> or <code>https</code>, matters only for Secure cookies (Section 3.5).</p>
+
+    <h3>3.3 Path</h3>
+    <p>The <b>path</b> is the part of the address after the host, such as <code>/shop/cart</code>. A cookie's path attribute limits it to addresses that start with that path.</p>
+    <ul>
+      <li><code>Path=/</code> means the whole site. This is what you want for a login cookie.</li>
+      <li><code>Path=/shop</code> means only <code>/shop</code> and the addresses under it, such as <code>/shop/cart</code>.</li>
+    </ul>
+    <p>The path also limits what Selenium sees. <code>getCookies()</code> returns only the cookies that the open page would receive. Output line 13 shows a cookie with path <code>/shop</code> that is invisible on <code>/account</code>. Output line 14 shows the same cookie on <code>/shop/cart</code>.</p>
+    <p>When you build a cookie in Selenium and give no path, Selenium uses <code>/</code>.</p>
+
+    <h3>3.4 Expiry</h3>
+    <p>The <b>expiry</b> is the date and time when the browser deletes the cookie. The server sets it with <code>Max-Age=3600</code>, which means "for 3600 seconds", or with <code>Expires=</code> and a date.</p>
+    <ul>
+      <li>A cookie <b>with</b> an expiry is a <b>persistent cookie</b>. It survives closing the browser, until the date passes. In output line 5, the <code>theme</code> cookie was set with <code>Max-Age=3600</code>, so it expires in about 60 minutes.</li>
+      <li>A cookie <b>without</b> an expiry is a <b>session cookie</b>. The browser deletes it when the browser closes. Selenium returns <code>null</code> from <code>getExpiry()</code> for it. Output line 4 shows <code>expiry null</code> for <code>session_id</code>.</li>
+    </ul>
+    <p><b>Do not confuse three kinds of "session".</b> A <i>session cookie</i> is a cookie with no expiry. A <i>login session</i> is the record on the server. A <i>WebDriver session</i> is one browser started by <code>new ChromeDriver()</code> and ended by <code>quit()</code>. A session id cookie is often a session cookie, but the words mean different things.</p>
+    <p><b>The server can end a login session earlier.</b> The cookie's expiry is only the browser's side. Many servers also forget a session after, for example, 30 minutes without activity. Then the cookie is still in the browser, but the server no longer knows the id. Section 13 covers what this means for tests.</p>
+
+    <h3>3.5 Secure</h3>
+    <p><b>HTTPS</b> is HTTP sent through an encrypted connection. Addresses that start with <code>https://</code> use it. A cookie marked <b>Secure</b> is sent only over HTTPS, so no one on the network can read it.</p>
+    <p>Browsers also refuse to <i>store</i> a Secure cookie that comes from a plain <code>http://</code> page. There is one exception. Chrome treats <code>localhost</code> and <code>127.0.0.1</code> as safe, even over plain HTTP. Output line 15 shows Chrome accepting a Secure cookie on <code>http://127.0.0.1</code>. Section 14.7 explains why this matters for test environments.</p>
+
+    <h3>3.6 HttpOnly</h3>
+    <p>A page's JavaScript can read cookies through <code>document.cookie</code>. <code>document</code> is the JavaScript object for the current page. Its <code>cookie</code> property is a text such as <code>"theme=dark"</code>.</p>
+    <p>A cookie marked <b>HttpOnly</b> is hidden from <code>document.cookie</code>. The browser still sends it with requests. It exists for safety. If an attacker manages to run JavaScript in the page, that script cannot steal the session id. That is why login cookies are almost always HttpOnly.</p>
+    <p><b>HttpOnly does not hide the cookie from Selenium.</b> Selenium does not go through the page. It asks the browser's cookie store directly. Output line 3 shows that <code>getCookies()</code> returned the HttpOnly cookie <code>session_id</code>. Output line 7 shows that <code>document.cookie</code> in the same page returned only <code>theme=dark</code>.</p>
+
+    <h3>3.7 SameSite</h3>
+    <p>A <b>cross-site request</b> is a request to your site that starts on another site. An example is a form on <code>evil.com</code> that posts to <code>bank.com</code>. If the browser sent the bank's cookie with it, the bank would think you sent the form. <b>SameSite</b> tells the browser whether to send the cookie on such requests. It has three values.</p>
+    <ul>
+      <li><code>Strict</code> means "never send it on a request that starts on another site". Even a plain link from another site arrives without the cookie.</li>
+      <li><code>Lax</code> means "send it when the user clicks a normal link from another site, but not on POST forms, images or scripts from another site". Chrome uses <code>Lax</code> when a cookie has no SameSite attribute. In output line 5, the <code>theme</code> cookie had no SameSite attribute, and Selenium reported <code>Lax</code>. Firefox may report a different value, such as <code>None</code>, for the same cookie. The program ran only in Chrome, so this is not tested here.</li>
+      <li><code>None</code> means "always send it". Browsers accept <code>None</code> only together with Secure. Output line 16 shows Chrome refusing <code>SameSite=None</code> without Secure.</li>
+    </ul>
+    <p>Selenium expects these exact spellings with a capital first letter. The lower-case <code>"lax"</code> fails, as the line under output line 16 shows.</p>
+  </section>
+
+  <section><h2>4. Web storage: localStorage and sessionStorage</h2>
+    <p>Cookies are small and travel with every request. Modern pages also need to keep larger data in the browser, such as a shopping cart, a draft form or a login token. For that, browsers have <b>web storage</b>.</p>
+    <p>Web storage is a list of <b>key-value pairs</b>. A key is a name, such as <code>lang</code>. A value is the text stored under it, such as <code>te</code>. Both are always strings. To store a list or an object, the page turns it into <b>JSON</b> text first. JSON is a simple text format for data, such as <code>{"items":2}</code>.</p>
+    <p>There are two kinds, with the same methods.</p>
+    <ul>
+      <li><b><code>localStorage</code></b> keeps its data until a page or the user deletes it. It survives closing the tab and the browser. All tabs of the same origin share it. The word origin is explained just below.</li>
+      <li><b><code>sessionStorage</code></b> belongs to one tab. Each tab has its own copy, and the data is gone when the tab closes. A tab opened with <code>switchTo().newWindow</code> starts with empty <code>sessionStorage</code>. Output lines 23 and 24 prove this. A tab that the page itself opens with the JavaScript call <code>window.open</code> starts with a copy of the first tab's data. The program does not test that case.</li>
+    </ul>
+    <p><b>Storage belongs to an origin.</b> An <b>origin</b> is the scheme, host and port together. The scheme is <code>http</code> or <code>https</code>. So <code>http://127.0.0.1:41234</code> is one origin. <code>https://127.0.0.1:41234</code> is another, and so is <code>http://127.0.0.1:5000</code>. This is stricter than cookies, which ignore the port.</p>
+    <p><b>Two kinds of website use these places differently.</b></p>
+    <ul>
+      <li>A <b>server-rendered site</b> builds each page on the server and sends it complete. It can only use cookies, because it sees only what arrives in the request. The <code>/account</code> page in the program is like this.</li>
+      <li>A <b>single-page app</b> loads one page once. After that, its JavaScript changes the screen and calls the server for data. It often keeps its token in storage and adds it to its own requests. The <code>/app</code> page in the program is like this.</li>
+    </ul>
+    <p><b>How it differs from cookies.</b></p>
+    <ul>
+      <li>Storage is never sent to the server by itself. Only the page's JavaScript reads it. If the page wants to send a token from storage, its own code must put the token into the request.</li>
+      <li>Storage has no expiry, no path, no Secure, no HttpOnly and no SameSite.</li>
+      <li>Any script in the page can read all of it. There is nothing like HttpOnly.</li>
+      <li>It holds more data. Browsers allow a few megabytes per origin, compared with about 4 KB per cookie. These limits are general browser numbers. The program does not test them.</li>
+    </ul>
+    <p>The methods, all called in JavaScript, are these six.</p>
+    <table>
+      <tr><th>JavaScript</th><th>What it does</th><th>Returns</th></tr>
+      <tr><td><code>localStorage.setItem(key, value)</code></td><td>Stores the value under the key. Replaces an old value</td><td>Nothing</td></tr>
+      <tr><td><code>localStorage.getItem(key)</code></td><td>Reads one value</td><td>The string, or <code>null</code> if the key is missing</td></tr>
+      <tr><td><code>localStorage.removeItem(key)</code></td><td>Deletes one key. No error if it is missing</td><td>Nothing</td></tr>
+      <tr><td><code>localStorage.clear()</code></td><td>Deletes every key of this origin</td><td>Nothing</td></tr>
+      <tr><td><code>localStorage.length</code></td><td>Counts the keys</td><td>A number</td></tr>
+      <tr><td><code>localStorage.key(i)</code></td><td>Gives the key at position <code>i</code>, counting from 0</td><td>A string or <code>null</code></td></tr>
+    </table>
+    <p>Write <code>sessionStorage</code> instead of <code>localStorage</code> for the other kind. The methods are the same.</p>
+  </section>
+
+  <section><h2>5. Words used in this chapter</h2>
+    <p>These words appear in the rest of the chapter. Each one is explained in the section where it first matters. This list is for quick lookup.</p>
+    <table>
+      <tr><th>Word</th><th>Meaning</th></tr>
+      <tr><td>Cookie store</td><td>The browser's list of all cookies, with all their attributes</td></tr>
+      <tr><td>Host-only cookie</td><td>A cookie without a Domain attribute. It is sent only to the exact host that set it</td></tr>
+      <tr><td>Session cookie</td><td>A cookie without an expiry. It is deleted when the browser closes</td></tr>
+      <tr><td>Login session</td><td>The server's record that a session id belongs to a user</td></tr>
+      <tr><td>WebDriver session</td><td>One browser that Selenium controls, from <code>new ChromeDriver()</code> to <code>quit()</code></td></tr>
+      <tr><td>Origin</td><td>Scheme, host and port together, such as <code>http://127.0.0.1:41234</code>. Web storage is kept per origin</td></tr>
+      <tr><td>Token</td><td>A string that proves who you are. The page sends it to the server in its own requests, usually in a header such as <code>Authorization: Bearer &lt;token&gt;</code></td></tr>
+      <tr><td>API</td><td>An address that programs call instead of people. It returns data, not a page. <code>/api/login</code> in the program is one</td></tr>
+      <tr><td>Redirect</td><td>The server tells the browser to open another address (Section 2)</td></tr>
+      <tr><td>Browser profile</td><td>The folder where a browser keeps cookies, storage, history and settings. Each Selenium session gets a new, empty one</td></tr>
+      <tr><td>JavascriptExecutor</td><td>A Selenium interface with the method <code>executeScript</code>, which runs JavaScript in the open page (Section 8)</td></tr>
+      <tr><td>W3C WebDriver</td><td>The public standard that defines the messages between Selenium and the browser driver (Chapter 5.1, Section 3)</td></tr>
+    </table>
+  </section>
+
+  <section><h2>6. The cookie methods in Selenium</h2>
+    <h3>6.1 Where the methods live: driver.manage()</h3>
+    <p><code>driver.manage()</code> returns an object of type <code>WebDriver.Options</code>. <code>Options</code> is an interface written inside the <code>WebDriver</code> interface, which is why its full name has a dot. It groups the browser settings that are not about one element: cookies, timeouts (Chapter 7.2), the window (Chapter 6.2) and logs.</p>
+    <p>It declares six cookie methods.</p>
+<pre><code>void addCookie(Cookie cookie);
+Set&lt;Cookie&gt; getCookies();
+Cookie getCookieNamed(String name);
+void deleteCookieNamed(String name);
+void deleteCookie(Cookie cookie);
+void deleteAllCookies();</code></pre>
+    <p>A <code>Set</code> is a Java collection with no duplicates and no fixed order. That is why the program sorts the names before it prints them. A <code>Cookie</code> is a plain Java object that holds the name, value and attributes of one cookie. Section 7 explains it in full.</p>
+
+    <h3>6.2 What travels to the browser</h3>
+    <p>Each method becomes one message from Selenium to chromedriver. The six methods use four kinds of message. <code>{sessionId}</code> is the id of your WebDriver session.</p>
+    <table>
+      <tr><th>Java method</th><th>Message sent</th><th>What the browser does</th></tr>
+      <tr><td><code>getCookies()</code></td><td><code>GET /session/{sessionId}/cookie</code></td><td>Returns every cookie the open page would receive</td></tr>
+      <tr><td><code>getCookieNamed("x")</code></td><td>The same <code>GET /session/{sessionId}/cookie</code></td><td>Returns all cookies. Selenium's Java code then picks the one named <code>x</code></td></tr>
+      <tr><td><code>addCookie(cookie)</code></td><td><code>POST /session/{sessionId}/cookie</code></td><td>Stores the cookie for the open page's site</td></tr>
+      <tr><td><code>deleteCookieNamed("x")</code></td><td><code>DELETE /session/{sessionId}/cookie/x</code></td><td>Deletes the cookie named <code>x</code> that the open page can see</td></tr>
+      <tr><td><code>deleteCookie(cookie)</code></td><td>The same <code>DELETE /session/{sessionId}/cookie/x</code></td><td>Same as above. Only the name of the object is used</td></tr>
+      <tr><td><code>deleteAllCookies()</code></td><td><code>DELETE /session/{sessionId}/cookie</code></td><td>Deletes every cookie the open page can see</td></tr>
+    </table>
+    <p>The standard has a fifth cookie message, <code>GET /session/{sessionId}/cookie/{name}</code>. The Java <code>getCookieNamed</code> does not use it in Selenium 4.52. It calls <code>getCookies()</code> and searches the set. This is why <code>getCookieNamed</code> returns <code>null</code> for a missing cookie instead of throwing (output line 6). Selenium does have a class <code>NoSuchCookieException</code> for the standard's "no such cookie" error, but the Java <code>getCookieNamed</code> never throws it.</p>
+    <p><b>"The open page" is the key phrase.</b> Every one of these methods works on the cookies that the page open right now can see. The domain and path of that page decide the result. A cookie of another site, or of another path, is not returned and not deleted.</p>
+    <p><b>Frames count as the open page too.</b> A <b>frame</b> (an <code>&lt;iframe&gt;</code>) is a page inside the page, often from another site, such as a payment form. After <code>driver.switchTo().frame(...)</code>, cookie and storage commands work on the frame's site, not the main page's site (Chapter 6.3). Call <code>driver.switchTo().defaultContent()</code> before cookie or storage work. The program does not use frames.</p>
+    <p><b>Cookies of every site at once.</b> The WebDriver methods only see the open site. Chrome has its own debugging interface, the Chrome DevTools Protocol (CDP), with the commands <code>Network.getAllCookies</code> and <code>Network.clearBrowserCookies</code>. They read or clear the cookies of all sites. They work only in Chrome and Edge, and they were not run for this chapter.</p>
+
+    <h3>6.3 getCookies()</h3>
+    <p>It returns a <code>Set&lt;Cookie&gt;</code> with every cookie the open page would receive. HttpOnly cookies are included. If there are none, the set is empty. It is never <code>null</code>.</p>
+    <p>The set is a copy taken at that moment. If the page sets a new cookie a second later, your set does not change. Call the method again.</p>
+    <p>Use it to save all cookies after a login, and to see what a site really stores when a login does not work.</p>
+
+    <h3>6.4 getCookieNamed(String name)</h3>
+    <p>It returns the one cookie with that name, or <code>null</code> when there is none. Always check for <code>null</code> before you call a method on the result. Otherwise a failed login shows up as a <code>NullPointerException</code> somewhere later.</p>
+<pre><code>Cookie session = driver.manage().getCookieNamed("session_id");
+if (session == null) {
+    throw new AssertionError("No session_id cookie after login");
+}</code></pre>
+
+    <h3>6.5 addCookie(Cookie cookie)</h3>
+    <p>It stores one cookie in the browser for the site of the open page. Before it sends anything, Selenium calls <code>cookie.validate()</code> in Java. It checks that the name and value are set and that the name has no semicolon. A bad name throws <code>IllegalArgumentException</code> before any message is sent. The line under output line 12 shows the message <code>Cookie names cannot contain a ';': bad;name</code>.</p>
+    <p>Then the browser checks the cookie. These checks decide whether it works.</p>
+    <ol>
+      <li><b>A web page of the site must be open.</b> A new WebDriver session starts on the address <code>data:,</code>, an empty page that has no host. Adding a cookie there fails with <code>InvalidCookieDomainException</code> (output line 9).</li>
+      <li><b>The domain must match the open page.</b> If you set no domain, the browser uses the host of the open page and makes a host-only cookie. If you set a domain, it must be that host or a parent of it. Another domain fails with <code>InvalidCookieDomainException</code> (output line 12). A port in the domain is not an error with the builder. <code>.domain("127.0.0.1:8080")</code> was stored as <code>127.0.0.1</code>.</li>
+      <li><b>The attributes must be allowed.</b> <code>SameSite=None</code> without Secure fails with <code>UnableToSetCookieException</code> (output line 16). A Secure cookie on a plain <code>http://</code> page fails too, except on <code>localhost</code> and <code>127.0.0.1</code> (output line 15).</li>
+    </ol>
+    <p><b>Adding a cookie does not change the page.</b> The page on the screen was built before the cookie existed. The server sees the cookie only on the next request. So after <code>addCookie</code>, reload the page or open the next one. Output line 11 shows "Welcome alice" only after <code>refresh()</code>.</p>
+    <p><b>Selenium can add HttpOnly cookies.</b> Page JavaScript cannot create them, but Selenium talks to the cookie store directly. Output line 11 shows the restored cookie stored with <code>httpOnly true</code>.</p>
+
+    <h3>6.6 deleteCookieNamed, deleteCookie and deleteAllCookies</h3>
+    <ul>
+      <li><code>deleteCookieNamed("session_id")</code> deletes one cookie by name. Deleting a name that does not exist is not an error. The program does it on purpose before output line 18. If two cookies share the name on different paths, both go. The lines under output line 14 show two <code>cart</code> cookies, and 0 left after one call.</li>
+      <li><code>deleteCookie(cookie)</code> does the same, using only <code>cookie.getName()</code>. The value, domain and path of the object you pass are ignored.</li>
+      <li><code>deleteAllCookies()</code> deletes every cookie that the open page can see. It does not touch other sites' cookies. It does not touch <code>localStorage</code> or <code>sessionStorage</code> either. Output line 22 shows 0 cookies, but the storage values still there.</li>
+    </ul>
+    <p>Use <code>deleteCookieNamed</code> to test what happens when a session cookie disappears. The site should send the user back to the login page. Output line 18 shows exactly that: after the delete and a refresh, the page says "Please log in".</p>
+  </section>
+
+  <section><h2>7. The Cookie class and Cookie.Builder</h2>
+    <h3>7.1 The Cookie class</h3>
+    <p><code>org.openqa.selenium.Cookie</code> is a plain Java class that holds the name, value and attributes of one cookie. It is only data. It is not connected to the browser.</p>
+    <p>That matters for login by cookie. A <code>Cookie</code> object you read in one WebDriver session still exists after <code>quit()</code>. You can add it to a new session later. The program does this with the variable <code>saved</code>.</p>
+    <p>A <code>Cookie</code> object is <b>immutable</b>, which means its fields cannot change after it is created. There are no setter methods. To change a value, you build a new cookie.</p>
+    <p><b>The getters.</b> Each one reads one part of the cookie, as the browser reported it.</p>
+    <table>
+      <tr><th>Method</th><th>Returns</th><th>Example from the run</th></tr>
+      <tr><td><code>getName()</code></td><td><code>String</code></td><td><code>session_id</code></td></tr>
+      <tr><td><code>getValue()</code></td><td><code>String</code></td><td><code>S-1001</code></td></tr>
+      <tr><td><code>getDomain()</code></td><td><code>String</code></td><td><code>127.0.0.1</code></td></tr>
+      <tr><td><code>getPath()</code></td><td><code>String</code></td><td><code>/</code></td></tr>
+      <tr><td><code>getExpiry()</code></td><td><code>java.util.Date</code>, or <code>null</code> for a session cookie</td><td><code>null</code> for <code>session_id</code>, about 60 minutes ahead for <code>theme</code></td></tr>
+      <tr><td><code>isHttpOnly()</code></td><td><code>boolean</code></td><td><code>true</code> for <code>session_id</code></td></tr>
+      <tr><td><code>isSecure()</code></td><td><code>boolean</code></td><td><code>false</code></td></tr>
+      <tr><td><code>getSameSite()</code></td><td><code>String</code>, or <code>null</code></td><td><code>Lax</code></td></tr>
+      <tr><td><code>toJson()</code></td><td><code>Map&lt;String, Object&gt;</code></td><td>All parts in a map, ready to write to a JSON file. The expiry is in seconds since 1 January 1970</td></tr>
+    </table>
+    <p><code>java.util.Date</code> is Java's older class for a moment in time. <code>getTime()</code> on it gives milliseconds since 1 January 1970. The program uses that to compute "about 60 minutes".</p>
+    <p><b>How two cookies are compared.</b> In Selenium 4.52, <code>equals</code> compares the name and the value. It ignores the domain, path and every other attribute. <code>hashCode</code> uses only the name. Output line 8 proves it. A cookie with the same name and value but another path is "equal". A cookie with the same name and another value is not. So do not use <code>equals</code> to check that a cookie has the right path or flags. Compare those getters one by one, as Section 14.8 shows.</p>
+    <p><b>This can hide a cookie.</b> <code>getCookies()</code> puts the cookies into a <code>HashSet</code>, and a set keeps only one of two "equal" objects. The lines under output line 14 show it. The page had two <code>cart</code> cookies with the same value, one for path <code>/</code> and one for <code>/shop</code>. <code>document.cookie</code> listed both, but <code>getCookies()</code> held only one.</p>
+    <p><b>The constructors.</b> <code>Cookie</code> has seven constructors. The two short ones are easy to read.</p>
+<pre><code>new Cookie("consent", "yes");            // name and value. Path "/", no domain, no expiry
+new Cookie("consent", "yes", "/shop");   // with a path</code></pre>
+    <p>The longer ones take up to eight arguments in a fixed order: name, value, domain, path, expiry, secure, httpOnly, sameSite. A call such as <code>new Cookie("a", "1", null, "/", null, true, false, "Lax")</code> is hard to read. You cannot tell which <code>true</code> is Secure. That is why the builder exists.</p>
+
+    <h3>7.2 Cookie.Builder</h3>
+    <p>A <b>builder</b> is a helper object that collects the parts of another object one call at a time, then creates it. Each call returns the builder itself, so the calls can be chained with dots. <code>Cookie.Builder</code> is a class written inside <code>Cookie</code>, so you create it with <code>new Cookie.Builder(...)</code>.</p>
+<pre><code>Cookie cookie = new Cookie.Builder("session_id", "S-1001")   // name and value are required
+        .path("/")                                          // default "/"
+        .isHttpOnly(true)                                   // default false
+        .isSecure(false)                                    // default false
+        .sameSite("Lax")                                    // "Strict", "Lax" or "None"; default: not set
+        .expiresOn(new Date(System.currentTimeMillis() + 3_600_000))   // default: session cookie
+        .build();
+driver.manage().addCookie(cookie);</code></pre>
+    <p>Each method sets one attribute.</p>
+    <ul>
+      <li><code>new Cookie.Builder(name, value)</code> starts the builder. Name and value are required.</li>
+      <li><code>domain(String)</code> sets the domain. Leave it out in most tests. Then the browser uses the open page's host and makes a host-only cookie, which matches what most servers set. A port at the end, such as <code>:8080</code>, is removed (the line under output line 12).</li>
+      <li><code>path(String)</code> sets the path. Without it, Selenium uses <code>/</code>.</li>
+      <li><code>expiresOn(Date)</code> sets the expiry. Without it, you get a session cookie. A date in the past is accepted by Selenium, but the browser drops the cookie at once.</li>
+      <li><code>isSecure(boolean)</code> sets Secure.</li>
+      <li><code>isHttpOnly(boolean)</code> sets HttpOnly.</li>
+      <li><code>sameSite(String)</code> sets SameSite. Use the exact spellings <code>Strict</code>, <code>Lax</code> or <code>None</code>.</li>
+      <li><code>build()</code> creates the <code>Cookie</code>. Nothing is sent to the browser until you call <code>addCookie</code>.</li>
+    </ul>
+    <p><code>3_600_000</code> is the number 3600000. Java allows underscores in numbers to make them easier to read. It is one hour in milliseconds.</p>
+    <p><b>Copy what the server sets.</b> When you restore a login cookie, give it the same path and flags that the server used. Read them once with <code>getCookieNamed</code> after a real login. In the program, the server's <code>Set-Cookie</code> has <code>Path=/; HttpOnly; SameSite=Lax</code>, so the builder in Block 6 sets the same three.</p>
+  </section>
+
+  <section><h2>8. Web storage through JavaScript</h2>
+    <h3>8.1 JavascriptExecutor and executeScript</h3>
+    <p>No W3C WebDriver message reads or writes web storage. Older Selenium versions had an interface <code>WebStorage</code> with the methods <code>getLocalStorage()</code> and <code>getSessionStorage()</code>, in the package <code>org.openqa.selenium.html5</code>. That package is not in Selenium 4.52. If you see <code>((WebStorage) driver).getLocalStorage()</code> in old code, replace it with JavaScript as shown below.</p>
+    <p><code>JavascriptExecutor</code> is a Selenium interface. <code>ChromeDriver</code>, <code>FirefoxDriver</code> and the other drivers implement it. Your variable has the type <code>WebDriver</code>, which does not have the method, so you <b>cast</b> it. A cast tells Java "treat this object as that type".</p>
+<pre><code>JavascriptExecutor js = (JavascriptExecutor) driver;
+Object result = js.executeScript("return localStorage.getItem('lang');");</code></pre>
+    <p>Here is what happens when <code>executeScript</code> runs.</p>
+    <ol>
+      <li>Selenium sends <code>POST /session/{sessionId}/execute/sync</code> with your script text.</li>
+      <li>The browser runs the script inside the open page, as if the page's own code ran it. So it sees the page's origin and its storage.</li>
+      <li>If the script has a <code>return</code>, the value comes back to Java. Without <code>return</code>, you get <code>null</code>.</li>
+    </ol>
+    <p><b>Passing values in.</b> Write <code>arguments[0]</code>, <code>arguments[1]</code> in the script, and pass the Java values after the script. Selenium puts them in safely, so quotes inside a value cannot break the script.</p>
+<pre><code>js.executeScript("localStorage.setItem(arguments[0], arguments[1]);", "lang", "te");</code></pre>
+    <p><b>What types come back.</b> Selenium turns the JavaScript value into a Java object.</p>
+    <table>
+      <tr><th>JavaScript value</th><th>Java object</th></tr>
+      <tr><td>A string</td><td><code>String</code></td></tr>
+      <tr><td>A whole number, such as <code>2</code></td><td><code>Long</code></td></tr>
+      <tr><td>A number with a fraction</td><td><code>Double</code></td></tr>
+      <tr><td><code>true</code> or <code>false</code></td><td><code>Boolean</code></td></tr>
+      <tr><td><code>null</code>, or no <code>return</code></td><td><code>null</code></td></tr>
+      <tr><td>An array</td><td><code>List&lt;Object&gt;</code></td></tr>
+      <tr><td>An object</td><td><code>Map&lt;String, Object&gt;</code></td></tr>
+    </table>
+    <p>The program proves the first, second and fifth rows. Output line 20 shows that <code>localStorage.length</code> came back as a <code>Long</code>. Casting it to <code>Integer</code> throws <code>ClassCastException</code>, as the lines under it show. When you need an <code>int</code>, cast to <code>Number</code> and call <code>intValue()</code>.</p>
+    <p><b>The page must be on the right origin.</b> The script runs in the open page, so it reads that origin's storage. On the empty start page <code>data:,</code>, Chrome does not allow storage at all. The lines under output line 9 show the error.</p>
+
+    <h3>8.2 Every storage operation from Java</h3>
+<pre><code>JavascriptExecutor js = (JavascriptExecutor) driver;
+driver.get(baseUrl + "/");                                          // be on the origin first
+
+js.executeScript("localStorage.setItem(arguments[0], arguments[1]);", "lang", "te");
+js.executeScript("localStorage.setItem('cart', JSON.stringify({items: 2}));");  // object as JSON text
+
+String lang  = (String) js.executeScript("return localStorage.getItem('lang');");   // "te"
+String cart  = (String) js.executeScript("return localStorage.getItem('cart');");   // "{\"items\":2}"
+long count   = ((Number) js.executeScript("return localStorage.length;")).longValue();
+String first = (String) js.executeScript("return localStorage.key(0);");
+
+js.executeScript("localStorage.removeItem('lang');");
+js.executeScript("localStorage.clear();");
+
+js.executeScript("sessionStorage.setItem('step', '3');");           // same methods, one tab only</code></pre>
+    <p><code>JSON.stringify</code> is a JavaScript function that turns an object into JSON text. Storage keeps only strings, so an object must be turned into text before it is stored. To get the object back in JavaScript, use <code>JSON.parse</code>.</p>
+    <p>You will also see <code>window.localStorage</code> in code, as in Section 16. <code>window</code> is the main JavaScript object of a tab. <code>window.localStorage</code> and <code>localStorage</code> are the same thing.</p>
+    <p><b>Writing storage does not change the page that is already shown.</b> Pages usually read storage once, when they load. Output lines 28 and 29 show this. The token was in storage, but the page said "Please log in" until it was reloaded.</p>
+  </section>
+
+  <section><h2>9. A complete program</h2>
+    <p>Cookies belong to a website. So the program needs a real web address that starts with <code>http://</code>. A page opened from a file has no host, and the empty start page <code>data:,</code> cannot hold cookies or storage. The program therefore starts its own small web server.</p>
+    <p><b>The server.</b> Java includes a simple web server in the package <code>com.sun.net.httpserver</code>. It is part of the standard JDK, so nothing extra is needed.</p>
+    <ul>
+      <li><code>HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)</code> creates the server. <code>127.0.0.1</code> is the address that always means "this computer". It is also called <b>loopback</b>, because the request never leaves the machine. Port <code>0</code> means "pick any free port". The last <code>0</code> means "use the default queue size for waiting requests".</li>
+      <li><code>server.getAddress().getPort()</code> tells which port was picked. The port changes on every run.</li>
+      <li><code>createContext("/", CookiesStorageDemo::handle)</code> sends every request, for every path, to the method <code>handle</code>.</li>
+      <li><code>server.start()</code> starts it in the background. <code>server.stop(0)</code> stops it at the end.</li>
+    </ul>
+    <p>The server has six pages.</p>
+    <ul>
+      <li><code>/login</code> logs alice in. Its response has two <code>Set-Cookie</code> headers: <code>session_id=S-1001; Path=/; HttpOnly; SameSite=Lax</code> and <code>theme=dark; Path=/; Max-Age=3600</code>.</li>
+      <li><code>/account</code> reads the <code>Cookie</code> header that the browser sent. If <code>session_id</code> is a known id, it shows "Welcome alice" or "Welcome bob". Otherwise it shows "Please log in". It is a server-rendered page (Section 4).</li>
+      <li><code>/app</code> works like a single-page app. Its JavaScript reads <code>auth_token</code> from <code>localStorage</code> when the page loads, and shows "Welcome alice" only for the token <code>T-alice</code>.</li>
+      <li><code>/api/login</code> is a login API. An <b>API</b> is an address that programs call instead of people. It returns data, not a page. This one sets bob's session cookie, <code>S-2002</code>, for whoever calls it.</li>
+      <li><code>/logout</code> makes the server forget the session id it receives. It also deletes the browser's cookie with <code>Max-Age=0</code>, which means "expire now".</li>
+      <li>Every other path, such as <code>/shop/cart</code>, shows a plain page.</li>
+    </ul>
+    <p>The program then uses two WebDriver sessions. The first logs in through the server and reads the cookies. The second starts empty and logs in by cookie, by token and by API. Each numbered output line proves one point from Sections 2 to 8. It needs Java 17 or newer and <code>selenium-java</code> in <code>pom.xml</code>. It needs no internet.</p>
+<pre data-file="CookiesStorageDemo.java" data-run="cookies-storage"><code>import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.openqa.selenium.By;
+import org.openqa.selenium.Cookie;
+import org.openqa.selenium.InvalidCookieDomainException;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebDriverException;
+import org.openqa.selenium.WindowType;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+
+public class CookiesStorageDemo {
+
+    // The sessions the server knows: session id -&gt; user name. /logout removes one.
+    static final Map&lt;String, String&gt; SESSIONS =
+            new ConcurrentHashMap&lt;&gt;(Map.of("S-1001", "alice", "S-2002", "bob"));
+
+    public static void main(String[] args) throws Exception {
+        // Block 1: start a tiny web server on this machine, on a free port.
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", CookiesStorageDemo::handle);
+        server.start();
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        try {
+            run(base);
+        } finally {
+            server.stop(0);                            // stop the server even when a step fails
+        }
+    }
+
+    static void run(String base) throws Exception {
+        Cookie saved;
+        WebDriver driver = newDriver();
+        try {
+            // Block 2: log in through the server, then read the cookies it set.
+            driver.get(base + "/account");
+            System.out.println("1.  /account before login     -&gt; " + message(driver));
+            driver.get(base + "/login");               // the server answers with two Set-Cookie headers
+            driver.get(base + "/account");
+            System.out.println("2.  /account after /login     -&gt; " + message(driver));
+
+            Set&lt;Cookie&gt; all = driver.manage().getCookies();
+            System.out.println("3.  getCookies()              -&gt; " + names(all));
+
+            Cookie session = driver.manage().getCookieNamed("session_id");
+            System.out.println("4.  session_id                -&gt; value " + session.getValue()
+                    + ", domain " + session.getDomain() + ", path " + session.getPath()
+                    + ", expiry " + session.getExpiry());
+            System.out.println("    flags                     -&gt; httpOnly " + session.isHttpOnly()
+                    + ", secure " + session.isSecure() + ", sameSite " + session.getSameSite());
+
+            Cookie theme = driver.manage().getCookieNamed("theme");
+            long minutes = Math.round((theme.getExpiry().getTime() - System.currentTimeMillis()) / 60000.0);
+            System.out.println("5.  theme                     -&gt; value " + theme.getValue()
+                    + ", expires in about " + minutes + " minutes, httpOnly " + theme.isHttpOnly()
+                    + ", sameSite " + theme.getSameSite());
+            System.out.println("6.  getCookieNamed(\"nope\")    -&gt; " + driver.manage().getCookieNamed("nope"));
+
+            // Block 3: page JavaScript cannot see the HttpOnly cookie. Selenium could (line 3).
+            JavascriptExecutor js = (JavascriptExecutor) driver;
+            System.out.println("7.  document.cookie           -&gt; \"" + js.executeScript("return document.cookie;") + "\"");
+
+            // Block 4: what Cookie.equals compares.
+            System.out.println("8.  equals: same name and value, other path -&gt; "
+                    + new Cookie("theme", "dark", "/other").equals(theme)
+                    + "; same name, other value -&gt; " + new Cookie("theme", "x").equals(theme));
+
+            saved = session;                           // a plain Java object; it survives quit()
+        } finally {
+            driver.quit();
+        }
+
+        // Block 5: a brand-new browser session.
+        driver = newDriver();
+        try {
+            try {
+                driver.manage().addCookie(new Cookie("session_id", saved.getValue()));
+            } catch (InvalidCookieDomainException e) {
+                System.out.println("9.  addCookie before any page -&gt; " + e.getClass().getSimpleName()
+                        + " on " + driver.getCurrentUrl());
+                System.out.println("    message: " + firstLine(e));
+            }
+            try {
+                ((JavascriptExecutor) driver).executeScript("return localStorage.length;");
+            } catch (WebDriverException e) {
+                System.out.println("    localStorage on data:,    -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + firstLine(e));
+            }
+            driver.get(base + "/account");
+            System.out.println("10. new session on /account   -&gt; " + driver.manage().getCookies().size()
+                    + " cookies, page says: " + message(driver));
+
+            // Block 6: login by cookie.
+            Cookie restored = new Cookie.Builder(saved.getName(), saved.getValue())
+                    .path("/")
+                    .isHttpOnly(true)
+                    .sameSite("Lax")
+                    .build();
+            driver.manage().addCookie(restored);
+            driver.navigate().refresh();
+            Cookie back = driver.manage().getCookieNamed("session_id");
+            System.out.println("11. addCookie + refresh       -&gt; " + message(driver)
+                    + " (stored domain " + back.getDomain() + ", httpOnly " + back.isHttpOnly() + ")");
+
+            // Block 7: a cookie for another domain.
+            try {
+                driver.manage().addCookie(new Cookie.Builder("promo", "1").domain("example.com").build());
+            } catch (InvalidCookieDomainException e) {
+                System.out.println("12. cookie for example.com    -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + firstLine(e));
+            }
+            // Selenium's own check, Cookie.validate(), runs in Java before anything is sent.
+            try {
+                driver.manage().addCookie(new Cookie.Builder("promo", "1").domain("127.0.0.1:8080").build());
+                System.out.println("    domain 127.0.0.1:8080     -&gt; accepted, stored domain "
+                        + driver.manage().getCookieNamed("promo").getDomain());
+                driver.manage().deleteCookieNamed("promo");
+            } catch (RuntimeException e) {
+                System.out.println("    domain with a port        -&gt; " + e.getClass().getSimpleName() + ": " + firstLine(e));
+            }
+            try {
+                driver.manage().addCookie(new Cookie("bad;name", "1"));
+                System.out.println("    name with a semicolon     -&gt; accepted");
+            } catch (RuntimeException e) {
+                System.out.println("    name with a semicolon     -&gt; " + e.getClass().getSimpleName() + ": " + firstLine(e));
+            }
+
+            // Block 8: the path decides where a cookie is visible.
+            driver.manage().addCookie(new Cookie.Builder("cart", "3-items").path("/shop").build());
+            System.out.println("13. cart (path /shop) on /account   -&gt; " + driver.manage().getCookieNamed("cart"));
+            driver.get(base + "/shop/cart");
+            System.out.println("14. cart (path /shop) on /shop/cart -&gt; " + driver.manage().getCookieNamed("cart").getValue());
+            // A second cart cookie: same name and value, path "/".
+            driver.manage().addCookie(new Cookie.Builder("cart", "3-items").path("/").build());
+            System.out.println("    two carts, paths / and /shop -&gt; document.cookie \""
+                    + ((JavascriptExecutor) driver).executeScript("return document.cookie;")
+                    + "\", getCookies() holds " + countNamed(driver, "cart") + " cart");
+            driver.manage().deleteCookieNamed("cart");
+            System.out.println("    after deleteCookieNamed(\"cart\") -&gt; " + countNamed(driver, "cart") + " cart left");
+            driver.get(base + "/account");
+
+            // Block 9: Secure and SameSite=None on http://127.0.0.1.
+            try {
+                driver.manage().addCookie(new Cookie.Builder("secure_one", "1").isSecure(true).build());
+                System.out.println("15. Secure cookie on http     -&gt; accepted, read back: "
+                        + (driver.manage().getCookieNamed("secure_one") != null));
+            } catch (WebDriverException e) {
+                System.out.println("15. Secure cookie on http     -&gt; " + e.getClass().getSimpleName() + ": " + firstLine(e));
+            }
+            try {
+                driver.manage().addCookie(new Cookie.Builder("cross_site", "1").sameSite("None").build());
+                System.out.println("16. SameSite=None, no Secure  -&gt; accepted, read back: "
+                        + (driver.manage().getCookieNamed("cross_site") != null));
+            } catch (WebDriverException e) {
+                System.out.println("16. SameSite=None, no Secure  -&gt; " + e.getClass().getSimpleName() + ": " + firstLine(e));
+            }
+            try {
+                driver.manage().addCookie(new Cookie.Builder("bad_case", "1").sameSite("lax").build());
+                System.out.println("    sameSite(\"lax\") lower case -&gt; accepted");
+            } catch (WebDriverException e) {
+                System.out.println("    sameSite(\"lax\") lower case -&gt; " + e.getClass().getSimpleName() + ": " + firstLine(e));
+            }
+
+            // Block 10: delete one cookie, then all.
+            System.out.println("17. cookies on /account now   -&gt; " + names(driver.manage().getCookies()));
+            driver.manage().deleteCookieNamed("session_id");
+            driver.manage().deleteCookieNamed("does-not-exist");     // no exception
+            driver.navigate().refresh();
+            System.out.println("18. deleteCookieNamed + refresh -&gt; " + message(driver)
+                    + ", left " + names(driver.manage().getCookies()));
+
+            // Block 11: web storage through JavaScript.
+            JavascriptExecutor js = (JavascriptExecutor) driver;
+            js.executeScript("localStorage.setItem(arguments[0], arguments[1]);", "lang", "te");
+            js.executeScript("localStorage.setItem('cart', JSON.stringify({items: 2}));");
+            js.executeScript("sessionStorage.setItem('step', '3');");
+            System.out.println("19. localStorage lang, cart   -&gt; " + js.executeScript("return localStorage.getItem('lang');")
+                    + ", " + js.executeScript("return localStorage.getItem('cart');"));
+            Object length = js.executeScript("return localStorage.length;");
+            System.out.println("20. localStorage.length       -&gt; " + length + " (Java type " + length.getClass().getSimpleName() + ")");
+            try {
+                Integer wrong = (Integer) js.executeScript("return localStorage.length;");
+            } catch (ClassCastException e) {
+                System.out.println("    cast to Integer           -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage());
+            }
+            System.out.println("21. sessionStorage step       -&gt; " + js.executeScript("return sessionStorage.getItem('step');")
+                    + ", missing key -&gt; " + js.executeScript("return localStorage.getItem('nope');"));
+
+            driver.manage().deleteAllCookies();
+            System.out.println("22. after deleteAllCookies    -&gt; cookies " + driver.manage().getCookies().size()
+                    + ", localStorage lang " + js.executeScript("return localStorage.getItem('lang');")
+                    + ", sessionStorage step " + js.executeScript("return sessionStorage.getItem('step');"));
+
+            // Block 12: a second tab on the same site.
+            String firstTab = driver.getWindowHandle();
+            driver.switchTo().newWindow(WindowType.TAB);
+            driver.get(base + "/account");
+            System.out.println("23. new tab                   -&gt; sessionStorage step " + js.executeScript("return sessionStorage.getItem('step');")
+                    + ", localStorage lang " + js.executeScript("return localStorage.getItem('lang');"));
+            driver.close();
+            driver.switchTo().window(firstTab);
+            System.out.println("24. back in the first tab     -&gt; sessionStorage step " + js.executeScript("return sessionStorage.getItem('step');"));
+
+            js.executeScript("localStorage.removeItem('lang');");
+            System.out.println("25. after removeItem('lang')  -&gt; lang " + js.executeScript("return localStorage.getItem('lang');")
+                    + ", length " + js.executeScript("return localStorage.length;"));
+            js.executeScript("localStorage.clear(); sessionStorage.clear();");
+            System.out.println("26. after clear()             -&gt; localStorage.length " + js.executeScript("return localStorage.length;")
+                    + ", sessionStorage.length " + js.executeScript("return sessionStorage.length;"));
+
+            // Block 13: login by a token in localStorage.
+            driver.get(base + "/app");
+            System.out.println("27. /app without token        -&gt; " + message(driver));
+            js.executeScript("localStorage.setItem('auth_token', 'T-alice');");
+            System.out.println("28. token set, no refresh     -&gt; " + message(driver));
+            driver.navigate().refresh();
+            System.out.println("29. token set, after refresh  -&gt; " + message(driver));
+
+            // Block 14: login through the API with Java's HTTP client, then inject the cookie.
+            HttpResponse&lt;String&gt; response = HttpClient.newHttpClient().send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/login?user=bob"))
+                            .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            String setCookie = response.headers().firstValue("Set-Cookie").orElseThrow();
+            String sid = setCookie.split(";")[0].split("=", 2)[1];
+            driver.get(base + "/account");
+            driver.manage().addCookie(new Cookie.Builder("session_id", sid).isHttpOnly(true).build());
+            driver.navigate().refresh();
+            System.out.println("30. API Set-Cookie            -&gt; " + setCookie);
+            System.out.println("    injected " + sid + " + refresh -&gt; " + message(driver));
+
+            // Block 15: does logout end the session on the server?
+            String oldSid = driver.manage().getCookieNamed("session_id").getValue();
+            driver.get(base + "/logout");              // the server forgets the id and deletes the cookie
+            System.out.println("31. after /logout             -&gt; session_id cookie "
+                    + (driver.manage().getCookieNamed("session_id") == null ? "gone" : "still there"));
+            driver.manage().addCookie(new Cookie.Builder("session_id", oldSid).isHttpOnly(true).build());
+            driver.get(base + "/account");
+            System.out.println("    old " + oldSid + " added back -&gt; " + message(driver));
+        } finally {
+            driver.quit();
+        }
+    }
+
+    // ---- the web server ----
+    static void handle(HttpExchange exchange) throws IOException {
+        String path = exchange.getRequestURI().getPath();
+        String cookieHeader = exchange.getRequestHeaders().getFirst("Cookie");   // what the browser sent
+        String inner;
+        switch (path) {
+            case "/login" -&gt; {
+                exchange.getResponseHeaders().add("Set-Cookie", "session_id=S-1001; Path=/; HttpOnly; SameSite=Lax");
+                exchange.getResponseHeaders().add("Set-Cookie", "theme=dark; Path=/; Max-Age=3600");
+                inner = "&lt;p id='msg'&gt;Logged in as alice&lt;/p&gt;";
+            }
+            case "/api/login" -&gt; {
+                exchange.getResponseHeaders().add("Set-Cookie", "session_id=S-2002; Path=/; HttpOnly; SameSite=Lax");
+                inner = "&lt;p id='msg'&gt;ok&lt;/p&gt;";
+            }
+            case "/logout" -&gt; {
+                String sid = cookieValue(cookieHeader, "session_id");
+                if (sid != null) {
+                    SESSIONS.remove(sid);              // the server forgets this session
+                }
+                exchange.getResponseHeaders().add("Set-Cookie", "session_id=; Path=/; Max-Age=0");
+                inner = "&lt;p id='msg'&gt;Logged out&lt;/p&gt;";
+            }
+            case "/account" -&gt; {
+                String sid = cookieValue(cookieHeader, "session_id");
+                String user = sid == null ? null : SESSIONS.get(sid);
+                inner = "&lt;p id='msg'&gt;" + (user == null ? "Please log in" : "Welcome " + user) + "&lt;/p&gt;";
+            }
+            case "/app" -&gt; inner = "&lt;p id='msg'&gt;&lt;/p&gt;&lt;script&gt;"
+                    + "document.getElementById('msg').textContent ="
+                    + " localStorage.getItem('auth_token') === 'T-alice' ? 'Welcome alice' : 'Please log in';"
+                    + "&lt;/script&gt;";
+            default -&gt; inner = "&lt;p id='msg'&gt;Page " + path + "&lt;/p&gt;";
+        }
+        byte[] bytes = ("&lt;html&gt;&lt;body&gt;" + inner + "&lt;/body&gt;&lt;/html&gt;").getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
+        exchange.sendResponseHeaders(200, bytes.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+
+    static String cookieValue(String header, String name) {
+        if (header == null) {
+            return null;
+        }
+        for (String pair : header.split(";\\s*")) {
+            String[] parts = pair.split("=", 2);
+            if (parts[0].equals(name) &amp;&amp; parts.length == 2) {
+                return parts[1];
+            }
+        }
+        return null;
+    }
+
+    // ---- small helpers ----
+    static WebDriver newDriver() {
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new");
+        return new ChromeDriver(options);
+    }
+
+    static String message(WebDriver driver) {
+        return driver.findElement(By.id("msg")).getText();
+    }
+
+    static Set&lt;String&gt; names(Set&lt;Cookie&gt; cookies) {
+        Set&lt;String&gt; sorted = new TreeSet&lt;&gt;();
+        for (Cookie c : cookies) {
+            sorted.add(c.getName());
+        }
+        return sorted;
+    }
+
+    static long countNamed(WebDriver driver, String name) {
+        return driver.manage().getCookies().stream().filter(c -&gt; c.getName().equals(name)).count();
+    }
+
+    static String firstLine(Exception e) {
+        return e.getMessage().split("\n")[0];
+    }
+}</code></pre>
+    <p>Run it from the Maven project of Chapter 2.2.</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=CookiesStorageDemo</code></pre>
+    <p>What it prints:</p>
+<pre data-output="cookies-storage" data-main="CookiesStorageDemo"><code class="bash">1.  /account before login     -&gt; Please log in
+2.  /account after /login     -&gt; Welcome alice
+3.  getCookies()              -&gt; [session_id, theme]
+4.  session_id                -&gt; value S-1001, domain 127.0.0.1, path /, expiry null
+    flags                     -&gt; httpOnly true, secure false, sameSite Lax
+5.  theme                     -&gt; value dark, expires in about 60 minutes, httpOnly false, sameSite Lax
+6.  getCookieNamed("nope")    -&gt; null
+7.  document.cookie           -&gt; "theme=dark"
+8.  equals: same name and value, other path -&gt; true; same name, other value -&gt; false
+9.  addCookie before any page -&gt; InvalidCookieDomainException on data:,
+    message: invalid cookie domain
+    localStorage on data:,    -&gt; WebDriverException
+    message: &lt;unknown&gt;: Failed to read the 'localStorage' property from 'Window': Storage is disabled inside 'data:' URLs.
+10. new session on /account   -&gt; 0 cookies, page says: Please log in
+11. addCookie + refresh       -&gt; Welcome alice (stored domain 127.0.0.1, httpOnly true)
+12. cookie for example.com    -&gt; InvalidCookieDomainException
+    message: invalid cookie domain: Cookie 'domain' mismatch
+    domain 127.0.0.1:8080     -&gt; accepted, stored domain 127.0.0.1
+    name with a semicolon     -&gt; IllegalArgumentException: Cookie names cannot contain a ';': bad;name
+13. cart (path /shop) on /account   -&gt; null
+14. cart (path /shop) on /shop/cart -&gt; 3-items
+    two carts, paths / and /shop -&gt; document.cookie "cart=3-items; cart=3-items", getCookies() holds 1 cart
+    after deleteCookieNamed("cart") -&gt; 0 cart left
+15. Secure cookie on http     -&gt; accepted, read back: true
+16. SameSite=None, no Secure  -&gt; UnableToSetCookieException: unable to set cookie
+    sameSite("lax") lower case -&gt; InvalidArgumentException: invalid argument: invalid 'sameSite'
+17. cookies on /account now   -&gt; [secure_one, session_id]
+18. deleteCookieNamed + refresh -&gt; Please log in, left [secure_one]
+19. localStorage lang, cart   -&gt; te, {"items":2}
+20. localStorage.length       -&gt; 2 (Java type Long)
+    cast to Integer           -&gt; ClassCastException
+    message: class java.lang.Long cannot be cast to class java.lang.Integer (java.lang.Long and java.lang.Integer are in module java.base of loader 'bootstrap')
+21. sessionStorage step       -&gt; 3, missing key -&gt; null
+22. after deleteAllCookies    -&gt; cookies 0, localStorage lang te, sessionStorage step 3
+23. new tab                   -&gt; sessionStorage step null, localStorage lang te
+24. back in the first tab     -&gt; sessionStorage step 3
+25. after removeItem('lang')  -&gt; lang null, length 1
+26. after clear()             -&gt; localStorage.length 0, sessionStorage.length 0
+27. /app without token        -&gt; Please log in
+28. token set, no refresh     -&gt; Please log in
+29. token set, after refresh  -&gt; Welcome alice
+30. API Set-Cookie            -&gt; session_id=S-2002; Path=/; HttpOnly; SameSite=Lax
+    injected S-2002 + refresh -&gt; Welcome bob
+31. after /logout             -&gt; session_id cookie gone
+    old S-2002 added back -&gt; Please log in</code></pre>
+    <p>This output was copied from a real run with Selenium 4.52.0 and headless Chrome 158 on Linux. The port number does not appear in the output, so the output is the same on every run. The "about 60 minutes" in line 5 can show 59 on a slow machine.</p>
+    <p><b>Other browsers.</b> The <code>driver.manage()</code> methods are the same in every driver. The browser's own checks can differ, for example the SameSite value reported for a cookie without one, or Secure cookies on localhost. To check, run the same program with <code>new FirefoxDriver()</code>. That was not done for this chapter.</p>
+  </section>
+
+  <section><h2>10. Code details explained</h2>
+    <h3>The Java syntax first</h3>
+    <ul>
+      <li><b>The method reference.</b> <code>CookiesStorageDemo::handle</code> means "use the method <code>handle</code> of this class". The server calls it once for every request. It is short for the lambda <code>exchange -&gt; handle(exchange)</code>.</li>
+      <li><b>HttpExchange.</b> The server passes one <code>HttpExchange</code> object per request. It holds both the request and the response. The handler uses it in five steps.
+        <ol>
+          <li><code>getRequestURI().getPath()</code> gives the path, such as <code>/account</code>.</li>
+          <li><code>getRequestHeaders().getFirst("Cookie")</code> gives the <code>Cookie</code> header that the browser sent, or <code>null</code> if there is none.</li>
+          <li><code>getResponseHeaders().add("Set-Cookie", ...)</code> adds a header to the answer.</li>
+          <li><code>sendResponseHeaders(200, length)</code> sends the status 200 and the size of the body.</li>
+          <li>The body is written to <code>getResponseBody()</code>.</li>
+        </ol>
+      </li>
+      <li><b>Reading the Cookie header.</b> <code>cookieValue</code> splits a header such as <code>session_id=S-1001; theme=dark</code> into pairs. <code>split(";\\s*")</code> splits at each semicolon. In this pattern, <code>\\s*</code> means "any number of spaces", so the space after each semicolon is removed too.</li>
+      <li><b>The switch with arrows.</b> <code>case "/login" -&gt; { ... }</code> runs only that block. There is no fall-through to the next case, so no <code>break</code> is needed. This form was added in Java 14.</li>
+      <li><b>try with resources.</b> <code>try (OutputStream out = ...) { ... }</code> closes the stream automatically at the end of the block. Closing it finishes the response.</li>
+      <li><b>The sessions map, and null.</b> <code>SESSIONS</code> is a <code>ConcurrentHashMap</code>, a map that several threads can change safely. A <b>thread</b> is one path of work inside a program, and the JDK server answers requests on its own threads. <code>/logout</code> removes an entry, so the map must allow changes. Calling <code>get(null)</code> on this map throws <code>NullPointerException</code>. A request with no cookie gives a <code>null</code> session id, so the handler checks for <code>null</code> first. If a server handler throws, the JDK server does not print the error. The browser just gets a broken page, and your next <code>findElement</code> fails. Check the handler first when that happens.</li>
+      <li><b>run(base) inside try and finally.</b> If a step failed and the server kept running on its threads, Java would not exit. The <code>finally</code> block in <code>main</code> stops the server in every case.</li>
+      <li><b>HttpClient.</b> <code>java.net.http.HttpClient</code> is Java's own client for HTTP requests. It sends a request without a browser. <code>HttpRequest.newBuilder(URI)</code> builds the request, <code>.POST(BodyPublishers.noBody())</code> makes it a POST with an empty body, and <code>send(...)</code> returns an <code>HttpResponse</code>. <code>response.headers().firstValue("Set-Cookie")</code> reads one header. It returns an <code>Optional</code>, which is a box that holds one value or is empty. <code>orElseThrow()</code> takes the value out, or throws if the box is empty.</li>
+      <li><b>Splitting the header.</b> <code>setCookie.split(";")[0]</code> gives <code>session_id=S-2002</code>. <code>.split("=", 2)[1]</code> gives <code>S-2002</code>. The <code>2</code> means "split into at most two parts", so an <code>=</code> inside the value would stay in the value.</li>
+      <li><b>Headless.</b> <code>--headless=new</code> runs Chrome without a window. Cookies and storage behave the same.</li>
+      <li><b>The message line.</b> <code>firstLine(e)</code> prints only the first line of an exception message. The other lines hold session details.</li>
+    </ul>
+
+    <h3>Each output line</h3>
+    <p><b>Lines 1 and 2 show HTTP forgetting, and the cookie fixing it.</b> Before <code>/login</code>, the browser had no cookie, so <code>/account</code> said "Please log in". The <code>/login</code> response set the cookie. On the next request, the browser sent <code>Cookie: session_id=S-1001</code> by itself, and the server answered "Welcome alice".</p>
+    <p><b>Line 3 shows that Selenium sees every cookie.</b> <code>getCookies()</code> returned both cookies, including the HttpOnly <code>session_id</code>.</p>
+    <p><b>Line 4 shows the fields of the login cookie.</b></p>
+    <ul>
+      <li>The domain is <code>127.0.0.1</code>, with no dot. The server sent no Domain attribute, so this is a host-only cookie.</li>
+      <li>The path is <code>/</code>, from <code>Path=/</code>.</li>
+      <li>The expiry is <code>null</code>. The server sent no <code>Max-Age</code>, so this is a session cookie.</li>
+      <li><code>httpOnly true</code>, <code>secure false</code> and <code>sameSite Lax</code> match the <code>Set-Cookie</code> header.</li>
+    </ul>
+    <p><b>Line 5 shows a persistent cookie.</b> <code>theme</code> was set with <code>Max-Age=3600</code>, so <code>getExpiry()</code> returned a date about 60 minutes ahead. It had no SameSite attribute, and Chrome reported <code>Lax</code>.</p>
+    <p><b>Line 6 shows a missing cookie.</b> <code>getCookieNamed("nope")</code> returned <code>null</code>. It did not throw.</p>
+    <p><b>Line 7 shows HttpOnly at work.</b> The page's own JavaScript, <code>document.cookie</code>, returned only <code>theme=dark</code>. The HttpOnly <code>session_id</code> was hidden from it. In line 3, Selenium saw both. Note also that <code>document.cookie</code> gives only names and values, with no attributes.</p>
+    <p><b>Line 8 shows what <code>equals</code> compares.</b> Same name and value with another path gave <code>true</code>. Same name with another value gave <code>false</code>. So equality uses the name and the value only.</p>
+    <p><b>Line 9 shows the first rule of addCookie.</b> The new session was on <code>data:,</code>. That page has no host, so <code>addCookie</code> threw <code>InvalidCookieDomainException</code> with the message <code>invalid cookie domain</code>. The two lines under it show that storage does not work there either. Chrome threw a <code>WebDriverException</code> whose message says <code>Storage is disabled inside 'data:' URLs</code>.</p>
+    <p><b>Line 10 shows that a new WebDriver session starts empty.</b> On <code>/account</code>, the new browser had 0 cookies, and the page said "Please log in". A <b>browser profile</b> is the folder where the browser keeps cookies, storage, history and settings. Chrome starts each Selenium session with a fresh, temporary profile, so nothing from the first session was there.</p>
+    <p><b>Line 11 shows login by cookie.</b> The program built a cookie with the saved value, <code>S-1001</code>, and added it. After <code>refresh()</code>, the browser sent it, and the page said "Welcome alice". No form was used. The stored cookie got the host <code>127.0.0.1</code> as its domain, and it kept <code>httpOnly true</code>.</p>
+    <p><b>Line 12 shows the domain rule.</b> A cookie for <code>example.com</code> while the page is on <code>127.0.0.1</code> threw <code>InvalidCookieDomainException</code>. This time the message adds <code>Cookie 'domain' mismatch</code>.</p>
+    <p>The two lines under it show Selenium's own Java check. <code>.domain("127.0.0.1:8080")</code> was accepted, because the builder removed the port, and the cookie was stored for <code>127.0.0.1</code>. The program deleted it right away. A name with a semicolon was stopped in Java with <code>IllegalArgumentException</code>, before any message went to the browser.</p>
+    <p><b>Lines 13 and 14 show the path rule.</b> The <code>cart</code> cookie has path <code>/shop</code>. On <code>/account</code>, <code>getCookieNamed("cart")</code> returned <code>null</code>. On <code>/shop/cart</code>, it returned the value. The cookie existed the whole time. It was just not visible from <code>/account</code>.</p>
+    <p>The two lines under line 14 show a trap. The program added a second <code>cart</code> cookie with the same value and path <code>/</code>. The page's <code>document.cookie</code> listed two carts. <code>getCookies()</code> held only one, because its <code>HashSet</code> treats the two as equal (Section 7.1). One <code>deleteCookieNamed("cart")</code> then removed both.</p>
+    <p><b>Line 15 shows Secure on localhost.</b> A Secure cookie on <code>http://127.0.0.1</code> was accepted and could be read back. Chrome treats the local machine as safe.</p>
+    <p><b>Line 16 shows two SameSite errors.</b> <code>SameSite=None</code> without Secure threw <code>UnableToSetCookieException</code> with the message <code>unable to set cookie</code>. The lower-case <code>"lax"</code> threw <code>InvalidArgumentException</code> with the message <code>invalid argument: invalid 'sameSite'</code>.</p>
+    <p><b>Line 17 shows what is visible on <code>/account</code> now.</b> It shows <code>secure_one</code> and <code>session_id</code>. Both <code>cart</code> cookies were deleted. The two refused cookies were never stored.</p>
+    <p><b>Line 18 shows logout by deleting a cookie.</b> After <code>deleteCookieNamed("session_id")</code> and a refresh, the page said "Please log in". Deleting <code>does-not-exist</code> right before it threw nothing.</p>
+    <p><b>Lines 19 to 21 show storage reads.</b> <code>getItem</code> returned the strings that were stored. The object <code>{items: 2}</code> came back as the JSON text <code>{"items":2}</code>. <code>length</code> came back as a <code>Long</code>, and a cast to <code>Integer</code> threw <code>ClassCastException</code>. A missing key returned <code>null</code>.</p>
+    <p><b>Line 22 shows that deleteAllCookies leaves storage alone.</b> The cookie count dropped to 0, but <code>lang</code> and <code>step</code> were still there.</p>
+    <p><b>Lines 23 and 24 show the tab rule.</b> <code>switchTo().newWindow(WindowType.TAB)</code> opened a new tab and moved Selenium into it (Chapter 6.2). On the same site, <code>sessionStorage</code> had no <code>step</code>, but <code>localStorage</code> had <code>lang</code>. Back in the first tab, <code>step</code> was still <code>3</code>. So <code>localStorage</code> is shared by tabs, and <code>sessionStorage</code> belongs to one tab.</p>
+    <p><b>Lines 25 and 26 show removing.</b> <code>removeItem('lang')</code> deleted one key, so the length dropped from 2 to 1. <code>clear()</code> emptied both storages.</p>
+    <p><b>Lines 27 to 29 show login by token, and the timing rule.</b> Without a token, <code>/app</code> said "Please log in". After <code>setItem('auth_token', 'T-alice')</code>, it still said "Please log in", because the page had read storage when it loaded. After <code>refresh()</code>, the page read the token again and said "Welcome alice".</p>
+    <p><b>Line 30 shows login by API, then inject.</b> Java's <code>HttpClient</code> called <code>/api/login</code> without a browser. The response had a <code>Set-Cookie</code> header with bob's session id. The program copied the id into the browser with <code>addCookie</code>, refreshed, and the page said "Welcome bob".</p>
+    <p><b>Line 31 shows that logout ends the session on the server.</b> After <code>/logout</code>, the browser's <code>session_id</code> cookie was gone. Then the program added the old id, <code>S-2002</code>, back into the browser. The page still said "Please log in", because the server had forgotten that id. This is how you test that logout really works (Section 14.8).</p>
+  </section>
+
+  <section><h2>11. Comparisons</h2>
+    <h3>11.1 Cookie vs localStorage vs sessionStorage</h3>
+    <table>
+      <tr><th>Point</th><th>Cookie</th><th><code>localStorage</code></th><th><code>sessionStorage</code></th></tr>
+      <tr><td>Sent to the server</td><td>Yes, with every matching request</td><td>Never by itself</td><td>Never by itself</td></tr>
+      <tr><td>Page JavaScript can read it</td><td>Yes, unless HttpOnly</td><td>Yes</td><td>Yes</td></tr>
+      <tr><td>Scope</td><td>Domain and path</td><td>Origin</td><td>Origin and one tab</td></tr>
+      <tr><td>Lifetime</td><td>Until expiry, or until the browser closes</td><td>Until deleted</td><td>Until the tab closes</td></tr>
+      <tr><td>Size</td><td>About 4 KB each</td><td>A few MB per origin</td><td>A few MB per origin</td></tr>
+      <tr><td>Selenium access</td><td><code>driver.manage()</code> methods</td><td><code>executeScript</code></td><td><code>executeScript</code></td></tr>
+      <tr><td>Cleared by <code>deleteAllCookies()</code></td><td>Yes, for the open site</td><td>No</td><td>No</td></tr>
+      <tr><td>Seen in a new tab of the same site</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+      <tr><td>Seen in a new WebDriver session</td><td>No</td><td>No</td><td>No</td></tr>
+    </table>
+    <p><b>Sent to the server.</b> This is the core difference. A server-rendered site, like <code>/account</code>, can only use cookies, because it sees only what arrives in the request. A single-page app, like <code>/app</code>, can use storage, because its own JavaScript reads it and adds it to its requests.</p>
+    <p><b>Page JavaScript can read it.</b> HttpOnly protects cookies from scripts. Storage has no such protection. That is why security teams prefer HttpOnly cookies for session ids.</p>
+    <p><b>Scope.</b> Cookies follow domain and path, and ignore the port. Storage follows the origin, which includes the scheme and the port. <code>sessionStorage</code> also follows the tab.</p>
+    <p><b>Lifetime.</b> A session cookie and <code>sessionStorage</code> are both short-lived, but on different triggers. One ends when the browser closes, the other when the tab closes.</p>
+    <p><b>Size.</b> These are general browser limits. They matter when an app stores a big cart or a long token. The program does not test them.</p>
+    <p><b>Selenium access.</b> Cookies have real WebDriver messages. Storage only has JavaScript.</p>
+    <p><b>Cleared by deleteAllCookies().</b> Output line 22 proves the "No" for both storages.</p>
+    <p><b>Seen in a new tab.</b> Output lines 23 and 24 prove the storage columns. Cookies are shared by all tabs of one browser, because there is one cookie store.</p>
+    <p><b>Seen in a new WebDriver session.</b> Output line 10 proves it for cookies. Each session gets a new temporary profile, so storage starts empty too.</p>
+
+    <h3>11.2 Ways to read and remove cookies</h3>
+    <table>
+      <tr><th>Method</th><th>Returns or removes</th><th>When nothing matches</th><th>Use it for</th></tr>
+      <tr><td><code>getCookies()</code></td><td>All cookies the open page can see</td><td>Empty set</td><td>Saving all cookies, debugging</td></tr>
+      <tr><td><code>getCookieNamed(name)</code></td><td>One cookie</td><td><code>null</code></td><td>Checking one known cookie</td></tr>
+      <tr><td><code>deleteCookieNamed(name)</code></td><td>Removes one cookie</td><td>Nothing happens</td><td>Testing "session lost"</td></tr>
+      <tr><td><code>deleteCookie(cookie)</code></td><td>Removes one cookie, by its name</td><td>Nothing happens</td><td>When you already hold the object</td></tr>
+      <tr><td><code>deleteAllCookies()</code></td><td>Removes all cookies the open page can see</td><td>Nothing happens</td><td>Partial cleanup on one site</td></tr>
+      <tr><td><code>driver.quit()</code> and a new driver</td><td>Everything: cookies of all sites, storage, tabs</td><td>Not applicable</td><td>A truly clean start for each test</td></tr>
+    </table>
+    <p><b>getCookies.</b> It is the full picture for the open page, never <code>null</code>.</p>
+    <p><b>getCookieNamed.</b> It is a filter over <code>getCookies</code> in Java. The <code>null</code> needs a check.</p>
+    <p><b>deleteCookieNamed and deleteCookie.</b> They do the same thing. The second only reads the name from the object.</p>
+    <p><b>deleteAllCookies.</b> It is limited to the open site. Other sites and both storages stay.</p>
+    <p><b>A new driver.</b> It is the only full reset. It costs a browser start, usually a second or two in headless mode.</p>
+
+    <h3>11.3 Selenium vs the page's own JavaScript</h3>
+    <table>
+      <tr><th>Point</th><th>Selenium cookie methods</th><th>Page JavaScript (<code>document.cookie</code>)</th></tr>
+      <tr><td>Sees HttpOnly cookies</td><td>Yes</td><td>No</td></tr>
+      <tr><td>Can create HttpOnly cookies</td><td>Yes</td><td>No</td></tr>
+      <tr><td>Sees the attributes</td><td>Yes, every getter</td><td>No, only <code>name=value</code> pairs</td></tr>
+      <tr><td>Works on the empty start page</td><td>No</td><td>No</td></tr>
+    </table>
+    <p><b>Sees HttpOnly cookies.</b> Output lines 3 and 7 prove it. Never check a login cookie with <code>document.cookie</code>. It will look missing.</p>
+    <p><b>Can create HttpOnly cookies.</b> Output line 11 shows a restored cookie with <code>httpOnly true</code>. A script in the page cannot do this.</p>
+    <p><b>Sees the attributes.</b> <code>document.cookie</code> is one string such as <code>"a=1; b=2"</code>. To check a path, expiry or flag, use Selenium.</p>
+    <p><b>Works on the empty start page.</b> Both need a page of the site. Line 9 shows the Selenium error.</p>
+  </section>
+
+  <section><h2>12. All the ways to skip the login form</h2>
+    <p>There are three ways, plus one rule that applies to all of them.</p>
+    <ol>
+      <li>Login by cookie: log in once, save the cookie, add it in later tests.</li>
+      <li>Login by a token in <code>localStorage</code>.</li>
+      <li>Login by API, then inject the result into the browser.</li>
+    </ol>
+    <p>One rule applies to all three. Keep at least one test that logs in through the real form. The shortcuts skip the login page, so they cannot find a bug in it.</p>
+    <p>Which way fits depends on how your app remembers the user. Log in once by hand, then look in Chrome DevTools. Press F12 and open the <b>Application</b> tab. The <b>Cookies</b> entry lists the cookies with all their attributes. The <b>Local storage</b> and <b>Session storage</b> entries list the storage keys. A session id in a cookie points to way 1 or 3. A token in local storage points to way 2.</p>
+
+    <h3>12.1 Login by cookie</h3>
+<pre><code>// Once: log in through the form and keep the cookie.
+Cookie saved = driver.manage().getCookieNamed("session_id");
+
+// In every later test, in a new browser:
+driver.get(baseUrl + "/robots.txt");                 // 1. open any cheap page of the site
+driver.manage().addCookie(new Cookie.Builder(saved.getName(), saved.getValue())
+        .path("/").isHttpOnly(true).sameSite("Lax").build());   // 2. add the cookie
+driver.get(baseUrl + "/account");                    // 3. now open the page under test</code></pre>
+    <p><b>How it works.</b> The server trusts whoever sends the session id (Section 2). Output line 11 proves this way.</p>
+    <p><b>Why a cheap page first.</b> <code>addCookie</code> needs a page of the site. If you open the protected page first, the app redirects to the login page, which wastes time and can set other cookies. A small page such as <code>/robots.txt</code>, a 404 page or a static image works. <code>robots.txt</code> is a small text file that most sites have for search engines.</p>
+    <p><b>Use it when</b> the app keeps the login in a cookie, and the server keeps sessions alive for the length of a test run.</p>
+    <p><b>Do not use it when</b> you test the login itself. Also not when the server ties the session to something the new browser does not have. Examples are the <b>IP address</b>, which is the network address of the machine, or a second cookie you did not copy.</p>
+    <p><b>Watch out.</b> Copy every cookie the login needs, not just the one you guess. Some apps need two, such as a session id and a CSRF token. A <b>CSRF token</b> is a random value that the server checks on forms to block cross-site requests. Copying all cookies from <code>getCookies()</code> is the safe default.</p>
+
+    <h3>12.2 Login by a token in localStorage</h3>
+<pre><code>driver.get(baseUrl + "/app");                        // be on the origin
+((JavascriptExecutor) driver).executeScript(
+        "localStorage.setItem(arguments[0], arguments[1]);", "auth_token", token);
+driver.navigate().refresh();                         // the app reads storage when it loads</code></pre>
+    <p><b>How it works.</b> Single-page apps often keep a token in <code>localStorage</code>. Their JavaScript reads it on start-up and sends it with each API call, in a request header such as <code>Authorization: Bearer &lt;token&gt;</code>. Put the token where the app looks, then reload. Output lines 27 to 29 prove this way.</p>
+    <p><b>Where the token comes from.</b> There are two common sources.</p>
+    <ul>
+      <li>After one real login in the run, read it from the browser with <code>(String) js.executeScript("return localStorage.getItem('auth_token');")</code>. Then set it in later tests.</li>
+      <li>Call the login API (Section 12.3). Many APIs return the token in a JSON body, such as <code>{"token":"..."}</code>. Read it with a JSON library such as Jackson (Chapter 6.3 of the Java track covers JSON).</li>
+    </ul>
+    <p><b>Use it when</b> DevTools shows the login token in local storage.</p>
+    <p><b>Do not use it when</b> the app uses an HttpOnly cookie. Then storage is not where the login lives.</p>
+    <p><b>Watch out.</b> Find the exact key and value shape from a real login. Some apps store a whole JSON object, such as <code>{"token":"...","expiresAt":...}</code>. Some keep the token in <code>sessionStorage</code> instead. Set it the same way, but remember that it is lost in a new tab. A few keep it in IndexedDB, a larger browser database that needs more JavaScript to write. Tokens expire, so get a fresh one in each run. Never commit a token to the repository. It is a password in practice.</p>
+
+    <h3>12.3 Login by API, then inject</h3>
+<pre><code>String form = "user=" + URLEncoder.encode("bob", StandardCharsets.UTF_8)
+        + "&amp;password=" + URLEncoder.encode(password, StandardCharsets.UTF_8);
+HttpResponse&lt;String&gt; response = HttpClient.newHttpClient().send(
+        HttpRequest.newBuilder(URI.create(baseUrl + "/api/login"))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form))
+                .build(),
+        HttpResponse.BodyHandlers.ofString());
+if (response.statusCode() &gt;= 400) {
+    throw new IllegalStateException("API login failed: " + response.statusCode());
+}
+String setCookie = response.headers().firstValue("Set-Cookie").orElseThrow();
+String sid = setCookie.split(";")[0].split("=", 2)[1];
+
+driver.get(baseUrl + "/robots.txt");
+driver.manage().addCookie(new Cookie.Builder("session_id", sid).isHttpOnly(true).build());
+driver.get(baseUrl + "/account");</code></pre>
+    <p><b>How it works.</b> The test calls the login API with an HTTP client, without a browser. The server answers with a session cookie or a token. The test copies it into the browser. Output line 30 proves this way.</p>
+    <p><code>URLEncoder.encode</code> turns special characters into safe codes, so a password with <code>&amp;</code> or a quote cannot break the request body. The body format <code>user=...&amp;password=...</code> is the one HTML forms use. If your API wants JSON instead, build it with a JSON library, not by joining strings.</p>
+    <p><b>Use it when</b> the app has a login API. It is the fastest way, and it needs no saved state, so each test gets its own fresh session.</p>
+    <p><b>Do not use it when</b> the login needs steps that only a browser can do. Examples are a single sign-on page on another site, or a <b>second factor</b>, which is an extra check such as a code sent to a phone.</p>
+    <p><b>Watch out.</b></p>
+    <ul>
+      <li>Check the status. A <code>401</code> status means "not authorized" and gives no cookie. Many login APIs answer <code>302</code> or <code>204</code> on success, so accept every status below 400. Java's <code>HttpClient</code> does not follow redirects by default, which is what you want here, because the cookie is in the first response.</li>
+      <li>Copy the flags. The snippet keeps it short. In a framework, copy path, Secure, HttpOnly, SameSite and expiry from the header too, as <code>SessionHelper.toSeleniumCookie</code> in Section 16 does.</li>
+      <li>Some login APIs need a CSRF token from the login page first. Then create the client with <code>HttpClient.newBuilder().cookieHandler(new CookieManager()).build()</code>. It keeps cookies between calls. Send a GET to the login page, read the token, then POST.</li>
+      <li>If the API returns a token in the JSON body instead of a cookie, put it in storage as in Section 12.2.</li>
+    </ul>
+
+    <h3>12.4 Which way to choose</h3>
+    <table>
+      <tr><th>Way</th><th>Needs</th><th>Speed</th><th>Each test gets its own session</th></tr>
+      <tr><td>Login by cookie</td><td>One real login per run</td><td>Fast</td><td>No, tests share the saved session</td></tr>
+      <tr><td>Token in localStorage</td><td>A token, from a login or an API</td><td>Fast</td><td>Depends on where the token comes from</td></tr>
+      <tr><td>API, then inject</td><td>A login API</td><td>Fastest</td><td>Yes</td></tr>
+      <tr><td>The real form</td><td>Nothing</td><td>Slow</td><td>Yes</td></tr>
+    </table>
+    <p><b>Login by cookie.</b> One real login pays for the whole run. Shared sessions can clash in parallel runs (Section 14.6).</p>
+    <p><b>Token in localStorage.</b> It is as fast as the cookie way. Isolation depends on whether you reuse one token or fetch one per test.</p>
+    <p><b>API, then inject.</b> Each call creates a new session, so tests do not affect each other.</p>
+    <p><b>The real form.</b> Keep it for the login tests themselves.</p>
+  </section>
+
+  <section><h2>13. Timing</h2>
+    <p>Four moments decide whether a cookie or storage value works.</p>
+    <ol>
+      <li><b>Before you add anything, open a page of the site.</b> A new session is on <code>data:,</code>, where <code>addCookie</code> and storage both fail (output line 9).</li>
+      <li><b>After you add a cookie, send a new request.</b> The server reads cookies when a request arrives. The page on screen was built before. So call <code>driver.navigate().refresh()</code> or <code>driver.get(...)</code> after <code>addCookie</code> (output line 11).</li>
+      <li><b>After you write storage, reload.</b> Apps read storage when the page loads. A value written later is ignored until the next load (output lines 28 and 29).</li>
+      <li><b>After a login through the form, wait for the logged-in page before you read cookies.</b> The cookie arrives with the server's response, often after a redirect. If you read cookies right after <code>click()</code>, they may not be final yet.</li>
+    </ol>
+    <p>For the fourth moment, wait for an element that only a logged-in user sees, then read the cookies.</p>
+<pre><code>WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+wait.until(ExpectedConditions.visibilityOfElementLocated(By.cssSelector("[data-test='user-menu']")));
+Set&lt;Cookie&gt; loggedIn = driver.manage().getCookies();</code></pre>
+    <p><code>WebDriverWait</code> checks a condition again and again until it is true or the time runs out. Then it throws <code>TimeoutException</code>. <code>ExpectedConditions.visibilityOfElementLocated</code> is a ready-made condition, "this element is visible" (Chapter 7.3 explains waits in full). This snippet was not part of the run.</p>
+    <p>Do not wait for the session cookie itself. Many apps set a <code>session_id</code> before login too, and give it a new value after login. A wait for "the cookie exists" can then return the old, logged-out cookie.</p>
+    <p><b>Expiry on two sides.</b> A restored cookie can still fail for two reasons.</p>
+    <ul>
+      <li>Its expiry date has passed. Selenium adds it without an error, but the browser drops it at once. Skip such cookies when you restore. This was not tested in the program.</li>
+      <li>The server forgot the session, for example after 30 minutes without use or after a logout. The cookie is in the browser, but the page shows the login screen. Output line 31 shows this after a logout. So after a restore, always check that you landed on the logged-in page, and fall back to a real login if not. Section 16 shows this.</li>
+    </ul>
+  </section>
+
+  <section><h2>14. Real situations at work</h2>
+    <h3>14.1 Skipping login in every test</h3>
+    <p>A suite with 300 tests and a 5-second login spends 25 minutes typing passwords. Teams put one of the ways from Section 12 into the <b>base class</b> of their tests. That is a parent class whose setup code runs before every test that extends it. The first test for a user logs in for real and saves the cookies. Later tests for that user restore them. Section 16 shows the helper.</p>
+
+    <h3>14.2 Single sign-on and OAuth cookies</h3>
+    <p><b>Single sign-on (SSO)</b> means one login for many apps. <b>OAuth</b> is a common standard behind it. You open the app, it sends you to a login site such as <code>login.company.com</code>, and then it sends you back. Now there are cookies on two sites.</p>
+    <ul>
+      <li>The login site keeps its own cookie, so the next app does not ask again.</li>
+      <li>The app sets its own session cookie when you come back.</li>
+    </ul>
+    <p>For most tests, restoring the app's own cookie is enough. If you also need the login site's cookie, you must open a page of the login site, add its cookies there, and then go to the app. <code>addCookie</code> works only for the open site.</p>
+    <p>Some companies share one cookie across subdomains, with <code>Domain=company.com</code>. Then you can add it while on <code>app.company.com</code> with <code>.domain("company.com")</code>, because that is a parent domain. The program did not test SSO.</p>
+    <p>If the login site asks for a second factor, do not automate a real phone. Ask for a test user without the second factor in the test environment, or get a token from an API. Then inject the app's own cookie.</p>
+
+    <h3>14.3 Cookie consent banners</h3>
+    <p>Many sites show a banner, "We use cookies", until you accept. It covers buttons, and clicks fail with <code>ElementClickInterceptedException</code>. The banner remembers your answer in a cookie or in <code>localStorage</code>.</p>
+    <ol>
+      <li>Accept the banner once by hand.</li>
+      <li>Look in DevTools, Application tab, to see what it wrote, for example a cookie <code>consent=yes</code>.</li>
+      <li>In your tests, open a cheap page of the site, add that cookie, and then open the real page. The banner script sees the answer and stays hidden.</li>
+    </ol>
+    <p>Keep one test that clicks the real Accept button, so the banner itself is still tested.</p>
+
+    <h3>14.4 A/B test cookies</h3>
+    <p>An <b>A/B test</b> shows two versions of a page to different users to see which works better. The site picks a version at random on the first visit and stores the choice in a cookie, such as <code>exp_checkout=B</code>. For a test suite, that is a source of random failures. One run gets the old checkout, the next run the new one.</p>
+    <p>Fix the version yourself. Set the experiment cookie before the page loads, the same way as the consent cookie. Ask the developers for the cookie names. Some apps use a <code>localStorage</code> key for <b>feature flags</b> instead. A feature flag is a switch that turns a new feature on or off without a new release. Then set that key and reload.</p>
+
+    <h3>14.5 Clearing state between tests</h3>
+    <p>Each test should start from a clean browser. The safe way is a new driver per test. Output line 10 shows that a new session starts with no cookies.</p>
+    <p>Some suites reuse one browser to save time and call <code>deleteAllCookies()</code> between tests. That is not a full cleanup.</p>
+    <ul>
+      <li>It deletes only the cookies of the open site.</li>
+      <li>It leaves <code>localStorage</code> and <code>sessionStorage</code> (output line 22).</li>
+      <li>It leaves extra tabs, the app's state in memory, and the <b>browser cache</b>, which is the browser's saved copy of files it downloaded before.</li>
+    </ul>
+    <p>A test that passes alone but fails after another test is often caused by such leftovers. If you must reuse a browser, clean every site you used, then close extra tabs.</p>
+<pre><code>BrowserStorage storage = new BrowserStorage(driver);           // Section 16
+for (String site : List.of("https://app.company.com", "https://login.company.com")) {
+    driver.get(site + "/robots.txt");                           // cookies and storage work per open site
+    storage.clearSiteState();                                   // cookies + localStorage + sessionStorage
+}</code></pre>
+
+    <h3>14.6 Parallel runs</h3>
+    <p>When tests run at the same time, each one has its own driver, and each driver has its own browser profile. So cookies and storage do not leak between parallel browsers.</p>
+    <p>The risk is on the server. If ten parallel tests restore the same saved cookie, they all use one login session. One test logs out, and the other nine are suddenly logged out too. Output line 31 shows why. After a logout, the old session id no longer works anywhere. One test empties the cart, and another test's cart is gone.</p>
+    <p>There are two fixes.</p>
+    <ul>
+      <li>Give each thread its own test user, and never let two threads hold the same user at once. Section 16 does this with a <code>UserPool</code>.</li>
+      <li>Create a new session per test with the API way (Section 12.3).</li>
+    </ul>
+    <p>If the saved cookies live in a shared map, use a thread-safe map, such as <code>ConcurrentHashMap</code>. It allows many threads to read and write at the same time without breaking the map.</p>
+
+    <h3>14.7 Secure and SameSite on localhost and test servers</h3>
+    <p>Output line 15 shows that Chrome accepts Secure cookies on <code>http://127.0.0.1</code>. A developer's app on <code>http://localhost</code> therefore works, even though its session cookie is Secure.</p>
+    <p>The same app on a shared test server with a plain <code>http://</code> address behaves differently. Browsers refuse to store Secure cookies from plain HTTP on any host other than the local machine. The login then seems to succeed, but the next page asks you to log in again. The fix is to run test servers on <code>https://</code>. The program did not test a non-local host.</p>
+    <p>Output line 16 shows the second trap. A cookie with <code>SameSite=None</code> must also be Secure, or Chrome refuses it. Apps that are shown inside another site's page, such as a payment form in a frame (Section 6.2), need <code>SameSite=None; Secure</code>. When you restore such a cookie, copy both attributes.</p>
+    <p>A third trap comes from browsers that report <code>None</code> for a cookie that had no SameSite at all. Firefox may do this. If your restore code copies <code>None</code> without Secure, <code>addCookie</code> fails on an http server. Copy <code>None</code> only when the cookie is Secure, as <code>SessionHelper</code> does. This Firefox behaviour was not tested here.</p>
+
+    <h3>14.8 Testing the cookies themselves</h3>
+    <p>Cookies are not only a shortcut. The session cookie is part of the app's security, and testers check it. Here are three checks that teams run.</p>
+    <p><b>Check 1. The session cookie has safe flags.</b> It should be HttpOnly, Secure on HTTPS sites, and SameSite <code>Lax</code> or <code>Strict</code>. The checks below use TestNG's <code>Assert</code> class.</p>
+<pre><code>Cookie session = driver.manage().getCookieNamed("session_id");
+Assert.assertNotNull(session, "no session_id cookie after login");
+Assert.assertTrue(session.isHttpOnly(), "session_id must be HttpOnly");
+Assert.assertTrue(session.isSecure(), "session_id must be Secure");
+Assert.assertTrue(List.of("Lax", "Strict").contains(session.getSameSite()), "SameSite was " + session.getSameSite());
+Assert.assertEquals(session.getPath(), "/");</code></pre>
+    <p><b>Check 2. The session id changes at login.</b> If the app gives a visitor a <code>session_id</code> before login, it must give a new one after login. Otherwise an attacker who planted the first id is logged in too. Read the value on the login page, log in, wait for the logged-in page, and assert that the value is different. The program's server does not set a cookie before login, so this check was not run.</p>
+    <p><b>Check 3. Logout really ends the session.</b> Deleting the cookie in the browser is not enough. The server must forget the id.</p>
+    <ol>
+      <li>Log in, and save the value of <code>session_id</code>.</li>
+      <li>Log out through the app.</li>
+      <li>Add the old value back with <code>addCookie</code>.</li>
+      <li>Open a page that needs a login.</li>
+      <li>Assert that the login page appears.</li>
+    </ol>
+    <p>Output line 31 runs exactly these steps. The old id <code>S-2002</code> was added back, and the page said "Please log in".</p>
+
+    <h3>14.9 Keep cookie values out of logs</h3>
+    <p>A session id or token in a log file lets anyone who reads the log log in as that user. CI logs and test reports are often shared widely. Log cookie names only, never values. The program prints values only because it is a local demo with made-up ids.</p>
+  </section>
+
+  <section><h2>15. Exceptions</h2>
+    <p>Every message in the first table comes from the program's real run.</p>
+    <table>
+      <tr><th>Exception</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>InvalidCookieDomainException</code>, message <code>invalid cookie domain</code></td><td><code>addCookie</code> right after the driver starts</td><td>The browser is on <code>data:,</code>, which has no host</td><td>Open a page of the site first</td></tr>
+      <tr><td><code>InvalidCookieDomainException</code>, message <code>invalid cookie domain: Cookie 'domain' mismatch</code></td><td><code>addCookie</code> with <code>.domain(...)</code></td><td>The domain is not the open host or a parent of it</td><td>Leave out <code>.domain()</code>, or open a page of that domain first</td></tr>
+      <tr><td><code>UnableToSetCookieException</code>, message <code>unable to set cookie</code></td><td><code>addCookie</code></td><td>The browser refused the attributes. In the run, <code>SameSite=None</code> without Secure</td><td>Pair <code>None</code> with <code>isSecure(true)</code>. Use HTTPS for Secure cookies on non-local hosts</td></tr>
+      <tr><td><code>InvalidArgumentException</code>, message <code>invalid argument: invalid 'sameSite'</code></td><td><code>addCookie</code></td><td>The SameSite spelling is wrong, such as <code>"lax"</code></td><td>Use exactly <code>Strict</code>, <code>Lax</code> or <code>None</code></td></tr>
+      <tr><td><code>WebDriverException</code>, message <code>&lt;unknown&gt;: Failed to read the 'localStorage' property from 'Window': Storage is disabled inside 'data:' URLs.</code></td><td><code>executeScript</code> with storage</td><td>No page of the site is open yet</td><td>Open a page of the origin first</td></tr>
+      <tr><td><code>ClassCastException</code>, message <code>class java.lang.Long cannot be cast to class java.lang.Integer ...</code></td><td>A cast of an <code>executeScript</code> result</td><td>Whole numbers come back as <code>Long</code></td><td>Cast to <code>Long</code>, or to <code>Number</code> and call <code>intValue()</code></td></tr>
+      <tr><td><code>IllegalArgumentException</code>, message <code>Cookie names cannot contain a ';': bad;name</code></td><td><code>addCookie</code>, before any message is sent</td><td>Selenium's <code>validate()</code> found a semicolon in the name</td><td>Use letters, digits, <code>-</code> and <code>_</code> in cookie names</td></tr>
+    </table>
+    <p><b>The two InvalidCookieDomainException messages tell you the cause.</b> The short message means "no site is open". The <code>'domain' mismatch</code> message means "a site is open, but the cookie's domain does not fit it".</p>
+    <p><b>Expected but not produced in the run.</b> These two are common, but their messages were not captured by this program.</p>
+    <ul>
+      <li><code>NullPointerException</code> after <code>getCookieNamed</code>. The cookie was not there, the method returned <code>null</code>, and the next line called a method on it. Java's message has the form <code>Cannot invoke "org.openqa.selenium.Cookie.getValue()" because ... is null</code>. The fix is the <code>null</code> check from Section 6.4.</li>
+      <li><code>JavascriptException</code> when a storage script has an error, such as a typo in a method name. The fix is to try the same line in the DevTools Console first.</li>
+    </ul>
+    <p><b>Failures without an exception.</b> These are harder, because nothing is thrown.</p>
+    <ul>
+      <li>A restored cookie with an expiry in the past. <code>addCookie</code> succeeds, the browser drops the cookie, and the page shows the login screen.</li>
+      <li>A restored session id that the server has forgotten. Same symptom.</li>
+      <li>A cookie or storage value written, but no reload. The page shows the old state (output line 28).</li>
+      <li>A cookie with the wrong path. It is stored, but the page you open never receives it (output line 13).</li>
+    </ul>
+    <p>For all four, check the logged-in state after every shortcut login, and fail with a clear message if it is missing.</p>
+  </section>
+
+  <section><h2>16. Cookies and storage in a framework</h2>
+    <p>Tests should not contain <code>Cookie.Builder</code> or <code>executeScript</code> lines. Neither should <b>page objects</b>, the classes that hold the locators and actions of one page (Chapter 12.2). Teams put these lines in a few small helper classes, and the base test class calls them.</p>
+    <p>The design follows two rules from Section 14.6.</p>
+    <ol>
+      <li>Each test gets its own browser, so no browser state leaks between tests.</li>
+      <li>Each test thread holds its own test user, so no two browsers share one login session at the same time.</li>
+    </ol>
+    <p>The four classes below compile against Selenium 4.52.0 with Java 17. They were compiled for this chapter. The <code>toSeleniumCookie</code> method was also run on two sample headers and copied every flag correctly. The classes were not run against a real site. The addresses <code>/login</code>, <code>/api/login</code> and <code>/account</code>, and the element ids, are examples. Replace them with your app's.</p>
+
+    <h3>16.1 TestUser and UserPool</h3>
+    <p>A <b>record</b> is a short Java class that only holds data. <code>TestUser</code> holds a user name and a password.</p>
+<pre><code>/** A test user. The password comes from the environment, never from the code. */
+public record TestUser(String name, String password) {}</code></pre>
+    <p><code>UserPool</code> hands out users. A thread takes a user before its test and gives it back after. While one thread holds a user, no other thread can get it.</p>
+<pre><code>import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/** Hands each test thread its own user, so two browsers never share one login session. */
+public final class UserPool {
+
+    private static final BlockingQueue&lt;TestUser&gt; FREE = new ArrayBlockingQueue&lt;&gt;(3, true, List.of(
+            new TestUser("qa_user_1", System.getenv().getOrDefault("QA_USER_1_PASSWORD", "")),
+            new TestUser("qa_user_2", System.getenv().getOrDefault("QA_USER_2_PASSWORD", "")),
+            new TestUser("qa_user_3", System.getenv().getOrDefault("QA_USER_3_PASSWORD", ""))));
+
+    private UserPool() {}
+
+    /** Waits until a user is free. Run at most as many threads as there are users. */
+    public static TestUser take() throws InterruptedException {
+        TestUser user = FREE.poll(60, TimeUnit.SECONDS);
+        if (user == null) {
+            throw new IllegalStateException("No free test user after 60 seconds. Add users or use fewer threads.");
+        }
+        return user;
+    }
+
+    public static void release(TestUser user) {
+        FREE.offer(user);
+    }
+}</code></pre>
+    <ul>
+      <li>A <code>BlockingQueue</code> is a thread-safe queue. <code>poll(60, SECONDS)</code> takes the next free user, waiting up to 60 seconds if all are in use.</li>
+      <li>The passwords come from environment variables, so they are not written in the code.</li>
+      <li>Run at most as many parallel threads as there are users. With three users, use <code>thread-count="3"</code> in <code>testng.xml</code>.</li>
+    </ul>
+
+    <h3>16.2 SessionHelper</h3>
+    <p><code>SessionHelper</code> logs in once per user, keeps that user's cookies in memory for the whole run, and restores them in later tests. If the restore does not reach the logged-in page, it logs in through the form again. It also has the API way.</p>
+<pre><code>import org.openqa.selenium.By;
+import org.openqa.selenium.Cookie;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+import java.io.IOException;
+import java.net.HttpCookie;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Date;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Puts a browser into a logged-in state without typing into the login form in every test.
+ * Rule: a test user is held by one thread at a time (see UserPool), so a user's saved
+ * cookies are never used by two browsers at once.
+ */
+public final class SessionHelper {
+
+    // One saved cookie set per user name. Safe to share because each user is used by one thread at a time.
+    private static final Map&lt;String, Set&lt;Cookie&gt;&gt; SAVED = new ConcurrentHashMap&lt;&gt;();
+    private static final HttpClient HTTP = HttpClient.newHttpClient();   // does not follow redirects
+    private static final By USER_MENU = By.cssSelector("[data-test='user-menu']");
+
+    private final WebDriver driver;
+    private final String baseUrl;
+
+    public SessionHelper(WebDriver driver, String baseUrl) {
+        this.driver = driver;
+        this.baseUrl = baseUrl;
+    }
+
+    /** Way 1: log in through the form once per user, then restore the cookies in later tests. */
+    public void loginAs(TestUser user) {
+        Set&lt;Cookie&gt; cookies = SAVED.get(user.name());
+        if (cookies != null &amp;&amp; restore(cookies)) {
+            return;                                     // the saved cookies still work
+        }
+        loginThroughForm(user);
+        SAVED.put(user.name(), driver.manage().getCookies());
+    }
+
+    /** Call this after a test that logged out, so the next test does not restore a dead session. */
+    public static void forget(TestUser user) {
+        SAVED.remove(user.name());
+    }
+
+    /** Way 3: log in through the API, then copy every Set-Cookie answer into the browser. */
+    public void loginByApi(TestUser user) throws IOException, InterruptedException {
+        String form = "user=" + URLEncoder.encode(user.name(), StandardCharsets.UTF_8)
+                + "&amp;password=" + URLEncoder.encode(user.password(), StandardCharsets.UTF_8);
+        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/api/login"))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form))
+                .build();
+        HttpResponse&lt;String&gt; response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+        int status = response.statusCode();
+        if (status &lt; 200 || status &gt;= 400) {           // 2xx and 3xx (a redirect) both mean success here
+            throw new IllegalStateException("API login failed with status " + status);
+        }
+        openCheapPage();
+        for (String header : response.headers().allValues("Set-Cookie")) {
+            driver.manage().addCookie(toSeleniumCookie(header));
+        }
+        driver.get(baseUrl + "/account");
+        waitForUserMenu(Duration.ofSeconds(10));
+    }
+
+    /** Copies name, value, path, expiry, Secure, HttpOnly and SameSite from one Set-Cookie header. */
+    static Cookie toSeleniumCookie(String setCookieHeader) {
+        HttpCookie parsed = HttpCookie.parse(setCookieHeader).get(0);
+        Cookie.Builder b = new Cookie.Builder(parsed.getName(), parsed.getValue())
+                .path(parsed.getPath() == null ? "/" : parsed.getPath())
+                .isSecure(parsed.getSecure())
+                .isHttpOnly(parsed.isHttpOnly());
+        if (parsed.getMaxAge() &gt; 0) {
+            b.expiresOn(new Date(System.currentTimeMillis() + parsed.getMaxAge() * 1000));
+        }
+        String sameSite = sameSiteOf(setCookieHeader);  // HttpCookie does not read SameSite
+        if (sameSite != null) {
+            b.sameSite(sameSite);
+        }
+        return b.build();
+    }
+
+    private static String sameSiteOf(String header) {
+        for (String part : header.split(";")) {
+            String[] kv = part.trim().split("=", 2);
+            if (kv.length == 2 &amp;&amp; kv[0].equalsIgnoreCase("SameSite")) {
+                String v = kv[1].trim().toLowerCase(Locale.ROOT);
+                return v.isEmpty() ? null : Character.toUpperCase(v.charAt(0)) + v.substring(1);   // "lax" -&gt; "Lax"
+            }
+        }
+        return null;
+    }
+
+    private boolean restore(Set&lt;Cookie&gt; cookies) {
+        openCheapPage();                                // addCookie needs a page of this site first
+        Date now = new Date();
+        for (Cookie c : cookies) {
+            if (c.getExpiry() != null &amp;&amp; c.getExpiry().before(now)) {
+                continue;                               // the browser would drop it at once
+            }
+            Cookie.Builder b = new Cookie.Builder(c.getName(), c.getValue())
+                    .path(c.getPath())
+                    .isSecure(c.isSecure())
+                    .isHttpOnly(c.isHttpOnly())
+                    .expiresOn(c.getExpiry());
+            String sameSite = c.getSameSite();
+            // Some browsers report "None" for a cookie that had no SameSite. None needs Secure.
+            if (sameSite != null &amp;&amp; (!sameSite.equals("None") || c.isSecure())) {
+                b.sameSite(sameSite);
+            }
+            driver.manage().addCookie(b.build());
+        }
+        driver.get(baseUrl + "/account");
+        try {
+            waitForUserMenu(Duration.ofSeconds(5));
+            return true;
+        } catch (TimeoutException e) {
+            driver.manage().deleteAllCookies();         // the server no longer knows this session
+            return false;
+        }
+    }
+
+    private void loginThroughForm(TestUser user) {
+        driver.get(baseUrl + "/login");
+        driver.findElement(By.id("user")).sendKeys(user.name());
+        driver.findElement(By.id("password")).sendKeys(user.password());
+        driver.findElement(By.id("login")).click();
+        waitForUserMenu(Duration.ofSeconds(10));
+    }
+
+    private void openCheapPage() {
+        driver.switchTo().defaultContent();             // cookie commands work on the current frame
+        driver.get(baseUrl + "/robots.txt");            // small, and it does not redirect to login
+    }
+
+    private void waitForUserMenu(Duration timeout) {
+        new WebDriverWait(driver, timeout).until(ExpectedConditions.visibilityOfElementLocated(USER_MENU));
+    }
+}</code></pre>
+    <p>A few lines need explaining.</p>
+    <ul>
+      <li><code>SAVED</code> is <code>static</code>, so all tests in the run share it. It maps a user name to that user's cookies. Sharing is safe because <code>UserPool</code> gives each user to one thread at a time.</li>
+      <li><code>ConcurrentHashMap</code> is still needed, because different threads read and write different users' entries at the same time.</li>
+      <li><code>forget(user)</code> removes a user's saved cookies. Call it after a test that logs out. Output line 31 shows that a logged-out session id is dead, so restoring it would only waste five seconds.</li>
+      <li><code>restore</code> leaves out <code>.domain()</code>, so every cookie becomes host-only on the open host. If your app uses a cookie for a parent domain, add <code>.domain(c.getDomain())</code> without the leading dot.</li>
+      <li><code>restore</code> copies <code>SameSite=None</code> only when the cookie is Secure (Section 14.7).</li>
+      <li><code>openCheapPage</code> first calls <code>switchTo().defaultContent()</code>, so cookie commands never run inside a frame by mistake.</li>
+      <li><code>toSeleniumCookie</code> uses <code>java.net.HttpCookie.parse</code>, Java's own parser for a <code>Set-Cookie</code> header. It reads the name, value, path, Secure, HttpOnly and Max-Age. It does not know SameSite, so <code>sameSiteOf</code> reads that part by hand and fixes the capital letter.</li>
+      <li><code>loginByApi</code> encodes the form with <code>URLEncoder</code> and accepts any status from 200 to 399 (Section 12.3).</li>
+      <li>On a failed restore, <code>deleteAllCookies()</code> removes the useless cookies before the form login.</li>
+    </ul>
+
+    <h3>16.3 BrowserStorage</h3>
+    <p><code>BrowserStorage</code> wraps the storage scripts, so page objects call <code>storage.get(Area.LOCAL, "cart")</code> instead of writing JavaScript.</p>
+<pre><code>import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.WebDriver;
+
+/** Reads and writes localStorage and sessionStorage of the page that is open now. */
+public final class BrowserStorage {
+
+    public enum Area {
+        LOCAL("localStorage"), SESSION("sessionStorage");
+
+        private final String jsName;
+
+        Area(String jsName) {
+            this.jsName = jsName;
+        }
+    }
+
+    private final WebDriver driver;
+    private final JavascriptExecutor js;
+
+    public BrowserStorage(WebDriver driver) {
+        this.driver = driver;
+        this.js = (JavascriptExecutor) driver;
+    }
+
+    public void set(Area area, String key, String value) {
+        js.executeScript("window." + area.jsName + ".setItem(arguments[0], arguments[1]);", key, value);
+    }
+
+    public String get(Area area, String key) {
+        return (String) js.executeScript("return window." + area.jsName + ".getItem(arguments[0]);", key);
+    }
+
+    public void remove(Area area, String key) {
+        js.executeScript("window." + area.jsName + ".removeItem(arguments[0]);", key);
+    }
+
+    public int size(Area area) {
+        return ((Number) js.executeScript("return window." + area.jsName + ".length;")).intValue();
+    }
+
+    /** Way 2: put a login token where the app looks for it, then reload so the app reads it. */
+    public void loginWithToken(String key, String token) {
+        set(Area.LOCAL, key, token);
+        driver.navigate().refresh();
+    }
+
+    /** Clears cookies and both storages for the site that is open now. Not a full reset. */
+    public void clearSiteState() {
+        driver.manage().deleteAllCookies();
+        js.executeScript("window.localStorage.clear(); window.sessionStorage.clear();");
+    }
+}</code></pre>
+    <p>An <b>enum</b> is a Java type with a fixed list of values. Here <code>Area.LOCAL</code> and <code>Area.SESSION</code> carry the JavaScript names <code>localStorage</code> and <code>sessionStorage</code>, so one method serves both.</p>
+
+    <h3>16.4 The base test class</h3>
+    <p>With TestNG, the base class looks like this.</p>
+<pre><code>public abstract class BaseTest {
+    protected static final String BASE_URL = "https://qa.example.com";
+    private static final ThreadLocal&lt;WebDriver&gt; DRIVER = new ThreadLocal&lt;&gt;();
+    private static final ThreadLocal&lt;TestUser&gt; USER = new ThreadLocal&lt;&gt;();
+
+    protected WebDriver driver() {
+        return DRIVER.get();
+    }
+
+    @BeforeMethod
+    public void startLoggedIn() throws InterruptedException {
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1920,1080");
+        DRIVER.set(new ChromeDriver(options));
+        USER.set(UserPool.take());                      // this thread's own user
+        new SessionHelper(driver(), BASE_URL).loginAs(USER.get());
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void stop() {
+        if (DRIVER.get() != null) {
+            DRIVER.get().quit();                        // the only full reset
+            DRIVER.remove();
+        }
+        if (USER.get() != null) {
+            UserPool.release(USER.get());               // give the user back
+            USER.remove();
+        }
+    }
+}</code></pre>
+    <ul>
+      <li><code>@BeforeMethod</code> runs before each test method. <code>@AfterMethod(alwaysRun = true)</code> runs after each one, even when the test failed (Chapter 2.6).</li>
+      <li>A <code>ThreadLocal</code> gives each thread its own copy of a variable. With <code>parallel="methods"</code>, TestNG runs test methods on several threads, but the class has one shared instance. A plain <code>WebDriver driver</code> field would then be overwritten by another thread. <code>ThreadLocal</code> stops that (Java Chapter 6.4).</li>
+      <li><code>remove()</code> clears the thread's copy. TestNG reuses threads, so a stale driver or user must not stay behind.</li>
+      <li>A test that logs out should call <code>SessionHelper.forget(...)</code> with its user before it ends.</li>
+    </ul>
+    <p>This class was not compiled, because TestNG was not part of the build for this chapter.</p>
+
+    <h3>16.5 Keeping cookies across runs</h3>
+    <p><code>SessionHelper</code> keeps cookies in memory, so they last one run of the JVM. Each run then pays for one form login per user, which is usually fine. To share cookies between runs, write each cookie's <code>toJson()</code> map to a file, and rebuild the cookies from it. With the Jackson library, saving and loading look like this.</p>
+<pre><code>// Save, after a login
+List&lt;Map&lt;String, Object&gt;&gt; maps = driver.manage().getCookies().stream().map(Cookie::toJson).toList();
+new ObjectMapper().writeValue(Path.of("target", "cookies-" + user.name() + ".json").toFile(), maps);
+
+// Load, in a later run
+List&lt;Map&lt;String, Object&gt;&gt; saved = new ObjectMapper().readValue(file.toFile(), new TypeReference&lt;&gt;() {});
+for (Map&lt;String, Object&gt; m : saved) {
+    Cookie.Builder b = new Cookie.Builder((String) m.get("name"), (String) m.get("value"))
+            .path((String) m.get("path"))
+            .isSecure(Boolean.TRUE.equals(m.get("secure")))
+            .isHttpOnly(Boolean.TRUE.equals(m.get("httpOnly")));
+    if (m.get("expiry") != null) {                       // toJson writes seconds, Date wants milliseconds
+        b.expiresOn(new Date(((Number) m.get("expiry")).longValue() * 1000));
+    }
+    driver.manage().addCookie(b.build());
+}</code></pre>
+    <p>Keep the file in the <code>target</code> folder, which the build deletes, and never commit it. The file is a password in practice. This snippet was not compiled, because Jackson was not part of the build for this chapter.</p>
+  </section>
+
+  <section><h2>17. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td><code>addCookie</code> right after <code>new ChromeDriver()</code></td><td><code>InvalidCookieDomainException: invalid cookie domain</code></td><td>Open a page of the site first</td></tr>
+      <tr><td>Opening the protected page as the first page</td><td>The app redirects to login, and the test wastes time</td><td>Open a cheap page, such as <code>/robots.txt</code>, then add the cookie</td></tr>
+      <tr><td>No reload after <code>addCookie</code> or <code>setItem</code></td><td>The page still shows the old state</td><td><code>refresh()</code> or <code>get()</code>, then check</td></tr>
+      <tr><td>Checking a login cookie with <code>document.cookie</code></td><td>The HttpOnly cookie looks missing</td><td>Use <code>getCookieNamed</code></td></tr>
+      <tr><td>No <code>null</code> check after <code>getCookieNamed</code></td><td>A <code>NullPointerException</code> far from the real cause</td><td>Check, and fail with a clear message</td></tr>
+      <tr><td>Using <code>equals</code> to compare cookie attributes</td><td>Cookies with different paths or flags count as equal</td><td>Compare the getters one by one</td></tr>
+      <tr><td>Treating <code>deleteAllCookies()</code> as a full reset</td><td>Storage, other sites and tabs leak into the next test</td><td>A new driver per test</td></tr>
+      <tr><td>Setting <code>.domain()</code> for another site</td><td><code>InvalidCookieDomainException</code> with <code>'domain' mismatch</code></td><td>Open that site first, or leave out <code>.domain()</code></td></tr>
+      <tr><td>Giving a login cookie a narrow path</td><td>The cookie is stored but never sent to the page</td><td>Copy the server's path, usually <code>/</code></td></tr>
+      <tr><td>Lower-case <code>sameSite("lax")</code></td><td><code>InvalidArgumentException: invalid 'sameSite'</code></td><td>Write <code>Lax</code></td></tr>
+      <tr><td>Casting <code>localStorage.length</code> to <code>Integer</code></td><td><code>ClassCastException</code></td><td>Cast to <code>Long</code> or <code>Number</code></td></tr>
+      <tr><td>Expecting <code>sessionStorage</code> in a new tab</td><td>It is empty there</td><td>Use <code>localStorage</code>, or stay in the same tab</td></tr>
+      <tr><td>Committing a saved cookie or token file</td><td>It expires, and anyone with the repository can log in</td><td>Fetch a fresh one in each run</td></tr>
+      <tr><td>All parallel tests sharing one restored session</td><td>One test's logout or cart change breaks the others</td><td>One user per thread, or one API session per test</td></tr>
+      <tr><td>Cookie or storage commands while inside a frame</td><td>They read or change the frame's site, not the main page's</td><td><code>switchTo().defaultContent()</code> first</td></tr>
+      <tr><td>Restoring a <code>SameSite=None</code> cookie without Secure</td><td><code>UnableToSetCookieException</code></td><td>Copy <code>None</code> only together with Secure</td></tr>
+      <tr><td>Waiting for the session cookie to exist after a form login</td><td>The wait can return the old, logged-out cookie</td><td>Wait for an element of the logged-in page</td></tr>
+      <tr><td>Printing cookie values or tokens in CI logs</td><td>Anyone who reads the log can log in as that user</td><td>Log names only</td></tr>
+    </table>
+  </section>
+
+  <section><h2>18. Rules to remember</h2>
+    <ol>
+      <li>The server trusts the cookie, not the form, so adding the right cookie is a real login.</li>
+      <li>Open a page of the site before <code>addCookie</code>, because a cookie can only be added for the open site, and switch out of any frame first.</li>
+      <li>Reload after adding a cookie or writing storage, because the server and the page read them only on the next load.</li>
+      <li>Selenium sees and creates HttpOnly cookies, while the page's JavaScript cannot.</li>
+      <li><code>getCookies()</code> and <code>getCookieNamed()</code> return only cookies whose domain and path match the open page, and <code>getCookieNamed()</code> returns <code>null</code> when the cookie is missing.</li>
+      <li>Build cookies with <code>Cookie.Builder</code>, leave out the domain in most tests, and copy the server's path and flags.</li>
+      <li>Web storage has no Selenium method, so read and write it with <code>executeScript</code>, and remember that numbers come back as <code>Long</code>.</li>
+      <li><code>localStorage</code> is shared by all tabs of an origin, and <code>sessionStorage</code> belongs to one tab.</li>
+      <li><code>deleteAllCookies()</code> clears only the open site's cookies, so a new driver is the only full reset.</li>
+      <li>In parallel runs, give each thread its own test user, so no two browsers share one login session.</li>
+      <li>After every shortcut login, check that the page is really logged in, and keep one test that uses the real login form.</li>
+      <li>Log cookie names, never cookie values or tokens.</li>
+    </ol>
+  </section>
+
+  <section><h2>19. Interview questions</h2>
+    <p><b>Q1. What is a cookie, and why do websites need it?</b><br>A cookie is a small name and value that the server asks the browser to store, with a <code>Set-Cookie</code> header. The browser sends it back in a <code>Cookie</code> header with every matching request. Websites need it because HTTP is stateless. Without a cookie, the server cannot tell that two requests come from the same logged-in user.</p>
+    <p><b>Q2. Which cookie methods does Selenium have?</b><br>Six methods, all reached through <code>driver.manage()</code>. They are <code>addCookie</code>, <code>getCookies</code>, <code>getCookieNamed</code>, <code>deleteCookieNamed</code>, <code>deleteCookie</code> and <code>deleteAllCookies</code>. They map to the W3C cookie messages. In Java, <code>getCookieNamed</code> calls <code>getCookies</code> and filters, so it returns <code>null</code> for a missing cookie.</p>
+    <p><b>Q3. Why does addCookie throw InvalidCookieDomainException right after the driver starts?</b><br>A new session is on <code>data:,</code>, which has no host. A cookie can only be added for the site that is open. I open a cheap page of the site first, then add the cookie, then open the real page.</p>
+    <p><b>Q4. Can Selenium read an HttpOnly cookie?</b><br>Yes. HttpOnly hides the cookie from the page's JavaScript, <code>document.cookie</code>. Selenium reads the browser's cookie store directly, so <code>getCookies()</code> returns it, with <code>isHttpOnly()</code> true. Selenium can also add HttpOnly cookies.</p>
+    <p><b>Q5. How do domain and path affect a cookie?</b><br>The domain decides which hosts receive it. Without a Domain attribute it is host-only. With one, subdomains get it too. The path limits it to addresses that start with that path. Selenium's <code>getCookies()</code> only shows cookies that match the open page, so a cookie with path <code>/shop</code> is invisible from <code>/account</code>.</p>
+    <p><b>Q6. How do you skip the login form in your tests?</b><br>It depends on where the app keeps the login. For a session cookie, I log in once per user, save the cookies, and in later tests open a cheap page, add them, and reload. For a token in <code>localStorage</code>, I set the key and reload. If there is a login API, I call it with Java's <code>HttpClient</code> and copy the cookie or token into the browser. After each shortcut I check that the page is logged in. One test still uses the real form.</p>
+    <p><b>Q7. How do you read localStorage in Selenium 4?</b><br>I run JavaScript with <code>JavascriptExecutor</code>, for example <code>((JavascriptExecutor) driver).executeScript("return localStorage.getItem(arguments[0]);", key)</code>. There is no WebDriver message for storage. The old <code>WebStorage</code> interface with <code>getLocalStorage()</code> is not in Selenium 4.52.</p>
+    <p><b>Q8. What is the difference between localStorage and sessionStorage?</b><br>Both are key-value stores of strings, per origin, and never sent to the server by themselves. <code>localStorage</code> stays until it is deleted and is shared by all tabs of the origin. <code>sessionStorage</code> belongs to one tab and is gone when the tab closes. A tab opened with <code>switchTo().newWindow(WindowType.TAB)</code> starts with an empty <code>sessionStorage</code>.</p>
+    <p><b>Q9. You added the session cookie, but the page still shows the login screen. What do you check?</b><br>I go through six checks in order.</p>
+    <ol>
+      <li>Did I reload after <code>addCookie</code>?</li>
+      <li>Does the cookie have the right name, path and flags? I compare them with a real login using <code>getCookieNamed</code>.</li>
+      <li>Did I copy every cookie the login needs?</li>
+      <li>Is the session still valid on the server, or did it expire or get logged out?</li>
+      <li>Has the cookie's own expiry passed?</li>
+      <li>Is the server on plain <code>http://</code> with a Secure cookie? Then the browser refuses it.</li>
+    </ol>
+    <p><b>Q10. A test passes alone but fails when it runs after another test. How can cookies or storage cause that?</b><br>The earlier test left state behind. Typical cases are a cart in <code>localStorage</code>, a consent or experiment cookie, or a login on another site. That happens when the suite reuses one browser and cleans with <code>deleteAllCookies()</code> only, which leaves storage and other sites alone. I move to a new driver per test.</p>
+    <p><b>Q11. How do you handle a cookie consent banner and A/B test cookies in every test?</b><br>For the banner, I accept it once by hand and see in DevTools which cookie or storage key it writes. For an A/B test, I get the experiment cookie name from the developers. In the base class, I open a cheap page, set both values, and then open the real page. The banner never appears, and every run sees the same version. One separate test clicks the real Accept button.</p>
+    <p><b>Q12. Ten parallel tests restore the same saved cookie, and some fail with "logged out". Why?</b><br>They all share one login session on the server. When one test logs out, the server forgets that session id for everyone. I give each thread its own user from a pool, or create a new session per test through the login API.</p>
+    <p><b>Q13. How do you prove that logout really ends the session on the server?</b><br>I log in and save the value of the session cookie. I log out through the app. Then I add the old value back with <code>addCookie</code> and open a page that needs a login. The login page must appear. If the old cookie still logs me in, the server never ended the session, which is a security bug.</p>
+    <p><b>Q14. How do you test that the session cookie is safe?</b><br>After login I read it with <code>getCookieNamed</code> and assert that <code>isHttpOnly()</code> is true, <code>isSecure()</code> is true on HTTPS, and <code>getSameSite()</code> is <code>Lax</code> or <code>Strict</code>. I also check that the session id changes at login. I compare getters one by one, because <code>Cookie.equals</code> looks only at the name and value.</p>
+    <p><b>Q15. Login works on localhost but fails on the http QA server. Cookies look right in the code. What could it be?</b><br>The session cookie is probably Secure. Chrome accepts Secure cookies over plain HTTP on <code>localhost</code> and <code>127.0.0.1</code>, but refuses them from other hosts on plain HTTP. On the QA server the browser drops the cookie, so the next page asks for a login. The fix is HTTPS on the QA server. A related trap is <code>SameSite=None</code> without Secure, which Chrome also refuses.</p>
+    <p><b>Q16. Cookie restore works in Chrome but addCookie fails in Firefox. Why?</b><br>The browsers can report different attribute values for the same cookie, especially SameSite. If Firefox reports <code>None</code> for a cookie that had no SameSite, and my code copies it without Secure, the browser refuses it. I normalise the attributes before restoring. I copy <code>None</code> only with Secure, and leave SameSite out otherwise.</p>
+    <p><b>Q17. getCookies() suddenly shows the wrong cookies in the middle of a test. What happened?</b><br>The driver is probably still inside an iframe from another site, such as a payment form. Cookie and storage commands work on the current frame's site. I call <code>driver.switchTo().defaultContent()</code> before cookie or storage work.</p>
+    <p><b>Q18. The login uses single sign-on with a code sent to a phone. How do you keep tests fast and stable?</b><br>I never automate a real phone. I ask for a test user without the second factor in the test environment, or I get a token from an API. Then I inject the app's own session cookie or token. One manual or separate test covers the full sign-on flow.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>
