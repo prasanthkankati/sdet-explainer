@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.9.11`)
+﻿# Progress Tracker (Current Version: `v5.9.12`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-11-26 (`v5.9.12`):** Fixed a script crash on the 14 TestNG and Playwright pages ("Cannot access 'KW' before initialization"). Those pages load topics.js themselves, so app.js started the page setup before it had finished loading; the crash stopped syntax colouring, shortcuts (Alt+H), focus mode and the no-intro return. Setup now waits until app.js has loaded. Checked: 0 JavaScript errors on all 190 pages; logo/Back/Alt+H from TestNG and Playwright pages show home without the intro; focus mode works there.
 - **2026-11-26 (`v5.9.11`):** Published **Selenium 6.5 Cookies & Web Storage** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-11-26 (`v5.9.10`):** Published **Selenium 6.2 Windows & Tabs** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-11-26 (`v5.9.9`):** Published **Selenium 6.4 Alerts** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.

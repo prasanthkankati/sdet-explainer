@@ -547,8 +547,14 @@
     };
     document.head.appendChild(s);
   } else {
-    initAll();
-    loadGlossaryAsync();
+    // Pages that load topics.js themselves (TestNG, Playwright) reach this branch while app.js is
+    // still being evaluated. Constants declared further down (SHORTCUT_MAP, KW, TYPES) do not exist
+    // yet, and calling initAll() now threw "Cannot access 'KW' before initialization", which stopped
+    // the whole script. Run it once the script has finished loading.
+    setTimeout(() => {
+      initAll();
+      loadGlossaryAsync();
+    }, 0);
   }
 
   const SITE_VERSION = "v3.9.4";
