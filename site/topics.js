@@ -861,10 +861,11 @@ const TOPICS = [
     section: "S5. Element Interaction",
     order: 5,
     title: "5.5 Dropdowns — All Ways: Select Class, Custom ul/li, Searchable/Async, Actions, JS",
-    file: "",
+    file: "selenium-dropdowns-all-ways.html",
     summary: "selectByIndex/Value/VisibleText, multi-select and deselect, getOptions, UnexpectedTagNameException, strategies for non-select dropdowns.",
     keywords: "Select class, selectByVisibleText, selectByValue, multi select, deselectAll, custom dropdown, UnexpectedTagNameException",
-    status: "planned"
+    status: "done",
+    date: "2026-11-26"
   },
   {
     track: "Selenium",

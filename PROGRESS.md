@@ -1,14 +1,14 @@
-﻿# Progress Tracker (Current Version: `v5.9.3`)
+﻿# Progress Tracker (Current Version: `v5.9.4`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
-## Selenium / UI Automation Track: 48 of 93 Published (27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
+## Selenium / UI Automation Track: 49 of 93 Published (27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
 Full plan: Selenium every component every way (S1–S11), Framework design & code quality (S12–S13), Build & run (S14), Grid/Docker/parallel (S15), CI/CD (S16), Strategy & hybrid (S17). All 93 chapters are listed in `site/topics.js` (25 `done`, 68 `planned`, shown greyed in the doctree). Existing 25 pages are mapped to the new numbering and will be republished in the story format (commented program + Code details explained + all-the-ways sections).
 - **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 ✓ · 1.3 ✓ · 1.4 ✓ · 1.5 ✓ — all in story format + 30-Q banks
 - **S2 Project Setup & Structure (6):** 2.1 ✓ · 2.2 ✓ · 2.3 ✓ · 2.4 ✓ · 2.5 ✓ · 2.6 ✓ — all in story format + 30-Q banks
 - **S3 Launching & Configuring the Driver (7):** 3.1–3.7 ✓ — all in story format + 30-Q banks
 - **S4 Locators (9):** 4.1–4.9 ✓ — all in story format + 30-Q banks
-- **S5 Element Interaction (7):** 5.1 ✓ (basics-to-advanced rewrite, 2026-11-26; bank pending) · 5.2 ✓ · 5.3 · 5.4 ✓ · 5.5 · 5.6 · 5.7
+- **S5 Element Interaction (7):** 5.1 ✓ (basics-to-advanced rewrite, 2026-11-26; bank pending) · 5.2 ✓ · 5.3 · 5.4 ✓ · 5.5 ✓ · 5.6 · 5.7
 - **S6 Browser Interaction (6):** 6.1 ✓ · 6.2 · 6.3 ✓ · 6.4 · 6.5 · 6.6 ✓
 - **S7 Synchronisation (6):** 7.1 · 7.2 ✓ · 7.3 ✓ · 7.4 ✓ · 7.5 · 7.6
 - **S8 Actions (4):** 8.1 ✓ · 8.2 ✓ · 8.3 · 8.4
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-11-26 (`v5.9.4`):** Published **Selenium 5.5 Dropdowns** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-11-26 (`v5.9.3`):** **Focus mode on chapter pages:** after 4 seconds without scrolling, mouse movement, typing or touch, the navbar, doctree and "On this page" column fade out so only the page remains; any interaction brings them back instantly. It does not hide while the pointer or keyboard focus is on those panels, while search or the mobile drawer is open, or while text is selected. `Alt+F` turns it off/on (remembered). Layout does not move. Tested headless at 1920 and 430 px.
 - **2026-11-26 (`v5.9.2`):** Published **Selenium 5.1 Finding Elements** in the new basics-to-advanced depth standard: DOM and document order, WebElement as a W3C element reference, `SearchContext` (what it declares, who implements it, wire endpoints), `findElement` and `findElements` in detail, acting on one vs many, all six loop styles, driver vs element scope (`.//` trap), implicit-wait timing, exceptions table, framework helpers; one 16-step program run for real (Selenium 4.52.0, Chrome 158 headless), reviewed by four agents (beginner reader, understanding check, thinker, practical SDET) and fixed. Site-wide CSS fix: tables and long code no longer overflow the reading column (verified on all 188 pages at 1920, 1366 and 430 px). Question bank S5.1 pending rewrite.
 - **2026-11-25 (`v5.9.1`):** Published **Selenium S3 + S4 complete (16 chapters)**: 3.1 constructors & lifecycle, 3.2 Options (10 ways), 3.3 Service classes, 3.4 Capabilities, 3.5 RemoteWebDriver, 3.6 Driver factory styles (8 ways, parallel proof), 3.7 Timeouts & page load strategy (measured); 4.1 By strategies, 4.2–4.3 CSS L1/L2, 4.4–4.6 XPath L1/axes/advanced, 4.7 Relative locators, 4.8 Locator code styles (10 ways), 4.9 Hard cases & TableHelper — plus **16 question banks (480 Q&As)** under `I-SEL3`/`I-SEL4`. Cache `?v=5.9.1`.
