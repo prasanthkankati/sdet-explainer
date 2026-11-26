@@ -9,13 +9,13 @@ Learning Java + Selenium to become an SDET. Root: `/usr/local/google/home/pkanka
 - Tracker: `PROGRESS.md`. Release ledger + tags: `VERSIONS.md`.
 - Agent rule with the full writing standard: `~/.gemini/config/rules/sdet-explainer-project.md`.
 
-## Current state (v5.9.2)
-- Manual 15/15, Java 30/30 (+9 new Java chapters drafted in the separate staging copy, not published), Selenium 48/93.
-- Selenium S1-S4 complete; S5.1 Finding Elements published 2026-11-26 in the new depth standard (its question bank
-  `interview-sel-5-1-qa.html` is an older draft and must be rewritten to match before linking).
-- Uncommitted drafts from 2026-11-25 still in the working tree (do not stage them by accident): 5.3, 5.5, 5.6, 6.2,
-  6.5 chapter drafts, rewrites of 6.1 and 6.6, banks 5.1/5.5/5.6/6.2/6.5. Review each against the depth standard
-  before publishing.
+## Current state (v5.9.15, paused 2026-11-26 evening; all commits local, nothing pushed)
+- Manual 15/15, Java 30/30, Selenium 58/93. S1-S7 complete.
+- Published today in the depth standard (real run + four-reviewer loop): 5.1, 5.3, 5.5, 5.6, 5.7, 6.2, 6.4, 6.5, 7.1, 7.5, 7.6.
+- Site fixes today: overflow CSS (all pages), focus mode (Alt+F), no intro when returning home from a chapter,
+  TestNG/Playwright script crash fixed (0 JS errors on 190 pages), stray BOM text removed, 6.3 method name fixed.
+- Still uncommitted from 2026-11-25 (do not stage by accident): rewrites of 6.1 and 6.6, and old question-bank drafts
+  interview-sel-5-1/5-5/5-6/6-2/6-5. The 5.1-5.7 and 6.x banks must be rewritten to match the new chapters before linking.
 
 ## Writing standard (user, mandatory; full text in the agent rule)
 - The site is the reader's only resource: basics to advanced, every term explained where it first appears, the
@@ -30,5 +30,7 @@ Learning Java + Selenium to become an SDET. Root: `/usr/local/google/home/pkanka
 - Maven resolves through Corp Airlock; the newest Selenium may not be there yet (4.52.0 works, 4.54.0 did not).
 
 ## Next steps
-1. Rewrite the S5.1 question bank to match the new chapter and link it with a `qa-chip`.
-2. Continue S5/S6 in order (5.3 Typing next), one chapter at a time, in the depth standard.
+1. S8 Actions: 8.3 and 8.4 (planned), then S9-S17, same pipeline: writer (real run) -> four reviewers -> fixer -> publish.
+2. Review loop for the 6.1 and 6.6 rewrites from 2026-11-25.
+3. Rewrite question banks for the chapters published today and link them with `qa-chip`.
+Tools used: scratch Selenium 4.52 jars + publish.py / LayoutCheck / ConsoleCheck in the agent scratch folder.
