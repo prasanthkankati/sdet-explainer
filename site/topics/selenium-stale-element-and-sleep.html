@@ -1,0 +1,1311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 7.6: StaleElementReferenceException &amp; Thread.sleep</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>7.6 StaleElementReferenceException &amp; Thread.sleep</h1>
+
+  <section><h2>1. Stale elements and Thread.sleep in one minute</h2>
+    <p class="def">When you find an element, Selenium gives you a handle to that one element. If the page later removes the element, the handle points to nothing. Using it then throws <b>StaleElementReferenceException</b>. "Stale" means "out of date".</p>
+    <p>Three words in that definition need a short explanation.</p>
+    <ul>
+      <li>An <b>element</b> is one tag on the page, such as a button or a price label.</li>
+      <li>A <b>handle</b> here means the <code>WebElement</code> object that <code>findElement</code> returns. Chapter 5.1 calls it an element reference.</li>
+      <li>An <b>exception</b> is Java's way of reporting an error. It stops the test unless your code catches it.</li>
+    </ul>
+    <p>The fix for a stale element is almost always the same. Keep the locator, and find the element again just before you use it. This is called the <b>re-find pattern</b>.</p>
+    <p>The second half of this chapter is about <code>Thread.sleep</code>. It pauses the test for a fixed time. Tests use it to "give the page time". Good frameworks ban it for two reasons.</p>
+    <ul>
+      <li>If the pause is too long, every run wastes that time.</li>
+      <li>If the pause is too short, the test fails on a slow day.</li>
+    </ul>
+    <p>An explicit wait solves both problems. It returns as soon as the page is ready. Chapter 7.3 covers it.</p>
+    <p>The table below names a few tools that later sections explain in full. <code>refreshed</code> and <code>stalenessOf</code> are in Section 6. <code>@FindBy</code> and <code>@CacheLookup</code> are in Section 8. Read the table now for the big picture, and come back to it after those sections.</p>
+    <table>
+      <tr><th>Topic</th><th>The problem</th><th>The fix</th></tr>
+      <tr><td><code>StaleElementReferenceException</code></td><td>The element you found earlier was removed or replaced</td><td>Find it again just before you use it. Wait for the change to finish first</td></tr>
+      <tr><td><code>ExpectedConditions.refreshed(...)</code></td><td>A wait stops at once when its condition hits a stale element</td><td>Wrap the condition, so the wait tries again instead</td></tr>
+      <tr><td><code>stalenessOf(oldElement)</code></td><td>You read a list before the page has redrawn it</td><td>Wait until the old element is gone. Then wait for the new rows, and read</td></tr>
+      <tr><td>PageFactory <code>@FindBy</code> field</td><td>You think it holds one element</td><td>It finds the element again on every call. With <code>@CacheLookup</code> it does not, and it can go stale</td></tr>
+      <tr><td><code>Thread.sleep(n)</code></td><td>It waits a fixed time, ready or not</td><td>Use an explicit wait. Sleep only to let a real time rule of the app pass</td></tr>
+    </table>
+    <p>The sections below start with what a reference is. Then they build up to the patterns, the proxies and the timing.</p>
+  </section>
+
+  <section><h2>2. The DOM, a reference and a redraw</h2>
+    <p><b>The DOM.</b> When a page loads, the browser reads the HTML and builds a tree of objects from it. Each tag becomes one object in the tree, called an element. This tree is the <b>DOM</b>, short for Document Object Model. Selenium searches the DOM, not the screen. Chapter 5.1, Section 2, explains the tree in detail.</p>
+    <p><b>A reference.</b> <code>findElement</code> does not copy the element into Java. It sends a request to chromedriver, the small program that controls Chrome for Selenium. Chromedriver finds the element and makes up an ID string for it. The W3C WebDriver standard calls this ID a <b>web element reference</b>. The <code>WebElement</code> object in Java holds only that string.</p>
+    <p>Every later action sends the string back. <code>getText()</code>, for example, means "give me the text of the element with this ID". Chromedriver looks the ID up in the DOM as it is now.</p>
+    <p><b>When the lookup fails.</b> The ID belongs to one exact object in the DOM. If that object is no longer in the page, the lookup finds nothing. Chromedriver then answers with the standard error "stale element reference". Selenium turns that answer into <code>StaleElementReferenceException</code>.</p>
+    <p><b>A redraw.</b> Many pages change by building new elements. A script removes the old elements and creates new ones in their place. The new ones can have the same tag, the same id and the same text. On the screen nothing seems to change. In the DOM they are new objects, with new IDs, so every old reference is stale. This chapter calls this a <b>redraw</b>. You will also hear "re-render".</p>
+    <p><b>Why pages redraw so often.</b> Modern sites are built with frameworks such as React, Angular or Vue. When data changes, the framework updates the page. Sometimes it keeps an element and changes only its text. Sometimes it throws the element away and builds a new one. Sometimes it keeps the elements and only moves them into a new order. The framework's own code decides this. You cannot tell from the screen which one happened. Section 4 shows how to find out.</p>
+    <p><b>A change is not a redraw.</b> This is the key logic point of the chapter.</p>
+    <ul>
+      <li>If a script changes the text, a class or a value of an element, it is still the same object. Your reference keeps working.</li>
+      <li>If a script moves an element to another place in the page, it is still the same object. Your reference keeps working.</li>
+      <li>If a script replaces the element, or the page reloads, the old object is gone. Your reference is stale.</li>
+    </ul>
+    <p>Section 9 shows all three cases.</p>
+  </section>
+
+  <section><h2>3. Terms used in this chapter</h2>
+    <h3>Selenium and Java terms</h3>
+    <ul>
+      <li><b>Locator.</b> A <code>By</code> object, such as <code>By.id("price")</code>. It is only a description of an element. It holds no reference, so it can never go stale. Chapter 4.1 covers all kinds.</li>
+      <li><b>Re-find pattern.</b> You store the <code>By</code>, not the <code>WebElement</code>. Each time you need the element, you call <code>findElement(by)</code> again and use the result at once.</li>
+      <li><b>Retry.</b> You run a small piece of code again when it fails with a known error. Here the error is <code>StaleElementReferenceException</code>, and the piece of code must include the find.</li>
+      <li><b>Explicit wait.</b> A <code>WebDriverWait</code> object. It checks a condition again and again until the condition is true or the time runs out. Chapter 7.3 covers it.</li>
+      <li><b>Poll.</b> One check of the condition. By default <code>WebDriverWait</code> polls every 500 milliseconds. A millisecond (ms) is one thousandth of a second.</li>
+      <li><b>FluentWait.</b> The Selenium class that <code>WebDriverWait</code> is built on. <code>WebDriverWait</code> extends it. With <code>FluentWait</code> you set every part yourself. You set the timeout, the time between polls, the exceptions to ignore and the message on failure. Chapter 7.4 covers it in full.</li>
+      <li><b>ExpectedCondition.</b> A Selenium interface for one condition. It has one method, <code>apply(driver)</code>. The wait calls it on every poll. If it returns <code>null</code> or <code>false</code>, the wait polls again. Any other value ends the wait, and <code>until</code> returns that value.</li>
+      <li><b>ExpectedConditions.</b> A Selenium class full of ready-made conditions, such as <code>visibilityOfElementLocated</code>. Two of them are new in this chapter, <code>refreshed</code> and <code>stalenessOf</code>. Section 6 explains both.</li>
+      <li><b>PageFactory.</b> A Selenium class that fills the <code>WebElement</code> fields of a page object for you. Section 8 explains it.</li>
+      <li><b>Proxy.</b> A stand-in object. It has the same methods as the real object. When you call one, the proxy does some work of its own first, such as finding the element. Then it passes the call on. Section 8 explains how PageFactory uses this.</li>
+      <li><b>Frame.</b> An <code>&lt;iframe&gt;</code> tag shows a second page inside the page, with its own DOM. Payment forms and chat widgets often live in one. The driver works in one frame at a time. <code>driver.switchTo().frame(...)</code> moves it into a frame, and <code>driver.switchTo().defaultContent()</code> moves it back to the main page.</li>
+      <li><b>Thread.sleep.</b> A Java method that pauses the program for a fixed number of milliseconds. Section 7 explains it.</li>
+      <li><b>Unchecked exception.</b> An exception class that extends <code>RuntimeException</code>. Java does not force you to catch it or to declare it with <code>throws</code>. A <b>checked</b> exception is the opposite. The compiler refuses the code until you handle it.</li>
+      <li><b>Stack trace.</b> The list of method calls that Java prints with an exception. Its top lines show the file and line number where the error happened.</li>
+      <li><b>CI.</b> Continuous Integration. A server that builds the project and runs the tests on every code change, for example Jenkins or GitHub Actions. Its output is the CI log.</li>
+      <li><b>Session ID.</b> A long ID that chromedriver gives to each browser it starts. It appears in error messages, so you can tell which browser the error came from.</li>
+    </ul>
+    <h3>JavaScript words in the test page</h3>
+    <p>The program in Section 9 uses a small page with a few lines of JavaScript. JavaScript is the language that runs inside the browser and changes the page. You only need to read it, not write it. These are all the words it uses.</p>
+    <ul>
+      <li><code>onclick="..."</code> is an attribute on a tag. The browser runs the code inside it when the tag is clicked.</li>
+      <li><code>var price = 10;</code> creates a variable on the page and gives it a value.</li>
+      <li><code>function redraw() { ... }</code> defines a named piece of code. <code>redraw()</code> runs it. <code>function (n) { ... }</code> without a name is a function written in place, like a Java lambda.</li>
+      <li><code>document.getElementById('box')</code> returns the element whose id is <code>box</code>.</li>
+      <li><code>.textContent = '11.00'</code> changes the text of an element. The element itself stays. Old references keep working.</li>
+      <li><code>.innerHTML = '&lt;span id="price"&gt;12.00&lt;/span&gt;'</code> throws away everything inside the element. Then it builds new elements from the text. The old children are removed, so old references to them go stale. This is the redraw from Section 2.</li>
+      <li><code>price.toFixed(2)</code> turns the number into text with two decimals, such as <code>12.00</code>.</li>
+      <li><code>setTimeout(function () { ... }, 800)</code> runs the code once, 800 ms later. The page uses it to act like a slow server.</li>
+      <li><code>clearTimeout(loadTimer)</code> cancels a <code>setTimeout</code> that has not run yet.</li>
+      <li><code>document.createElement('div')</code> creates a new element. <code>document.body.appendChild(div)</code> adds it to the page. <code>old.remove()</code> takes an element out of the page.</li>
+      <li><code>list.appendChild(li)</code> on an element that is <b>already</b> in the list does not copy it. It moves the same element to the end of the list. The page uses this to reorder items without replacing them.</li>
+      <li><code>Array.from(list.children)</code> makes a normal array of the list's child elements. <code>.reverse()</code> turns the array around. <code>.forEach(...)</code> runs a function once for each item.</li>
+      <li><code>names.map(...).join('')</code> turns a list of names into one HTML text, one <code>&lt;li&gt;</code> per name.</li>
+      <li><code>event.target</code> is the element that was clicked. The <code>onclick</code> sits on the <code>&lt;ul&gt;</code>, but a click on an <code>&lt;li&gt;</code> inside it also runs that code. <code>event.target</code> then is the <code>&lt;li&gt;</code>.</li>
+      <li><code>document.title = '...'</code> changes the text in the browser tab. The page only uses it to record the last click.</li>
+      <li><code>&lt;iframe srcdoc="..."&gt;</code> is a frame whose page is written right inside the attribute.</li>
+      <li><code>Date.now()</code> returns the current time in milliseconds.</li>
+      <li><code>a ? b : c</code> means "if <code>a</code> is true, then <code>b</code>, otherwise <code>c</code>". Java has the same operator.</li>
+    </ul>
+    <p>The test can also run JavaScript itself. <code>((JavascriptExecutor) driver).executeScript("appTick()")</code> runs <code>appTick()</code> inside the page. <code>JavascriptExecutor</code> is a Selenium interface, and <code>ChromeDriver</code> implements it. Chapter 9.1 covers it in full.</p>
+  </section>
+
+  <section><h2>4. Why a reference goes stale</h2>
+    <p>A reference goes stale when the exact object it points to leaves the DOM. These are the ways that happens.</p>
+    <ol>
+      <li><b>The page reloads.</b> <code>driver.navigate().refresh()</code>, or the app reloads itself. The browser builds a brand-new DOM. Every old reference is stale.</li>
+      <li><b>You go to another page.</b> A link, a form submit or <code>driver.get(...)</code> loads a new document. When you come back with the Back button, the browser usually builds the page again. Chrome can sometimes restore the old page from its back/forward cache, so an old reference may even work. Never rely on that. Find again after Back.</li>
+      <li><b>A script redraws part of the page.</b> Sorting, filtering, paging, a search box that updates results, or a framework that rebuilds a component. Only the elements inside the redrawn part go stale.</li>
+      <li><b>A script removes the element.</b> A closed dialog, a deleted row, a toast message that goes away.</li>
+      <li><b>The parent goes stale.</b> If you call <code>row.findElement(...)</code> and <code>row</code> is stale, the search itself throws <code>StaleElementReferenceException</code>. The search cannot start from an element that no longer exists.</li>
+      <li><b>A frame reloads.</b> When an <code>&lt;iframe&gt;</code> loads its page again, everything inside it is new. Elements you found inside it before are stale, just as after a page reload.</li>
+    </ol>
+    <p><b>What does not make a reference stale.</b></p>
+    <ul>
+      <li>A change of text, value, class or style. The object is the same.</li>
+      <li>Moving the element to another place, for example when a list is reordered by moving its rows. Section 9 shows this.</li>
+      <li>Hiding the element with <code>display:none</code>. It is still in the DOM. <code>isDisplayed()</code> returns <code>false</code>, but there is no exception.</li>
+      <li>Time. A reference does not expire after some minutes. It stays valid as long as the object stays in the page.</li>
+    </ul>
+    <p><b>Using a reference from another frame.</b> A reference belongs to the frame where you found it. Suppose you find an element in the main page, then switch into an iframe, then use the element. The element still exists, but the driver is looking in the wrong DOM. With the chromedriver used for this chapter, this threw <code>NoSuchElementException</code> with the message <code>no such element: element not found</code>. Section 9 shows it. It is not a stale error, but it comes from the same mistake, which is using a reference in a place where it does not live. The fix is to switch back with <code>switchTo().defaultContent()</code>, or to find the element again inside the frame you are in.</p>
+    <p><b>Shadow roots go stale too.</b> Some pages use web components. A web component hides its inner elements in a <b>shadow root</b>, a separate small DOM attached to a host element. <code>host.getShadowRoot()</code> returns it, and you can search inside it. If the page redraws the host, the shadow root you kept is gone. Using it throws <code>DetachedShadowRootException</code>. The fix is the same re-find pattern. Find the host again, then call <code>getShadowRoot()</code> again. The program does not show this case.</p>
+    <p><b>Stale is not the same as missing.</b> <code>NoSuchElementException</code> means "the search found nothing". <code>StaleElementReferenceException</code> means "the search worked earlier, but that element is gone now". The second one tells you that the page changed between your find and your action. So the fix is about order and timing, not about the locator.</p>
+    <p><b>How to find out if your app replaces an element or only changes it.</b> You need to know this, because some fixes in this chapter work only for one of the two. Check it once, in a small test.</p>
+    <ol>
+      <li>Find the element and keep the reference.</li>
+      <li>Do the action, such as Sort or Save.</li>
+      <li>Wait until the screen shows the change.</li>
+      <li>Call <code>element.isEnabled()</code> on the old reference inside <code>try</code>/<code>catch</code>.</li>
+      <li>If it throws <code>StaleElementReferenceException</code>, the app replaced the element. If it returns normally, the app changed or moved the same element.</li>
+    </ol>
+    <p>Lines 2, 3 and 17 of Section 9 are exactly this check, for a text change, a redraw and a move.</p>
+  </section>
+
+  <section><h2>5. What the exception looks like</h2>
+    <p><code>StaleElementReferenceException</code> is in the package <code>org.openqa.selenium</code>. It extends <code>WebDriverException</code>, the parent of most Selenium errors. It is an unchecked exception. That means it extends <code>RuntimeException</code>, so Java does not force you to catch it.</p>
+    <p>Its message starts with one line from chromedriver. Two different lines were seen while writing this chapter.</p>
+<pre><code class="bash">stale element reference: stale element not found in the current frame
+stale element reference: stale element not found</code></pre>
+    <ul>
+      <li>The first line came after a script redrew the element. Section 9 prints it.</li>
+      <li>The second line came after a page reload. An extra test, run while writing this chapter, printed it.</li>
+    </ul>
+    <p>Other browsers and older chromedriver versions use other words. One older message you will still see in blog posts is "element is not attached to the page document". All of them mean the same thing.</p>
+    <p><b>A useful line further down.</b> The full message also has a line like this one.</p>
+<pre><code class="bash">Element: [[ChromeDriver: chrome on linux (d5aed3f1...)] -&gt; id: price]</code></pre>
+    <p>It shows the locator that found the element in the first place, here <code>id: price</code>. When a stale error appears in a CI log, this line tells you which element went stale. The text in brackets is the session ID, shortened here.</p>
+  </section>
+
+  <section><h2>6. How waits treat stale elements</h2>
+    <p>Two of the fixes in this chapter run inside an explicit wait. To understand them, you need to know exactly what <code>wait.until(condition)</code> does.</p>
+    <ol>
+      <li>It calls <code>condition.apply(driver)</code>.</li>
+      <li>If the result is a value that is not <code>null</code> and not <code>false</code>, it returns that value at once.</li>
+      <li>If the result is <code>null</code> or <code>false</code>, it sleeps for the polling interval, 500 ms by default, and goes back to step 1.</li>
+      <li>If the condition throws an exception, the wait checks its <b>ignore list</b>. An exception on the list counts as "not yet", so the wait polls again. Any other exception ends the wait and reaches your code.</li>
+      <li>When the timeout runs out, it throws <code>TimeoutException</code>.</li>
+    </ol>
+    <p><b>The default ignore list.</b> <code>new WebDriverWait(driver, timeout)</code> ignores only <code>NotFoundException</code>. <code>NoSuchElementException</code> is a kind of <code>NotFoundException</code>, so a missing element means "try again". <code>StaleElementReferenceException</code> is not on the list. So a stale element inside your condition ends the wait at once, even if there are 9 seconds left. Section 9 shows this.</p>
+    <h3>refreshed(condition)</h3>
+    <p><code>ExpectedConditions.refreshed(condition)</code> wraps another condition. On each poll it runs the inner condition. If the inner condition throws <code>StaleElementReferenceException</code>, <code>refreshed</code> catches it and returns <code>null</code>. The wait sees "not yet" and polls again.</p>
+    <p>In Selenium 4.52 it also catches <code>NoSuchElementException</code> in the same way. That changes nothing in a <code>WebDriverWait</code>, which already ignores it.</p>
+    <p><b>What refreshed does not do.</b> It does not find anything again by itself. It only gives the inner condition another chance. So it helps only when the inner condition calls <code>findElement</code> on every poll. If the inner condition holds an old <code>WebElement</code>, that element is stale on every poll. The wait then ends in <code>TimeoutException</code>. An extra test, run while writing this chapter, got this message.</p>
+<pre><code class="bash">Expected condition failed: waiting for condition (visibility of [[ChromeDriver: chrome on linux (f63b2d4f...)] -&gt; id: price]) to be refreshed</code></pre>
+    <h3>stalenessOf(element)</h3>
+    <p><code>ExpectedConditions.stalenessOf(element)</code> is the opposite tool. It does not avoid staleness. It waits for it. On each poll it calls <code>element.isEnabled()</code>. Any call on the element would do. The point is that the call sends the reference to chromedriver, and the lookup tells whether the element still exists. <code>isEnabled()</code> is a cheap call that changes nothing.</p>
+    <ul>
+      <li>If the call works, the element is still in the page, and the condition returns <code>false</code>.</li>
+      <li>If the call throws <code>StaleElementReferenceException</code>, the element is gone, and the condition returns <code>true</code>. In Selenium 4.52 it treats <code>NoSuchElementException</code> the same way.</li>
+    </ul>
+    <p>Why would you want an element to go stale? Because it is proof that the page redrew. Click "Sort", then wait until the old first row is stale. Now you know the old list has left the DOM.</p>
+    <p><b>Gone is not the same as ready.</b> <code>stalenessOf</code> proves that the old content left. It does not prove that the new content arrived. Many apps first empty the table, then fill it when the data comes back. Read right after <code>stalenessOf</code>, and you may get an empty list. Section 9 shows this in line 14. An empty list counts as "sorted", so a sort test would pass by mistake. So after <code>stalenessOf</code>, also wait for the new rows, for example with <code>numberOfElementsToBeMoreThan(ROWS, 0)</code>. Line 15 shows this.</p>
+    <p><b>When the element never goes away.</b> Some apps move the same rows into a new order instead of building new ones. Nothing goes stale, so the wait times out. An extra test, run while writing this chapter, got this message.</p>
+<pre><code class="bash">Expected condition failed: waiting for element ([[ChromeDriver: chrome on linux (f63b2d4f...)] -&gt; id: price]) to become stale</code></pre>
+    <p>Lines 16 to 18 of Section 9 show this case, and the fix of waiting for the data to change.</p>
+    <h3>Conditions that already handle staleness</h3>
+    <p>Many ready-made conditions that take a <code>By</code> find the element on every poll and catch the stale exception themselves. In Selenium 4.52 these include <code>visibilityOfElementLocated</code>, <code>elementToBeClickable(By)</code> and <code>textToBePresentInElementLocated</code>. With them you do not need <code>refreshed</code>.</p>
+    <p>Conditions that take a <code>WebElement</code> cannot find anything again. They behave in two different ways.</p>
+    <ul>
+      <li><code>visibilityOf(element)</code> does not catch the stale exception. In an extra test it threw <code>StaleElementReferenceException</code> on the first poll, and the wait ended.</li>
+      <li><code>textToBePresentInElement(element, text)</code> catches the stale exception inside itself and returns <code>null</code>, which means "not yet". In an extra test it polled until the timeout and then threw <code>TimeoutException</code>.</li>
+    </ul>
+    <p>Neither one can recover, because the old element never comes back. Prefer the <code>By</code> versions.</p>
+  </section>
+
+  <section><h2>7. What Thread.sleep does and why it is banned</h2>
+    <p><b>What it is.</b> <code>Thread.sleep(3000)</code> is a method of the Java class <code>Thread</code>. A thread is one line of work that the program runs. Your test runs on one thread. <code>sleep</code> stops that thread for 3000 milliseconds, which is 3 seconds. Nothing else happens in your test during that time. The browser keeps running on its own.</p>
+    <p><b>It must handle InterruptedException.</b> Another part of the program can ask a sleeping thread to stop early. That is called an interrupt, and <code>sleep</code> then throws <code>InterruptedException</code>. It is a checked exception, so Java forces you to catch it or declare it. Without that, the code does not compile. This is the real compiler message.</p>
+<pre><code class="bash">error: unreported exception InterruptedException; must be caught or declared to be thrown</code></pre>
+    <p>That is why many test methods end with <code>throws InterruptedException</code>. It is often the first sign that someone used a sleep.</p>
+    <p><b>Why tests use it.</b> A test clicks a button, and the result takes a moment to appear. The quickest "fix" is to pause. The test passes on the writer's machine, so the sleep stays.</p>
+    <p><b>Why it is banned.</b> A sleep waits for time, not for the page. That causes four problems.</p>
+    <ol>
+      <li><b>Too long wastes time on every run.</b> If the result appears after 0.8 seconds, a 3-second sleep wastes 2.2 seconds. Section 9 measures this.</li>
+      <li><b>The waste adds up.</b> 200 tests with 5 sleeps of 3 seconds each spend 3000 seconds asleep. That is 50 minutes per run, on every run, for nothing.</li>
+      <li><b>Too short fails on a slow day.</b> The same page can take 0.3 seconds on your laptop and 4 seconds on a busy CI server. Any fixed number is wrong somewhere. Section 9 shows a short sleep failing.</li>
+      <li><b>It hides the real condition.</b> <code>Thread.sleep(3000)</code> does not say what the test is waiting for. A wait such as <code>visibilityOfElementLocated(result)</code> does. When it fails, its message names the condition.</li>
+    </ol>
+    <p><b>But a wait sleeps too.</b> Yes. Inside <code>WebDriverWait</code>, Selenium sleeps for the polling interval between polls. The difference is that the wait checks the page after each short sleep and stops as soon as the condition is true. A sleep never checks.</p>
+    <p><b>When a fixed wait is correct.</b> There are two cases. In both, there is nothing on the page to wait for.</p>
+    <ol>
+      <li><b>A time rule.</b> The rule under test is about time, and the page shows nothing when that time ends. Examples are a one-time code (OTP) that expires after 2 minutes, a session that ends after 15 minutes without activity, and a rate limit that resets after 60 seconds. A rate limit is a rule that blocks too many requests in a short time, such as 5 login attempts per minute. When the time ends, nothing on the page changes. The app only reacts when you act after it. So the test sleeps for the rule's length, then acts, then checks. Section 9 shows this with a code that expires after 2 seconds. Section 13.7 explains how to write it safely.</li>
+      <li><b>Proving that something does not happen.</b> For example, "no error message appears after Save", or "a double click does not create a second order". If the thing never happens, there is no moment when the test can stop. So the test watches for a fixed time. Here you do not call <code>Thread.sleep</code>. You use a short explicit wait that is expected to end in <code>TimeoutException</code>. Section 13.8 shows it.</li>
+    </ol>
+  </section>
+
+  <section><h2>8. PageFactory, proxies and @CacheLookup</h2>
+    <p><b>What a page object is.</b> A page object is a class that holds the locators and actions of one page, such as <code>LoginPage</code>. Chapter 12.2 covers the pattern.</p>
+    <p><b>What PageFactory does.</b> With PageFactory you write the locator as an annotation on a field. An annotation is a label that starts with <code>@</code>. Code can read it while the program runs.</p>
+<pre><code>public class PricePage {
+    @FindBy(id = "price")
+    WebElement price;
+}
+
+PricePage page = new PricePage();
+PageFactory.initElements(driver, page);   // fills the field
+page.price.getText();</code></pre>
+    <p><code>@FindBy(id = "price")</code> means "this field is the element whose id is price". <code>PageFactory.initElements(driver, page)</code> fills every such field in <code>page</code>.</p>
+    <p><b>The field does not hold the element.</b> <code>initElements</code> does not search the page at all. It puts a <b>proxy</b> into the field. A proxy is an object that Java builds while the program runs, with the class <code>java.lang.reflect.Proxy</code>. It has every method of <code>WebElement</code>. Behind each method there is a small piece of Selenium code, called a handler.</p>
+    <p><b>What happens on each call.</b> When you call <code>page.price.getText()</code>, these steps run.</p>
+    <ol>
+      <li>The proxy's handler calls <code>driver.findElement(By.id("price"))</code>. This is one message to the browser.</li>
+      <li>It calls <code>getText()</code> on the element it just found. This is a second message.</li>
+      <li>It returns the text to you.</li>
+    </ol>
+    <p>So the field finds the element again on every call. A redraw between two calls does no harm. Section 9 proves it.</p>
+    <p><b>Three facts follow from this design.</b></p>
+    <ul>
+      <li>A missing element does not fail in <code>initElements</code>. It fails with <code>NoSuchElementException</code> at the first call on the field.</li>
+      <li>Every call costs two messages, one find and one action.</li>
+      <li>The proxy does not retry. If the page redraws between its find and its action, you still get <code>StaleElementReferenceException</code>. The time between that find and that action is very short, so this is rare. It happens on pages that redraw constantly. This point comes from Selenium's source code. The program does not show it.</li>
+    </ul>
+    <p><b>@CacheLookup.</b> This annotation tells the proxy to keep the first element it finds. The first call finds the element and stores it. Later calls reuse the stored element and send no find message. That saves one message per call. It also brings the stale problem back. After a redraw, the stored element is stale, and every call on the field throws. Use it only for elements that are never redrawn, such as a static page header.</p>
+    <p><b>Lists.</b> A field <code>@FindBy(css = ".row") List&lt;WebElement&gt; rows;</code> is also a proxy. Each call on the list, such as <code>rows.size()</code> or <code>rows.get(0)</code>, runs <code>findElements</code> again. But <code>rows.get(0)</code> returns a plain <code>WebElement</code>, not a proxy. If you keep that element in a variable, it can go stale. This also comes from Selenium's source code and is not shown by the program.</p>
+  </section>
+
+  <section><h2>9. A complete program</h2>
+    <p>The program writes a small page to a temporary file and opens it in Chrome without a window. It needs Java 17 or newer, because it uses a text block and <code>toList()</code>, which older Java does not have. After the first run it needs no internet. On the first run, Selenium Manager may download chromedriver. The page has these parts.</p>
+    <ul>
+      <li>A price inside a box. One button changes the price text in place. Another button redraws the box, so the price becomes a new element.</li>
+      <li>A "Reload data" button. It sets <code>busy = 2</code>. While <code>busy</code> is above 0, each call to <code>appTick()</code> redraws the price and lowers <code>busy</code> by one.</li>
+      <li>An iframe called <code>pay</code> with a short text inside.</li>
+      <li>A list of three fruits and a "Sort" button. Sort empties the list 800 ms after the click. It fills the list again in sorted order 1600 ms after the click. Many real apps do the same while they wait for the server.</li>
+      <li>A "Reverse" button. 800 ms after the click, it moves the same list items into the opposite order. It does not build new items.</li>
+      <li>A list of three links, Home, Orders and Profile. A click on any of them redraws the whole list, just as a real link would load a new page.</li>
+      <li>A "Load" button. It adds a "Loaded" message 800 ms after the click.</li>
+      <li>"Send code" and "Verify code" buttons. A code is accepted for 2 seconds after sending. After that, Verify says it has expired. Nothing on the page changes when the 2 seconds end.</li>
+    </ul>
+    <p><b>An honest note about Blocks 5 and 6.</b> In a real app, a redraw happens at a moment you do not control. That makes a demo of "the first try goes stale" change from run to run. So the program calls <code>appTick()</code> itself, between the find and the read. <code>appTick()</code> stands for the app's own code that redraws the price while data is still arriving. The retry logic that recovers from it is exactly what you would use against a real app.</p>
+    <p>Each numbered output line proves one point from Sections 1 to 8. Section 10 explains every line, and the Java syntax that earlier chapters have not shown.</p>
+<pre data-file="StaleElementDemo.java" data-run="stale-element"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.NoSuchElementException;
+import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebDriverException;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.support.CacheLookup;
+import org.openqa.selenium.support.FindBy;
+import org.openqa.selenium.support.PageFactory;
+import org.openqa.selenium.support.ui.ExpectedCondition;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.FluentWait;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
+
+public class StaleElementDemo {
+
+    // A page object that PageFactory fills in (Block 11).
+    public static class PricePage {
+        @FindBy(id = "price")
+        WebElement price;            // a proxy that finds #price again on every call
+
+        @FindBy(id = "price")
+        @CacheLookup
+        WebElement cachedPrice;      // a proxy that keeps the first element it finds
+
+        @FindBy(id = "coupon")
+        WebElement coupon;           // no such element on the page
+    }
+
+    static final By PRICE = By.id("price");
+    static final By ITEMS = By.cssSelector("#list li");
+    static final By LINKS = By.cssSelector("#links li");
+
+    // Runs find + action again after a stale reference.
+    // It tries for up to 5 seconds, with 200 ms between tries.
+    static &lt;T&gt; T retryOnStale(WebDriver driver, Supplier&lt;T&gt; action) {
+        return new FluentWait&lt;&gt;(driver)
+                .withTimeout(Duration.ofSeconds(5))
+                .pollingEvery(Duration.ofMillis(200))
+                .ignoring(StaleElementReferenceException.class)
+                .until(d -&gt; Optional.ofNullable(action.get()))   // Optional, so a null result also ends the wait
+                .orElse(null);
+    }
+
+    // Time since startNanos, rounded to the nearest half second, so the output is stable.
+    static String seconds(long startNanos) {
+        double ms = (System.nanoTime() - startNanos) / 1_000_000.0;
+        return String.format("%.1f s", Math.round(ms / 500.0) * 0.5);
+    }
+
+    static List&lt;String&gt; texts(WebDriver driver, By by) {
+        return driver.findElements(by).stream().map(WebElement::getText).toList();
+    }
+
+    public static void main(String[] args) throws Exception {
+        // Block 1: the test page, written to a temporary file.
+        String html = """
+            &lt;html&gt;&lt;body&gt;
+              &lt;div id="box"&gt;&lt;span id="price"&gt;10.00&lt;/span&gt;&lt;/div&gt;
+              &lt;button id="retext" onclick="price = price + 1; document.getElementById('price').textContent = price.toFixed(2)"&gt;Change text&lt;/button&gt;
+              &lt;button id="update" onclick="price = price + 1; redraw()"&gt;Update price&lt;/button&gt;
+              &lt;button id="reload" onclick="busy = 2"&gt;Reload data&lt;/button&gt;
+              &lt;iframe id="pay" srcdoc="&lt;p&gt;Payment form&lt;/p&gt;"&gt;&lt;/iframe&gt;
+              &lt;ul id="list"&gt;&lt;/ul&gt;
+              &lt;button id="sort" onclick="sortList()"&gt;Sort&lt;/button&gt;
+              &lt;button id="reverse" onclick="setTimeout(reverseList, 800)"&gt;Reverse&lt;/button&gt;
+              &lt;ul id="links" onclick="visit(event.target.textContent)"&gt;&lt;/ul&gt;
+              &lt;button id="load" onclick="load()"&gt;Load&lt;/button&gt;
+              &lt;button id="send" onclick="sentAt = Date.now()"&gt;Send code&lt;/button&gt;
+              &lt;button id="verify" onclick="verify()"&gt;Verify code&lt;/button&gt;
+              &lt;p id="otp-msg"&gt;&lt;/p&gt;
+              &lt;script&gt;
+                var price = 10;
+                var busy = 0;
+                var sentAt = 0;
+                var loadTimer = 0;
+                function redraw() {
+                  document.getElementById('box').innerHTML = '&lt;span id="price"&gt;' + price.toFixed(2) + '&lt;/span&gt;';
+                }
+                function appTick() {
+                  if (busy &gt; 0) { busy = busy - 1; redraw(); }
+                }
+                function draw(id, names) {
+                  document.getElementById(id).innerHTML =
+                      names.map(function (n) { return '&lt;li&gt;' + n + '&lt;/li&gt;'; }).join('');
+                }
+                function sortList() {
+                  setTimeout(function () { draw('list', []); }, 800);
+                  setTimeout(function () { draw('list', ['Apple', 'Mango', 'Zucchini']); }, 1600);
+                }
+                function reverseList() {
+                  var list = document.getElementById('list');
+                  var items = Array.from(list.children).reverse();
+                  items.forEach(function (li) { list.appendChild(li); });
+                }
+                function visit(name) {
+                  document.title = 'Visited ' + name;
+                  draw('links', ['Home', 'Orders', 'Profile']);
+                }
+                function load() {
+                  clearTimeout(loadTimer);
+                  var old = document.getElementById('result');
+                  if (old) { old.remove(); }
+                  loadTimer = setTimeout(function () {
+                    var div = document.createElement('div');
+                    div.id = 'result';
+                    div.textContent = 'Loaded';
+                    document.body.appendChild(div);
+                  }, 800);
+                }
+                function verify() {
+                  var expired = Date.now() - sentAt &gt; 2000;
+                  document.getElementById('otp-msg').textContent = expired ? 'Code expired' : 'Code accepted';
+                }
+                draw('list', ['Zucchini', 'Apple', 'Mango']);
+                draw('links', ['Home', 'Orders', 'Profile']);
+              &lt;/script&gt;
+            &lt;/body&gt;&lt;/html&gt;
+            """;
+        Path page = Files.createTempFile("stale", ".html");
+        Files.writeString(page, html);
+
+        // Block 2: start Chrome without a window. The implicit wait stays 0.
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new");
+        WebDriver driver = new ChromeDriver(options);
+        JavascriptExecutor js = (JavascriptExecutor) driver;
+        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(5));
+        try {
+            driver.get(page.toUri().toString());
+
+            // Block 3: a reference survives a change of text, but not a redraw.
+            WebElement price = driver.findElement(PRICE);
+            System.out.println("1.  price, first read              -&gt; " + price.getText());
+            driver.findElement(By.id("retext")).click();
+            System.out.println("2.  text changed in place          -&gt; same reference reads " + price.getText());
+            driver.findElement(By.id("update")).click();
+            try {
+                price.getText();
+            } catch (StaleElementReferenceException e) {
+                System.out.println("3.  same reference after redraw    -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+            try {
+                js.executeScript("arguments[0].click();", price);
+            } catch (StaleElementReferenceException e) {
+                System.out.println("4.  JavaScript click, same ref     -&gt; " + e.getClass().getSimpleName());
+            }
+
+            // Block 4: the re-find pattern. Keep the By, find again, then act.
+            System.out.println("5.  find again with the same By    -&gt; " + driver.findElement(PRICE).getText());
+
+            // Block 5: a retry. appTick() redraws #price while busy &gt; 0, between our find and our read.
+            driver.findElement(By.id("reload")).click();
+            int[] attempts = {0};
+            String retried = retryOnStale(driver, () -&gt; {
+                attempts[0]++;
+                WebElement p = driver.findElement(PRICE);
+                js.executeScript("appTick()");
+                return p.getText();
+            });
+            System.out.println("6.  retryOnStale                   -&gt; " + retried + " after " + attempts[0] + " attempts");
+
+            // Block 6: the same steps as a wait condition, without and with refreshed(...).
+            int[] polls = {0};
+            ExpectedCondition&lt;String&gt; priceText = d -&gt; {
+                polls[0]++;
+                WebElement p = d.findElement(PRICE);
+                js.executeScript("appTick()");
+                return p.getText();
+            };
+            driver.findElement(By.id("reload")).click();
+            try {
+                wait.until(priceText);
+            } catch (StaleElementReferenceException e) {
+                System.out.println("7.  wait, plain condition          -&gt; " + e.getClass().getSimpleName()
+                        + " on poll " + polls[0]);
+            }
+            driver.findElement(By.id("reload")).click();
+            polls[0] = 0;
+            String viaRefreshed = wait.until(ExpectedConditions.refreshed(priceText));
+            System.out.println("8.  wait, refreshed(condition)     -&gt; " + viaRefreshed + " after " + polls[0] + " polls");
+            driver.findElement(By.id("reload")).click();
+            polls[0] = 0;
+            String viaIgnoring = new WebDriverWait(driver, Duration.ofSeconds(5))
+                    .ignoring(StaleElementReferenceException.class)
+                    .until(priceText);
+            System.out.println("9.  wait, ignoring(Stale...)       -&gt; " + viaIgnoring + " after " + polls[0] + " polls");
+
+            // Block 7: a reference belongs to one frame.
+            WebElement mainPrice = driver.findElement(PRICE);
+            driver.switchTo().frame("pay");
+            try {
+                mainPrice.getText();
+            } catch (WebDriverException e) {
+                System.out.println("10. main-page element, in iframe   -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+            driver.switchTo().defaultContent();
+            System.out.println("11. same element, back in the page -&gt; " + mainPrice.getText());
+
+            // Block 8: the list is emptied 0.8 s after Sort and filled again 1.6 s after Sort.
+            WebElement oldFirst = driver.findElements(ITEMS).get(0);
+            driver.findElement(By.id("sort")).click();
+            System.out.println("12. list read right after Sort     -&gt; " + texts(driver, ITEMS));
+            Boolean redrawn = wait.until(ExpectedConditions.stalenessOf(oldFirst));
+            System.out.println("13. stalenessOf(old first item)    -&gt; " + redrawn);
+            System.out.println("14. list read after stalenessOf    -&gt; " + texts(driver, ITEMS));
+            wait.until(ExpectedConditions.numberOfElementsToBeMoreThan(ITEMS, 0));
+            System.out.println("15. list read after count &gt; 0      -&gt; " + texts(driver, ITEMS));
+
+            // Block 9: Reverse moves the same &lt;li&gt; elements 0.8 s after the click. Nothing is replaced.
+            WebElement firstBefore = driver.findElements(ITEMS).get(0);
+            List&lt;String&gt; before = texts(driver, ITEMS);
+            driver.findElement(By.id("reverse")).click();
+            wait.until(d -&gt; !texts(d, ITEMS).equals(before));
+            System.out.println("16. wait until the texts change    -&gt; " + texts(driver, ITEMS));
+            System.out.println("17. old first item after Reverse   -&gt; still valid, reads " + firstBefore.getText());
+            try {
+                new WebDriverWait(driver, Duration.ofSeconds(1)).until(ExpectedConditions.stalenessOf(firstBefore));
+            } catch (TimeoutException e) {
+                System.out.println("18. stalenessOf after Reverse, 1 s -&gt; " + e.getClass().getSimpleName());
+            }
+
+            // Block 10: clicking each link, where every click redraws the links.
+            List&lt;String&gt; clicked = new ArrayList&lt;&gt;();
+            try {
+                for (WebElement link : driver.findElements(LINKS)) {
+                    String name = link.getText();
+                    link.click();
+                    clicked.add(name);
+                }
+            } catch (StaleElementReferenceException e) {
+                System.out.println("19. for-each over one list         -&gt; clicked " + clicked
+                        + ", then " + e.getClass().getSimpleName());
+            }
+            clicked.clear();
+            int count = driver.findElements(LINKS).size();
+            for (int i = 0; i &lt; count; i++) {
+                WebElement link = driver.findElements(LINKS).get(i);   // a fresh list on every pass
+                String name = link.getText();
+                link.click();
+                clicked.add(name);
+            }
+            System.out.println("20. index loop, find on every pass -&gt; clicked " + clicked);
+
+            // Block 11: PageFactory proxies versus a plain WebElement.
+            PricePage pricePage = new PricePage();
+            PageFactory.initElements(driver, pricePage);
+            WebElement plain = driver.findElement(PRICE);
+            System.out.println("21. @FindBy field is a proxy       -&gt; " + Proxy.isProxyClass(pricePage.price.getClass()));
+            System.out.println("22. before redraw                  -&gt; field " + pricePage.price.getText()
+                    + ", @CacheLookup " + pricePage.cachedPrice.getText() + ", plain " + plain.getText());
+            driver.findElement(By.id("update")).click();
+            System.out.println("23. after redraw, @FindBy field    -&gt; " + pricePage.price.getText());
+            try {
+                plain.getText();
+            } catch (StaleElementReferenceException e) {
+                System.out.println("24. after redraw, plain element    -&gt; " + e.getClass().getSimpleName());
+            }
+            try {
+                pricePage.cachedPrice.getText();
+            } catch (StaleElementReferenceException e) {
+                System.out.println("25. after redraw, @CacheLookup     -&gt; " + e.getClass().getSimpleName());
+            }
+            try {
+                pricePage.coupon.isDisplayed();
+            } catch (NoSuchElementException e) {
+                System.out.println("26. @FindBy field, missing element -&gt; initElements passed, first use threw "
+                        + e.getClass().getSimpleName());
+            }
+
+            // Block 12: Thread.sleep versus an explicit wait. The result appears 0.8 s after the click.
+            By result = By.id("result");
+            driver.findElement(By.id("load")).click();
+            Thread.sleep(300);
+            try {
+                driver.findElement(result);
+            } catch (NoSuchElementException e) {
+                System.out.println("27. click, sleep 300 ms, find      -&gt; " + e.getClass().getSimpleName());
+            }
+            long start = System.nanoTime();
+            driver.findElement(By.id("load")).click();
+            Thread.sleep(3000);
+            String slept = driver.findElement(result).getText();
+            System.out.println("28. click, sleep 3000 ms, find     -&gt; " + slept + ", took " + seconds(start));
+            start = System.nanoTime();
+            driver.findElement(By.id("load")).click();
+            String waited = wait.until(ExpectedConditions.visibilityOfElementLocated(result)).getText();
+            System.out.println("29. click, explicit wait           -&gt; " + waited + ", took " + seconds(start));
+
+            // Block 13: a legitimate sleep. The code expires 2 s after sending, and the page shows nothing then.
+            driver.findElement(By.id("send")).click();
+            driver.findElement(By.id("verify")).click();
+            System.out.println("30. verify at once                 -&gt; " + driver.findElement(By.id("otp-msg")).getText());
+            driver.findElement(By.id("send")).click();
+            Thread.sleep(2100);   // the rule is 2 s, plus a 100 ms margin
+            driver.findElement(By.id("verify")).click();
+            System.out.println("31. verify after sleeping 2.1 s    -&gt; " + driver.findElement(By.id("otp-msg")).getText());
+        } finally {
+            driver.quit();
+        }
+    }
+}</code></pre>
+    <p>Run it from the Maven project of Chapter 2.2. PageFactory is part of the <code>selenium-java</code> dependency, so nothing new is needed.</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=StaleElementDemo</code></pre>
+    <p>What it prints.</p>
+<pre data-output="stale-element" data-main="StaleElementDemo"><code class="bash">1.  price, first read              -&gt; 10.00
+2.  text changed in place          -&gt; same reference reads 11.00
+3.  same reference after redraw    -&gt; StaleElementReferenceException
+    message: stale element reference: stale element not found in the current frame
+4.  JavaScript click, same ref     -&gt; StaleElementReferenceException
+5.  find again with the same By    -&gt; 12.00
+6.  retryOnStale                   -&gt; 12.00 after 3 attempts
+7.  wait, plain condition          -&gt; StaleElementReferenceException on poll 1
+8.  wait, refreshed(condition)     -&gt; 12.00 after 3 polls
+9.  wait, ignoring(Stale...)       -&gt; 12.00 after 3 polls
+10. main-page element, in iframe   -&gt; NoSuchElementException
+    message: no such element: element not found
+11. same element, back in the page -&gt; 12.00
+12. list read right after Sort     -&gt; [Zucchini, Apple, Mango]
+13. stalenessOf(old first item)    -&gt; true
+14. list read after stalenessOf    -&gt; []
+15. list read after count &gt; 0      -&gt; [Apple, Mango, Zucchini]
+16. wait until the texts change    -&gt; [Zucchini, Mango, Apple]
+17. old first item after Reverse   -&gt; still valid, reads Apple
+18. stalenessOf after Reverse, 1 s -&gt; TimeoutException
+19. for-each over one list         -&gt; clicked [Home], then StaleElementReferenceException
+20. index loop, find on every pass -&gt; clicked [Home, Orders, Profile]
+21. @FindBy field is a proxy       -&gt; true
+22. before redraw                  -&gt; field 12.00, @CacheLookup 12.00, plain 12.00
+23. after redraw, @FindBy field    -&gt; 13.00
+24. after redraw, plain element    -&gt; StaleElementReferenceException
+25. after redraw, @CacheLookup     -&gt; StaleElementReferenceException
+26. @FindBy field, missing element -&gt; initElements passed, first use threw NoSuchElementException
+27. click, sleep 300 ms, find      -&gt; NoSuchElementException
+28. click, sleep 3000 ms, find     -&gt; Loaded, took 3.0 s
+29. click, explicit wait           -&gt; Loaded, took 1.0 s
+30. verify at once                 -&gt; Code accepted
+31. verify after sleeping 2.1 s    -&gt; Code expired</code></pre>
+    <p>The times in lines 28 and 29 are rounded to the nearest half second, so the output is the same on every run. The program was run three times for this chapter, and all three runs printed exactly these lines.</p>
+  </section>
+
+  <section><h2>10. Code details explained</h2>
+    <h3>The Java syntax first</h3>
+    <ul>
+      <li><b>A static nested class.</b> <code>public static class PricePage</code> is a class written inside <code>StaleElementDemo</code>. <code>static</code> means it does not need a <code>StaleElementDemo</code> object. In a real project it would be its own file.</li>
+      <li><b>Annotations on fields.</b> <code>@FindBy(id = "price")</code> and <code>@CacheLookup</code> are labels that PageFactory reads. Section 8 explains them.</li>
+      <li><b>static final By.</b> <code>static final By PRICE = By.id("price");</code> is a constant. <code>final</code> means it cannot point to another object later. It stores the locator, never an element.</li>
+      <li><b>A text block.</b> <code>"""</code> starts a text block, a <code>String</code> that can span many lines. It ends at the next <code>"""</code>. Inside it you can write <code>"</code> without a backslash. Text blocks need Java 15 or newer.</li>
+      <li><b>Writing the page to a file.</b> <code>Files.createTempFile("stale", ".html")</code> creates an empty file in the system's temporary folder and returns its <code>Path</code>. <code>Files.writeString(page, html)</code> writes the text into it. <code>page.toUri().toString()</code> turns the path into a <code>file:///...</code> address that the browser can open.</li>
+      <li><b>A generic method.</b> <code>static &lt;T&gt; T retryOnStale(WebDriver driver, Supplier&lt;T&gt; action)</code> works with any result type. <code>&lt;T&gt;</code> declares a type placeholder. If the action returns a <code>String</code>, then <code>T</code> is <code>String</code>, and so is the result.</li>
+      <li><b>Supplier.</b> <code>java.util.function.Supplier&lt;T&gt;</code> is a Java interface with one method, <code>get()</code>, which takes nothing and returns a <code>T</code>. Passing a <code>Supplier</code> lets <code>retryOnStale</code> run your code as many times as it needs.</li>
+      <li><b>A FluentWait built in one chain.</b> <code>new FluentWait&lt;&gt;(driver)</code> creates a wait. Each following call sets one part and returns the same wait, so the calls can be chained. <code>withTimeout</code> sets the total time. <code>pollingEvery</code> sets the time between tries. <code>ignoring</code> adds an exception to the ignore list. <code>until</code> starts the wait. Without <code>withTimeout</code>, a <code>FluentWait</code> gives up after only 500 ms.</li>
+      <li><b>Optional.</b> <code>java.util.Optional</code> is a small box that holds one value or nothing. <code>Optional.ofNullable(x)</code> puts <code>x</code> in the box, even if <code>x</code> is <code>null</code>. <code>.orElse(null)</code> takes the value out again. The helper needs the box because <code>until</code> treats a <code>null</code> or <code>false</code> result as "not yet" and would run the action again. The box itself is never <code>null</code>, so any result ends the wait.</li>
+      <li><b>A lambda with a body.</b> <code>() -&gt; { ...; return p.getText(); }</code> is a function written in place. <code>()</code> means it takes no input. The code between the braces runs each time <code>get()</code> is called. Java Chapter 5.6 covers lambdas.</li>
+      <li><b>The one-element array.</b> <code>int[] attempts = {0};</code> looks odd. A lambda may read local variables, but it may not change them. It may change an element inside an array, though. So <code>attempts[0]++</code> counts the calls.</li>
+      <li><b>A condition as a lambda.</b> <code>ExpectedCondition&lt;String&gt; priceText = d -&gt; { ... };</code> works because <code>ExpectedCondition</code> has one method, <code>apply</code>. <code>d</code> is the driver that the wait passes in. In the same way, <code>wait.until(d -&gt; !texts(d, ITEMS).equals(before))</code> passes a condition that returns <code>true</code> once the texts differ. <code>!</code> means "not". <code>equals</code> on two lists is <code>true</code> when they hold the same items in the same order.</li>
+      <li><b>A stream.</b> <code>driver.findElements(by).stream().map(WebElement::getText).toList()</code> turns a list of elements into a list of their texts. <code>stream()</code> starts a pipeline over the list. <code>map(...)</code> changes each item. <code>WebElement::getText</code> is short for <code>e -&gt; e.getText()</code>. <code>toList()</code> collects the results into a new list. It needs Java 16 or newer.</li>
+      <li><b>A cast.</b> <code>(JavascriptExecutor) driver</code> tells Java to treat the driver as a <code>JavascriptExecutor</code>. The variable's type is <code>WebDriver</code>, which has no <code>executeScript</code>. The real object, a <code>ChromeDriver</code>, has it. In <code>executeScript("arguments[0].click();", price)</code>, the extra argument is sent to the page, where the script reads it as <code>arguments[0]</code>.</li>
+      <li><b>ignoring.</b> <code>new WebDriverWait(...).ignoring(StaleElementReferenceException.class)</code> adds an exception to the wait's ignore list (Section 6). <code>X.class</code> is the Java object that stands for the class <code>X</code>.</li>
+      <li><b>Switching frames.</b> <code>driver.switchTo().frame("pay")</code> moves the driver into the iframe whose id or name is <code>pay</code>. <code>driver.switchTo().defaultContent()</code> moves it back to the main page.</li>
+      <li><b>Two kinds of loop.</b> <code>for (WebElement link : list)</code> is a for-each loop. It walks over one list that was made before the loop started. <code>for (int i = 0; i &lt; count; i++)</code> counts with a number, so the code inside can find a fresh list on every pass. <code>new ArrayList&lt;&gt;()</code> creates an empty list that can grow, and <code>clicked.add(name)</code> adds to it.</li>
+      <li><b>Proxy.isProxyClass.</b> <code>Proxy.isProxyClass(obj.getClass())</code> returns <code>true</code> if the object's class was built by <code>java.lang.reflect.Proxy</code>.</li>
+      <li><b>The exception's short name.</b> <code>e.getClass().getSimpleName()</code> returns the class name of the exception without its package, such as <code>StaleElementReferenceException</code>.</li>
+      <li><b>Measuring time.</b> <code>System.nanoTime()</code> returns a time in nanoseconds, which are billionths of a second. The difference between two calls is the time that passed. <code>Math.round(ms / 500.0) * 0.5</code> rounds the milliseconds to the nearest half second. <code>String.format("%.1f s", x)</code> prints the number with one decimal.</li>
+      <li><b>throws Exception.</b> <code>main</code> declares it because <code>Thread.sleep</code> can throw <code>InterruptedException</code> (Section 7), and <code>Files.writeString</code> can throw <code>IOException</code>.</li>
+      <li><b>try, catch and finally.</b> Each small <code>try</code>/<code>catch</code> shows an exception and lets the program go on. <code>catch (WebDriverException e)</code> in Block 7 catches any Selenium error, so the program prints whichever one chromedriver really sends. <code>finally</code> makes sure <code>driver.quit()</code> always closes the browser.</li>
+      <li><b>The message line.</b> <code>e.getMessage().split("\n")[0]</code> prints only the first line of the message. The other lines hold session details.</li>
+    </ul>
+    <h3>Block 2 and the implicit wait</h3>
+    <p>The comment says "The implicit wait stays 0". The implicit wait (Chapter 7.2) makes every <code>findElement</code> keep searching for up to the time you set. The program never sets it, so it stays at its default of 0. Each find looks once and fails at once if the element is missing. That is what lets line 27 show a too-short sleep. With an implicit wait of, say, 5 seconds, that find would quietly wait for the message, and line 27 would not fail.</p>
+    <h3>Each output line</h3>
+    <p><b>Lines 1 and 2 show that a change keeps the reference.</b> The program finds the price once and keeps it in <code>price</code>. "Change text" sets <code>textContent</code>, so the same object now says 11.00. The old reference read the new text with no error.</p>
+    <p><b>Line 3 shows that a redraw breaks it.</b> "Update price" sets <code>innerHTML</code> on the box. The browser removed the old span and built a new one with the same id. The old reference now points to a removed object, so <code>getText()</code> threw <code>StaleElementReferenceException</code>. The message is chromedriver's real text, <code>stale element reference: stale element not found in the current frame</code>.</p>
+    <p><b>Line 4 shows that a JavaScript click does not help.</b> Some people try <code>executeScript("arguments[0].click();", element)</code> when a normal click fails. The element is sent to the page as an argument. Chromedriver must look the reference up first, and the lookup fails in the same way. So the JavaScript call threw <code>StaleElementReferenceException</code> too.</p>
+    <p><b>Line 5 shows the re-find pattern.</b> The same <code>By</code> found the new span, and it read 12.00. The locator was never the problem. Only the old reference was.</p>
+    <p><b>Line 6 shows a retry.</b> "Reload data" set <code>busy</code> to 2. Then <code>retryOnStale</code> ran the action.</p>
+    <ol>
+      <li>Attempt 1 found the price. <code>appTick()</code> redrew it. The read threw the stale exception. The wait inside the helper ignored it, paused 200 ms and tried again.</li>
+      <li>Attempt 2 did the same, and <code>busy</code> dropped to 0.</li>
+      <li>Attempt 3 found the price, <code>appTick()</code> did nothing, and the read returned 12.00.</li>
+    </ol>
+    <p>The retry worked because the find is inside the action. Each attempt got a fresh reference. A retry that reuses one old element would fail every time. The 200 ms pause matters too. A real redraw takes some time. A retry with no pause can use up all its attempts within a few milliseconds, while the page is still redrawing.</p>
+    <p><b>Line 7 shows that a wait does not ignore staleness.</b> The same steps were written as a wait condition. On poll 1 the read threw the stale exception. The wait's ignore list holds only <code>NotFoundException</code>, so the exception went straight to the program. The wait gave up on its first poll, with almost 5 seconds left.</p>
+    <p><b>Line 8 shows refreshed.</b> The same condition, wrapped in <code>ExpectedConditions.refreshed</code>. Polls 1 and 2 hit a stale element. <code>refreshed</code> turned each one into <code>null</code>, so the wait polled again 500 ms later. Poll 3 returned 12.00.</p>
+    <p><b>Line 9 shows ignoring.</b> A wait with <code>StaleElementReferenceException</code> on its ignore list gave the same result as line 8. Both tools mean "a stale element counts as not yet".</p>
+    <p><b>Lines 10 and 11 show that a reference belongs to one frame.</b> The program found the price in the main page, then switched into the iframe. Reading the price there threw <code>NoSuchElementException</code> with the message <code>no such element: element not found</code>. The element was not gone. The driver was simply looking in the iframe's DOM. After <code>switchTo().defaultContent()</code>, the same reference read 12.00 again.</p>
+    <p><b>Line 12 shows the trap of reading too early.</b> The program clicked Sort and read the list at once. It got the old order, because the page changes the list only 800 ms after the click. A test that checks "is it sorted?" at this point would fail. A test that checks "does it contain Apple?" would pass, for the wrong reason.</p>
+    <p><b>Line 13 shows stalenessOf as a signal.</b> Before the click, the program kept a reference to the old first item. <code>stalenessOf</code> polled until that reference went stale, and returned <code>true</code>. That proves the old list left the DOM.</p>
+    <p><b>Line 14 shows that gone is not ready.</b> Right after <code>stalenessOf</code>, the program read the list and got <code>[]</code>, an empty list. The page had emptied the list at 800 ms and would fill it only at 1600 ms. The wait's poll at 1000 ms saw the old item gone and returned. A sort check on this empty list would pass, because an empty list is always "in order".</p>
+    <p><b>Line 15 shows the safe read.</b> The program then waited with <code>numberOfElementsToBeMoreThan(ITEMS, 0)</code>, which returns once at least one item exists. A fresh <code>findElements</code> then read the sorted list.</p>
+    <p><b>Lines 16 to 18 show a list that moves its items.</b> "Reverse" moves the same <code>&lt;li&gt;</code> elements into a new order.</p>
+    <ul>
+      <li>Line 16. The program saved the texts before the click. Then it waited until the texts were different. That wait works whether the app moves or rebuilds the items, because it looks at the data.</li>
+      <li>Line 17. The reference to the old first item still worked, and it read Apple. Apple is now the last item. The object had only moved.</li>
+      <li>Line 18. <code>stalenessOf</code> on that same item, with a 1-second wait, ended in <code>TimeoutException</code>. Nothing was replaced, so nothing went stale.</li>
+    </ul>
+    <p><b>Lines 19 and 20 show the classic loop.</b> Every click on a link redraws the link list.</p>
+    <ul>
+      <li>Line 19. The for-each loop walked over one list found before the loop. The first click worked and redrew the list. The second item in the old list was now a removed object, so the second click threw <code>StaleElementReferenceException</code>.</li>
+      <li>Line 20. The index loop saved only the count. On every pass it called <code>findElements</code> again and took item <code>i</code> from the fresh list. All three clicks worked.</li>
+    </ul>
+    <p><b>Line 21 shows that the field is a proxy.</b> The <code>@FindBy</code> field holds an object whose class was built by <code>java.lang.reflect.Proxy</code>. It is not the element itself.</p>
+    <p><b>Line 22 shows three ways of holding the same element.</b> The <code>@FindBy</code> field, the <code>@CacheLookup</code> field and a plain <code>WebElement</code> all read 12.00. This first call is also the moment the <code>@CacheLookup</code> field stored its element.</p>
+    <p><b>Lines 23 to 25 show what a redraw does to each one.</b></p>
+    <ul>
+      <li>Line 23. The <code>@FindBy</code> field found the new span on this call and read 13.00.</li>
+      <li>Line 24. The plain <code>WebElement</code> was found before the redraw, so it was stale.</li>
+      <li>Line 25. The <code>@CacheLookup</code> field reused the element it stored in line 22. That element was stale too. So <code>@CacheLookup</code> behaves like a plain variable.</li>
+    </ul>
+    <p><b>Line 26 shows when a proxy fails.</b> The page has no element with id <code>coupon</code>. <code>initElements</code> still passed, because it does not search. The first call on the field searched, and threw <code>NoSuchElementException</code>.</p>
+    <p><b>Line 27 shows a sleep that is too short.</b> The message appears 800 ms after the click. The program slept 300 ms and searched. The element did not exist yet, so the find threw <code>NoSuchElementException</code>. On a slower machine, the same failure happens with a longer sleep.</p>
+    <p><b>Line 28 shows a sleep that is too long.</b> The program slept 3 seconds, and the find worked. The whole step took 3.0 seconds, although the message was there after 0.8 seconds. About 2 seconds were wasted.</p>
+    <p><b>Line 29 shows the explicit wait.</b> The same step with <code>visibilityOfElementLocated</code> took 1.0 second. The wait polled at 0, 0.5 and 1.0 seconds. The message appeared at 0.8 seconds, so the poll at 1.0 second found it. With <code>pollingEvery(Duration.ofMillis(100))</code> the wait would return even closer to 0.8 seconds (Chapter 7.4). The wait was fast and also safe. On a slow day it would simply poll longer, up to its 5-second timeout.</p>
+    <p><b>Lines 30 and 31 show a time rule.</b> Verify right after Send said "Code accepted". For the expiry, there is nothing to wait for. When the 2 seconds end, no element appears and no text changes. The app only checks the time when you click Verify. So the program slept 2.1 seconds, the 2-second rule plus a 100 ms margin, then clicked Verify. The page said "Code expired".</p>
+  </section>
+
+  <section><h2>11. Comparisons</h2>
+    <h3>11.1 Four ways to hold an element</h3>
+    <table>
+      <tr><th>Point</th><th><code>By</code> field + find on use</th><th>Plain <code>WebElement</code> variable</th><th><code>@FindBy</code> field</th><th><code>@FindBy</code> + <code>@CacheLookup</code></th></tr>
+      <tr><td>What is stored</td><td>A description</td><td>One reference</td><td>A proxy with a locator</td><td>A proxy that keeps the first reference</td></tr>
+      <tr><td>When the page is searched</td><td>Each time you call <code>findElement</code></td><td>Once, when you call <code>findElement</code></td><td>On every method call</td><td>On the first method call only</td></tr>
+      <tr><td>After a redraw</td><td>Works</td><td>Stale</td><td>Works</td><td>Stale</td></tr>
+      <tr><td>Messages per action</td><td>2 (find + action)</td><td>1</td><td>2</td><td>1 after the first call</td></tr>
+      <tr><td>Missing element fails</td><td>At the find</td><td>At the find</td><td>At the first use</td><td>At the first use</td></tr>
+      <tr><td>Can be wrapped in a wait</td><td>Yes, pass the <code>By</code></td><td>Only <code>WebElement</code> conditions</td><td>Only <code>WebElement</code> conditions</td><td>Only <code>WebElement</code> conditions</td></tr>
+    </table>
+    <p><b>What is stored.</b> Only the <code>By</code> holds no reference at all. The other three hold a reference, now or later.</p>
+    <p><b>When the page is searched.</b> A plain variable is searched once and then frozen. The <code>@FindBy</code> field searches each time, which is why it survives redraws. <code>@CacheLookup</code> searches once, like the plain variable, only later.</p>
+    <p><b>After a redraw.</b> This row is the reason the chapter exists. Lines 23 to 25 of Section 9 prove it.</p>
+    <p><b>Messages per action.</b> Finding again costs one extra message to the browser. On a local browser that is a few milliseconds. It matters only in very long loops, and even there a stale failure costs much more.</p>
+    <p><b>Missing element fails.</b> A proxy moves the failure from page creation to the first use. The stack trace then points at the action line, not at the page object.</p>
+    <p><b>Can be wrapped in a wait.</b> The <code>By</code> works with every <code>...Located</code> condition, which finds again on each poll. A proxy can only go into <code>WebElement</code> conditions such as <code>visibilityOf(field)</code>. Because the proxy finds again on each call, that still works, but the condition's message is less clear.</p>
+
+    <h3>11.2 Thread.sleep and the kinds of wait</h3>
+    <p><code>WebDriverWait</code> is a <code>FluentWait</code> with ready-made settings. It extends <code>FluentWait</code>, polls every 500 ms and ignores <code>NotFoundException</code>. It has <code>pollingEvery</code>, <code>ignoring</code> and <code>withMessage</code> too. So the table puts both in one column.</p>
+    <table>
+      <tr><th>Point</th><th><code>Thread.sleep</code></th><th>Implicit wait</th><th>Explicit wait (<code>WebDriverWait</code> or <code>FluentWait</code>)</th></tr>
+      <tr><td>Waits for</td><td>Time only</td><td>An element to be found</td><td>Any condition you choose</td></tr>
+      <tr><td>Returns</td><td>After the full time, always</td><td>As soon as a find succeeds</td><td>As soon as the condition is true</td></tr>
+      <tr><td>Checks the page</td><td>Never</td><td>Inside every find</td><td>Every 500 ms by default. <code>pollingEvery</code> changes it</td></tr>
+      <tr><td>When the page is slower than expected</td><td>The next step fails</td><td>Waits up to the timeout</td><td>Waits up to the timeout</td></tr>
+      <tr><td>When the page is faster than expected</td><td>Wastes the rest of the time</td><td>Almost no waste</td><td>Wastes at most one polling interval</td></tr>
+      <tr><td>Handles stale elements</td><td>No</td><td>No</td><td>With <code>refreshed</code> or <code>ignoring</code></td></tr>
+      <tr><td>Message on failure</td><td>None. The next step fails</td><td><code>NoSuchElementException</code></td><td><code>TimeoutException</code> naming the condition, or your text from <code>withMessage</code></td></tr>
+    </table>
+    <p><b>Waits for.</b> A sleep knows nothing about the page. The implicit wait (Chapter 7.2) knows only "find this element". An explicit wait can wait for visibility, text, a URL, a count, staleness, or your own condition.</p>
+    <p><b>Returns.</b> Every wait returns early when the page is ready. The sleep never does. That is the whole cost difference in lines 28 and 29.</p>
+    <p><b>Checks the page.</b> The explicit wait checks every 500 ms by default. <code>pollingEvery</code> changes this on either class (Chapter 7.4).</p>
+    <p><b>Slower than expected.</b> A sleep has no plan for a slow page, so the next line fails, as in line 27. The waits keep checking until their timeout.</p>
+    <p><b>Faster than expected.</b> The explicit wait loses at most one polling interval. The sleep loses everything between "ready" and "time is up".</p>
+    <p><b>Handles stale elements.</b> No wait handles staleness by default. You add it with <code>refreshed</code> or <code>ignoring</code>, as in lines 8 and 9. Both work with <code>WebDriverWait</code> and with <code>FluentWait</code>.</p>
+    <p><b>Message on failure.</b> A sleep that is too short gives no message of its own. The failure appears one line later, as an unrelated <code>NoSuchElementException</code>. An explicit wait names what it was waiting for, and <code>withMessage</code> lets you add your own words.</p>
+
+    <h3>11.3 Tools for stale elements</h3>
+    <table>
+      <tr><th>Tool</th><th>What it does</th><th>Finds again by itself</th><th>Use it when</th></tr>
+      <tr><td>Re-find before use</td><td>Calls <code>findElement(by)</code> right before the action</td><td>Yes, that is the whole idea</td><td>Always. It is the default</td></tr>
+      <tr><td>Retry helper</td><td>Runs find + action again after a stale exception, for a short time</td><td>Only if the find is inside the action</td><td>The page redraws at unpredictable moments</td></tr>
+      <tr><td><code>refreshed(condition)</code></td><td>Turns a stale exception inside a condition into "not yet"</td><td>No</td><td>A custom condition finds and reads on each poll</td></tr>
+      <tr><td><code>ignoring(Stale...)</code></td><td>Adds the stale exception to the wait's ignore list</td><td>No</td><td>Same as <code>refreshed</code>, for every condition of that wait</td></tr>
+      <tr><td><code>stalenessOf(old)</code></td><td>Waits until an old element is gone</td><td>No</td><td>You need proof that a redraw happened. Follow it with a wait for the new content</td></tr>
+      <tr><td>Wait for the texts to change</td><td>Compares the data before and after</td><td>Yes, on every poll</td><td>The app moves rows instead of rebuilding them, or you do not know which</td></tr>
+    </table>
+    <p><b>Re-find before use.</b> This prevents most stale errors before they happen. Lines 5 and 23 use it.</p>
+    <p><b>Retry helper.</b> It recovers when a redraw falls between your find and your action. It is a safety net, not a replacement for waiting. Line 6 uses it.</p>
+    <p><b>refreshed.</b> It changes how one condition reacts to staleness. It cannot fix a condition that holds an old element. Line 8 uses it.</p>
+    <p><b>ignoring.</b> It does the same for the whole wait object. It is handy in a framework's shared wait. Line 9 uses it.</p>
+    <p><b>stalenessOf.</b> It is the only tool that waits for the redraw itself. Use it before you read data that a click is about to change, and then wait for the new rows. Lines 13 to 15 use it.</p>
+    <p><b>Wait for the texts to change.</b> It does not care how the app updates the list. It fails only if the data does not change at all, for example when the list was already in the target order. Line 16 uses it.</p>
+  </section>
+
+  <section><h2>12. All the ways to deal with a stale element</h2>
+    <p>The snippets in Sections 12 to 16 use locator constants such as <code>ROWS</code>, <code>SAVE</code>, <code>SPINNER</code> and <code>STATUS</code>. Each one is a <code>private static final By</code> field in the page object, for example <code>private static final By ROWS = By.cssSelector("table tbody tr");</code>. The name says what it finds. <code>wait</code> is a <code>WebDriverWait</code> field.</p>
+    <p>There are nine ways. They are listed first, and then each one is explained in order.</p>
+    <ol>
+      <li>Find again just before you act</li>
+      <li>Read values into strings first</li>
+      <li>Wait for the change to finish, then find</li>
+      <li>Retry the find and the action together</li>
+      <li>Wrap a custom condition in <code>refreshed</code></li>
+      <li>Add the exception to the wait's ignore list</li>
+      <li>Use conditions that take a <code>By</code></li>
+      <li>Use a PageFactory field without <code>@CacheLookup</code></li>
+      <li>Loop by index, and find the list again on every pass</li>
+    </ol>
+
+    <h3>12.1 Find again just before you act</h3>
+<pre><code>private static final By SAVE = By.id("save");
+
+public void save() {
+    driver.findElement(SAVE).click();   // a fresh reference, used at once
+}</code></pre>
+    <p><b>How it works.</b> The class stores the <code>By</code>. Each method finds the element and uses it in the same line. There is almost no time for a redraw between the two.</p>
+    <p><b>Use it</b> everywhere, as the default way to write page objects.</p>
+    <p><b>Do not rely on it alone</b> when the redraw is still in progress. If you find the element while the page is in the middle of redrawing, your fresh reference can go stale a moment later. Combine it with 12.3.</p>
+    <p><b>Watch out.</b> Do not "cache" the result in a field to save a message. That turns it back into a plain variable.</p>
+
+    <h3>12.2 Read values into strings first</h3>
+<pre><code>List&lt;String&gt; names = driver.findElements(By.cssSelector("#list li")).stream()
+        .map(WebElement::getText)
+        .toList();                       // plain strings, never stale
+for (String name : names) {
+    // use the names, even after the page changes
+}</code></pre>
+    <p><b>How it works.</b> A string is a copy taken at that moment. It does not point into the page, so it cannot go stale.</p>
+    <p><b>Use it</b> when you only need to read and compare. Examples are checking sort order, or comparing a table with expected data. It also works for visiting links. Read each link's <code>href</code> attribute into a string, then open each address with <code>driver.get(url)</code>. Chapter 5.1, Section 13.7, uses it for menu links.</p>
+    <p><b>Do not use it</b> when you must click or type into the elements. A string cannot be clicked.</p>
+    <p><b>Watch out.</b> The strings show the page at the moment you read them. Read after the page has settled, not in the middle of a redraw.</p>
+
+    <h3>12.3 Wait for the change to finish, then find</h3>
+<pre><code>WebElement oldFirst = driver.findElements(ROWS).get(0);
+driver.findElement(SORT_BY_PRICE).click();
+wait.until(ExpectedConditions.stalenessOf(oldFirst));                 // the old rows left
+wait.until(ExpectedConditions.numberOfElementsToBeMoreThan(ROWS, 0)); // the new rows arrived
+List&lt;WebElement&gt; rows = driver.findElements(ROWS);                    // fresh references</code></pre>
+    <p><b>How it works.</b> You wait for a sign that the change is over. Only then do you find the elements. Good signs are an old element going stale, a loading spinner going away, a count changing, or a text appearing.</p>
+    <p><b>Why two waits.</b> <code>stalenessOf</code> proves the old content left. It does not prove the new content arrived. Lines 14 and 15 of Section 9 show the empty moment in between. The second wait closes that gap. In your test, also check that the list you read is not empty.</p>
+    <p><b>Use it</b> after every action that redraws data, such as sort, filter, search, paging and save.</p>
+    <p><b>Do not use <code>stalenessOf</code></b> when the app keeps the element and only changes its text or moves it. The element then never goes stale, and the wait times out, as in line 18. Wait for the data instead. Save the texts before the click, then wait until they change.</p>
+<pre><code>List&lt;String&gt; before = texts(ROWS);                  // the text of every row, as in Section 9
+driver.findElement(SORT_BY_PRICE).click();
+wait.until(d -&gt; !texts(ROWS).equals(before));       // true once the data is different</code></pre>
+    <p>Section 4 shows how to check which kind your app is. If you do not know, the text wait is the safer choice, because it works for both. Make sure the data is not already in the target order before the click. Otherwise the texts never change, and the wait times out.</p>
+    <p><b>Watch out.</b> Keep the old reference before the click. If you find it after the click, you may already hold the new element.</p>
+
+    <h3>12.4 Retry the find and the action together</h3>
+<pre><code>static &lt;T&gt; T retryOnStale(WebDriver driver, Supplier&lt;T&gt; action) {
+    return new FluentWait&lt;&gt;(driver)
+            .withTimeout(Duration.ofSeconds(5))
+            .pollingEvery(Duration.ofMillis(200))
+            .ignoring(StaleElementReferenceException.class)
+            .until(d -&gt; Optional.ofNullable(action.get()))
+            .orElse(null);
+}
+
+String total = retryOnStale(driver, () -&gt; driver.findElement(TOTAL).getText());</code></pre>
+    <p><b>How it works.</b> The action includes the find. If a redraw lands between the find and the read, the helper runs the whole action again with a fresh reference. It tries every 200 ms, for up to 5 seconds. Line 6 of Section 9 shows three attempts.</p>
+    <p><b>Why a time limit and not a count.</b> An older style of this helper uses a <code>for</code> loop with 3 attempts and no pause. Those 3 attempts run within a few milliseconds. A redraw that takes 300 ms uses up all of them, and the test fails anyway. A time limit with a pause between tries gives the page a real chance to settle. <code>FluentWait</code> already has the pause, the time limit and the ignore list, so the helper reuses it. If the element is still stale after 5 seconds, the wait throws <code>TimeoutException</code>, with the last stale exception as its cause.</p>
+    <p><b>Use it</b> for pages that redraw at moments you cannot predict, such as live dashboards or grids that refresh on a timer.</p>
+    <p><b>Do not use it</b> instead of 12.3. A retry recovers from bad luck. It does not wait for a slow page to finish.</p>
+    <p><b>Keep each retried unit to one find and one action.</b> A retry runs the whole unit again, including the steps that already worked. If a unit types text and then clicks, a retry types the text a second time. If a unit clicks Submit and then reads a result that goes stale, a retry clicks Submit again. That can create a second order. So follow these rules.</p>
+    <ul>
+      <li>One find and one action per unit.</li>
+      <li>If the action changes data, such as Submit, Pay or Delete, it must be the last call in the unit.</li>
+      <li>Never retry a unit that reads something after a click that changes data. Put the read in its own unit.</li>
+    </ul>
+    <p><b>Is a retried click safe?</b> Yes, when the click is the last call in the unit. A stale exception from <code>click()</code> means chromedriver could not find the element, so the click did not happen. Running it again does not click twice.</p>
+    <p><b>Watch out.</b> Two more mistakes are common.</p>
+    <ul>
+      <li>Putting only the action inside, with the element found outside. Every attempt then reuses the same stale element.</li>
+      <li>Catching every exception. Ignore only <code>StaleElementReferenceException</code>. Other errors are real failures.</li>
+    </ul>
+
+    <h3>12.5 Wrap a custom condition in refreshed</h3>
+<pre><code>String price = wait.until(ExpectedConditions.refreshed(d -&gt; {
+    String text = d.findElement(PRICE).getText();
+    return text.startsWith("$") ? text : null;     // null means "not yet"
+}));</code></pre>
+    <p><b>How it works.</b> The condition finds and reads on every poll. If a redraw makes one poll stale, <code>refreshed</code> turns it into "not yet", and the next poll starts fresh. Line 8 of Section 9 shows this.</p>
+    <p><b>Use it</b> for your own conditions that find and then read, on a page that redraws while you wait.</p>
+    <p><b>Do not use it</b> with a condition that holds an old <code>WebElement</code>. It can never become fresh, and the wait times out (Section 6).</p>
+    <p><b>Watch out.</b> Built-in <code>...Located</code> conditions already catch staleness. Wrapping them adds nothing.</p>
+
+    <h3>12.6 Add the exception to the wait's ignore list</h3>
+<pre><code>WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+wait.ignoring(StaleElementReferenceException.class);</code></pre>
+    <p><b>How it works.</b> Every condition on this wait now treats a stale exception as "not yet". Line 9 of Section 9 shows the same result as <code>refreshed</code>.</p>
+    <p><b>Use it</b> in a framework's shared wait, so every custom condition gets this behaviour.</p>
+    <p><b>It adds nothing to <code>stalenessOf</code>.</b> <code>stalenessOf</code> already catches the stale exception itself and turns it into <code>true</code>.</p>
+    <p><b>Watch out.</b> <code>ignoring</code> changes the wait object and returns the same object. If the wait is shared, every caller gets the change.</p>
+
+    <h3>12.7 Use conditions that take a By</h3>
+<pre><code>wait.until(ExpectedConditions.elementToBeClickable(SAVE)).click();
+wait.until(ExpectedConditions.textToBePresentInElementLocated(STATUS, "Saved"));</code></pre>
+    <p><b>How it works.</b> These conditions find the element on every poll and catch staleness themselves (Section 6).</p>
+    <p><b>Use them</b> instead of the <code>WebElement</code> versions, such as <code>elementToBeClickable(element)</code>, whenever you have the <code>By</code>.</p>
+    <p><b>Watch out.</b> The element that <code>until</code> returns is a normal reference. Use it at once. If you keep it for later, it can go stale like any other.</p>
+
+    <h3>12.8 Use a PageFactory field without @CacheLookup</h3>
+<pre><code>@FindBy(id = "price")
+private WebElement price;     // finds again on every call
+
+public String price() {
+    return price.getText();
+}</code></pre>
+    <p><b>How it works.</b> The proxy finds the element on every call, so a redraw between two calls does no harm. Line 23 of Section 9 shows this.</p>
+    <p><b>Use it</b> if your project already uses PageFactory.</p>
+    <p><b>Do not add <code>@CacheLookup</code></b> to anything that can be redrawn. Line 25 shows the result.</p>
+    <p><b>Watch out.</b> The proxy does not retry, and elements taken out of a <code>@FindBy List</code> are plain references (Section 8).</p>
+
+    <h3>12.9 Loop by index, and find the list again on every pass</h3>
+    <p>This is the most common stale error in interviews. A test must click each link in a menu, check the page it opens, and come back. The natural loop fails.</p>
+<pre><code>// Wrong. The second click throws StaleElementReferenceException.
+for (WebElement link : driver.findElements(MENU_LINKS)) {
+    link.click();
+    driver.navigate().back();
+}</code></pre>
+    <p>The list was found once, before the loop. The first click loads a new page, and Back builds the menu again. The second element in the old list is a removed object. Line 19 of Section 9 shows the same failure.</p>
+<pre><code>// Right. Keep only the count, and find a fresh list on every pass.
+String startUrl = driver.getCurrentUrl();
+int count = driver.findElements(MENU_LINKS).size();
+for (int i = 0; i &lt; count; i++) {
+    driver.findElements(MENU_LINKS).get(i).click();
+    wait.until(ExpectedConditions.not(ExpectedConditions.urlToBe(startUrl)));   // the new page opened
+    // check the new page here
+    driver.navigate().back();
+    wait.until(ExpectedConditions.urlToBe(startUrl));                            // the menu page is back
+}</code></pre>
+    <p><b>How it works.</b> The loop saves only a number. On every pass it finds the list again and takes item <code>i</code>. Each click uses a reference that is a moment old. Line 20 of Section 9 shows this on one page. This navigation version was not run for this chapter.</p>
+    <p><b>Use it</b> whenever each click changes or leaves the page.</p>
+    <p><b>Do not use it</b> when you only need to visit addresses. Then 12.2 is simpler and faster. Read all the <code>href</code> values into strings, and open each one with <code>driver.get</code>.</p>
+    <p><b>Watch out.</b> If the menu has fewer items on a later pass, <code>get(i)</code> throws <code>IndexOutOfBoundsException</code>. If the order of items can change, find each one by its text instead of by its position.</p>
+  </section>
+
+  <section><h2>13. Replacing Thread.sleep</h2>
+    <p>Almost every sleep in a test is waiting for something that the page shows. Name that thing, and there is a wait for it. These are the replacements, followed by the two cases where a fixed wait is correct.</p>
+    <ol>
+      <li>Wait for the element you need next</li>
+      <li>Wait for a loading sign to go away</li>
+      <li>Wait for the old content to be replaced</li>
+      <li>Wait for a text, a value, a URL or a count</li>
+      <li>Write your own condition with FluentWait</li>
+      <li>Wait for things outside the page</li>
+      <li>A time rule, with one named sleep</li>
+      <li>Proving that something does not happen</li>
+    </ol>
+
+    <h3>13.1 Wait for the element you need next</h3>
+<pre><code>// Instead of click(); Thread.sleep(3000); driver.findElement(RESULT)
+driver.findElement(LOAD).click();
+WebElement result = wait.until(ExpectedConditions.visibilityOfElementLocated(RESULT));</code></pre>
+    <p><b>Use it</b> when the next step needs an element that appears after an action. This is the most common sleep, and line 29 of Section 9 shows the replacement.</p>
+    <p><b>Watch out.</b> For a click, wait for <code>elementToBeClickable</code>. Visible is not always enabled.</p>
+
+    <h3>13.2 Wait for a loading sign to go away</h3>
+<pre><code>wait.until(ExpectedConditions.invisibilityOfElementLocated(SPINNER));</code></pre>
+    <p><b>Use it</b> when the app shows a spinner, an overlay or a "Loading" text while it works.</p>
+    <p><b>Watch out.</b> If you check right after the click, the spinner may not have appeared yet, and the wait passes at once. On such pages, first wait for the spinner to appear, with a short timeout. Then wait for it to go away.</p>
+<pre><code>try {
+    new WebDriverWait(driver, Duration.ofSeconds(2))
+            .until(ExpectedConditions.visibilityOfElementLocated(SPINNER));
+} catch (TimeoutException e) {
+    // A fast app can show and hide the spinner before we look. That is fine.
+}
+wait.until(ExpectedConditions.invisibilityOfElementLocated(SPINNER));</code></pre>
+    <p>The first wait sits in <code>try</code>/<code>catch</code>, because it throws <code>TimeoutException</code> when the spinner has already come and gone. On a fast app this costs up to 2 seconds. So when you can, wait for the result itself, as in 13.1, instead of the spinner.</p>
+
+    <h3>13.3 Wait for the old content to be replaced</h3>
+    <p>Use <code>stalenessOf(oldElement)</code> and then a wait for the new rows, as in Section 12.3. Use it when a click redraws a list or a panel that already shows data.</p>
+
+    <h3>13.4 Wait for a text, a value, a URL or a count</h3>
+<pre><code>wait.until(ExpectedConditions.textToBePresentInElementLocated(STATUS, "Saved"));
+wait.until(ExpectedConditions.urlContains("/orders/"));
+wait.until(ExpectedConditions.numberOfElementsToBe(ROWS, 10));</code></pre>
+    <p><b>Use them</b> when the page updates in place. Chapter 7.3 lists every ready-made condition.</p>
+
+    <h3>13.5 Write your own condition with FluentWait</h3>
+<pre><code>Wait&lt;WebDriver&gt; fluent = new FluentWait&lt;&gt;(driver)
+        .withTimeout(Duration.ofSeconds(30))
+        .pollingEvery(Duration.ofMillis(200))
+        .ignoring(StaleElementReferenceException.class)
+        .withMessage("order status never became Shipped");
+fluent.until(d -&gt; d.findElement(STATUS).getText().equals("Shipped"));</code></pre>
+    <p><code>Wait&lt;WebDriver&gt;</code> is the Selenium interface that both <code>FluentWait</code> and <code>WebDriverWait</code> implement. Its one method is <code>until</code>. <code>withMessage</code> adds your text to the <code>TimeoutException</code>, so a failure explains itself.</p>
+    <p><b>Use it</b> when no ready-made condition fits, or when you need a different polling interval or message. Chapter 7.4 covers FluentWait.</p>
+    <p><b>Watch out.</b> Do not write your own loop with <code>Thread.sleep</code> inside. FluentWait is that loop, already written and tested, with a timeout and a message.</p>
+
+    <h3>13.6 Wait for things outside the page</h3>
+    <p>Some waits are not about the browser at all. A reset email must arrive. A backend job must finish. An API must report a new status. People often fall back to a sleep here, because there is no element to wait for. But <code>FluentWait</code> works on any object, not only on a driver.</p>
+<pre><code>// MailClient stands for your team's own test client for the mail server.
+Wait&lt;MailClient&gt; mailWait = new FluentWait&lt;&gt;(mailClient)
+        .withTimeout(Duration.ofSeconds(60))
+        .pollingEvery(Duration.ofSeconds(2))
+        .withMessage("reset email never arrived");
+Email email = mailWait.until(m -&gt; m.latestTo("user@test.com"));   // null means "not yet"</code></pre>
+    <p>The type between <code>&lt; &gt;</code> is the object that each poll receives. Here each poll asks the mail client for the latest email. It returns <code>null</code> until one arrives. Many teams use the Awaitility library for the same job, with calls such as <code>await().atMost(60, SECONDS).until(...)</code>. Both are fine. Neither is a sleep. This snippet was not run, because <code>MailClient</code> is only an example.</p>
+
+    <h3>13.7 A time rule, with one named sleep</h3>
+    <p>Section 7 named this case. The rule under test is about time, and the page shows nothing when the time ends. Lines 30 and 31 of Section 9 are an example. Even then, write the sleep carefully.</p>
+<pre><code>private static final Logger LOG = Logger.getLogger(BasePage.class.getName());
+
+// The only Thread.sleep in the framework.
+protected void waitOutAppRule(Duration rule, String reason) {
+    LOG.info("Waiting out " + rule.toSeconds() + " s, because " + reason);
+    try {
+        Thread.sleep(rule.toMillis() + 200);      // the rule, plus a small margin
+    } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();       // put the "asked to stop" mark back
+        throw new IllegalStateException("Interrupted while waiting out " + reason, e);
+    }
+}
+
+// In a test
+otpPage.sendCode();
+waitOutAppRule(Duration.ofSeconds(2), "the OTP expires 2 s after sending (test config)");
+otpPage.verify(code);
+Assert.assertEquals(otpPage.message(), "Code expired");</code></pre>
+    <ul>
+      <li><b>One place.</b> Put the only sleep in one named method. A code review can then search for <code>Thread.sleep</code> and find exactly one.</li>
+      <li><b>The rule's length.</b> Sleep for the rule plus a small margin, never a round number picked by feel.</li>
+      <li><b>A reason in the log.</b> The method logs why it sleeps, so a slow test explains itself. <code>Logger</code> here is <code>java.util.logging.Logger</code>, which comes with Java. Use your project's logger if it has one, such as SLF4J. Avoid <code>System.out</code>. When tests run in parallel, their <code>System.out</code> lines mix together, and a logger can add the time and the thread name to each line.</li>
+      <li><b>Short rules in test environments.</b> Nobody wants a test that sleeps 15 minutes for a session timeout. Ask the developers for a test setting with a short value, such as 2 seconds. Then check the real value in another way. For example, a developer unit test or an API test can check that the setting is 15 minutes, or someone checks it by hand once per release.</li>
+      <li><b>Better than a sleep, when the app allows it.</b> Ask for a test-only API call that expires the session or the token at once. Or end the session yourself, for example with <code>driver.manage().deleteCookieNamed("SESSION")</code>, where <code>SESSION</code> is the name of your app's session cookie. Then no sleep is needed.</li>
+      <li><b>The interrupt.</b> Every Java thread has an "asked to stop" mark, called the interrupt flag. When <code>sleep</code> throws <code>InterruptedException</code>, Java has already cleared that mark. <code>Thread.currentThread().interrupt()</code> puts it back. Code higher up, such as a test runner that is stopping the run, can then see that the thread was asked to stop. Then the method throws <code>IllegalStateException</code>. That is an unchecked exception, so callers need no <code>throws</code>. The original exception <code>e</code> goes in as the cause, so the stack trace keeps it.</li>
+    </ul>
+    <p><b>Long sleeps on a remote grid.</b> On Selenium Grid, a node ends a session that has received no commands for 300 seconds. That is the default of its <code>--session-timeout</code> setting. Cloud grids often use about 90 seconds. A sleep sends no commands, so a long sleep can get the browser closed under you. This is one more reason to keep time rules short in test environments.</p>
+    <p><b>What is not this case.</b> These all look like "time must pass", but the page shows a sign, so use a wait.</p>
+    <ul>
+      <li>An animation. Wait for the end state, for example the menu being visible.</li>
+      <li>A toast that disappears after 5 seconds. Wait for <code>invisibilityOfElementLocated</code> with a timeout above 5 seconds.</li>
+      <li>A countdown button such as "Resend in 30 s". Wait for the button to become clickable.</li>
+      <li>The page load after <code>driver.get(url)</code>. <code>get</code> already waits. It returns when the browser reports that the page has finished loading.</li>
+      <li>"The page needs a moment after login." Find out what it is doing, and wait for that.</li>
+    </ul>
+    <p><b>Sleeping while debugging.</b> A short sleep on your own machine, to watch what the browser does, is fine. Remove it before you commit.</p>
+
+    <h3>13.8 Proving that something does not happen</h3>
+    <p>Some checks are about absence. "No error appears after Save." "A double click on Pay creates only one order." If the thing never happens, there is no moment to stop waiting. So the test must watch for a fixed time. Use a short explicit wait that is expected to time out, inside a small helper.</p>
+<pre><code>// true if the condition became true within the time, false if it did not
+protected boolean happensWithin(Duration time, ExpectedCondition&lt;?&gt; condition) {
+    try {
+        new WebDriverWait(driver, time).until(condition);
+        return true;
+    } catch (TimeoutException e) {
+        return false;
+    }
+}
+
+// In a test
+saveButton.click();
+Assert.assertFalse(
+        happensWithin(Duration.ofSeconds(3), ExpectedConditions.visibilityOfElementLocated(ERROR_TOAST)),
+        "An error toast appeared after Save");</code></pre>
+    <p><b>How it works.</b> The wait watches the page every 500 ms. If the error shows up, the helper returns <code>true</code> at once, and the test fails fast. If 3 seconds pass with no error, the wait throws <code>TimeoutException</code>, the helper returns <code>false</code>, and the test passes. <code>ExpectedCondition&lt;?&gt;</code> means a condition with any result type.</p>
+    <p><b>How long to watch.</b> Base it on how fast the thing would normally appear. If the app shows errors within 1 second, watch for 3. This costs the full time on every passing run, so keep such checks few. Where you can, also check the result in another way, for example that the order list shows exactly one order.</p>
+    <p>This helper was not run for this chapter. It uses only calls that the program in Section 9 runs.</p>
+  </section>
+
+  <section><h2>14. Real situations at work</h2>
+    <h3>14.1 A search box that redraws results while you type</h3>
+    <p>The app updates the results list a short moment after each key press. The test types, finds the first result, and clicks it. Sometimes it gets a stale error, because one more redraw came after the find. The fix is to wait for the final state before finding. Wait for the expected result text, or for the count you expect, then find and click in one line.</p>
+<pre><code>driver.findElement(SEARCH).sendKeys("backpack");
+wait.until(ExpectedConditions.textToBePresentInElementLocated(FIRST_RESULT, "Backpack"));
+driver.findElement(FIRST_RESULT).click();</code></pre>
+
+    <h3>14.2 A dropdown that depends on another dropdown</h3>
+    <p>Choosing a country redraws the State dropdown with new options. <code>Select</code> is Selenium's helper class for <code>&lt;select&gt;</code> dropdowns. You build it around a <code>WebElement</code>, and it offers methods such as <code>selectByVisibleText</code>. A <code>Select</code> created before the change wraps the old element, so using it throws the stale exception. Wait for the redraw, then create a new <code>Select</code>.</p>
+<pre><code>WebElement oldState = driver.findElement(STATE);
+new Select(driver.findElement(COUNTRY)).selectByVisibleText("India");
+wait.until(ExpectedConditions.stalenessOf(oldState));
+new Select(driver.findElement(STATE)).selectByVisibleText("Telangana");</code></pre>
+    <p>If the app keeps the State element and only replaces its options, <code>stalenessOf</code> times out. Then wait for an option you expect.</p>
+<pre><code>wait.until(ExpectedConditions.presenceOfElementLocated(
+        By.xpath("//select[@id='state']/option[.='Telangana']")));</code></pre>
+    <p>The XPath reads as "an <code>option</code> inside the <code>select</code> whose id is <code>state</code>, whose text is Telangana". The dot <code>.</code> stands for the option's own text.</p>
+
+    <h3>14.3 A form field redrawn after validation</h3>
+    <p>Some forms check a field when you leave it, and redraw the field with an error style. A test that found all fields at the start, then typed into them one by one, fails on the second field. Find each field just before typing into it.</p>
+
+    <h3>14.4 Acting on one row of a grid</h3>
+    <p>Grids often redraw all rows after any change, such as an edit or a delete. Keep the row's name, not the row element. Find the row by its name each time, then search inside that fresh row.</p>
+<pre><code>private WebElement row(String name) {
+    return driver.findElement(By.xpath("//tr[td[1][normalize-space()='" + name + "']]"));
+}
+
+public void delete(String name) {
+    retryOnStale(driver, () -&gt; {
+        row(name).findElement(By.cssSelector(".delete")).click();
+        return null;
+    });
+}</code></pre>
+    <p>The XPath reads as "a <code>tr</code> row whose first cell, <code>td[1]</code>, has the text <code>name</code>". <code>normalize-space()</code> trims spaces at both ends of the text first, so a cell with extra spaces still matches.</p>
+    <p><code>click()</code> returns nothing. A <code>Supplier</code> must return a value, so the lambda returns <code>null</code>. The helper puts the result in an <code>Optional</code>, so <code>null</code> still ends the retry. The click is the last call in the unit, so a retry can never delete twice.</p>
+
+    <h3>14.5 A stale error that appears only in CI</h3>
+    <p>On your laptop the redraw finishes before your next line runs. On a busy CI machine the timing changes, and the redraw lands between your find and your action. The cause is almost never "CI is flaky". It is usually a missing wait for the redraw. Look at the <code>Element: [... -&gt; id: ...]</code> line in the message to see which element went stale. Then add the wait from Section 12.3 before that step.</p>
+    <p>Check the window size too. Headless Chrome on a CI machine can open with a smaller window than your desktop browser. A responsive page then shows its mobile layout and swaps components as it loads, which causes extra redraws. Set a fixed size in the driver setup, for example <code>options.addArguments("--window-size=1920,1080")</code>.</p>
+
+    <h3>14.6 A teammate's fix is Thread.sleep(5000)</h3>
+    <p>A flaky test gets a pull request that adds <code>Thread.sleep(5000)</code>. The test passes, so it looks fixed. In review, ask what the test is waiting for. The answer is the condition. If it is "the table loads", wait for the row count or the spinner. Many teams also add a CI step that fails the build when <code>Thread.sleep(</code> appears outside the one allowed helper.</p>
+
+    <h3>14.7 A retry that hides a real bug</h3>
+    <p>A team wraps every action in a retry that runs for 30 seconds. Tests pass, but slowly. Later they find that one page redrew itself in an endless loop because of a real bug. The retry hid it. Keep retry time short, log every retry, and treat a step that needs a retry on every run as a bug to investigate.</p>
+
+    <h3>14.8 Testing an expiry rule</h3>
+    <p>A product rule says a password reset link expires after 30 minutes. A real test of that would take 30 minutes, and a remote grid would end the idle session long before (Section 13.7). The team asks for a test setting of 5 seconds in the test environment. The test opens the link after <code>waitOutAppRule(Duration.ofSeconds(5), ...)</code> and checks the "Link expired" page. This is the time-rule sleep, kept short by design. A test API that expires the link at once would be even better.</p>
+
+    <h3>14.9 A sort where stalenessOf times out</h3>
+    <p>The test clicks Sort, waits for <code>stalenessOf</code> on the old first row, and times out. Yet the screen shows the new order. The app's framework did not build new rows. React and Vue lists with keys often move the same row elements into the new order. Nothing goes stale. Lines 16 to 18 of Section 9 show this. The fix is to wait for the data. Save the texts before the click, and wait until they change (Section 12.3). Some tables also set an attribute such as <code>aria-sort="ascending"</code> on the column header when the sort is done. You can wait for that with <code>attributeToBe(HEADER, "aria-sort", "ascending")</code>.</p>
+
+    <h3>14.10 A virtual grid with 1,000 rows</h3>
+    <p>The grid says it has 1,000 rows, but <code>findElements(ROWS)</code> returns about 30. Grids such as AG Grid are <b>virtual</b>. They draw only the rows you can see. When you scroll, they reuse the same row elements and put new data into them. You get no stale error, which makes it worse. A reference you kept now shows a different row's data, and the test reads the wrong values without noticing.</p>
+    <ul>
+      <li>Never keep row elements across a scroll. Find rows again after every scroll.</li>
+      <li>Find a row by its data, not its position. AG Grid, for example, puts a <code>row-id</code> attribute on each row. <code>By.cssSelector("[row-id='1042']")</code> then finds that row wherever it is.</li>
+      <li>To check all 1,000 rows, do not scroll through the grid. Check the data through the app's API, and use the UI test only for a few rows.</li>
+    </ul>
+
+    <h3>14.11 A payment form inside an iframe</h3>
+    <p>Payment forms often live in an iframe that the payment provider controls. It may reload after a failed attempt, or when you change the amount. Elements found inside it before the reload are stale. And elements found in the main page do not work while the driver is inside the frame. Line 10 of Section 9 shows that. So switch with a locator every time, and find again inside.</p>
+<pre><code>driver.switchTo().defaultContent();
+driver.switchTo().frame(driver.findElement(PAYMENT_FRAME));   // find the iframe fresh
+driver.findElement(CARD_NUMBER).sendKeys("4111111111111111");
+driver.switchTo().defaultContent();                            // back to the main page</code></pre>
+    <p>For pages built from web components, the same idea applies to shadow roots. Find the host again and call <code>getShadowRoot()</code> again, rather than keeping the shadow root (Section 4).</p>
+
+    <h3>14.12 A retry that created two orders</h3>
+    <p>A framework wrapped "click Submit, then read the order number" in one retry unit. The order number element was redrawn just as the test read it. The retry ran the whole unit again and clicked Submit a second time, so the app created two orders. The fix is to split the unit. Click Submit in one unit, with the click last. Wait for the confirmation page. Read the order number in a second unit. Before any retry of a step that changes data, check the app's state first (Section 12.4).</p>
+  </section>
+
+  <section><h2>15. Exceptions</h2>
+    <table>
+      <tr><th>Exception</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>StaleElementReferenceException</code></td><td>Any call on a <code>WebElement</code> found earlier, or a search inside it</td><td>The element was removed or replaced by a reload, a navigation or a redraw</td><td>Find it again just before use. Wait for the change to finish first. Retry find + action for random redraws</td></tr>
+      <tr><td><code>StaleElementReferenceException</code> from <code>executeScript</code></td><td>A stale element passed as a script argument</td><td>Chromedriver looks the reference up before the script runs</td><td>Find the element again. A JavaScript click is not a fix for staleness</td></tr>
+      <tr><td><code>StaleElementReferenceException</code> from <code>wait.until</code></td><td>A custom condition reads an element that goes stale</td><td>The wait ignores only <code>NotFoundException</code> by default</td><td>Wrap the condition in <code>refreshed</code>, or call <code>ignoring(StaleElementReferenceException.class)</code></td></tr>
+      <tr><td><code>TimeoutException</code> "... to be refreshed"</td><td><code>refreshed</code> around a condition that holds an old element</td><td>The old element is stale on every poll</td><td>Make the condition find by <code>By</code> on each poll</td></tr>
+      <tr><td><code>TimeoutException</code> "... to become stale"</td><td><code>stalenessOf</code> on an element that the app only changes or moves</td><td>The element was never replaced</td><td>Wait for the texts to change, or for the new text or count</td></tr>
+      <tr><td><code>TimeoutException</code> from <code>retryOnStale</code></td><td>The element stayed stale for the whole retry time</td><td>The page keeps redrawing, or the find is outside the retried code</td><td>Put the find inside the unit. If it still fails, look for a page that redraws endlessly</td></tr>
+      <tr><td><code>NoSuchElementException</code> on a reference found earlier</td><td>You use a main-page element while the driver is inside an iframe, or the other way round</td><td>A reference belongs to the frame where it was found</td><td>Switch back with <code>switchTo().defaultContent()</code>, or find again in the current frame</td></tr>
+      <tr><td><code>DetachedShadowRootException</code></td><td>A call on a shadow root you kept, after the host was redrawn</td><td>The shadow root left the page with its host</td><td>Find the host again and call <code>getShadowRoot()</code> again</td></tr>
+      <tr><td><code>StaleElementReferenceException</code> on a <code>@CacheLookup</code> field</td><td>Any call after a redraw</td><td>The field reuses the first element it found</td><td>Remove <code>@CacheLookup</code> from anything that can be redrawn</td></tr>
+      <tr><td><code>NoSuchElementException</code> on a <code>@FindBy</code> field</td><td>The first call on the field, not <code>initElements</code></td><td>The proxy searches only when used</td><td>Fix the locator, or wait for the element before using the field</td></tr>
+      <tr><td><code>NoSuchElementException</code> after a sleep</td><td>The find right after <code>Thread.sleep</code></td><td>The sleep was shorter than the page needed</td><td>Replace the sleep with an explicit wait</td></tr>
+      <tr><td><code>IndexOutOfBoundsException</code> in a click loop</td><td><code>findElements(by).get(i)</code> on a later pass</td><td>The list has fewer items than when you counted</td><td>Check the size on each pass, or find each item by its text</td></tr>
+      <tr><td>Compile error "unreported exception InterruptedException"</td><td>Calling <code>Thread.sleep</code> without handling it</td><td><code>InterruptedException</code> is a checked exception</td><td>Remove the sleep. In the one time-rule helper, catch it and call <code>Thread.currentThread().interrupt()</code></td></tr>
+    </table>
+    <p>The real messages seen while writing this chapter look like this. Session IDs are shortened.</p>
+<pre><code class="bash">stale element reference: stale element not found in the current frame
+stale element reference: stale element not found
+no such element: element not found
+no such element: Unable to locate element: {"method":"css selector","selector":"#coupon"}
+Expected condition failed: waiting for condition (visibility of [[ChromeDriver: chrome on linux (f63b2d4f...)] -&gt; id: price]) to be refreshed
+Expected condition failed: waiting for element ([[ChromeDriver: chrome on linux (f63b2d4f...)] -&gt; id: price]) to become stale
+error: unreported exception InterruptedException; must be caught or declared to be thrown</code></pre>
+    <p>The third line is the iframe case from line 10 of Section 9. The fourth is the missing <code>coupon</code> field from line 26.</p>
+    <p><b>Read the exception name first.</b> <code>NoSuchElementException</code> means the search found nothing, so check the locator, the timing and the frame. <code>StaleElementReferenceException</code> means the search worked but the page changed later, so check what redrew the page between your find and your action.</p>
+  </section>
+
+  <section><h2>16. Stale elements and sleeps in a framework</h2>
+    <p>A framework handles both topics in one place, the base class of the page objects. Then no test needs to think about them.</p>
+<pre><code>public abstract class BasePage {
+    private static final Logger LOG = Logger.getLogger(BasePage.class.getName());
+
+    protected final WebDriver driver;
+    protected final WebDriverWait wait;
+
+    protected BasePage(WebDriver driver) {
+        this.driver = driver;
+        this.wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+        this.wait.ignoring(StaleElementReferenceException.class);   // custom conditions retry on stale
+    }
+
+    // A fresh, visible element on every call. Never store the result in a field.
+    protected WebElement find(By by) {
+        return wait.until(ExpectedConditions.visibilityOfElementLocated(by));
+    }
+
+    // One find + one action as a unit. A stale reference runs the unit again,
+    // every 200 ms, for at most 5 seconds. An action that changes data goes last.
+    protected &lt;T&gt; T retryOnStale(Supplier&lt;T&gt; unit) {
+        int[] attempt = {0};
+        return new FluentWait&lt;&gt;(driver)
+                .withTimeout(Duration.ofSeconds(5))
+                .pollingEvery(Duration.ofMillis(200))
+                .ignoring(StaleElementReferenceException.class)
+                .withMessage("element kept going stale for 5 s")
+                .until(d -&gt; {
+                    attempt[0]++;
+                    if (attempt[0] &gt; 1) {
+                        LOG.warning("Stale element, attempt " + attempt[0]);
+                    }
+                    return Optional.ofNullable(unit.get());
+                })
+                .orElse(null);
+    }
+
+    protected void click(By by) {
+        retryOnStale(() -&gt; {
+            wait.until(ExpectedConditions.elementToBeClickable(by)).click();
+            return null;   // click returns nothing, and a Supplier must return a value
+        });
+    }
+
+    protected String text(By by) {
+        return retryOnStale(() -&gt; find(by).getText());
+    }
+
+    protected List&lt;String&gt; texts(By by) {
+        return retryOnStale(() -&gt; driver.findElements(by).stream().map(WebElement::getText).toList());
+    }
+
+    // Call before an action that redraws rows. Pass the result to waitForNewRows.
+    protected WebElement current(By by) {
+        return driver.findElement(by);
+    }
+
+    // The old row left, and at least one new row arrived.
+    protected void waitForNewRows(WebElement oldRow, By rows) {
+        wait.until(ExpectedConditions.stalenessOf(oldRow));
+        wait.until(ExpectedConditions.numberOfElementsToBeMoreThan(rows, 0));
+    }
+
+    // For lists that move rows instead of rebuilding them.
+    protected void waitForTextsToChange(By by, List&lt;String&gt; before) {
+        wait.until(d -&gt; !texts(by).equals(before));
+    }
+
+    // The only Thread.sleep in the framework. See Section 13.7.
+    protected void waitOutAppRule(Duration rule, String reason) {
+        LOG.info("Waiting out " + rule.toSeconds() + " s, because " + reason);
+        try {
+            Thread.sleep(rule.toMillis() + 200);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting out " + reason, e);
+        }
+    }
+}</code></pre>
+    <p>A page object built on it stores only locators.</p>
+<pre><code>public class ProductsPage extends BasePage {
+    private static final By SORT_BY_PRICE = By.id("sort-price");
+    private static final By ROWS = By.cssSelector("table tbody tr");
+    private static final By PRICES = By.cssSelector("table tbody td.price");
+
+    public ProductsPage(WebDriver driver) {
+        super(driver);
+    }
+
+    public List&lt;Double&gt; sortByPriceAndReadPrices() {
+        WebElement oldFirst = current(ROWS);
+        click(SORT_BY_PRICE);
+        waitForNewRows(oldFirst, ROWS);
+        return texts(PRICES).stream()
+                .map(text -&gt; Double.parseDouble(text.replace("$", "")))
+                .toList();
+    }
+}</code></pre>
+    <p>And the test reads like the requirement. It uses TestNG's <code>Assert</code> class.</p>
+<pre><code>@Test
+public void sortByPriceOrdersLowToHigh() {
+    List&lt;Double&gt; prices = new ProductsPage(driver).sortByPriceAndReadPrices();
+    Assert.assertFalse(prices.isEmpty(), "No prices were read after sorting");
+    List&lt;Double&gt; expected = prices.stream().sorted().toList();
+    Assert.assertEquals(prices, expected, "Prices are not sorted low to high");
+}</code></pre>
+    <p><b>Why each piece is there.</b></p>
+    <ul>
+      <li><b>Locators, not elements.</b> A <code>By</code> never goes stale. Every method finds again.</li>
+      <li><b>ignoring on the shared wait.</b> Every custom condition that finds and reads gets a second chance after a redraw.</li>
+      <li><b>retryOnStale with a time limit.</b> It catches the rare redraw between a find and an action. It tries every 200 ms for up to 5 seconds, so a slow redraw does not use up all its tries at once. It logs every retry through a logger, so parallel runs stay readable and an endless redraw is easy to spot.</li>
+      <li><b>One action per unit, data-changing action last.</b> <code>click</code> holds one find and one click. A retry can never repeat an earlier step.</li>
+      <li><b>waitForNewRows before reading changed data.</b> It waits for the old rows to leave and the new rows to arrive. This prevents lines 12 and 14 of Section 9 from happening in real tests.</li>
+      <li><b>waitForTextsToChange for apps that move rows.</b> Use it instead of <code>waitForNewRows</code> when <code>stalenessOf</code> times out in your app.</li>
+      <li><b>The empty-list check in the test.</b> An empty list is always "sorted". <code>assertFalse(prices.isEmpty(), ...)</code> makes sure the test really read data.</li>
+      <li><b>One sleep, with a name and a reason.</b> Everything else waits for a condition.</li>
+    </ul>
+    <p>These framework snippets were not compiled or run for this chapter. They use only the calls that the program in Section 9 runs, plus <code>java.util.logging.Logger</code>.</p>
+  </section>
+
+  <section><h2>17. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Storing <code>WebElement</code> fields in a page object, found in the constructor</td><td>Stale errors after the first redraw</td><td>Store <code>By</code> fields and find on use</td></tr>
+      <tr><td>A for-each loop that clicks each element of one list</td><td>The second click is stale, because the first one changed the page</td><td>Save the count, and find the list again on every pass</td></tr>
+      <tr><td>A retry that finds the element outside the retried code</td><td>Every attempt fails with the same stale element</td><td>Put the find inside the action</td></tr>
+      <tr><td>A retry by count with no pause</td><td>All attempts run within milliseconds, while the page is still redrawing</td><td>Retry for a short time, with 200 ms between tries</td></tr>
+      <tr><td>A retry that catches every exception, or runs for a long time</td><td>Real failures hidden, slow tests</td><td>Ignore only the stale exception, keep the time short, log each retry</td></tr>
+      <tr><td>A retried unit that clicks Submit and then reads</td><td>A stale read repeats the Submit, and the app gets two orders</td><td>One find and one action per unit, with the data-changing action last</td></tr>
+      <tr><td>A JavaScript click to "fix" a stale element</td><td>It throws <code>StaleElementReferenceException</code> too</td><td>Find the element again</td></tr>
+      <tr><td><code>driver.navigate().refresh()</code> to "fix" a stale error</td><td>Every reference in the page goes stale, and the test loses its state</td><td>Wait for the redraw, then find again</td></tr>
+      <tr><td>Expecting a <code>WebDriverWait</code> to survive a stale element</td><td>The wait ends at once with <code>StaleElementReferenceException</code></td><td><code>refreshed</code> or <code>ignoring</code></td></tr>
+      <tr><td><code>refreshed</code> around a condition with an old element</td><td><code>TimeoutException</code> after the full timeout</td><td>Find by <code>By</code> inside the condition</td></tr>
+      <tr><td>Reading a list right after sort, filter or search</td><td>The old data is read, and the test may pass by mistake</td><td>Wait for the redraw, then read</td></tr>
+      <tr><td>Reading right after <code>stalenessOf</code></td><td>The list can be empty, and an empty list passes a sort check</td><td>Also wait for <code>numberOfElementsToBeMoreThan(ROWS, 0)</code>, and assert the list is not empty</td></tr>
+      <tr><td><code>stalenessOf</code> on an element that the app only updates or moves</td><td>Timeout, though the page changed</td><td>Wait for the texts to change</td></tr>
+      <tr><td>Keeping row elements in a virtual grid across a scroll</td><td>No error, but the test reads another row's data</td><td>Find rows again after each scroll, by a row id</td></tr>
+      <tr><td>Using a main-page element while inside an iframe</td><td><code>NoSuchElementException</code></td><td>Switch back, or find again in the current frame</td></tr>
+      <tr><td><code>@CacheLookup</code> on dynamic elements</td><td>The field goes stale after a redraw</td><td>Use it only for static elements, or not at all</td></tr>
+      <tr><td>Keeping an element taken from a <code>@FindBy List</code></td><td>It goes stale like a plain variable</td><td>Use it at once, or read its text into a string</td></tr>
+      <tr><td><code>Thread.sleep</code> to wait for an element</td><td>Too slow on fast days, failing on slow days</td><td>An explicit wait for that element</td></tr>
+      <tr><td><code>Thread.sleep</code> to fix a stale error</td><td>It works until the timing changes</td><td>Wait for the redraw, then find again</td></tr>
+      <tr><td><code>Thread.sleep</code> for an email or a backend job</td><td>Too slow or too short, like any sleep</td><td><code>FluentWait</code> on your API client, or Awaitility</td></tr>
+      <tr><td>Catching <code>InterruptedException</code> and doing nothing</td><td>A stop request from the runner is lost</td><td>Call <code>Thread.currentThread().interrupt()</code>, or remove the sleep</td></tr>
+      <tr><td>A real time rule tested with its production length</td><td>A test that sleeps for many minutes, and a grid that ends the idle session</td><td>Ask for a short value in the test environment, or a test API that expires it</td></tr>
+      <tr><td>Using <code>System.out</code> for retry logs</td><td>Lines from parallel tests mix together</td><td>Use a logger</td></tr>
+    </table>
+  </section>
+
+  <section><h2>18. Rules to remember</h2>
+    <ol>
+      <li>A <code>WebElement</code> points to one object in the DOM, and it goes stale when that object is removed or replaced.</li>
+      <li>A change of text, value or style keeps the reference valid, and so does a move. A reload, a navigation or a redraw makes it stale.</li>
+      <li>A reference works only in the frame where you found it.</li>
+      <li>Store locators, not elements, and find the element again just before every action.</li>
+      <li>In a loop that clicks, save the count and find the list again on every pass.</li>
+      <li>After an action that redraws data, wait for the old content to leave and the new content to arrive. Then read, and check the list is not empty.</li>
+      <li>If the app moves rows instead of rebuilding them, wait for the texts to change.</li>
+      <li>A retry must include the find, ignore only <code>StaleElementReferenceException</code>, pause between tries and stop after a short time.</li>
+      <li>Keep each retried unit to one find and one action. An action that changes data goes last.</li>
+      <li>A <code>WebDriverWait</code> does not ignore stale elements by default. Use <code>refreshed</code> or <code>ignoring</code> for conditions that find and read.</li>
+      <li><code>refreshed</code> only gives a condition another chance. It never finds anything again by itself.</li>
+      <li><code>stalenessOf</code> is a signal. An old element going stale proves the old content left the page.</li>
+      <li>A <code>@FindBy</code> field finds again on every call. With <code>@CacheLookup</code> it does not, and it can go stale.</li>
+      <li>Never use <code>Thread.sleep</code> to wait for the page. Use an explicit wait for the exact condition.</li>
+      <li>Use a fixed wait only for a real time rule, in one named helper, or to prove that something does not happen, with a short wait that is expected to time out.</li>
+    </ol>
+  </section>
+
+  <section><h2>19. Interview questions</h2>
+    <p><b>Q1. What is StaleElementReferenceException?</b><br>It is thrown when you use a <code>WebElement</code> whose element is no longer in the page. The reference points to an object that was removed or replaced, for example by a reload, a navigation or a script that redrew that part of the page.</p>
+    <p><b>Q2. What is the difference between NoSuchElementException and StaleElementReferenceException?</b><br><code>NoSuchElementException</code> means the search found nothing. <code>StaleElementReferenceException</code> means the search worked earlier, but the element is gone now. The first points to the locator, the timing of the find or the frame. The second points to a page change between the find and the action.</p>
+    <p><b>Q3. Does changing an element's text make the reference stale?</b><br>No. The object is the same, so the reference works and reads the new text. Moving the element does not make it stale either. Only removing or replacing the element does.</p>
+    <p><b>Q4. How do you fix a stale element?</b><br>I store the <code>By</code> and find the element again just before the action. If a click redraws the data, I first wait for the redraw to finish. For example, I wait for <code>stalenessOf</code> an old element and then for the new rows, or for a spinner to go away. For pages that redraw at random moments, I add a short, time-limited retry around the find and the action together.</p>
+    <p><b>Q5. Why does a retry sometimes not help?</b><br>Usually because the find is outside the retried code. Every attempt then reuses the same stale element. The find must be inside the action so that each attempt gets a fresh reference. Another cause is a retry with no pause. All its attempts run within milliseconds, before the redraw has finished.</p>
+    <p><b>Q6. What does ExpectedConditions.refreshed do?</b><br>It wraps a condition. If the condition throws <code>StaleElementReferenceException</code>, it returns <code>null</code>, so the wait polls again instead of ending. It does not find anything again itself, so it helps only conditions that find the element on each poll.</p>
+    <p><b>Q7. Does WebDriverWait ignore StaleElementReferenceException?</b><br>No. By default it ignores only <code>NotFoundException</code>, which includes <code>NoSuchElementException</code>. A stale element in a custom condition ends the wait at once. I add <code>ignoring(StaleElementReferenceException.class)</code> or use <code>refreshed</code>.</p>
+    <p><b>Q8. What is stalenessOf used for?</b><br>It waits until an old element is gone. I use it as proof that a page redrew. I keep a reference to the first row, click Sort, and wait for that row to go stale. Then I wait for at least one new row, and only then read the rows.</p>
+    <p><b>Q9. Do PageFactory @FindBy fields go stale?</b><br>Not usually. The field holds a proxy that finds the element again on every method call, so it survives redraws between calls. With <code>@CacheLookup</code> the proxy keeps the first element, and then it goes stale like a plain variable.</p>
+    <p><b>Q10. When does a missing @FindBy element fail?</b><br>At the first call on the field, with <code>NoSuchElementException</code>. <code>initElements</code> does not search the page. It only puts proxies into the fields.</p>
+    <p><b>Q11. Why is Thread.sleep bad in tests?</b><br>It waits a fixed time and never checks the page. If it is too long, every run wastes that time. If it is too short, the test fails when the app is slow. It also does not say what the test is waiting for. An explicit wait returns as soon as the condition is true and names the condition when it fails.</p>
+    <p><b>Q12. Is there any case where a fixed wait is acceptable?</b><br>Two. The first is a rule about time, where the page shows nothing when the time ends, such as an expiring code. I put that sleep in one named helper, sleep the rule's length plus a small margin, log the reason, and ask for a short value of the rule in the test environment. The second is proving that something does not happen, such as no error toast. There I use a short explicit wait that is expected to time out, not <code>Thread.sleep</code>.</p>
+    <p><b>Q13. A test sorts a table and passes, but the sort is broken in the app. How?</b><br>There are two common causes. The test may have read the rows right after clicking Sort, before the page changed, so it checked the old data. Or it waited for <code>stalenessOf</code> and read at once, while the table was empty. An empty list counts as sorted. I wait for the old row to go stale, then for at least one new row, assert that the list is not empty, and compare it with a sorted copy.</p>
+    <p><b>Q14. A test fails with a stale error only in CI. What do you do?</b><br>I read the <code>Element: [... -&gt; ...]</code> line of the message to see which locator found the stale element. Then I find which action redraws that part of the page, and add a wait for the redraw to finish before the step. Timing on CI is different, so a missing wait shows up there first. I also check that the headless browser uses a fixed, large window size, so the layout does not switch while loading.</p>
+    <p><b>Q15. A teammate fixed a flaky test with Thread.sleep(5000). What do you say in review?</b><br>I ask what the test is waiting for. That answer becomes the condition, for example a row count, a spinner going away, or a text. I replace the sleep with an explicit wait for it. The sleep adds 5 seconds to every run and can still fail on a slower day.</p>
+    <p><b>Q16. You select a country and then a state, and get a stale error on the state dropdown. Why?</b><br>Choosing the country redrew the State dropdown. My <code>Select</code> object wrapped the old element. I wait for the redraw, with <code>stalenessOf</code> the old element or for an expected option to appear. Then I create a new <code>Select</code> on a fresh find.</p>
+    <p><b>Q17. How should a stale retry be limited, and what should it catch?</b><br>By time, not by a bare count. For example, it tries every 200 ms for up to 5 seconds. It should ignore only <code>StaleElementReferenceException</code> and log every retry. A long retry or a catch of every exception hides real bugs, such as a page that redraws endlessly.</p>
+    <p><b>Q18. How does your framework handle stale elements and waiting?</b><br>Page objects store only <code>By</code> locators. A base class finds elements through explicit waits on every call. It retries one find and one action together on a stale error, every 200 ms for up to 5 seconds. It offers a wait for new rows after a redraw, and a wait for texts to change for apps that move rows. The shared wait ignores stale elements. The framework has exactly one <code>Thread.sleep</code>, in a named helper for real time rules, and a CI check fails the build if another appears.</p>
+    <p><b>Q19. How do you click every link in a menu, check each page and come back?</b><br>I save only the number of links. In the loop I call <code>driver.findElements(MENU_LINKS).get(i)</code> again on every pass, click it, wait for the new page, check it, go back, and wait for the menu page. A for-each loop over one list fails on the second click, because going back builds new elements. If I only need the addresses, I read all <code>href</code> values into strings first and open each with <code>driver.get</code>.</p>
+    <p><b>Q20. Sort works on screen, but stalenessOf on the first row times out. Why?</b><br>The app moved the same row elements into the new order instead of building new ones. Nothing went stale. I wait for the data instead. I save the texts before the click and wait until they change. If the table sets <code>aria-sort</code> on the header, I can wait for that attribute too.</p>
+    <p><b>Q21. A retry wrapper caused duplicate orders. What went wrong?</b><br>The retried unit clicked Submit and then read an element that went stale. The retry ran the whole unit again, including the Submit. I keep each unit to one find and one action, put the action that changes data last, and read the result in a separate unit after a wait.</p>
+    <p><b>Q22. A grid shows 1,000 rows, but findElements returns 30, and the data shifts as you scroll. What is going on?</b><br>The grid is virtual. It draws only the visible rows and reuses the row elements when you scroll. There is no stale error, but a kept reference shows another row's data. I find rows again after every scroll, by a row id attribute, and I check the full data through the API.</p>
+    <p><b>Q23. How do you test a 15-minute session timeout on a cloud grid?</b><br>Not with a 15-minute sleep. The grid would end the idle session after a few minutes, and the test would be far too slow. I ask for a short timeout in the test environment, or for a test API that expires the session, or I delete the session cookie. The real 15-minute value is checked by a unit or API test.</p>
+    <p><b>Q24. You switched into an iframe, and an element you found earlier now throws NoSuchElementException. Why?</b><br>A reference belongs to the frame where it was found. The element is still in the main page, but the driver is now looking in the iframe's DOM. I switch back with <code>switchTo().defaultContent()</code> before I use it, or I find the element again in the frame I am in.</p>
+    <p><b>Q25. How do you prove that no error message appears after Save?</b><br>I use a short explicit wait for the error, and I expect it to end in <code>TimeoutException</code>. A helper returns <code>false</code> on the timeout, and the test asserts <code>false</code>. I choose the time from how fast errors normally appear, such as 3 seconds, and I keep such checks few because each one costs that time.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

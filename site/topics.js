@@ -1016,10 +1016,11 @@ const TOPICS = [
     section: "S7. Synchronisation",
     order: 6,
     title: "7.6 StaleElementReferenceException & Thread.sleep: Cause, Re-find Pattern, refreshed(), Proxies, the One Legitimate Sleep",
-    file: "",
+    file: "selenium-stale-element-and-sleep.html",
     summary: "Why references go stale, patterns that recover, PageFactory proxy behaviour, why Thread.sleep is banned and the single case it is acceptable.",
     keywords: "StaleElementReferenceException, refreshed, re-find element, PageFactory proxy, Thread.sleep",
-    status: "planned"
+    status: "done",
+    date: "2026-11-26"
   },
   {
     track: "Selenium",

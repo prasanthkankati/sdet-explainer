@@ -1,8 +1,8 @@
-﻿# Progress Tracker (Current Version: `v5.9.14`)
+﻿# Progress Tracker (Current Version: `v5.9.15`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
-## Selenium / UI Automation Track: 57 of 93 Published (27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
+## Selenium / UI Automation Track: 58 of 93 Published (27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
 Full plan: Selenium every component every way (S1–S11), Framework design & code quality (S12–S13), Build & run (S14), Grid/Docker/parallel (S15), CI/CD (S16), Strategy & hybrid (S17). All 93 chapters are listed in `site/topics.js` (25 `done`, 68 `planned`, shown greyed in the doctree). Existing 25 pages are mapped to the new numbering and will be republished in the story format (commented program + Code details explained + all-the-ways sections).
 - **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 ✓ · 1.3 ✓ · 1.4 ✓ · 1.5 ✓ — all in story format + 30-Q banks
 - **S2 Project Setup & Structure (6):** 2.1 ✓ · 2.2 ✓ · 2.3 ✓ · 2.4 ✓ · 2.5 ✓ · 2.6 ✓ — all in story format + 30-Q banks
@@ -10,7 +10,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 - **S4 Locators (9):** 4.1–4.9 ✓ — all in story format + 30-Q banks
 - **S5 Element Interaction (7):** 5.1 ✓ (basics-to-advanced rewrite, 2026-11-26; bank pending) · 5.2 ✓ · 5.3 ✓ · 5.4 ✓ · 5.5 ✓ · 5.6 ✓ · 5.7 ✓
 - **S6 Browser Interaction (6):** 6.1 ✓ · 6.2 ✓ · 6.3 ✓ · 6.4 ✓ · 6.5 ✓ · 6.6 ✓
-- **S7 Synchronisation (6):** 7.1 ✓ · 7.2 ✓ · 7.3 ✓ · 7.4 ✓ · 7.5 ✓ · 7.6
+- **S7 Synchronisation (6):** 7.1 ✓ · 7.2 ✓ · 7.3 ✓ · 7.4 ✓ · 7.5 ✓ · 7.6 ✓
 - **S8 Actions (4):** 8.1 ✓ · 8.2 ✓ · 8.3 · 8.4
 - **S9 JavaScript & Shadow DOM (3)** · **S10 BiDi/CDP (4):** 10.1 ✓ · 10.3 ✓ · **S11 Exceptions/Debugging/Migration (4):** 11.2 ✓
 - **S12 Framework Design (8):** 12.1 ✓ · **S13 Code Quality (4)** · **S14 Build & Run (5)** · **S15 Grid/Docker (5):** 15.1 ✓ · **S16 CI/CD (6)** · **S17 Strategy (4)**
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-11-26 (`v5.9.15`):** Published **Selenium 7.6 StaleElementReferenceException & Thread.sleep** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-11-26 (`v5.9.14`):** Published **Selenium 7.5 Wait Utility Styles** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-11-26 (`v5.9.13`):** Published **Selenium 7.1 Why UI Tests Flake** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-11-26 (`v5.9.12`):** Fixed a script crash on the 14 TestNG and Playwright pages ("Cannot access 'KW' before initialization"). Those pages load topics.js themselves, so app.js started the page setup before it had finished loading; the crash stopped syntax colouring, shortcuts (Alt+H), focus mode and the no-intro return. Setup now waits until app.js has loaded. Checked: 0 JavaScript errors on all 190 pages; logo/Back/Alt+H from TestNG and Playwright pages show home without the intro; focus mode works there.

@@ -91,6 +91,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.12** | 2026-11-26 | Fix Script Crash on TestNG/Playwright Pages | app.js ran initAll() synchronously when topics.js was preloaded, hitting the temporal dead zone of later consts (KW, SHORTCUT_MAP) and aborting the script. initAll now runs after evaluation (setTimeout 0). 0 console errors across 190 pages; intro skip and focus mode verified on TestNG pages. | `site/app.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.13** | 2026-11-26 | Selenium 7.1 Published | 7.1 Why UI Tests Flake rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-why-tests-flake.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.14** | 2026-11-26 | Selenium 7.5 Published | 7.5 Wait Utility Styles rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-wait-utility-styles.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.15** | 2026-11-26 | Selenium 7.6 Published | 7.6 StaleElementReferenceException & Thread.sleep rewritten in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-stale-element-and-sleep.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
