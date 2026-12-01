@@ -1207,10 +1207,11 @@ const TOPICS = [
     section: "S12. Framework Design",
     order: 3,
     title: "12.3 Base Layers — Styles: BaseTest/BasePage Inheritance, Composition with Helpers, Fluent Pages, Screenplay Overview",
-    file: "",
+    file: "selenium-base-layers.html",
     summary: "Four ways to structure shared behaviour, their coupling costs, and what large frameworks converge on.",
     keywords: "BaseTest, BasePage, inheritance vs composition, fluent page objects, screenplay pattern, serenity",
-    status: "planned"
+    status: "done",
+    date: "2026-12-01"
   },
   {
     track: "Selenium",

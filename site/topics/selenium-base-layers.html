@@ -1,0 +1,1906 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 12.3: Base Layers: BaseTest/BasePage Inheritance, Composition with Helpers, Fluent Pages, Screenplay Overview</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>12.3 Base Layers: BaseTest/BasePage Inheritance, Composition with Helpers, Fluent Pages, Screenplay Overview</h1>
+
+  <section><h2>1. Base layers in one minute</h2>
+    <p class="def">Every test in a suite needs the same few things. It needs a browser, safe ways to click and type, and a clean finish. A <b>base layer</b> is the shared code that gives every test these things, so no test writes them again.</p>
+    <p>Two words in that definition need a closer look.</p>
+    <ul>
+      <li><b>Shared behaviour</b> is code that many classes need. Starting Chrome, waiting for an element before clicking it, and quitting the browser are examples.</li>
+      <li>A <b>layer</b> is a group of classes with one job. Tests sit on top. Page classes sit below them. The base layer sits at the bottom and serves both.</li>
+    </ul>
+    <p>There are four common ways to build this layer. This chapter calls them <b>styles</b>.</p>
+    <ol>
+      <li><b>Inheritance.</b> Tests extend a <code>BaseTest</code> class, and pages extend a <code>BasePage</code> class. They get the shared code because they are subclasses.</li>
+      <li><b>Composition with helpers.</b> Tests and pages extend nothing. They receive helper objects, such as a browser session and a set of safe actions, and call them.</li>
+      <li><b>Fluent pages.</b> Every page method returns a page object. The test becomes one chain of calls joined by dots.</li>
+      <li><b>Screenplay.</b> The test talks about a user, called an actor. The actor has abilities, performs tasks and asks questions. There are no page objects.</li>
+    </ol>
+    <p>Each style ties classes together in a different way. That tie is called <b>coupling</b>, and Section 6 explains it. Coupling decides how much code breaks when one class changes. So the choice of style decides how hard the suite is to change a year from now.</p>
+    <p>The program in Section 9 writes the same test four times, once in each style. The test signs in to a small local page and searches for "bag". All four pass, and the output shows how differently each one is built.</p>
+    <p>Large frameworks rarely use only one style. They usually end up with three parts.</p>
+    <ul>
+      <li>A thin <code>BaseTest</code>. "Thin" means the class is small. It only starts and quits the browser.</li>
+      <li>Composition for everything else.</li>
+      <li>Fluent returns where the next page is certain.</li>
+    </ul>
+    <p>Section 18 explains why.</p>
+  </section>
+
+  <section><h2>2. The problem a base layer solves</h2>
+    <p>Here is a test written with no shared code at all.</p>
+<pre><code>@Test
+public void loginAndSearch() {
+    WebDriver driver = new ChromeDriver();
+    try {
+        driver.get("https://shop.example/login");
+        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(5));
+        wait.until(ExpectedConditions.visibilityOfElementLocated(By.id("user"))).sendKeys("tester");
+        wait.until(ExpectedConditions.visibilityOfElementLocated(By.id("pass"))).sendKeys("secret");
+        wait.until(ExpectedConditions.elementToBeClickable(By.id("sign-in"))).click();
+        // ... search, check results ...
+    } finally {
+        driver.quit();
+    }
+}</code></pre>
+    <p>The code works. The trouble starts with the second test, and grows with every test after it.</p>
+    <ul>
+      <li><b>The setup is copied.</b> Every test starts Chrome, opens the page and quits. If the team adds a window size, every test must change. The same happens if the team moves to a remote grid. A grid is a server that starts browsers on other machines for your tests (Chapter 15.1).</li>
+      <li><b>The waits are copied.</b> Every click repeats the <code>wait.until(...)</code> line. One missed wait gives a test that fails only sometimes.</li>
+      <li><b>The locators are copied.</b> <code>By.id("user")</code> appears in every test that signs in. When a developer renames the field, many files break.</li>
+      <li><b>The test is hard to read.</b> The real steps, "sign in" and "search", are hidden under Selenium calls.</li>
+    </ul>
+    <p>A base layer moves each copied piece to one place. The answer to "where does that one place live, and how do tests reach it?" is the style. Before the styles, the next three sections explain the Java ideas they are built on.</p>
+    <p>One more term is needed. A <b>page object</b> is a class that holds the locators and actions of one page, such as <code>LoginPage</code> with a <code>loginAs</code> method. Tests call the page object instead of Selenium. Chapter 12.1 covers the Page Object Model in full. Here we only need the idea.</p>
+  </section>
+
+  <section><h2>3. Java basics, part 1: inheritance</h2>
+    <p><b>What inheritance is.</b> A class can <b>extend</b> another class. The class that extends is the <b>subclass</b>. The class it extends is the <b>superclass</b>, also called the parent. The subclass gets the fields and methods of the parent, as if it had written them itself.</p>
+<pre><code>public abstract class BasePage {
+    protected final WebDriver driver;
+
+    protected BasePage(WebDriver driver) {
+        this.driver = driver;
+    }
+
+    protected void click(By by) {
+        driver.findElement(by).click();
+    }
+}
+
+public class LoginPage extends BasePage {
+    public LoginPage(WebDriver driver) {
+        super(driver);                 // runs the BasePage constructor first
+    }
+
+    public void signIn() {
+        click(By.id("sign-in"));       // inherited from BasePage
+    }
+}</code></pre>
+    <p>Five keywords in this code carry the whole idea.</p>
+    <ul>
+      <li><code>extends</code> makes <code>LoginPage</code> a subclass of <code>BasePage</code>. A Java class can extend only <b>one</b> class. This limit matters later.</li>
+      <li><code>super(driver)</code> calls the parent's constructor. A constructor is the special method that runs when an object is created with <code>new</code>. The parent part of the object is built first, so <code>super(...)</code> must be the first line. <code>BasePage</code> has only one constructor, and it takes a driver. So <code>LoginPage</code> must call <code>super(driver)</code> itself. Without that line the code does not compile. Section 17 shows the error.</li>
+      <li><code>abstract</code> on a class means you cannot write <code>new BasePage(...)</code>. The class exists only to be extended.</li>
+      <li><code>protected</code> means "visible to subclasses and to classes in the same package". Real frameworks keep tests and pages in separate packages, such as <code>tests</code> and <code>pages</code>. A test in another package cannot call <code>click</code>, so it cannot skip the page object. In this chapter's program, each test sits in the same package as its pages. So that test could call <code>click()</code>, and Java would not stop it. The protection works only across packages.</li>
+      <li><code>final</code> on a field means it is set once, in the constructor, and never changed.</li>
+    </ul>
+    <p><b>The "is-a" test.</b> Inheritance says "a <code>LoginPage</code> <i>is a</i> <code>BasePage</code>". Java checks this. You can pass a <code>LoginPage</code> anywhere a <code>BasePage</code> is expected.</p>
+    <p><b>Annotations.</b> An <b>annotation</b> is a note that starts with <code>@</code>. It is written just above a class or a method. The compiler and tools such as TestNG read it. It runs no code by itself.</p>
+    <p><b>What TestNG does with inherited methods.</b> TestNG is the test runner used in this chapter. Chapter 2.6 introduces it. <code>@BeforeMethod</code> marks a method that TestNG runs before every test method. <code>@AfterMethod</code> marks one that runs after every test method. TestNG also finds these methods in superclasses and runs them. So if <code>BaseTest</code> has a <code>@BeforeMethod</code> that starts Chrome, every test class that extends <code>BaseTest</code> gets a browser without writing any setup code.</p>
+    <p>When both the parent and the child have such methods, TestNG runs them in a fixed order.</p>
+    <ol>
+      <li>The parent's <code>@BeforeMethod</code> runs first. So the browser exists before the child's own setup starts.</li>
+      <li>The child's <code>@BeforeMethod</code> runs next.</li>
+      <li>The test method runs.</li>
+      <li>The child's <code>@AfterMethod</code> runs.</li>
+      <li>The parent's <code>@AfterMethod</code> runs last. So the browser is quit after the child has cleaned up.</li>
+    </ol>
+    <p><b>The same-name trap.</b> Suppose the child declares a method with the same name and parameters as the parent's, such as <code>startBrowser()</code>. Then the child's method <b>overrides</b> the parent's method. Overriding means the child's version replaces the parent's version for objects of the child class. The parent's setup code then never runs, and no browser starts. So give the child's setup a different name, such as <code>openLoginPage()</code>. A small check run with TestNG 7.10.2 showed both cases. With different names, it printed the five steps in the order above. With the same name, only the child's setup printed.</p>
+    <p><b>Why <code>@BeforeMethod</code> and not <code>@BeforeClass</code>?</b> <code>@BeforeMethod</code> runs before every test method, so every test gets a fresh browser. Tests then cannot affect each other through cookies or a half-filled form. <code>@BeforeClass</code> runs once before all the tests of a class, so they share one browser. That is faster. But one test's leftover state, such as a signed-in session, can break the next test. This chapter uses <code>@BeforeMethod</code>.</p>
+  </section>
+
+  <section><h2>4. Java basics, part 2: composition</h2>
+    <p><b>What composition is.</b> A class can hold another object in a field and call its methods. That is composition. It says "a <code>LoginPanel</code> <i>has a</i> <code>UiActions</code>", where inheritance says "is a".</p>
+<pre><code>public final class UiActions {
+    private final WebDriver driver;
+    public UiActions(WebDriver driver) { this.driver = driver; }
+    public void click(By by) { driver.findElement(by).click(); }
+}
+
+public final class LoginPanel {
+    private final UiActions ui;                 // LoginPanel HAS a UiActions
+
+    public LoginPanel(UiActions ui) {           // it receives the helper from outside
+        this.ui = ui;
+    }
+
+    public void signIn() {
+        ui.click(By.id("sign-in"));             // it calls the helper
+    }
+}</code></pre>
+    <p>Three points explain why this matters.</p>
+    <ul>
+      <li><b>The helper comes from outside.</b> <code>LoginPanel</code> does not create its <code>UiActions</code>. Whoever creates the panel passes one in through the constructor. This is called <b>constructor injection</b>. "Inject" here just means "hand in from outside".</li>
+      <li><b>A class can hold many helpers.</b> Java allows only one superclass, but any number of fields. A page can have a <code>UiActions</code>, a <code>TableHelper</code> and a <code>Header</code> component at the same time.</li>
+      <li><b>A helper can be swapped.</b> The panel only calls public methods of <code>UiActions</code>. A different version, for example one that also logs every click, can be passed in without changing the panel.</li>
+    </ul>
+    <p><code>final</code> on a class, as in <code>public final class UiActions</code>, means no class may extend it. Composition-style code often marks classes <code>final</code> on purpose, to make clear that reuse happens through fields, not through subclasses.</p>
+    <p>Java books summarise this as "favour composition over inheritance". The rest of this chapter shows the practical reasons.</p>
+  </section>
+
+  <section><h2>5. Java basics, part 3: interfaces, lambdas and returning this</h2>
+    <p>The fluent and Screenplay styles use three more Java ideas.</p>
+    <p><b>Returning <code>this</code>.</b> Inside a method, <code>this</code> is the object the method was called on. If a method returns <code>this</code>, the caller can call another method on the result straight away.</p>
+<pre><code>public FluentLoginPage withUser(String user) {
+    ui.type(USER, user);
+    return this;                        // the same page object
+}
+
+page.withUser("tester").withPassword("secret");   // two calls in one chain</code></pre>
+    <p>A method can also return a <i>different</i> page object. <code>signIn()</code> can return a new <code>FluentSearchPage</code>, because signing in takes the user to the search page. The next call in the chain is then made on the search page. This is called <b>method chaining</b>, and a class built for it is called <b>fluent</b>.</p>
+    <p><b>Interfaces.</b> An <b>interface</b> is a list of methods without code. A class that <code>implements</code> it must provide those methods. An interface method with no body is called an <b>abstract method</b>. An interface with exactly one abstract method is a <b>functional interface</b>. The annotation <code>@FunctionalInterface</code> asks the compiler to check that rule.</p>
+<pre><code>@FunctionalInterface
+public interface Performable {
+    void performAs(Actor actor);
+}</code></pre>
+    <p><b>Lambdas.</b> A <b>lambda</b> is a short function written in place. Java lets you use a lambda wherever a functional interface is expected. The lambda becomes the body of the one abstract method.</p>
+<pre><code>Performable sayHello = actor -&gt; System.out.println("Hello, " + actor);</code></pre>
+    <p>Read <code>actor -&gt; ...</code> as "given an actor, do this". The variable <code>sayHello</code> now holds an object whose <code>performAs</code> method runs that line. Nothing runs yet. The line runs only when someone calls <code>sayHello.performAs(someActor)</code>. Section 9 shows real lambdas that click and type.</p>
+    <p><b>Generics.</b> <code>Question&lt;T&gt;</code> is a <b>generic</b> interface. <code>T</code> is a placeholder for a type, filled in when it is used. <code>Question&lt;String&gt;</code> answers with a <code>String</code>. <code>Question&lt;Integer&gt;</code> answers with an <code>Integer</code>. The compiler then checks that you use the answer as the right type.</p>
+  </section>
+
+  <section><h2>6. Coupling: the cost every style pays</h2>
+    <p><b>What coupling is.</b> Class A is <b>coupled</b> to class B when A must know about B to work. If B changes, A may have to change too. Some coupling is unavoidable. A page object must know Selenium. The question is how much coupling there is, and which way it points.</p>
+    <p><b>Inheritance is one of the strongest kinds of coupling in Java.</b> A subclass depends on everything in its parent. That includes its fields, its constructor, its protected methods and the order in which they run. Three problems follow.</p>
+    <ul>
+      <li><b>The fragile base class.</b> A change in <code>BasePage</code> reaches every page at once. Change the default wait from 5 to 10 seconds, and 80 pages change behaviour. Rename a protected method, and 80 pages stop compiling.</li>
+      <li><b>The god class.</b> Everyone adds "just one more helper" to <code>BaseTest</code>, because every test can reach it. After a year it holds database calls, API clients, Excel readers and email checks. A class that knows everything is called a <b>god class</b>. Every test now depends on all of it.</li>
+      <li><b>One parent only.</b> A page that needs table helpers and upload helpers cannot extend <code>TablePage</code> and <code>UploadPage</code> at once. Teams build deep chains such as <code>OrdersPage extends TablePage extends BasePage</code>, and the chain becomes hard to follow.</li>
+    </ul>
+    <p><b>Composition is looser coupling.</b> A class depends only on the public methods of the helpers it holds. Two things follow.</p>
+    <ul>
+      <li>A helper can change its insides without touching the classes that use it.</li>
+      <li>A class that does not hold a helper does not depend on it at all.</li>
+    </ul>
+    <p><b>Cohesion</b> is the other side. A class has high cohesion when everything in it serves one job. Small helpers such as <code>UiActions</code> or <code>BrowserSession</code> have high cohesion. A god <code>BaseTest</code> has low cohesion.</p>
+    <p>The program in Section 9 makes coupling visible. It prints each class's <code>extends</code> chain and the types of its fields. Section 10 reads those lines.</p>
+  </section>
+
+  <section><h2>7. The four styles at a glance</h2>
+    <table>
+      <tr><th>Style</th><th>How a test reaches shared code</th><th>What the test looks like</th></tr>
+      <tr><td>Inheritance</td><td>The test extends <code>BaseTest</code>. Each page extends <code>BasePage</code></td><td><code>new LoginPage(driver).loginAs(...)</code></td></tr>
+      <tr><td>Composition</td><td>The test holds helper objects in fields and passes them to pages</td><td><code>new LoginPanel(ui).loginAs(...)</code></td></tr>
+      <tr><td>Fluent pages</td><td>Usually composition underneath. Page methods return pages</td><td><code>loginPage.withUser(...).withPassword(...).signIn().searchFor(...)</code></td></tr>
+      <tr><td>Screenplay</td><td>An actor holds abilities. Tasks and questions use them</td><td><code>tess.attemptsTo(logIn(...), searchFor(...))</code></td></tr>
+    </table>
+    <p><b>Inheritance</b> is the style most tutorials teach first. It is short to write.</p>
+    <p><b>Composition</b> takes a few more lines, because objects must be created and passed in. It stays flexible as the suite grows.</p>
+    <p><b>Fluent pages</b> are about how page methods return. They are not a different way of sharing code. They sit on top of either of the first two. In the program, the fluent pages reuse the composition helpers.</p>
+    <p><b>Screenplay</b> changes the main unit of the test. The unit is no longer the page. It is what the user does. It has the most classes and the most structure.</p>
+  </section>
+
+  <section><h2>8. The page under test</h2>
+    <p>All four tests run against one small page. The program writes it to a temporary file, so no internet is needed. Here is the page.</p>
+<pre><code>&lt;html&gt;&lt;head&gt;&lt;title&gt;Shop&lt;/title&gt;&lt;/head&gt;&lt;body&gt;
+  &lt;section id="login"&gt;
+    &lt;h1&gt;Sign in&lt;/h1&gt;
+    &lt;input id="user" placeholder="User name"&gt;
+    &lt;input id="pass" type="password" placeholder="Password"&gt;
+    &lt;button id="sign-in"&gt;Sign in&lt;/button&gt;
+    &lt;p id="error" hidden&gt;&lt;/p&gt;
+  &lt;/section&gt;
+  &lt;section id="search" hidden&gt;
+    &lt;p id="welcome"&gt;&lt;/p&gt;
+    &lt;input id="term" placeholder="Search products"&gt;
+    &lt;button id="go"&gt;Search&lt;/button&gt;
+    &lt;p id="count" hidden&gt;&lt;/p&gt;
+    &lt;ul id="results"&gt;&lt;/ul&gt;
+  &lt;/section&gt;
+  &lt;script&gt;
+    const products = ['Backpack', 'Bike Light', 'Laptop Bag', 'Gym Bag', 'Onesie'];
+    const byId = (id) =&gt; document.getElementById(id);
+
+    byId('sign-in').onclick = () =&gt; {
+      const user = byId('user').value;
+      const ok = user === 'tester' &amp;&amp; byId('pass').value === 'secret';
+      setTimeout(() =&gt; {
+        if (!ok) {
+          byId('error').textContent = 'Wrong user name or password';
+          byId('error').hidden = false;
+          return;
+        }
+        byId('login').hidden = true;
+        byId('search').hidden = false;
+        byId('welcome').textContent = 'Welcome, ' + user;
+      }, 300);
+    };
+
+    byId('go').onclick = () =&gt; {
+      const term = byId('term').value.toLowerCase();
+      setTimeout(() =&gt; {
+        const found = products.filter((p) =&gt; p.toLowerCase().includes(term));
+        byId('results').innerHTML = found.map((p) =&gt; '&lt;li&gt;' + p + '&lt;/li&gt;').join('');
+        byId('count').textContent = found.length + ' results';
+        byId('count').hidden = false;
+      }, 300);
+    };
+  &lt;/script&gt;
+&lt;/body&gt;&lt;/html&gt;
+</code></pre>
+    <p><b>The HTML part.</b> A <code>&lt;section&gt;</code> is a block of the page. The first one holds the sign-in form. The second holds the search area. The <code>hidden</code> attribute hides an element, so at first only the sign-in form shows. <code>&lt;input&gt;</code> is a text field, and <code>type="password"</code> shows dots instead of letters. <code>&lt;ul&gt;</code> is a list, and each <code>&lt;li&gt;</code> inside it is one list item.</p>
+    <p><b>The JavaScript part.</b> The code inside <code>&lt;script&gt;</code> runs in the browser. Each word is explained here, in the order it appears.</p>
+    <ul>
+      <li><code>const</code> creates a name for a value that does not change. <code>products</code> is a list, called an array in JavaScript, of five product names.</li>
+      <li><code>(id) =&gt; document.getElementById(id)</code> is an <b>arrow function</b>, the JavaScript form of a lambda. <code>document.getElementById</code> returns the element with that <code>id</code>. Naming it <code>byId</code> just keeps the lines short.</li>
+      <li><code>.onclick = () =&gt; { ... }</code> sets the function that runs when the button is clicked.</li>
+      <li><code>.value</code> is the text typed into an input. <code>===</code> compares two values exactly, and <code>&amp;&amp;</code> means "and".</li>
+      <li><code>setTimeout(function, 300)</code> runs the function 300 milliseconds later. This copies a real server, which never answers at once. Because of it, a test that does not wait will fail. Every style in the program must wait correctly.</li>
+      <li><code>.hidden = false</code> shows an element. <code>.textContent = ...</code> sets its text.</li>
+      <li><code>.toLowerCase()</code> makes text lower case, so "Bag" and "bag" match. <code>.filter(...)</code> keeps the items for which the function returns true. <code>.includes(term)</code> is true when the text contains <code>term</code>.</li>
+      <li><code>.map(p =&gt; '&lt;li&gt;' + p + '&lt;/li&gt;')</code> turns each name into a list item. <code>.join('')</code> glues them into one string. <code>.innerHTML = ...</code> puts that HTML inside the list.</li>
+    </ul>
+    <p><b>What the page does.</b></p>
+    <ol>
+      <li>The user types <i>tester</i> and <i>secret</i> and clicks <b>Sign in</b>.</li>
+      <li>300 ms later the sign-in form hides. The search area appears with the text <i>Welcome, tester</i>.</li>
+      <li>The user types <i>bag</i> and clicks <b>Search</b>.</li>
+      <li>300 ms later the list shows <i>Laptop Bag</i> and <i>Gym Bag</i>, and the count line shows <i>2 results</i>.</li>
+    </ol>
+    <p>A wrong password shows <i>Wrong user name or password</i> instead. The program does not use that path, but Section 16 does.</p>
+  </section>
+
+  <section><h2>9. A complete program</h2>
+    <p>The program is a small TestNG project. It has one test per style, plus a few shared classes. It needs Java 17 or newer, Selenium 4 and TestNG 7.</p>
+    <p>These are the files. A <b>package</b> is a folder of related classes, and the package name matches the folder path.</p>
+<pre><code>base-layers/
+  pom.xml
+  testng.xml
+  src/test/java/layers/
+    common/        TestSite, Browser, Report, PrintingListener     (used by every style)
+    inheritance/   BaseTest, BasePage, LoginPage, SearchPage, InheritanceLoginSearchTest
+    composition/   BrowserSession, UiActions, LoginPanel, SearchPanel, CompositionLoginSearchTest
+    fluent/        FluentLoginPage, FluentSearchPage, FluentLoginSearchTest
+    screenplay/    Ability, BrowseTheWeb, Actor, Performable, Question, ShopUi,
+                   Interactions, Tasks, Questions, ScreenplayLoginSearchTest</code></pre>
+    <p>Every test does the same five things, so you can compare them line by line.</p>
+    <ol>
+      <li>Open the page in a fresh Chrome. The browser runs <b>headless</b>, which means Chrome runs with no visible window.</li>
+      <li>Sign in as <i>tester</i> with password <i>secret</i>.</li>
+      <li>Check that the welcome text is <i>Welcome, tester</i>.</li>
+      <li>Search for <i>bag</i>.</li>
+      <li>Check that the count is 2 and the names are <i>Laptop Bag</i> and <i>Gym Bag</i>.</li>
+    </ol>
+    <p>Each test also prints a few lines. They show what the test found and how its classes are built.</p>
+
+    <h3>9.1 Shared classes</h3>
+<pre data-file="layers/common/TestSite.java"><code>package layers.common;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/*
+ * The one local page that all four styles test.
+ * It has a sign-in form. After a correct sign-in it shows a search box.
+ * Both answers arrive 300 ms late (setTimeout), like a real server call,
+ * so every style must wait correctly.
+ */
+public final class TestSite {
+
+    private static final String HTML = """
+        &lt;html&gt;&lt;head&gt;&lt;title&gt;Shop&lt;/title&gt;&lt;/head&gt;&lt;body&gt;
+          &lt;section id="login"&gt;
+            &lt;h1&gt;Sign in&lt;/h1&gt;
+            &lt;input id="user" placeholder="User name"&gt;
+            &lt;input id="pass" type="password" placeholder="Password"&gt;
+            &lt;button id="sign-in"&gt;Sign in&lt;/button&gt;
+            &lt;p id="error" hidden&gt;&lt;/p&gt;
+          &lt;/section&gt;
+          &lt;section id="search" hidden&gt;
+            &lt;p id="welcome"&gt;&lt;/p&gt;
+            &lt;input id="term" placeholder="Search products"&gt;
+            &lt;button id="go"&gt;Search&lt;/button&gt;
+            &lt;p id="count" hidden&gt;&lt;/p&gt;
+            &lt;ul id="results"&gt;&lt;/ul&gt;
+          &lt;/section&gt;
+          &lt;script&gt;
+            const products = ['Backpack', 'Bike Light', 'Laptop Bag', 'Gym Bag', 'Onesie'];
+            const byId = (id) =&gt; document.getElementById(id);
+
+            byId('sign-in').onclick = () =&gt; {
+              const user = byId('user').value;
+              const ok = user === 'tester' &amp;&amp; byId('pass').value === 'secret';
+              setTimeout(() =&gt; {
+                if (!ok) {
+                  byId('error').textContent = 'Wrong user name or password';
+                  byId('error').hidden = false;
+                  return;
+                }
+                byId('login').hidden = true;
+                byId('search').hidden = false;
+                byId('welcome').textContent = 'Welcome, ' + user;
+              }, 300);
+            };
+
+            byId('go').onclick = () =&gt; {
+              const term = byId('term').value.toLowerCase();
+              setTimeout(() =&gt; {
+                const found = products.filter((p) =&gt; p.toLowerCase().includes(term));
+                byId('results').innerHTML = found.map((p) =&gt; '&lt;li&gt;' + p + '&lt;/li&gt;').join('');
+                byId('count').textContent = found.length + ' results';
+                byId('count').hidden = false;
+              }, 300);
+            };
+          &lt;/script&gt;
+        &lt;/body&gt;&lt;/html&gt;
+        """;
+
+    private static String url;
+
+    private TestSite() {
+    }
+
+    /* Writes the page to a temporary file once and returns its file:// address. */
+    public static synchronized String url() {
+        if (url == null) {
+            try {
+                Path file = Files.createTempFile("shop", ".html");
+                Files.writeString(file, HTML);
+                file.toFile().deleteOnExit();
+                url = file.toUri().toString();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        return url;
+    }
+}</code></pre>
+<pre data-file="layers/common/Browser.java"><code>package layers.common;
+
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+
+/* Starts headless Chrome. Every style uses this, so the browser setup is the same for all four. */
+public final class Browser {
+
+    private Browser() {
+    }
+
+    public static WebDriver startChrome() {
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1280,800");
+        return new ChromeDriver(options);
+    }
+}</code></pre>
+<pre data-file="layers/common/Report.java"><code>package layers.common;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
+
+/* Prints one line per fact, so the output shows what each style did and how its classes are built. */
+public final class Report {
+
+    private Report() {
+    }
+
+    public static void line(String style, String text) {
+        System.out.println("[" + style + "] " + text);
+    }
+
+    /*
+     * Describes the shape of a class:
+     *   - the "extends" chain (inheritance), read with getSuperclass()
+     *   - the types of its object fields, own and inherited (composition), read with getDeclaredFields()
+     * Static fields are skipped, because they belong to the class, not to each object.
+     */
+    public static String shape(Class&lt;?&gt; type) {
+        StringBuilder chain = new StringBuilder(type.getSimpleName());
+        for (Class&lt;?&gt; c = type.getSuperclass(); c != null &amp;&amp; c != Object.class; c = c.getSuperclass()) {
+            chain.append(" extends ").append(c.getSimpleName());
+        }
+        List&lt;String&gt; fields = new ArrayList&lt;&gt;();
+        for (Class&lt;?&gt; c = type; c != null &amp;&amp; c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (!Modifier.isStatic(f.getModifiers())) {
+                    fields.add(f.getType().getSimpleName());
+                }
+            }
+        }
+        return chain + " | fields " + fields;
+    }
+}</code></pre>
+<pre data-file="layers/common/PrintingListener.java"><code>package layers.common;
+
+import org.testng.ITestListener;
+import org.testng.ITestResult;
+
+/* A TestNG listener: TestNG calls these methods after each test. It prints PASS or FAIL per test. */
+public class PrintingListener implements ITestListener {
+
+    @Override
+    public void onTestSuccess(ITestResult result) {
+        System.out.println("PASS " + name(result));
+    }
+
+    @Override
+    public void onTestFailure(ITestResult result) {
+        System.out.println("FAIL " + name(result) + " -&gt; " + result.getThrowable());
+    }
+
+    private static String name(ITestResult result) {
+        return result.getTestClass().getRealClass().getSimpleName() + "." + result.getMethod().getMethodName();
+    }
+}</code></pre>
+
+    <h3>9.2 Style 1: inheritance</h3>
+<pre data-file="layers/inheritance/BaseTest.java"><code>package layers.inheritance;
+
+import layers.common.Browser;
+import layers.common.TestSite;
+import org.openqa.selenium.WebDriver;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+
+/*
+ * Style 1, test side. Every test class "extends BaseTest".
+ * TestNG also runs the @BeforeMethod and @AfterMethod methods it inherits,
+ * so each test gets a fresh browser without writing any setup code.
+ * alwaysRun = true makes the setup run even when only some groups are selected.
+ */
+public abstract class BaseTest {
+
+    protected WebDriver driver;
+
+    @BeforeMethod(alwaysRun = true)
+    public void startBrowser() {
+        driver = Browser.startChrome();
+        driver.get(TestSite.url());
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void stopBrowser() {
+        if (driver != null) {
+            driver.quit();
+        }
+    }
+}</code></pre>
+<pre data-file="layers/inheritance/BasePage.java"><code>package layers.inheritance;
+
+import java.time.Duration;
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+/*
+ * Style 1, page side. Every page object "extends BasePage" and inherits
+ * the driver, the wait and four safe helpers.
+ * protected: subclasses (pages) and classes in this package can call them.
+ * final: a page cannot replace a helper by accident and lose its wait.
+ */
+public abstract class BasePage {
+
+    protected final WebDriver driver;
+    protected final WebDriverWait wait;
+
+    protected BasePage(WebDriver driver) {
+        this.driver = driver;
+        this.wait = new WebDriverWait(driver, Duration.ofSeconds(5));
+    }
+
+    protected final WebElement visible(By by) {
+        return wait.until(ExpectedConditions.visibilityOfElementLocated(by));
+    }
+
+    protected final void click(By by) {
+        wait.until(ExpectedConditions.elementToBeClickable(by)).click();
+    }
+
+    protected final void type(By by, String text) {
+        WebElement field = visible(by);
+        field.clear();
+        field.sendKeys(text);
+    }
+
+    protected final String text(By by) {
+        return visible(by).getText();
+    }
+}</code></pre>
+<pre data-file="layers/inheritance/LoginPage.java"><code>package layers.inheritance;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+
+/* The sign-in form. It knows its own locators and uses the helpers it inherits from BasePage. */
+public class LoginPage extends BasePage {
+
+    private static final By USER = By.id("user");
+    private static final By PASSWORD = By.id("pass");
+    private static final By SIGN_IN = By.id("sign-in");
+
+    public LoginPage(WebDriver driver) {
+        super(driver);
+    }
+
+    public void loginAs(String user, String password) {
+        type(USER, user);
+        type(PASSWORD, password);
+        click(SIGN_IN);
+    }
+}</code></pre>
+<pre data-file="layers/inheritance/SearchPage.java"><code>package layers.inheritance;
+
+import java.util.List;
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+
+/* The search area that appears after sign-in. */
+public class SearchPage extends BasePage {
+
+    private static final By WELCOME = By.id("welcome");
+    private static final By TERM = By.id("term");
+    private static final By GO = By.id("go");
+    private static final By COUNT = By.id("count");
+    private static final By RESULTS = By.cssSelector("#results li");
+
+    public SearchPage(WebDriver driver) {
+        super(driver);
+    }
+
+    public String welcomeText() {
+        return text(WELCOME);
+    }
+
+    public void searchFor(String term) {
+        type(TERM, term);
+        click(GO);
+    }
+
+    /* "2 results" -&gt; 2. text() waits until the count is visible, so the results are there. */
+    public int resultCount() {
+        return Integer.parseInt(text(COUNT).split(" ")[0]);
+    }
+
+    public List&lt;String&gt; resultNames() {
+        visible(COUNT);
+        return driver.findElements(RESULTS).stream().map(WebElement::getText).toList();
+    }
+}</code></pre>
+<pre data-file="layers/inheritance/InheritanceLoginSearchTest.java"><code>package layers.inheritance;
+
+import java.util.List;
+import layers.common.Report;
+import org.testng.Assert;
+import org.testng.annotations.Test;
+
+/* Style 1: the test extends BaseTest, and creates each page object itself. */
+public class InheritanceLoginSearchTest extends BaseTest {
+
+    @Test
+    public void loginAndSearch() {
+        LoginPage login = new LoginPage(driver);
+        login.loginAs("tester", "secret");
+
+        SearchPage search = new SearchPage(driver);
+        Assert.assertEquals(search.welcomeText(), "Welcome, tester");
+
+        search.searchFor("bag");
+        Assert.assertEquals(search.resultCount(), 2);
+        Assert.assertEquals(search.resultNames(), List.of("Laptop Bag", "Gym Bag"));
+
+        Report.line("inheritance", "found " + search.resultNames());
+        Report.line("inheritance", Report.shape(getClass()));
+        Report.line("inheritance", Report.shape(SearchPage.class));
+    }
+}</code></pre>
+
+    <h3>9.3 Style 2: composition with helpers</h3>
+<pre data-file="layers/composition/BrowserSession.java"><code>package layers.composition;
+
+import layers.common.Browser;
+import org.openqa.selenium.WebDriver;
+
+/*
+ * Style 2, helper 1. Owns one browser from start to quit.
+ * It implements AutoCloseable, so it also works in try-with-resources.
+ * A test HAS a BrowserSession; it does not extend anything.
+ */
+public final class BrowserSession implements AutoCloseable {
+
+    private final WebDriver driver;
+
+    private BrowserSession(WebDriver driver) {
+        this.driver = driver;
+    }
+
+    public static BrowserSession startChrome() {
+        return new BrowserSession(Browser.startChrome());
+    }
+
+    public void open(String url) {
+        driver.get(url);
+    }
+
+    public WebDriver driver() {
+        return driver;
+    }
+
+    @Override
+    public void close() {
+        driver.quit();
+    }
+}</code></pre>
+<pre data-file="layers/composition/UiActions.java"><code>package layers.composition;
+
+import java.time.Duration;
+import java.util.List;
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+/*
+ * Style 2, helper 2. The same safe helpers as BasePage, but in a normal
+ * class with public methods. Any page, component or test can be GIVEN one.
+ */
+public final class UiActions {
+
+    private final WebDriver driver;
+    private final WebDriverWait wait;
+
+    public UiActions(WebDriver driver, Duration timeout) {
+        this.driver = driver;
+        this.wait = new WebDriverWait(driver, timeout);
+    }
+
+    public WebElement visible(By by) {
+        return wait.until(ExpectedConditions.visibilityOfElementLocated(by));
+    }
+
+    public void click(By by) {
+        wait.until(ExpectedConditions.elementToBeClickable(by)).click();
+    }
+
+    public void type(By by, String text) {
+        WebElement field = visible(by);
+        field.clear();
+        field.sendKeys(text);
+    }
+
+    public String text(By by) {
+        return visible(by).getText();
+    }
+
+    public List&lt;String&gt; texts(By by) {
+        return driver.findElements(by).stream().map(WebElement::getText).toList();
+    }
+}</code></pre>
+<pre data-file="layers/composition/LoginPanel.java"><code>package layers.composition;
+
+import org.openqa.selenium.By;
+
+/* The sign-in form. No "extends": it receives a UiActions helper in its constructor. */
+public final class LoginPanel {
+
+    private static final By USER = By.id("user");
+    private static final By PASSWORD = By.id("pass");
+    private static final By SIGN_IN = By.id("sign-in");
+
+    private final UiActions ui;
+
+    public LoginPanel(UiActions ui) {
+        this.ui = ui;
+    }
+
+    public void loginAs(String user, String password) {
+        ui.type(USER, user);
+        ui.type(PASSWORD, password);
+        ui.click(SIGN_IN);
+    }
+}</code></pre>
+<pre data-file="layers/composition/SearchPanel.java"><code>package layers.composition;
+
+import java.util.List;
+import org.openqa.selenium.By;
+
+/* The search area. It also only HAS a UiActions; it is not a subclass of anything. */
+public final class SearchPanel {
+
+    private static final By WELCOME = By.id("welcome");
+    private static final By TERM = By.id("term");
+    private static final By GO = By.id("go");
+    private static final By COUNT = By.id("count");
+    private static final By RESULTS = By.cssSelector("#results li");
+
+    private final UiActions ui;
+
+    public SearchPanel(UiActions ui) {
+        this.ui = ui;
+    }
+
+    public String welcomeText() {
+        return ui.text(WELCOME);
+    }
+
+    public void searchFor(String term) {
+        ui.type(TERM, term);
+        ui.click(GO);
+    }
+
+    public int resultCount() {
+        return Integer.parseInt(ui.text(COUNT).split(" ")[0]);
+    }
+
+    public List&lt;String&gt; resultNames() {
+        ui.visible(COUNT);
+        return ui.texts(RESULTS);
+    }
+}</code></pre>
+<pre data-file="layers/composition/CompositionLoginSearchTest.java"><code>package layers.composition;
+
+import java.time.Duration;
+import java.util.List;
+import layers.common.Report;
+import layers.common.TestSite;
+import org.testng.Assert;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+
+/* Style 2: the test extends nothing. It HAS a session and a helper, and hands the helper to each panel. */
+public class CompositionLoginSearchTest {
+
+    private BrowserSession session;
+    private UiActions ui;
+
+    @BeforeMethod(alwaysRun = true)
+    public void start() {
+        session = BrowserSession.startChrome();
+        session.open(TestSite.url());
+        ui = new UiActions(session.driver(), Duration.ofSeconds(5));
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void stop() {
+        if (session != null) {
+            session.close();
+        }
+    }
+
+    @Test
+    public void loginAndSearch() {
+        new LoginPanel(ui).loginAs("tester", "secret");
+
+        SearchPanel search = new SearchPanel(ui);
+        Assert.assertEquals(search.welcomeText(), "Welcome, tester");
+
+        search.searchFor("bag");
+        Assert.assertEquals(search.resultCount(), 2);
+        Assert.assertEquals(search.resultNames(), List.of("Laptop Bag", "Gym Bag"));
+
+        Report.line("composition", "found " + search.resultNames());
+        Report.line("composition", Report.shape(getClass()));
+        Report.line("composition", Report.shape(SearchPanel.class));
+    }
+}</code></pre>
+
+    <h3>9.4 Style 3: fluent pages</h3>
+<pre data-file="layers/fluent/FluentLoginPage.java"><code>package layers.fluent;
+
+import layers.composition.UiActions;
+import org.openqa.selenium.By;
+
+/*
+ * Style 3. Every action method returns a page object:
+ *   - "this" when the user stays on the same page
+ *   - the NEXT page when the action moves the user on
+ * So the test can chain calls with dots, and the compiler checks the order of steps.
+ * The page still uses the composition helper UiActions: styles combine.
+ */
+public final class FluentLoginPage {
+
+    private static final By USER = By.id("user");
+    private static final By PASSWORD = By.id("pass");
+    private static final By SIGN_IN = By.id("sign-in");
+
+    private final UiActions ui;
+
+    public FluentLoginPage(UiActions ui) {
+        this.ui = ui;
+    }
+
+    public FluentLoginPage withUser(String user) {
+        ui.type(USER, user);
+        return this;
+    }
+
+    public FluentLoginPage withPassword(String password) {
+        ui.type(PASSWORD, password);
+        return this;
+    }
+
+    public FluentSearchPage signIn() {
+        ui.click(SIGN_IN);
+        return new FluentSearchPage(ui);
+    }
+}</code></pre>
+<pre data-file="layers/fluent/FluentSearchPage.java"><code>package layers.fluent;
+
+import java.util.List;
+import layers.composition.UiActions;
+import org.openqa.selenium.By;
+import org.testng.Assert;
+
+/*
+ * The search area in fluent style. The "should..." methods check something
+ * and return "this", so a check can sit in the middle of a chain.
+ * resultNames() ends the chain: it returns data, not a page.
+ */
+public final class FluentSearchPage {
+
+    private static final By WELCOME = By.id("welcome");
+    private static final By TERM = By.id("term");
+    private static final By GO = By.id("go");
+    private static final By COUNT = By.id("count");
+    private static final By RESULTS = By.cssSelector("#results li");
+
+    private final UiActions ui;
+
+    /* Waits for the search box, so a wrong page fails here, at the step that navigated. */
+    FluentSearchPage(UiActions ui) {
+        this.ui = ui;
+        ui.visible(TERM);
+    }
+
+    public FluentSearchPage shouldWelcome(String expected) {
+        Assert.assertEquals(ui.text(WELCOME), expected, "welcome text");
+        return this;
+    }
+
+    public FluentSearchPage searchFor(String term) {
+        ui.type(TERM, term);
+        ui.click(GO);
+        return this;
+    }
+
+    public FluentSearchPage shouldShowResults(String... expected) {
+        Assert.assertEquals(resultNames(), List.of(expected), "search results");
+        return this;
+    }
+
+    public List&lt;String&gt; resultNames() {
+        ui.visible(COUNT);
+        return ui.texts(RESULTS);
+    }
+}</code></pre>
+<pre data-file="layers/fluent/FluentLoginSearchTest.java"><code>package layers.fluent;
+
+import java.time.Duration;
+import java.util.List;
+import layers.common.Report;
+import layers.common.TestSite;
+import layers.composition.BrowserSession;
+import layers.composition.UiActions;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+
+/* Style 3: the whole test is one chain. The browser setup is the same composition as style 2. */
+public class FluentLoginSearchTest {
+
+    private BrowserSession session;
+    private UiActions ui;
+
+    @BeforeMethod(alwaysRun = true)
+    public void start() {
+        session = BrowserSession.startChrome();
+        session.open(TestSite.url());
+        ui = new UiActions(session.driver(), Duration.ofSeconds(5));
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void stop() {
+        if (session != null) {
+            session.close();
+        }
+    }
+
+    @Test
+    public void loginAndSearch() {
+        List&lt;String&gt; names = new FluentLoginPage(ui)
+                .withUser("tester")
+                .withPassword("secret")
+                .signIn()
+                .shouldWelcome("Welcome, tester")
+                .searchFor("bag")
+                .shouldShowResults("Laptop Bag", "Gym Bag")
+                .resultNames();
+
+        Report.line("fluent", "found " + names);
+        Report.line("fluent", "signIn() returns "
+                + returnTypeOf(FluentLoginPage.class, "signIn")
+                + ", withUser() returns " + returnTypeOf(FluentLoginPage.class, "withUser", String.class));
+    }
+
+    private static String returnTypeOf(Class&lt;?&gt; type, String method, Class&lt;?&gt;... parameterTypes) {
+        try {
+            return type.getMethod(method, parameterTypes).getReturnType().getSimpleName();
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}</code></pre>
+
+    <h3>9.5 Style 4: Screenplay</h3>
+<pre data-file="layers/screenplay/Ability.java"><code>package layers.screenplay;
+
+/* Style 4. An Ability is something an actor can use, such as a browser or an API client. This one is empty: a "marker". */
+public interface Ability {
+}</code></pre>
+<pre data-file="layers/screenplay/BrowseTheWeb.java"><code>package layers.screenplay;
+
+import java.time.Duration;
+import java.util.List;
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+/* The ability to browse the web. It is the ONLY Screenplay class that holds a WebDriver. */
+public final class BrowseTheWeb implements Ability {
+
+    private final WebDriver driver;
+    private final WebDriverWait wait;
+
+    private BrowseTheWeb(WebDriver driver) {
+        this.driver = driver;
+        this.wait = new WebDriverWait(driver, Duration.ofSeconds(5));
+    }
+
+    /* Used when the actor is created:  Actor.named("Tess").can(BrowseTheWeb.with(driver)) */
+    public static BrowseTheWeb with(WebDriver driver) {
+        return new BrowseTheWeb(driver);
+    }
+
+    /* Used inside tasks and questions:  BrowseTheWeb.as(actor).visible(...) */
+    public static BrowseTheWeb as(Actor actor) {
+        return actor.abilityTo(BrowseTheWeb.class);
+    }
+
+    public void open(String url) {
+        driver.get(url);
+    }
+
+    public WebElement visible(By by) {
+        return wait.until(ExpectedConditions.visibilityOfElementLocated(by));
+    }
+
+    public WebElement clickable(By by) {
+        return wait.until(ExpectedConditions.elementToBeClickable(by));
+    }
+
+    public List&lt;String&gt; texts(By by) {
+        return driver.findElements(by).stream().map(WebElement::getText).toList();
+    }
+}</code></pre>
+<pre data-file="layers/screenplay/Performable.java"><code>package layers.screenplay;
+
+import java.util.function.Consumer;
+
+/*
+ * Anything an actor can do: a small Interaction (click one button)
+ * or a bigger Task made of interactions (log in).
+ * It has one abstract method, so a lambda can be one.
+ */
+@FunctionalInterface
+public interface Performable {
+
+    void performAs(Actor actor);
+
+    /* Wraps a lambda and gives it a readable name. The actor prints that name before it acts. */
+    static Performable called(String description, Consumer&lt;Actor&gt; action) {
+        return new Performable() {
+            @Override
+            public void performAs(Actor actor) {
+                action.accept(actor);
+            }
+
+            @Override
+            public String toString() {
+                return description;
+            }
+        };
+    }
+}</code></pre>
+<pre data-file="layers/screenplay/Question.java"><code>package layers.screenplay;
+
+/* Something an actor can find out about the system, such as "the result names". It returns an answer and changes nothing. */
+@FunctionalInterface
+public interface Question&lt;T&gt; {
+
+    T answeredBy(Actor actor);
+}</code></pre>
+<pre data-file="layers/screenplay/Actor.java"><code>package layers.screenplay;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/*
+ * The actor is the user in the test. It holds abilities, performs tasks
+ * and asks questions. It knows nothing about pages or locators.
+ */
+public final class Actor {
+
+    private final String name;
+    private final Map&lt;Class&lt;? extends Ability&gt;, Ability&gt; abilities = new HashMap&lt;&gt;();
+    private int depth = 0;
+
+    private Actor(String name) {
+        this.name = name;
+    }
+
+    public static Actor named(String name) {
+        return new Actor(name);
+    }
+
+    public Actor can(Ability ability) {
+        abilities.put(ability.getClass(), ability);
+        return this;
+    }
+
+    public &lt;T extends Ability&gt; T abilityTo(Class&lt;T&gt; type) {
+        Ability ability = abilities.get(type);
+        if (ability == null) {
+            throw new IllegalStateException(name + " does not have the ability " + type.getSimpleName());
+        }
+        return type.cast(ability);
+    }
+
+    /* Runs each step in order. Nested steps (a task's interactions) are printed indented. */
+    public void attemptsTo(Performable... steps) {
+        for (Performable step : steps) {
+            System.out.println("[screenplay] " + "  ".repeat(depth) + name + " attempts to " + step);
+            depth++;
+            try {
+                step.performAs(this);
+            } finally {
+                depth--;
+            }
+        }
+    }
+
+    public &lt;T&gt; T asksFor(Question&lt;T&gt; question) {
+        return question.answeredBy(this);
+    }
+}</code></pre>
+<pre data-file="layers/screenplay/ShopUi.java"><code>package layers.screenplay;
+
+import org.openqa.selenium.By;
+
+/* The locators, kept in one place. In Screenplay they are often called "targets". */
+public final class ShopUi {
+
+    public static final By USER = By.id("user");
+    public static final By PASSWORD = By.id("pass");
+    public static final By SIGN_IN = By.id("sign-in");
+    public static final By WELCOME = By.id("welcome");
+    public static final By TERM = By.id("term");
+    public static final By GO = By.id("go");
+    public static final By COUNT = By.id("count");
+    public static final By RESULTS = By.cssSelector("#results li");
+
+    private ShopUi() {
+    }
+}</code></pre>
+<pre data-file="layers/screenplay/Interactions.java"><code>package layers.screenplay;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebElement;
+
+/* Interactions: the smallest steps. Each one is a single browser action. */
+public final class Interactions {
+
+    private Interactions() {
+    }
+
+    public static Performable open(String url) {
+        return Performable.called("open the shop page",
+                actor -&gt; BrowseTheWeb.as(actor).open(url));
+    }
+
+    public static Performable enter(String text, By target) {
+        return Performable.called("enter '" + text + "' into " + target,
+                actor -&gt; typeInto(actor, target, text));
+    }
+
+    /* Same as enter, but the description hides the value, so passwords never reach the log. */
+    public static Performable enterSecret(String text, By target) {
+        return Performable.called("enter a secret into " + target,
+                actor -&gt; typeInto(actor, target, text));
+    }
+
+    public static Performable click(By target) {
+        return Performable.called("click " + target,
+                actor -&gt; BrowseTheWeb.as(actor).clickable(target).click());
+    }
+
+    private static void typeInto(Actor actor, By target, String text) {
+        WebElement field = BrowseTheWeb.as(actor).visible(target);
+        field.clear();
+        field.sendKeys(text);
+    }
+}</code></pre>
+<pre data-file="layers/screenplay/Tasks.java"><code>package layers.screenplay;
+
+import static layers.screenplay.Interactions.click;
+import static layers.screenplay.Interactions.enter;
+import static layers.screenplay.Interactions.enterSecret;
+
+/* Tasks: business-level steps, built only from interactions (or from other tasks). */
+public final class Tasks {
+
+    private Tasks() {
+    }
+
+    public static Performable logIn(String user, String password) {
+        return Performable.called("log in as " + user,
+                actor -&gt; actor.attemptsTo(
+                        enter(user, ShopUi.USER),
+                        enterSecret(password, ShopUi.PASSWORD),
+                        click(ShopUi.SIGN_IN)));
+    }
+
+    public static Performable searchFor(String term) {
+        return Performable.called("search for '" + term + "'",
+                actor -&gt; actor.attemptsTo(
+                        enter(term, ShopUi.TERM),
+                        click(ShopUi.GO)));
+    }
+}</code></pre>
+<pre data-file="layers/screenplay/Questions.java"><code>package layers.screenplay;
+
+import java.util.List;
+
+/* Questions: read-only lookups. Each one waits for what it reads, then returns plain data. */
+public final class Questions {
+
+    private Questions() {
+    }
+
+    public static Question&lt;String&gt; welcomeMessage() {
+        return actor -&gt; BrowseTheWeb.as(actor).visible(ShopUi.WELCOME).getText();
+    }
+
+    public static Question&lt;Integer&gt; resultCount() {
+        return actor -&gt; Integer.parseInt(
+                BrowseTheWeb.as(actor).visible(ShopUi.COUNT).getText().split(" ")[0]);
+    }
+
+    public static Question&lt;List&lt;String&gt;&gt; resultNames() {
+        return actor -&gt; {
+            BrowseTheWeb browser = BrowseTheWeb.as(actor);
+            browser.visible(ShopUi.COUNT);
+            return browser.texts(ShopUi.RESULTS);
+        };
+    }
+}</code></pre>
+<pre data-file="layers/screenplay/ScreenplayLoginSearchTest.java"><code>package layers.screenplay;
+
+import static layers.screenplay.Interactions.open;
+import static layers.screenplay.Tasks.logIn;
+import static layers.screenplay.Tasks.searchFor;
+
+import java.util.List;
+import layers.common.Browser;
+import layers.common.Report;
+import layers.common.TestSite;
+import org.openqa.selenium.WebDriver;
+import org.testng.Assert;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+
+/* Style 4: the test talks about an actor, her tasks and her questions. No page objects at all. */
+public class ScreenplayLoginSearchTest {
+
+    private WebDriver driver;
+
+    @BeforeMethod(alwaysRun = true)
+    public void start() {
+        driver = Browser.startChrome();
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void stop() {
+        if (driver != null) {
+            driver.quit();
+        }
+    }
+
+    @Test
+    public void loginAndSearch() {
+        Actor tess = Actor.named("Tess").can(BrowseTheWeb.with(driver));
+
+        tess.attemptsTo(open(TestSite.url()), logIn("tester", "secret"));
+        Assert.assertEquals(tess.asksFor(Questions.welcomeMessage()), "Welcome, tester");
+
+        tess.attemptsTo(searchFor("bag"));
+        Assert.assertEquals(tess.asksFor(Questions.resultCount()), Integer.valueOf(2));
+        Assert.assertEquals(tess.asksFor(Questions.resultNames()), List.of("Laptop Bag", "Gym Bag"));
+
+        Report.line("screenplay", "found " + tess.asksFor(Questions.resultNames()));
+        Report.line("screenplay", Report.shape(Actor.class));
+    }
+}</code></pre>
+
+    <h3>9.6 The suite file and the build file</h3>
+<pre data-file="testng.xml"><code>&lt;!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd"&gt;
+&lt;suite name="BaseLayers"&gt;
+  &lt;listeners&gt;
+    &lt;listener class-name="layers.common.PrintingListener"/&gt;
+  &lt;/listeners&gt;
+  &lt;test name="FourStyles"&gt;
+    &lt;classes&gt;
+      &lt;class name="layers.inheritance.InheritanceLoginSearchTest"/&gt;
+      &lt;class name="layers.composition.CompositionLoginSearchTest"/&gt;
+      &lt;class name="layers.fluent.FluentLoginSearchTest"/&gt;
+      &lt;class name="layers.screenplay.ScreenplayLoginSearchTest"/&gt;
+    &lt;/classes&gt;
+  &lt;/test&gt;
+&lt;/suite&gt;</code></pre>
+<pre data-file="pom.xml"><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+  &lt;groupId&gt;demo&lt;/groupId&gt;
+  &lt;artifactId&gt;base-layers&lt;/artifactId&gt;
+  &lt;version&gt;1.0&lt;/version&gt;
+
+  &lt;properties&gt;
+    &lt;maven.compiler.release&gt;17&lt;/maven.compiler.release&gt;
+    &lt;project.build.sourceEncoding&gt;UTF-8&lt;/project.build.sourceEncoding&gt;
+  &lt;/properties&gt;
+
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+      &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+      &lt;version&gt;4.52.0&lt;/version&gt;
+      &lt;scope&gt;test&lt;/scope&gt;
+    &lt;/dependency&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.testng&lt;/groupId&gt;
+      &lt;artifactId&gt;testng&lt;/artifactId&gt;
+      &lt;version&gt;7.10.2&lt;/version&gt;
+      &lt;scope&gt;test&lt;/scope&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+
+  &lt;build&gt;
+    &lt;plugins&gt;
+      &lt;plugin&gt;
+        &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+        &lt;artifactId&gt;maven-surefire-plugin&lt;/artifactId&gt;
+        &lt;version&gt;3.2.5&lt;/version&gt;
+        &lt;configuration&gt;
+          &lt;suiteXmlFiles&gt;
+            &lt;suiteXmlFile&gt;testng.xml&lt;/suiteXmlFile&gt;
+          &lt;/suiteXmlFiles&gt;
+        &lt;/configuration&gt;
+      &lt;/plugin&gt;
+    &lt;/plugins&gt;
+  &lt;/build&gt;
+&lt;/project&gt;</code></pre>
+    <p><b>How to run it with Maven.</b> Maven is a build tool. It reads <code>pom.xml</code>, downloads the libraries listed there, compiles the code and runs the tests. Its Surefire plugin is the part that runs <code>testng.xml</code>. Open a terminal in the <code>base-layers</code> folder and type this command.</p>
+<pre><code class="bash">mvn test</code></pre>
+    <p>Maven prints its own build lines around the test output.</p>
+    <p><b>How the run below was done.</b> The run below did not use Maven. It used two plain Java commands. A few terms are needed to read them.</p>
+    <ul>
+      <li>A <b>jar</b> is one zipped file that holds a library's compiled classes. Selenium and TestNG come as jars. For this run they were all in one folder called <code>lib</code>.</li>
+      <li><code>javac</code> is the Java compiler. It turns <code>.java</code> files into <code>.class</code> files.</li>
+      <li>The <b>classpath</b> is the list of places where Java looks for classes. The <code>-cp</code> option sets it. <code>lib/*</code> means "every jar in the lib folder".</li>
+      <li>On Linux and macOS, the places in a classpath are separated by <code>:</code>. On Windows they are separated by <code>;</code>.</li>
+    </ul>
+    <p>The first command compiles every source file. <code>--release 17</code> makes the compiler produce code for Java 17. <code>-d classes</code> says where to write the <code>.class</code> files. <code>$(find src -name "*.java")</code> is a shell feature. It runs <code>find</code>, which lists every Java file under <code>src</code>, and puts that list into the command.</p>
+<pre><code class="bash">javac --release 17 -d classes -cp "lib/*" $(find src -name "*.java")</code></pre>
+    <p>The second command runs TestNG. TestNG's class <code>org.testng.TestNG</code> has a <code>main</code> method that takes a suite file. The classpath now holds both the compiled classes and the jars.</p>
+<pre><code class="bash">java -cp "classes:lib/*" org.testng.TestNG testng.xml</code></pre>
+    <p>If you are new to the command line, use <code>mvn test</code>. It does both steps for you.</p>
+    <p>What it prints:</p>
+<pre><code class="bash">[inheritance] found [Laptop Bag, Gym Bag]
+[inheritance] InheritanceLoginSearchTest extends BaseTest | fields [WebDriver]
+[inheritance] SearchPage extends BasePage | fields [WebDriver, WebDriverWait]
+PASS InheritanceLoginSearchTest.loginAndSearch
+[composition] found [Laptop Bag, Gym Bag]
+[composition] CompositionLoginSearchTest | fields [BrowserSession, UiActions]
+[composition] SearchPanel | fields [UiActions]
+PASS CompositionLoginSearchTest.loginAndSearch
+[fluent] found [Laptop Bag, Gym Bag]
+[fluent] signIn() returns FluentSearchPage, withUser() returns FluentLoginPage
+PASS FluentLoginSearchTest.loginAndSearch
+[screenplay] Tess attempts to open the shop page
+[screenplay] Tess attempts to log in as tester
+[screenplay]   Tess attempts to enter 'tester' into By.id: user
+[screenplay]   Tess attempts to enter a secret into By.id: pass
+[screenplay]   Tess attempts to click By.id: sign-in
+[screenplay] Tess attempts to search for 'bag'
+[screenplay]   Tess attempts to enter 'bag' into By.id: term
+[screenplay]   Tess attempts to click By.id: go
+[screenplay] found [Laptop Bag, Gym Bag]
+[screenplay] Actor | fields [String, Map, int]
+PASS ScreenplayLoginSearchTest.loginAndSearch
+
+===============================================
+BaseLayers
+Total tests run: 4, Passes: 4, Failures: 0, Skips: 0
+===============================================</code></pre>
+    <p>A few more lines went to the <b>error stream</b>. That is a separate output channel that programs use for warnings, so those lines are not shown above. They were two kinds of warning.</p>
+    <ul>
+      <li><b>SLF4J</b> is a logging library that TestNG uses. It warned that no logging back-end was installed, so its log messages were dropped.</li>
+      <li>Selenium warned that it has no exact DevTools support for Chrome 158 and used the files for version 156. DevTools is Chrome's own debugging connection. These tests do not use it.</li>
+    </ul>
+    <p>Neither warning affects the tests.</p>
+  </section>
+
+  <section><h2>10. Code details explained</h2>
+    <h3>10.1 The Java syntax first</h3>
+    <ul>
+      <li><b>Text block.</b> <code>"""</code> starts and ends a string that spans many lines. <code>TestSite</code> keeps the whole page in one. Text blocks were added in Java 15.</li>
+      <li><b><code>private static final</code> locators.</b> <code>static</code> means the field belongs to the class, not to each object. So 100 <code>LoginPage</code> objects share one <code>USER</code> locator. A <code>By</code> is only a description, so sharing it is safe. Upper-case names are the Java custom for constants.</li>
+      <li><b>Private constructor.</b> <code>private TestSite() {}</code> stops anyone from writing <code>new TestSite()</code>. The class only has static methods, so an object of it would be useless.</li>
+      <li><b>Static factory method.</b> <code>BrowserSession.startChrome()</code>, <code>Actor.named("Tess")</code> and <code>BrowseTheWeb.with(driver)</code> create objects through a named static method instead of <code>new</code>. The name says what you get, and the real constructor can stay private.</li>
+      <li><b><code>synchronized</code>.</b> A <b>thread</b> is one path of execution inside a running program. Parallel test runs use several threads at once. On <code>TestSite.url()</code>, <code>synchronized</code> lets only one thread run the method at a time. So even in a parallel run, the page is written only once.</li>
+      <li><b><code>UncheckedIOException</code>.</b> Writing a file can throw <code>IOException</code>, a <b>checked</b> exception that every caller would have to declare. Wrapping it in <code>UncheckedIOException</code> keeps the method signature clean while the error still stops the test.</li>
+      <li><b><code>AutoCloseable</code>.</b> An interface with one method, <code>close()</code>. A class that implements it can be used in <code>try (BrowserSession s = BrowserSession.startChrome()) { ... }</code>. Java then calls <code>close()</code> at the end, even after an exception. This form is called <b>try-with-resources</b>.</li>
+      <li><b>Method reference.</b> <code>WebElement::getText</code> is short for <code>e -&gt; e.getText()</code>. In <code>stream().map(WebElement::getText).toList()</code> it turns a list of elements into a list of their texts. <code>toList()</code> was added in Java 16.</li>
+      <li><b>Varargs.</b> <code>String... expected</code> and <code>Performable... steps</code> let the caller pass any number of values, as in <code>shouldShowResults("Laptop Bag", "Gym Bag")</code>. Inside the method the parameter is an array.</li>
+      <li><b>Bounded generic.</b> <code>&lt;T extends Ability&gt; T abilityTo(Class&lt;T&gt; type)</code> means "T can be any type that implements <code>Ability</code>, and the method returns that same type". <code>Class&lt;T&gt;</code> is the object that describes a class. <code>BrowseTheWeb.class</code> is one. <code>type.cast(ability)</code> converts the stored <code>Ability</code> to <code>T</code>. If the object is of the wrong type, it throws <code>ClassCastException</code>.</li>
+      <li><b><code>Map</code> and <code>HashMap</code>.</b> A <code>Map</code> stores pairs of key and value. In <code>Actor</code>, the key is the ability's class and the value is the ability object. <code>Class&lt;? extends Ability&gt;</code> means "the class of some type that implements <code>Ability</code>". The <code>?</code> is called a wildcard.</li>
+      <li><b>Anonymous class.</b> In <code>Performable.called</code>, <code>new Performable() { ... }</code> creates a class with no name and one object of it, in one step. It is used here because a lambda cannot override <code>toString()</code>, and the description must come back from <code>toString()</code>.</li>
+      <li><b><code>Consumer&lt;Actor&gt;</code>.</b> A ready-made Java functional interface from <code>java.util.function</code>. Its one method, <code>accept(actor)</code>, takes a value and returns nothing.</li>
+      <li><b>Static method in an interface.</b> <code>Performable.called(...)</code> is a static method declared inside the interface. Java has allowed this since Java 8.</li>
+      <li><b>Static import.</b> <code>import static layers.screenplay.Tasks.logIn;</code> lets the test write <code>logIn(...)</code> instead of <code>Tasks.logIn(...)</code>. That is what makes the Screenplay test read like a sentence.</li>
+      <li><b>Reflection.</b> Java can describe its own classes while the program runs. This is called <b>reflection</b>. <code>Report.shape</code> uses <code>getSuperclass()</code> to walk up the <code>extends</code> chain and <code>getDeclaredFields()</code> to list fields. <code>Modifier.isStatic</code> skips static fields. <code>FluentLoginSearchTest</code> uses <code>getMethod(name, parameterTypes).getReturnType()</code> to read what a method returns. Tests do not normally need reflection. It is used here only to print proof of how each style is built.</li>
+      <li><b><code>alwaysRun = true</code>.</b> TestNG lets you tag tests with <b>groups</b>, as in <code>@Test(groups = "smoke")</code>. You can then run only one group, for example with <code>mvn test -Dgroups=smoke</code>. In such a run, TestNG skips every setup method that is not in that group, unless the method has <code>alwaysRun = true</code>. A small check with TestNG 7.10.2 confirmed it. A plain <code>@BeforeMethod</code> did not run in a group run, and one with <code>alwaysRun = true</code> did. So every <code>@BeforeMethod</code> in the program has <code>alwaysRun = true</code>. Without it, a smoke run would start no browser, and every test would fail with a null driver. On <code>@AfterMethod</code>, <code>alwaysRun = true</code> has a second job. The method runs even when the setup failed, so a failed setup does not leave Chrome running.</li>
+      <li><b>Listener.</b> <code>PrintingListener</code> implements TestNG's <code>ITestListener</code>. TestNG calls <code>onTestSuccess</code> or <code>onTestFailure</code> after each test. Chapter 12.6 covers listeners.</li>
+    </ul>
+    <p><b>The suite file.</b> <code>testng.xml</code> is written in XML, a text format of nested tags. <code>&lt;suite&gt;</code> is the whole run. <code>&lt;listeners&gt;</code> registers <code>PrintingListener</code> for every test. <code>&lt;test&gt;</code> is a group of classes, and each <code>&lt;class&gt;</code> names one test class by its full name. TestNG runs the classes in the order listed. The <code>&lt;!DOCTYPE ...&gt;</code> line names the format. TestNG reads that format from its own jar, not from the internet.</p>
+    <p><b>The build file.</b> <code>pom.xml</code> tells Maven the Java version (17), the two libraries (Selenium and TestNG) and that Surefire should run <code>testng.xml</code>. <code>&lt;scope&gt;test&lt;/scope&gt;</code> means the library is used only by test code. Chapter 14.1 explains every part of a POM.</p>
+
+    <h3>10.2 The shared classes</h3>
+    <p><b><code>TestSite</code></b> writes the page from Section 8 to a temporary file the first time <code>url()</code> is called. It returns an address such as <code>file:///tmp/shop123.html</code>. <code>deleteOnExit()</code> removes the file when Java exits.</p>
+    <p><b><code>Browser</code></b> starts headless Chrome with a fixed window size. <code>--headless=new</code> runs Chrome without a window. All four styles call it, so a difference in output can only come from the style.</p>
+    <p><b><code>Report</code></b> prints lines that start with the style name. <code>shape(type)</code> builds a line such as <code>SearchPage extends BasePage | fields [WebDriver, WebDriverWait]</code>. It reads the facts from the compiled class, so the line cannot lie about how the class is built.</p>
+    <p><b><code>PrintingListener</code></b> prints <code>PASS</code> and the test's class and method name after each passing test.</p>
+
+    <h3>10.3 Style 1: inheritance, block by block</h3>
+    <p><b><code>BaseTest</code></b> holds one <code>protected WebDriver driver</code>. Its <code>@BeforeMethod</code> starts Chrome and opens the page. Its <code>@AfterMethod</code> quits. The test class extends it and writes no setup at all. The <code>@BeforeMethod</code> has <code>alwaysRun = true</code>, so it still runs when only one group of tests is selected.</p>
+    <p>The field is not <code>final</code>, because TestNG sets it in a method, not in a constructor. It is also not <code>static</code>. A static driver would be shared by every test object, and parallel tests would fight over it.</p>
+    <p>An instance field like this one is safe only when one test class runs on one thread at a time. That is true for a normal run, and for <code>parallel="classes"</code>. It is not true for <code>parallel="methods"</code>. Section 16.3 explains why.</p>
+    <p><b><code>BasePage</code></b> builds a <code>WebDriverWait</code> of 5 seconds in its constructor. It offers four helpers. Each one waits before it acts. Each helper is <code>protected final</code>. <code>protected</code> lets pages call it. <code>final</code> stops a page from replacing it by accident and losing the wait (Section 12).</p>
+    <ul>
+      <li><code>visible(by)</code> waits until the element is in the page and shown, then returns it.</li>
+      <li><code>click(by)</code> waits until the element is clickable, then clicks.</li>
+      <li><code>type(by, text)</code> waits for the field, clears it and types.</li>
+      <li><code>text(by)</code> waits for the element and returns its visible text.</li>
+    </ul>
+    <p>Chapter 7.3 explains <code>WebDriverWait</code> and <code>ExpectedConditions</code>. The 300 ms delays in the page are the reason these waits are needed.</p>
+    <p><b><code>LoginPage</code></b> holds three locators and one method. <code>loginAs</code> calls the inherited <code>type</code> and <code>click</code>. The constructor only calls <code>super(driver)</code>.</p>
+    <p><b><code>SearchPage</code></b> does the same for the search area. <code>resultCount()</code> reads <i>2 results</i>, splits it at the space, and turns <i>2</i> into a number with <code>Integer.parseInt</code>. Because <code>text(COUNT)</code> waits for the count line to be visible, the method waits for the search to finish. <code>resultNames()</code> waits for the same line, then reads every list item.</p>
+    <p><b><code>InheritanceLoginSearchTest</code></b> creates each page with <code>new</code> and the inherited <code>driver</code>. It decides by itself that a <code>SearchPage</code> comes after sign-in. <code>Assert.assertEquals(actual, expected)</code> is TestNG's check. If the two values differ, it throws <code>AssertionError</code> and the test fails.</p>
+
+    <h3>10.4 Style 2: composition, block by block</h3>
+    <p><b><code>BrowserSession</code></b> owns one browser. It has a private constructor and a static <code>startChrome()</code>. <code>close()</code> quits the browser. Any class can use it. Nothing has to extend it.</p>
+    <p><b><code>UiActions</code></b> holds the same four safe helpers as <code>BasePage</code>, plus <code>texts(by)</code>. The difference is not in the code. The difference is how pages reach it. Its methods are <code>public</code>, and pages get it through their constructor.</p>
+    <p><b><code>LoginPanel</code> and <code>SearchPanel</code></b> are <code>final</code> and extend nothing. Each holds one field, <code>ui</code>. Every action is <code>ui.type(...)</code> or <code>ui.click(...)</code>.</p>
+    <p><b><code>CompositionLoginSearchTest</code></b> extends nothing. It has two fields, <code>session</code> and <code>ui</code>. Its own <code>@BeforeMethod</code> creates them. It passes the same <code>ui</code> to both panels. The setup lines are written in the test class. That costs a few lines, and Section 18 shows how frameworks remove even those.</p>
+
+    <h3>10.5 Style 3: fluent pages, block by block</h3>
+    <p><b><code>FluentLoginPage</code></b> has three action methods.</p>
+    <ul>
+      <li><code>withUser</code> and <code>withPassword</code> type into a field and return <code>this</code>, because the user is still on the sign-in form.</li>
+      <li><code>signIn</code> clicks and returns <code>new FluentSearchPage(ui)</code>, because the user is now on the search page.</li>
+    </ul>
+    <p>These return types are the whole point. After <code>signIn()</code>, the next call can only be a search-page method. Writing <code>.signIn().withUser("x")</code> does not compile, because <code>FluentSearchPage</code> has no <code>withUser</code>. The compiler checks the order of steps.</p>
+    <p><b><code>FluentSearchPage</code></b> has a constructor with no access word. That is called <b>package-private</b>. Only classes in the same package can call it. In a real framework, tests live in a different package from pages. Then a test cannot write <code>new FluentSearchPage(ui)</code>. It must reach the search page through <code>signIn()</code>. In this program the test sits in the same package as the pages, so Java does not block it here.</p>
+    <p>The constructor also waits until the search box is visible. This is a <b>page-load check</b>. If sign-in fails and the app stays on the sign-in form, this wait throws <code>TimeoutException</code> inside <code>signIn()</code>. The stack trace then points at the step that should have changed the page. Without the check, the error would appear one step later, in <code>searchFor</code>.</p>
+    <p>The two <code>should...</code> methods run a TestNG assertion and return <code>this</code>. The third argument of <code>assertEquals</code>, such as <code>"welcome text"</code>, is a message added to the failure. <code>resultNames()</code> returns a list, not a page, so it ends the chain.</p>
+    <p><b><code>FluentLoginSearchTest</code></b> has the same setup as the composition test. Its test is one statement. It has seven calls joined by dots. The result of the last call, the list of names, goes into <code>names</code>.</p>
+
+    <h3>10.6 Style 4: Screenplay, block by block</h3>
+    <p>Screenplay has five parts. Each part has its own class or interface in the program.</p>
+    <ul>
+      <li>An <b>actor</b> is the user in the test. Class <code>Actor</code>.</li>
+      <li>An <b>ability</b> is something the actor can use, such as a browser. Interface <code>Ability</code>, implemented by <code>BrowseTheWeb</code>.</li>
+      <li>An <b>interaction</b> is one small action, such as one click. Class <code>Interactions</code>.</li>
+      <li>A <b>task</b> is a business step made of interactions, such as "log in". Class <code>Tasks</code>.</li>
+      <li>A <b>question</b> reads something from the system and returns it. Interface <code>Question</code>. The ready-made questions live in class <code>Questions</code>.</li>
+    </ul>
+    <p><b><code>Ability</code></b> is an empty interface. An empty interface is called a <b>marker</b>. It only says "this class is an ability", so <code>Actor</code> can store any ability in one map.</p>
+    <p><b><code>BrowseTheWeb</code></b> is the only Screenplay class that holds a <code>WebDriver</code>. It has two static methods with different jobs. <code>with(driver)</code> creates the ability when the actor is set up. <code>as(actor)</code> fetches it back from an actor inside a task or question.</p>
+    <p><b><code>Performable</code></b> is the functional interface for interactions and tasks. Its method is <code>performAs(actor)</code>. <code>called(description, action)</code> wraps a lambda in an object whose <code>toString()</code> returns the description. The actor prints that description before it runs the step.</p>
+    <p><b><code>Question&lt;T&gt;</code></b> is the functional interface for questions. Its method <code>answeredBy(actor)</code> returns a <code>T</code>. Questions only read. They never click or type.</p>
+    <p><b><code>Actor</code></b> holds a name, a map of abilities and a <code>depth</code> counter.</p>
+    <ol>
+      <li><code>can(ability)</code> stores the ability under its class and returns <code>this</code>, so it can be chained after <code>named</code>.</li>
+      <li><code>abilityTo(type)</code> looks the ability up. If the actor does not have it, it throws <code>IllegalStateException</code> with a clear message.</li>
+      <li><code>attemptsTo(steps...)</code> prints each step, indented by <code>depth</code>, then runs it. A task calls <code>attemptsTo</code> again for its interactions, so <code>depth</code> goes up by one while the task runs and the inner steps print indented. The <code>finally</code> block puts <code>depth</code> back even if a step throws.</li>
+      <li><code>asksFor(question)</code> simply returns <code>question.answeredBy(this)</code>.</li>
+    </ol>
+    <p><b><code>ShopUi</code></b> holds all locators as public constants. Screenplay calls them <b>targets</b>. They are public because many tasks and questions share them.</p>
+    <p><b><code>Interactions</code></b> builds four small steps. They are <code>open</code>, <code>enter</code>, <code>enterSecret</code> and <code>click</code>. Each returns a <code>Performable</code> with a description. <code>enterSecret</code> types the same way as <code>enter</code>, but its description does not include the value. So a password never reaches the log. Printing a <code>By</code> gives readable text such as <code>By.id: user</code>, which is why descriptions can include the target.</p>
+    <p><b><code>Tasks</code></b> builds <code>logIn</code> and <code>searchFor</code>. Each one is a lambda that asks the actor to attempt some interactions. A task contains no Selenium code at all.</p>
+    <p><b><code>Questions</code></b> builds three questions. Each waits for what it reads, then returns a <code>String</code>, an <code>Integer</code> or a <code>List&lt;String&gt;</code>. <code>resultNames()</code> uses a lambda with a body in braces, because it needs two statements.</p>
+    <p><b><code>ScreenplayLoginSearchTest</code></b> starts a driver and creates the actor with <code>Actor.named("Tess").can(BrowseTheWeb.with(driver))</code>. Then it runs tasks with <code>attemptsTo</code> and checks answers with <code>asksFor</code>. <code>Integer.valueOf(2)</code> turns the number 2 into an <code>Integer</code> object. The question also answers with an <code>Integer</code>. So the call matches TestNG's <code>assertEquals(Integer, Integer)</code>, and the reader sees that both sides have the same type. TestNG 7.10 also has an <code>assertEquals(Integer, int)</code> version, so plain <code>2</code> compiles too.</p>
+
+    <h3>10.7 Each output line</h3>
+    <p>The output has no line numbers. So each paragraph below quotes the start of the lines it explains.</p>
+    <p><b>The four <code>found [Laptop Bag, Gym Bag]</code> lines show the same result four times.</b> One starts with <code>[inheritance]</code>, one with <code>[composition]</code>, one with <code>[fluent]</code> and one with <code>[screenplay]</code>. The page, the browser and the checks are identical. Only the structure of the code differs. This proves that the style is a design choice. It does not change what the test can do.</p>
+    <p><b><code>[inheritance] InheritanceLoginSearchTest extends BaseTest</code> shows inheritance on the test side.</b> The test class extends <code>BaseTest</code>, and its only field is the <code>WebDriver</code> it inherited. The test class wrote no field and no setup, yet it has a driver.</p>
+    <p><b><code>[inheritance] SearchPage extends BasePage</code> shows inheritance on the page side.</b> <code>SearchPage</code> carries a <code>WebDriver</code> and a <code>WebDriverWait</code>. Both come from <code>BasePage</code>. Every page in this style carries whatever <code>BasePage</code> declares. If someone adds a database connection to <code>BasePage</code>, every page carries that too. That is the coupling of Section 6, printed.</p>
+    <p><b><code>[composition] CompositionLoginSearchTest | fields</code> shows composition on the test side.</b> There is no <code>extends</code>. The fields are a <code>BrowserSession</code> and a <code>UiActions</code>. You can see exactly what the test depends on by reading its fields.</p>
+    <p><b><code>[composition] SearchPanel | fields [UiActions]</code> shows composition on the page side.</b> <code>SearchPanel</code> has no <code>extends</code> and one field, <code>UiActions</code>. It depends on one helper's public methods, and nothing else.</p>
+    <p><b><code>[fluent] signIn() returns FluentSearchPage</code> shows how the fluent chain works.</b> <code>signIn()</code> returns <code>FluentSearchPage</code>, and <code>withUser()</code> returns <code>FluentLoginPage</code>. The return type of each method decides which methods can come next in the chain.</p>
+    <p><b>The eight <code>Tess attempts to</code> lines show Screenplay's narration.</b> Each line is one step the actor attempted, in order.</p>
+    <ul>
+      <li>Three lines are not indented. They are the top-level steps written in the test. They are open, log in and search.</li>
+      <li>Five lines are indented by two spaces. They are the interactions inside the two tasks.</li>
+      <li>The line <code>Tess attempts to enter a secret into By.id: pass</code> shows that the password was typed but not printed.</li>
+    </ul>
+    <p>The narration came from the step descriptions. No one wrote a log statement in the test. This is why Screenplay suites produce readable reports almost for free. Serenity BDD, the main Screenplay library for Java, turns these steps into an HTML report.</p>
+    <p><b><code>[screenplay] Actor | fields [String, Map, int]</code> shows the actor's shape.</b> <code>Actor</code> has a <code>String</code> (the name), a <code>Map</code> (the abilities) and an <code>int</code> (the depth). It has no <code>WebDriver</code> field. The actor reaches the browser only through an ability. So the same actor class could hold an API client ability instead.</p>
+    <p><b>The four <code>PASS</code> lines</b> come from <code>PrintingListener</code>. Each style's test passed.</p>
+    <p><b>The block between the two lines of <code>=</code> signs</b> is TestNG's own summary. 4 tests ran, 4 passed, none failed and none were skipped. The suite name <i>BaseLayers</i> comes from <code>testng.xml</code>.</p>
+  </section>
+
+  <section><h2>11. The four styles compared</h2>
+    <table>
+      <tr><th>Point</th><th>Inheritance</th><th>Composition</th><th>Fluent pages</th><th>Screenplay</th></tr>
+      <tr><td>Relationship</td><td>"is a" (<code>extends</code>)</td><td>"has a" (fields)</td><td>Built on one of the first two</td><td>Actor "has" abilities</td></tr>
+      <tr><td>Coupling</td><td>High. Every subclass depends on the whole parent</td><td>Low. Each class depends on the helpers it holds</td><td>Same as the style underneath, plus page-to-page links</td><td>Low. Tasks depend on abilities and targets</td></tr>
+      <tr><td>Lines to write</td><td>Fewest</td><td>A few more (create and pass helpers)</td><td>A few more than its base</td><td>Most (many small classes)</td></tr>
+      <tr><td>Adding a new helper</td><td>Add it to the base class, and every class gets it</td><td>Add a new helper class, and only the classes that need it hold it</td><td>Same as its base</td><td>Add a new interaction, question or ability</td></tr>
+      <tr><td>Mixing several helpers</td><td>Hard, because Java allows one parent</td><td>Easy, because any number of fields is allowed</td><td>Same as its base</td><td>Easy, because an actor can hold many abilities</td></tr>
+      <tr><td>How the test reads</td><td>Steps on page objects</td><td>Steps on page objects</td><td>One chain that follows the user's path</td><td>Sentences about a user's goals</td></tr>
+      <tr><td>Order of pages checked by</td><td>The tester</td><td>The tester</td><td>The compiler, through return types</td><td>The tester</td></tr>
+      <tr><td>Learning cost for new team members</td><td>Low</td><td>Low</td><td>Low</td><td>High</td></tr>
+      <tr><td>Reporting</td><td>Needs a listener or logging</td><td>Needs a listener or logging</td><td>Needs a listener or logging</td><td>Steps describe themselves</td></tr>
+      <tr><td>Several users in one test</td><td>Awkward</td><td>Possible, with two sets of helpers</td><td>Awkward</td><td>Natural, with two actors</td></tr>
+      <tr><td>Best fit</td><td>Small suites, one team, few pages</td><td>Most suites, and any suite that will grow</td><td>Flows where the next page is always the same</td><td>Large suites, many teams, UI and API mixed, several user roles</td></tr>
+    </table>
+    <p><b>Relationship.</b> Inheritance makes a page a kind of <code>BasePage</code>. Composition gives a page a helper. Fluent is not a third relationship. It is a rule about return values, used on top of either one. Screenplay uses composition too. An actor holds abilities in a map.</p>
+    <p><b>Coupling.</b> In inheritance, a page depends on everything its parent declares, as the <code>SearchPage extends BasePage</code> line showed. In composition, a page depends only on the public methods of the helpers in its fields, as the <code>SearchPanel | fields [UiActions]</code> line showed. Fluent pages add one more link. Each page knows which page comes next, because it creates it. Screenplay tasks know only abilities and targets, never pages.</p>
+    <p><b>Lines to write.</b> Inheritance is the shortest to start. Composition adds the lines that create and pass helpers. Screenplay adds many small classes. For one login test, Screenplay looks like too much. Its pay-off comes with hundreds of tests that reuse the same tasks.</p>
+    <p><b>Adding a new helper.</b> With inheritance, the easy path is to add a method to the base class. Every class then gets it, needed or not. That is how god classes grow. With composition, you write a new class, and only the pages that need it hold it.</p>
+    <p><b>Mixing several helpers.</b> A page that needs a table helper and an upload helper is the classic case. Inheritance cannot give it two parents. Composition gives it two fields. A Screenplay actor can hold <code>BrowseTheWeb</code> and an API ability together.</p>
+    <p><b>How the test reads.</b> The first two styles read as "page, action". Fluent reads as one path through the application. Screenplay reads as "actor attempts to log in", the language of the business.</p>
+    <p><b>Order of pages.</b> Only the fluent style lets the compiler stop a test from calling a page it has not reached yet. In the other styles, the tester decides which page object to create next.</p>
+    <p><b>Learning cost.</b> Any Java tester understands the first three in an hour. Screenplay's actor, ability, task, interaction and question take longer, and a new team member must learn them before writing a test.</p>
+    <p><b>Reporting.</b> In the first three styles, the report shows test names and failures unless you add logging. In Screenplay, each step has a description, so the report can list every step, as the <code>Tess attempts to</code> lines showed.</p>
+    <p><b>Several users.</b> A chat test or an approval flow needs two users at once, for example a buyer and an admin. In Screenplay you create two actors, each with its own browser ability. The other styles need two drivers and two sets of pages, which is possible but untidy.</p>
+    <p><b>Best fit.</b> Section 18 turns this row into a recommendation.</p>
+  </section>
+
+  <section><h2>12. Style 1 in depth: inheritance</h2>
+    <p>Inheritance in a test framework usually means two hierarchies, one for tests and one for pages.</p>
+<pre><code>BaseTest                       BasePage
+  &#9500;&#9472; LoginTests                 &#9500;&#9472; LoginPage
+  &#9500;&#9472; SearchTests                &#9500;&#9472; SearchPage
+  &#9492;&#9472; CheckoutTests              &#9492;&#9472; CheckoutPage</code></pre>
+    <p><b>What belongs in <code>BaseTest</code>.</b> Only the test lifecycle. Lifecycle means what happens before and after each test.</p>
+    <ul>
+      <li>Start the browser through a <b>factory</b>. A factory is a class whose only job is to create objects. Here it creates the right browser from the settings (Chapter 3.6).</li>
+      <li>Take a screenshot when the test failed, while the browser is still open.</li>
+      <li>Quit the browser.</li>
+    </ul>
+    <p><b>What belongs in <code>BasePage</code>.</b> Only things every page truly needs. That means the driver, the wait, and safe find, click, type and read helpers.</p>
+    <p><b>Screenshots on failure.</b> A screenshot needs an open browser. So it must be taken before <code>quit()</code>. The simplest place is the <code>@AfterMethod</code> of <code>BaseTest</code>. If an <code>@AfterMethod</code> method declares an <code>ITestResult</code> parameter, TestNG passes it in. <code>ITestResult</code> describes the test that just ran, including whether it failed.</p>
+<pre><code>@AfterMethod(alwaysRun = true)
+public void stopBrowser(ITestResult result) {
+    try {
+        if (result.getStatus() == ITestResult.FAILURE &amp;&amp; driver != null) {
+            byte[] png = ((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES);
+            Files.createDirectories(Path.of("target"));
+            Files.write(Path.of("target", result.getName() + ".png"), png);
+        }
+    } catch (Exception e) {
+        System.out.println("Screenshot failed: " + e);
+    } finally {
+        if (driver != null) {
+            driver.quit();
+        }
+    }
+}</code></pre>
+    <p>This sketch was not part of the program run. Here is what each part does.</p>
+    <ol>
+      <li><code>result.getStatus() == ITestResult.FAILURE</code> is true only when the test failed.</li>
+      <li><code>TakesScreenshot</code> is the Selenium interface for screenshots. <code>ChromeDriver</code> implements it, so the cast works. <code>getScreenshotAs(OutputType.BYTES)</code> returns the PNG image as bytes.</li>
+      <li><code>Files.write</code> saves the bytes as <code>target/loginAndSearch.png</code>, named after the test method.</li>
+      <li>The <code>catch</code> stops a broken screenshot from hiding the real test failure.</li>
+      <li>The <code>finally</code> block quits the browser in every case, even when the screenshot failed.</li>
+    </ol>
+    <p>A listener can take the screenshot instead, with no code in <code>BaseTest</code>. TestNG calls <code>onTestFailure</code> before the <code>@AfterMethod</code> methods, so the browser is still open there. A small check with TestNG 7.10.2 confirmed this order. The listener reaches the driver in one of two ways. With a driver manager, it calls <code>DriverManager.session().driver()</code> (Section 18). With a <code>BaseTest</code> like the program's, give <code>BaseTest</code> a public <code>getDriver()</code> method. The listener then calls <code>((BaseTest) result.getInstance()).getDriver()</code>. <code>getInstance()</code> returns the test object that ran. Chapter 12.6 covers listeners.</p>
+    <p><b>PageFactory in a <code>BasePage</code>.</b> Some frameworks call <code>PageFactory.initElements(driver, this)</code> in the <code>BasePage</code> constructor. <code>PageFactory</code> is a Selenium class that fills the page fields marked with <code>@FindBy</code>. Calling it in the base constructor fills those fields in every page, without repeating the line. Chapter 12.2 covers PageFactory and its limits.</p>
+    <p><b>Selenium's own base class, <code>LoadableComponent</code>.</b> Selenium ships an abstract class called <code>LoadableComponent&lt;T&gt;</code>. A page that extends it writes two methods.</p>
+    <ul>
+      <li><code>load()</code> opens the page, for example with <code>driver.get(url)</code>.</li>
+      <li><code>isLoaded()</code> checks that the page is shown. If it is not, the method throws an <code>Error</code>.</li>
+    </ul>
+    <p>The test then calls <code>get()</code>, which <code>LoadableComponent</code> provides. <code>get()</code> calls <code>isLoaded()</code>. If that throws, it calls <code>load()</code> and checks <code>isLoaded()</code> once more. This is inheritance too, so it has the same costs as any base class. Many teams use a simple page-load check in the constructor instead, as <code>FluentSearchPage</code> does.</p>
+    <p><b>When to use it.</b></p>
+    <ul>
+      <li>The suite is small, maybe up to a few dozen pages.</li>
+      <li>One team owns it, and the base classes stay small.</li>
+      <li>You need a <code>BaseTest</code> for TestNG lifecycle methods. Inheritance is the simplest way to share <code>@BeforeMethod</code> and <code>@AfterMethod</code>, and even large frameworks keep this one use.</li>
+    </ul>
+    <p><b>When not to use it.</b></p>
+    <ul>
+      <li>When pages need different mixes of helpers, such as tables, uploads, date pickers and charts.</li>
+      <li>When the base class has started to grow helpers that most classes never call.</li>
+      <li>When several teams share the framework, because one team's change to <code>BasePage</code> breaks the others.</li>
+    </ul>
+    <p><b>Pitfalls.</b></p>
+    <ol>
+      <li><b>Deep chains.</b> <code>AdminOrdersPage extends OrdersPage extends TablePage extends BasePage</code>. To know what one method does, a reader opens four files. Keep chains to one level below the base.</li>
+      <li><b>Overriding a helper by accident.</b> If a page declares its own <code>click(By)</code>, it silently replaces the base version for that page, including the wait. Mark base helpers <code>final</code> so they cannot be replaced. The program's <code>BasePage</code> does this, for example <code>protected final void click(By by)</code>.</li>
+      <li><b>Overriding the setup by accident.</b> If a test class declares its own <code>startBrowser()</code>, it overrides the one in <code>BaseTest</code>. The base setup then never runs, and no browser starts. Give the child's setup a different name. TestNG runs the parent's <code>@BeforeMethod</code> first and the child's next (Section 3).</li>
+      <li><b>Using the driver too early.</b> A <b>field initializer</b> is the <code>= ...</code> part of a field declaration. It runs while the object is being built. In a test class, that is before <code>@BeforeMethod</code>. So <code>private LoginPage login = new LoginPage(driver);</code> in a <code>BaseTest</code> subclass gets a <code>null</code> driver. Creating the page does not fail, because <code>BasePage</code> only stores the <code>null</code>. The error comes at the first action. Section 17 shows the real error.</li>
+      <li><b>A static driver in <code>BaseTest</code>.</b> The <b>JVM</b>, the Java Virtual Machine, is the running Java program that executes the whole suite. <code>protected static WebDriver driver</code> is one variable for every test in the JVM. Parallel tests then use and quit each other's browser.</li>
+      <li><b>Tests reaching into pages.</b> If <code>BasePage</code> exposes <code>public WebDriver driver</code>, tests start calling Selenium directly, and the page object is bypassed.</li>
+    </ol>
+  </section>
+
+  <section><h2>13. Style 2 in depth: composition with helpers</h2>
+    <p>Composition splits the base class into small helpers, each with one job. A real framework usually has the helpers below.</p>
+    <ul>
+      <li>A <b>browser session</b> or driver manager. It starts and quits the browser.</li>
+      <li><b>Element actions</b>, such as <code>UiActions</code>. They click, type and read safely.</li>
+      <li>A <b>wait helper</b> for special waits, such as "spinner gone" (Chapter 7.5).</li>
+      <li>A <b>JavaScript helper</b> for scrolling and reading hidden values (Chapter 9.2).</li>
+      <li><b>Components</b>. A component is a page object for a part that appears on many pages, such as a header, a date picker or a data table.</li>
+    </ul>
+    <p><b>Components are composition too.</b> A header with a search box and a cart icon appears on every page. With inheritance, teams put header methods into <code>BasePage</code>. With composition, a <code>Header</code> class holds them, and each page that shows the header holds a <code>Header</code>.</p>
+<pre><code>public final class Header {
+    private static final By CART = By.cssSelector("header .cart");
+    private final UiActions ui;
+    public Header(UiActions ui) { this.ui = ui; }
+    public void openCart() { ui.click(CART); }
+}
+
+public final class SearchPanel {
+    private final UiActions ui;
+    private final Header header;                 // the page HAS a header
+    public SearchPanel(UiActions ui) {
+        this.ui = ui;
+        this.header = new Header(ui);
+    }
+    public Header header() { return header; }
+}
+
+search.header().openCart();</code></pre>
+    <p><b>When to use it.</b> In most suites, and in every suite expected to grow. It is the default choice of large frameworks.</p>
+    <p><b>When not to use it.</b> For the TestNG lifecycle itself, a thin <code>BaseTest</code> is still the simplest choice. TestNG looks for <code>@BeforeMethod</code> methods only on the test class and its parents. A helper object held in a field cannot carry them.</p>
+    <p>There is one composition option for setup. A TestNG listener such as <code>IInvokedMethodListener</code> can start and quit the browser around every test method, with no base class at all. TestNG calls its <code>beforeInvocation</code> method before each method it runs, and its <code>afterInvocation</code> method after it. It calls them for setup methods too, so the code first checks <code>method.isTestMethod()</code>. The listener is registered in <code>testng.xml</code>, like <code>PrintingListener</code>. Most teams still pick the thin <code>BaseTest</code>, because the setup is easier to find (Section 18).</p>
+    <p><b>Pitfalls.</b></p>
+    <ol>
+      <li><b>Constructors with many parameters.</b> <code>new CheckoutPage(ui, waits, js, table, header, config)</code> is hard to read. Group the helpers into one <b>context object</b>. That is a small class that only holds the helpers, such as a <code>TestContext</code> with <code>ui()</code>, <code>waits()</code> and <code>js()</code> methods. Pages then take one parameter. Another way is to let pages create their own components from <code>ui</code>, as <code>SearchPanel</code> does with <code>Header</code>.</li>
+      <li><b>A god helper.</b> Moving the whole old <code>BasePage</code> into one huge <code>Utils</code> class is still a god class. Split helpers by job.</li>
+      <li><b>Static helpers that use a plain static driver.</b> A static method such as <code>UiActions.click(by)</code> must get its driver from somewhere static. A plain <code>static WebDriver</code> field is one variable for all threads, so parallel runs break. The word <code>static</code> is not the problem by itself. A static field that holds a <code>ThreadLocal</code> is safe, because each thread reads its own driver from it. Section 18 shows such a driver manager. The simplest choice is still to keep helpers as objects, one set per test.</li>
+      <li><b>Passing the raw driver everywhere.</b> If pages get a <code>WebDriver</code> instead of <code>UiActions</code>, each page soon writes its own waits again.</li>
+    </ol>
+    <p><b>Dependency injection tools.</b> In big frameworks, a library can create the helpers and pass them in for you. This is called a <b>dependency injection</b> container. Guice and PicoContainer are two such libraries for Java. Cucumber is a tool that runs tests written as plain-English steps. The Java methods behind those steps live in <b>step classes</b>. Cucumber can use PicoContainer to give several step classes the same helper objects (Chapter 17.3). The idea is the same as in the program. The tool only writes the <code>new</code> calls for you.</p>
+  </section>
+
+  <section><h2>14. Style 3 in depth: fluent pages</h2>
+    <p><b>The rule.</b> A method that keeps the user on the page returns <code>this</code>. A method that moves the user to another page returns that page. A method that reads data returns the data and ends the chain.</p>
+    <p><b>When the next page is not certain.</b> Clicking Sign in with a wrong password keeps the user on the sign-in page. So one method cannot honestly return <code>FluentSearchPage</code> in every case. Use two methods, one per expected result.</p>
+<pre><code>public FluentSearchPage signIn() {                 // expects success
+    ui.click(SIGN_IN);
+    return new FluentSearchPage(ui);
+}
+
+public FluentLoginPage signInExpectingError() {    // expects failure
+    ui.click(SIGN_IN);
+    ui.visible(ERROR);
+    return this;
+}</code></pre>
+    <p>The test name and the method name now say which result is expected. If the app does the other thing, the next wait fails with a clear message.</p>
+    <p><b>Assertions inside pages.</b> The program's <code>shouldWelcome</code> and <code>shouldShowResults</code> check inside the page object. This keeps the chain unbroken. Many teams prefer a different rule. Pages return data, and tests assert. Both are used in practice.</p>
+    <ul>
+      <li>Asserting inside pages reads well in a chain. But the page object now decides what "correct" means, and that decision is hidden from the test.</li>
+      <li>Returning data keeps pages free of test rules. One page method can then serve many tests with different expectations.</li>
+    </ul>
+    <p>A common middle way is to allow only simple <code>should...</code> checks in pages, with the expected value passed in by the test, as the program does.</p>
+    <p><b>When to use it.</b> For flows with a fixed path, such as sign in, search, add to cart and check out.</p>
+    <p><b>When not to use it.</b></p>
+    <ul>
+      <li>When most actions can lead to several pages, because the return types then become guesses.</li>
+      <li>When chains grow to 20 calls. The stack trace still names the failing page method and its line. But you cannot stop at a page in the middle and look at it in the debugger, and the test reads like one very long sentence. Break long chains into a few statements with named variables.</li>
+    </ul>
+    <p><b>Pitfalls.</b></p>
+    <ol>
+      <li><b>Returning the wrong page.</b> Suppose <code>signIn()</code> returns <code>FluentSearchPage</code>, but the app shows a "change password" page. Without a page-load check, the next call waits for the search box and fails with <code>TimeoutException</code>. The real cause is one step earlier, so the error points at the wrong step. The program's <code>FluentSearchPage</code> constructor waits for the search box. So the failure appears inside <code>signIn()</code>, where the real problem is. Give every page such a check. It is one wait for an element that only that page has.</li>
+      <li><b>Generic return tricks.</b> Some frameworks write <code>&lt;T&gt; T clickAndGo(Class&lt;T&gt; page)</code>. It saves code but loses the compiler check, because any page class can be passed.</li>
+      <li><b>Base classes that return <code>this</code>.</b> A <code>BasePage</code> method that returns <code>BasePage</code> breaks the chain, because the next call only sees <code>BasePage</code> methods. The usual fix is a self-referencing generic, <code>BasePage&lt;T extends BasePage&lt;T&gt;&gt;</code>, whose methods return <code>T</code>. It works, but most testers find it hard to read. This is one more reason to keep fluent pages on composition.</li>
+    </ol>
+  </section>
+
+  <section><h2>15. Style 4 in depth: Screenplay</h2>
+    <p><b>Where it comes from.</b> Screenplay grew out of earlier work by Antony Marcano. It became widely known in 2016 through the article "Page Objects Refactored: SOLID Steps to the Screenplay Pattern", which presented it as a way past large page objects. SOLID is a set of five well-known rules for object-oriented design. One of them says that each class should have only one reason to change. Serenity BDD is the main Java library that implements it. The program in Section 9 is a minimal version written from scratch, so that every part is visible. Serenity adds more. It has ready-made interactions such as <code>Click.on(...)</code> and <code>Enter.theValue(...).into(...)</code>. It also manages actors and waits, and it writes the HTML report.</p>
+    <p><b>The shift in thinking.</b> Page objects group code by <i>where</i> it acts, such as this page or that page. Screenplay groups code by <i>what the user wants</i>, such as log in, search or buy. One task can cross several pages. One page can be used by many tasks.</p>
+    <p><b>The five parts, again, with their rules.</b></p>
+    <ol>
+      <li><b>Actors</b> hold a name and abilities. They never hold locators or Selenium calls. The program's <code>Actor</code> also keeps a depth counter, but only for its log.</li>
+      <li><b>Abilities</b> wrap a tool. The tool can be a browser, an API client or a database connection. Abilities are the only place a tool lives.</li>
+      <li><b>Interactions</b> are single actions on one tool, such as one click.</li>
+      <li><b>Tasks</b> are made of interactions and other tasks. They have no Selenium calls, only business steps.</li>
+      <li><b>Questions</b> read state and return it. They never change anything.</li>
+    </ol>
+    <p>Only abilities, interactions and questions call Selenium. In the program, <code>BrowseTheWeb</code> is the ability, and the classes <code>Interactions</code> and <code>Questions</code> use it.</p>
+    <p><b>Mixing UI and API.</b> Because an actor can hold several abilities, one test can create data through an API and check it in the browser. The ability <code>CallAnApi</code> is a typical second ability. Chapter 17.2 covers API and UI hybrid tests.</p>
+<pre><code>Actor admin = Actor.named("Admin")
+        .can(BrowseTheWeb.with(driver))
+        .can(CallAnApi.at("https://shop.example/api"));    // a second ability (not in the program)
+
+admin.attemptsTo(createProductViaApi("Gym Bag"), logIn("admin", password), searchFor("Gym"));</code></pre>
+    <p><b>When to use it.</b></p>
+    <ul>
+      <li>Large suites where many teams reuse the same tasks.</li>
+      <li>Tests with several user roles at once.</li>
+      <li>Suites that mix UI, API and database steps.</li>
+      <li>Teams that already use Cucumber (Chapter 17.3). Cucumber tests are written in <b>Gherkin</b>, a plain-English format with lines such as <i>When the buyer logs in</i>. Each such line maps well to one task.</li>
+    </ul>
+    <p><b>When not to use it.</b> In a small suite, or in a team new to automation. The extra classes cost more than they save until many tests share the same tasks.</p>
+    <p><b>Pitfalls.</b></p>
+    <ol>
+      <li><b>Tasks that are only clicks.</b> A task named <code>clickSignInButton</code> is an interaction with a wrong name. Tasks should name business goals.</li>
+      <li><b>Selenium calls in tasks.</b> Once tasks call the driver directly, the layering is gone, and the extra classes bring no benefit.</li>
+      <li><b>Questions that click.</b> A question that opens a menu to read a value changes the page. Other steps then behave differently depending on whether a question was asked.</li>
+      <li><b>Secrets in descriptions.</b> Step descriptions go into reports. Hide passwords and tokens, as <code>enterSecret</code> does.</li>
+    </ol>
+  </section>
+
+  <section><h2>16. Real situations at work</h2>
+
+    <h3>16.1 The 3,000-line BaseTest</h3>
+    <p>You join a team. <code>BaseTest</code> has 3,000 lines. It holds browser setup, Excel reading, database checks, email checks and 200 helper methods. Every test extends it. A small change in it breaks tests no one expected.</p>
+    <p>Do not rewrite it in one go. Move it out one job at a time.</p>
+    <ol>
+      <li>Create a helper class for one job, for example <code>ExcelData</code>.</li>
+      <li>Make the old <code>BaseTest</code> methods call the new helper, so existing tests still work.</li>
+      <li>Change tests to use the helper directly, a few at a time.</li>
+      <li>Delete the old methods when nothing calls them.</li>
+    </ol>
+    <p>Repeat until <code>BaseTest</code> holds only the lifecycle.</p>
+
+    <h3>16.2 Some tests need to sign in through the API</h3>
+    <p>Signing in through the UI takes several seconds per test. The team wants most tests to sign in through an API call and set the session cookie (Chapter 6.5). With inheritance, people add <code>loginViaApi()</code> to <code>BaseTest</code>, and now every test carries an API client. With composition, you write an <code>ApiLogin</code> helper, and only tests that need it hold one. In Screenplay, you give the actor a <code>CallAnApi</code> ability and write a task <code>logInViaApi</code>.</p>
+
+    <h3>16.3 Parallel runs break with a shared driver</h3>
+    <p>The suite passes alone but fails when run in parallel (Chapter 15.4). Tests report closed browsers and elements from another test. There are two common causes.</p>
+    <ol>
+      <li><b>A static driver.</b> <code>protected static WebDriver driver</code> in <code>BaseTest</code> is one variable for all threads. So one test's <code>quit()</code> closes another test's browser.</li>
+      <li><b>An instance field with <code>parallel="methods"</code>.</b> The program's field is not static, but this still breaks. TestNG creates one object of a test class and runs all its test methods on that one object. With <code>parallel="methods"</code>, two methods of the same class run at the same time on different threads. Both write the same <code>driver</code> field, so the second browser replaces the first. The same happens with <code>@DataProvider(parallel = true)</code>, which runs one test method with several data rows at once.</li>
+    </ol>
+    <p>An instance field is safe only with <code>parallel="classes"</code> or <code>parallel="tests"</code>. In those modes, the methods of one class run on one thread. For <code>parallel="methods"</code>, keep the driver in a <code>ThreadLocal&lt;WebDriver&gt;</code>. <code>ThreadLocal</code> is a Java class that gives each thread its own copy of a value. Call <code>remove()</code> after <code>quit()</code>. Section 18 shows a driver manager built this way.</p>
+
+    <h3>16.4 The same header on 40 pages</h3>
+    <p>The header has a search box, a cart and a user menu. The team put all header methods into <code>BasePage</code>, so even the sign-in page, which has no header, offers <code>openCart()</code>. Move them to a <code>Header</code> component, as in Section 13. Pages that show the header hold one. The sign-in page does not.</p>
+
+    <h3>16.5 A buyer and an admin in one test</h3>
+    <p>A test needs a buyer to place an order and an admin to approve it, each in their own browser. In Screenplay this is two actors, each with their own <code>BrowseTheWeb</code>. In the composition style, it is two <code>BrowserSession</code> objects, each with its own <code>UiActions</code> and pages. With a <code>BaseTest</code> that holds exactly one <code>driver</code> field, there is no clean place for the second browser.</p>
+
+    <h3>16.6 The wrong-password test in fluent style</h3>
+    <p>A tester writes <code>loginPage.withUser("tester").withPassword("wrong").signIn()</code> and then wants to check the error. But <code>signIn()</code> returns the search page, which has no error method. The fix is the second method from Section 14, <code>signInExpectingError()</code>, which returns the sign-in page. The page from Section 8 shows <i>Wrong user name or password</i> for this case.</p>
+
+    <h3>16.7 Smoke runs fail with a null driver, but full runs pass</h3>
+    <p>The CI job runs only the smoke group, with <code>mvn test -Dgroups=smoke</code>. CI means continuous integration, the server that runs the suite after every change. Every test fails with a <code>NullPointerException</code> about <code>driver</code>. The full run passes. The cause is a <code>@BeforeMethod</code> in <code>BaseTest</code> with no group and no <code>alwaysRun</code>. In a group run, TestNG skips setup methods outside that group, so no browser started. The fix is <code>@BeforeMethod(alwaysRun = true)</code>, as in the program.</p>
+
+    <h3>16.8 CI shows 0 failures and 200 skips</h3>
+    <p>The report says <i>Failures: 0</i> and <i>Skips: 200</i>. No test failed, yet nothing was tested. This happens when a <code>@BeforeMethod</code> fails, for example because Chrome did not start or the grid was down. TestNG then skips the tests whose setup failed. Do not rerun the skipped tests one by one. Scroll up to the first configuration failure in the log and fix that error. Section 17 shows the real summary.</p>
+
+    <h3>16.9 The failure screenshot is missing or throws NoSuchSessionException</h3>
+    <p>The screenshot code ran after <code>quit()</code>, so there was no browser left. Selenium then throws <code>NoSuchSessionException</code>. Two common ways this happens are below.</p>
+    <ul>
+      <li>The screenshot is taken in the listener's <code>onFinish</code> method. TestNG calls it after all the tests of a <code>&lt;test&gt;</code> have finished.</li>
+      <li><code>quit()</code> sits in a child class's <code>@AfterMethod</code>, and the screenshot in the parent's. TestNG runs the child's <code>@AfterMethod</code> first (Section 3).</li>
+    </ul>
+    <p>Take the screenshot before <code>quit()</code>. Use the same <code>@AfterMethod</code>, as in Section 12, or the listener's <code>onTestFailure</code>, which TestNG calls before the <code>@AfterMethod</code> methods.</p>
+  </section>
+
+  <section><h2>17. Failures and exceptions</h2>
+    <p>The messages below are real. They come from the program's classes run with small changes, and from small TestNG runs, with Selenium 4.52.0 and TestNG 7.10.2.</p>
+    <table>
+      <tr><th>What you see</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td>Compile error <code>constructor BasePage in class BasePage cannot be applied to given types;</code>, then <code>required: WebDriver</code> and <code>found: no arguments</code></td><td>A page extends <code>BasePage</code> but has no constructor that calls <code>super(driver)</code></td><td>Java must build the parent part first, and the only parent constructor needs a driver</td><td>Add <code>public MyPage(WebDriver driver) { super(driver); }</code></td></tr>
+      <tr><td><code>NullPointerException: Cannot invoke "org.openqa.selenium.WebDriver.findElement(org.openqa.selenium.By)" because "driver" is null</code></td><td>The first action on a page object, for example <code>loginAs</code>. Creating the page does not fail, because <code>BasePage</code> only stores the <code>null</code></td><td>The page was created with a <code>null</code> driver. Usually it was created in a field initializer, before <code>@BeforeMethod</code> set the driver</td><td>Create page objects inside the test method or after setup</td></tr>
+      <tr><td><code>NoSuchSessionException: Session ID is null. Using WebDriver after calling quit()?</code></td><td>Any driver call</td><td>That browser was already quit. With a static driver, another test quit it. The same happens when a screenshot is taken after <code>quit()</code></td><td>Use one driver per test. An instance field is enough when each class runs on one thread. Use a <code>ThreadLocal</code> for <code>parallel="methods"</code></td></tr>
+      <tr><td><code>IllegalStateException: Tess does not have the ability BrowseTheWeb</code></td><td>The first interaction a Screenplay actor attempts</td><td>The actor was created without <code>.can(BrowseTheWeb.with(driver))</code></td><td>Give the actor the ability when you create it</td></tr>
+      <tr><td><code>AssertionError: welcome text expected [Welcome, tester] but found [Welcome, guest]</code></td><td>A <code>should...</code> check in a fluent page</td><td>The page showed something else. The message text <i>welcome text</i> is the third argument of <code>assertEquals</code></td><td>Read the message. It names the check, the expected value and the actual value</td></tr>
+      <tr><td><code>TimeoutException</code> after a fluent call</td><td>The call after a navigation step</td><td>The previous method returned a page the app did not show, so the wait for its element ran out</td><td>Look one step earlier. Split the method by expected result</td></tr>
+      <tr><td>Compile error <code>cannot find symbol</code>, then <code>symbol: method withUser(String)</code> and <code>location: class FluentSearchPage</code></td><td>A fluent chain calls a method on the wrong page</td><td>The previous method returned a different page type</td><td>This is the compiler protecting the flow. Fix the order of steps</td></tr>
+      <tr><td>Summary <code>Total tests run: 3, Passes: 0, Failures: 0, Skips: 3</code>, then <code>Configuration Failures: 1, Skips: 2</code></td><td>A <code>@BeforeMethod</code> throws, for example because Chrome cannot start</td><td>TestNG counts the failed setup as a configuration failure, not a test failure. It skips every test whose setup failed</td><td>Scroll up to the first configuration failure and fix that error</td></tr>
+    </table>
+    <p><b>The compile errors are the cheap ones.</b> They appear before any browser starts. Both the missing <code>super</code> call and the wrong fluent step are caught this way.</p>
+    <p><b>The null driver is the confusing one.</b> This is the real start of the stack trace. A stack trace lists the method calls that led to the error, newest first. <code>NullFieldTest</code> is the small test class used for this run. It extends <code>BaseTest</code> and creates <code>LoginPage</code> in a field initializer.</p>
+<pre><code class="bash">java.lang.NullPointerException: Cannot invoke "org.openqa.selenium.WebDriver.findElement(org.openqa.selenium.By)" because "driver" is null
+	at org.openqa.selenium.support.ui.ExpectedConditions$7.apply(ExpectedConditions.java:222)
+	at org.openqa.selenium.support.ui.ExpectedConditions$7.apply(ExpectedConditions.java:215)
+	at org.openqa.selenium.support.ui.FluentWait.until(FluentWait.java:210)
+	at layers.inheritance.BasePage.visible(BasePage.java:27)
+	at layers.inheritance.BasePage.type(BasePage.java:35)
+	at layers.inheritance.LoginPage.loginAs(LoginPage.java:18)
+	at exp.NullFieldTest.loginWorks(NullFieldTest.java:6)</code></pre>
+    <p>The trace points into Selenium's <code>ExpectedConditions</code> and then <code>BasePage.visible</code>. It does not point to the line that created the page, because creating the page did not fail. Look for where the page object was created, and check whether the driver existed at that moment.</p>
+    <p><b>The skip summary hides the real error.</b> In the last row, no test failed, yet nothing was tested. The 3 skips are the three tests. The 1 configuration failure is the first <code>@BeforeMethod</code> call. The 2 configuration skips are the next two calls, which TestNG did not even try. The real error, here <code>IllegalStateException: Chrome did not start</code>, is printed only once, above the summary.</p>
+    <p><b>The use-after-quit error names its cause.</b> <i>Using WebDriver after calling quit()?</i> is Selenium's own hint. In a parallel run, it almost always means a shared driver.</p>
+  </section>
+
+  <section><h2>18. Base layers in a framework: what large frameworks converge on</h2>
+    <p>Large Selenium frameworks that have lived for years tend to end up with the same shape. Each part takes one style for one job.</p>
+    <ol>
+      <li><b>A thin <code>BaseTest</code>, by inheritance.</b> It holds only the lifecycle. It starts the browser and quits it. Inheritance is fine here, because the class is small and changes rarely.</li>
+      <li><b>A driver manager, by composition.</b> It creates the browser from configuration (Chapter 12.4) and keeps one per thread for parallel runs.</li>
+      <li><b>Pages and components, by composition.</b> Pages hold an actions helper and their components. No <code>BasePage</code> god class.</li>
+      <li><b>Fluent returns where the path is fixed.</b> Navigation methods return the next page. Methods that read return data.</li>
+      <li><b>Screenplay, or tasks in the same spirit, when the suite is large.</b> Teams with many roles, or with UI and API mixed, add an actor layer on top. Others keep page objects and add a small layer of business steps, such as a <code>CheckoutSteps</code> class.</li>
+    </ol>
+    <p>Here is a sketch of that shape. It reuses the composition classes from the program.</p>
+<pre><code>// One browser per thread. ThreadLocal gives every thread its own value.
+public final class DriverManager {
+    private static final ThreadLocal&lt;BrowserSession&gt; SESSION = new ThreadLocal&lt;&gt;();
+
+    public static void start() { SESSION.set(BrowserSession.startChrome()); }
+    public static BrowserSession session() { return SESSION.get(); }
+    public static void stop() {
+        BrowserSession s = SESSION.get();
+        try {
+            if (s != null) { s.close(); }
+        } finally {
+            SESSION.remove();          // runs even if close() throws
+        }
+    }
+}
+
+// The thin BaseTest: lifecycle only, nothing else.
+public abstract class BaseTest {
+    @BeforeMethod(alwaysRun = true)
+    public void startBrowser() { DriverManager.start(); }
+
+    @AfterMethod(alwaysRun = true)
+    public void stopBrowser() { DriverManager.stop(); }
+
+    protected UiActions ui() {
+        return new UiActions(DriverManager.session().driver(), Duration.ofSeconds(5));
+    }
+}
+
+// A test: inherits only the lifecycle, composes everything else.
+public class SearchTests extends BaseTest {
+    @Test
+    public void searchFindsBags() {
+        DriverManager.session().open(TestSite.url());
+        List&lt;String&gt; names = new FluentLoginPage(ui())
+                .withUser("tester").withPassword("secret").signIn()
+                .searchFor("bag")
+                .resultNames();
+        Assert.assertEquals(names, List.of("Laptop Bag", "Gym Bag"));
+    }
+}</code></pre>
+    <p>This sketch is not part of the program that was run. It shows how the parts fit together.</p>
+    <p><b>Why <code>SESSION.remove()</code> matters.</b> Test runners reuse threads. Without <code>remove()</code>, the next test on the same thread could see the old, quit session. The <code>finally</code> block makes sure <code>remove()</code> runs even if <code>close()</code> throws.</p>
+    <p><b>Why a static field is safe here.</b> <code>SESSION</code> is static, yet <code>DriverManager</code> is safe in parallel runs. The static field holds a <code>ThreadLocal</code>, and each thread reads its own session from it. The danger is a plain static <code>WebDriver</code> field, not the word <code>static</code>.</p>
+    <p><b>Where to put the parts.</b> A common package layout is shown below. Chapter 12.1 covers page objects, Chapter 12.4 configuration, and Chapter 12.6 listeners.</p>
+<pre><code>src/test/java/com/shop/
+  base/        BaseTest, DriverManager
+  helpers/     UiActions, Waits, JsHelper
+  components/  Header, DataTable, DatePicker
+  pages/       LoginPage, SearchPage, CheckoutPage
+  tests/       LoginTests, SearchTests
+  listeners/   ScreenshotOnFailure</code></pre>
+    <p><b>How to choose for your suite.</b></p>
+    <ul>
+      <li><b>Starting a new suite.</b> Use a thin <code>BaseTest</code>, composition for pages and helpers, and fluent returns for fixed paths.</li>
+      <li><b>Inheriting a suite with a big base class.</b> Keep it working. Move one job at a time into helpers (Section 16.1).</li>
+      <li><b>Many teams, many roles, or UI mixed with API.</b> Consider Screenplay through Serenity BDD. Train the team before the first test.</li>
+    </ul>
+  </section>
+
+  <section><h2>19. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Putting every helper into <code>BaseTest</code> or <code>BasePage</code></td><td>A god class. Every change affects every test</td><td>Keep base classes to lifecycle and core actions. Put the rest in helpers</td></tr>
+      <tr><td><code>protected static WebDriver driver</code> in <code>BaseTest</code></td><td>Parallel tests share one browser and quit each other's session</td><td>An instance field with <code>parallel="classes"</code>. A <code>ThreadLocal</code> in a driver manager for <code>parallel="methods"</code></td></tr>
+      <tr><td>A plain instance <code>driver</code> field with <code>parallel="methods"</code></td><td>Methods of one class share one test object, so they overwrite each other's driver</td><td>A <code>ThreadLocal</code> in a driver manager, with <code>remove()</code> after <code>quit()</code></td></tr>
+      <tr><td>A base <code>@BeforeMethod</code> without <code>alwaysRun = true</code></td><td>Group runs, such as smoke, start no browser and fail with a null driver</td><td>Add <code>alwaysRun = true</code></td></tr>
+      <tr><td>A child <code>@BeforeMethod</code> with the same name as the parent's</td><td>It overrides the parent's setup, so no browser starts</td><td>Give the child's setup a different name</td></tr>
+      <tr><td>Taking the failure screenshot after <code>quit()</code></td><td><code>NoSuchSessionException</code>, or no screenshot</td><td>Take it in <code>@AfterMethod</code> before <code>quit()</code>, or in <code>onTestFailure</code></td></tr>
+      <tr><td>Creating page objects in field initializers</td><td><code>NullPointerException</code> on the first action, because the driver was not set yet</td><td>Create pages inside the test method</td></tr>
+      <tr><td>Deep page hierarchies</td><td>A reader opens four files to understand one click</td><td>One level under the base at most. Use components for shared parts</td></tr>
+      <tr><td>A page method that overrides a base helper by accident</td><td>That page loses the wait or logging of the base version</td><td>Mark base helpers <code>final</code></td></tr>
+      <tr><td>Static helper methods that use a global driver</td><td>Hidden global state and broken parallel runs</td><td>Helper objects, one set per test</td></tr>
+      <tr><td>Fluent methods that always return the success page</td><td>Negative tests cannot continue the chain, or fail with a timeout one step later</td><td>One method per expected result</td></tr>
+      <tr><td>Navigation methods that do not check the next page loaded</td><td>The failure shows up one step later, at the wrong line</td><td>A page-load check in each page's constructor</td></tr>
+      <tr><td>A driver manager's <code>stop()</code> without <code>finally</code></td><td>If <code>close()</code> throws, <code>remove()</code> never runs, and the thread keeps a dead session</td><td>Call <code>remove()</code> in a <code>finally</code> block</td></tr>
+      <tr><td>Very long fluent chains</td><td>The pages in the middle cannot be inspected, and the test is hard to read</td><td>Break the chain into named steps</td></tr>
+      <tr><td>Screenplay tasks that call Selenium directly</td><td>The layers are gone, and only the extra classes remain</td><td>Selenium only in interactions, questions and abilities</td></tr>
+      <tr><td>Logging passwords in step descriptions or logs</td><td>Secrets appear in CI reports</td><td>Mask secret values, as <code>enterSecret</code> does</td></tr>
+      <tr><td>Choosing Screenplay for a 20-test suite</td><td>More classes than tests. The team struggles to add tests</td><td>Composition with page objects. Revisit when the suite grows</td></tr>
+      <tr><td>Exposing <code>driver</code> as public on pages</td><td>Tests call Selenium directly and bypass the page objects</td><td>Keep the driver private or protected</td></tr>
+    </table>
+  </section>
+
+  <section><h2>20. Rules to remember</h2>
+    <ol>
+      <li>A base layer exists so that no test repeats browser setup, waits or locators.</li>
+      <li>Inheritance means "is a". It gives one of the strongest kinds of coupling, because every subclass depends on everything in its parent.</li>
+      <li>Composition means "has a". A class depends only on the helpers it holds, so prefer it for pages and helpers.</li>
+      <li>A Java class can extend only one class but can hold any number of helper objects.</li>
+      <li>Keep <code>BaseTest</code> thin. It should hold only what runs before and after each test.</li>
+      <li>Never share one static driver between tests. An instance field is enough when each class runs on one thread. Use a <code>ThreadLocal</code> for <code>parallel="methods"</code>.</li>
+      <li>Give every base <code>@BeforeMethod</code> <code>alwaysRun = true</code>, and give a child's setup a different name from the parent's.</li>
+      <li>Take failure screenshots before <code>quit()</code>.</li>
+      <li>Create page objects after the driver exists, inside the test, not in field initializers.</li>
+      <li>In fluent pages, return <code>this</code> to stay, the next page to move on, and data to end the chain.</li>
+      <li>When an action can lead to two pages, write one method per expected result.</li>
+      <li>Give every page a page-load check, so a wrong page fails at the step that navigated.</li>
+      <li>In Screenplay, only abilities, interactions and questions call Selenium. Tasks describe business steps.</li>
+      <li>Choose the style for the size of the suite and the team. Start simple, and add structure only when reuse pays for it.</li>
+    </ol>
+  </section>
+
+  <section><h2>21. Interview questions</h2>
+    <p><b>Q1. What is a BaseTest, and what should it contain?</b><br>It is a class that test classes extend to share setup and teardown. It should contain only the lifecycle. It starts the browser before each test and quits it after. Data readers, API clients and helpers belong in separate classes.</p>
+    <p><b>Q2. What is the difference between inheritance and composition?</b><br>Inheritance is "is a". A class extends another and gets all its fields and methods. Composition is "has a". A class holds other objects in fields and calls their public methods. Inheritance couples a subclass to its whole parent. Composition couples a class only to the helpers it holds.</p>
+    <p><b>Q3. Why do people say "favour composition over inheritance" in test frameworks?</b><br>Because a base class grows into a god class that every test depends on, and Java allows only one parent. With composition, each page holds just the helpers it needs, helpers can be combined freely, and a change in one helper does not reach unrelated classes.</p>
+    <p><b>Q4. What is a fragile base class?</b><br>A base class where a small change breaks or changes many subclasses. For example, changing the default wait in <code>BasePage</code> changes the behaviour of every page at once.</p>
+    <p><b>Q5. What is a fluent page object?</b><br>A page object whose action methods return a page object. A method returns <code>this</code> when the user stays on the page and the next page when the user moves on. The test becomes one chain, and the compiler checks the order of pages.</p>
+    <p><b>Q6. How do you handle an action that can lead to two different pages in fluent style?</b><br>I write one method per expected result, for example <code>signIn()</code> returning the search page and <code>signInExpectingError()</code> returning the login page. The test then states which result it expects.</p>
+    <p><b>Q7. Should page objects contain assertions?</b><br>Teams differ. Returning data and asserting in the test keeps pages reusable and keeps test rules visible. Simple <code>should...</code> checks with the expected value passed in by the test are a common middle way in fluent pages. I avoid hard-coded expected values inside pages.</p>
+    <p><b>Q8. Explain the Screenplay pattern.</b><br>An actor represents a user. It has abilities, such as browsing the web or calling an API. It performs tasks, which are business steps made of interactions, and it asks questions, which read state. Selenium appears only in abilities, interactions and questions. Serenity BDD is the main Java library for it.</p>
+    <p><b>Q9. What is the difference between a task and an interaction in Screenplay?</b><br>An interaction is one low-level action, such as clicking a button or typing into a field. A task is a business goal, such as logging in, built from interactions or other tasks. Tasks contain no Selenium code.</p>
+    <p><b>Q10. When would you choose Screenplay over page objects?</b><br>For a large suite shared by several teams, for tests with several user roles at once, or when UI and API steps are mixed. For a small suite or a new team, page objects with composition are simpler and cheaper.</p>
+    <p><b>Q11. Your tests pass alone but fail in parallel with "Session ID is null. Using WebDriver after calling quit()?". What is wrong?</b><br>The driver is shared between threads. There are two usual causes. Either it is a static field, so one test's <code>quit()</code> closes another test's browser. Or it is an instance field and the suite uses <code>parallel="methods"</code>, so the methods of one class overwrite the same field. I move the driver into a <code>ThreadLocal</code> in a driver manager, and I call <code>remove()</code> after quitting.</p>
+    <p><b>Q12. A test fails with a NullPointerException saying "driver" is null inside ExpectedConditions. Where do you look?</b><br>At where the page object was created. Usually it was created in a field initializer of the test class, which runs before <code>@BeforeMethod</code> sets the driver. Creating the page did not fail, because the base class only stored the <code>null</code>. I move the creation into the test method.</p>
+    <p><b>Q13. You join a team with a 3,000-line BaseTest. What do you do?</b><br>I do not rewrite it at once. I extract one job at a time into a helper class, make the old methods delegate to it, move tests over gradually, and delete the old methods when unused. In the end <code>BaseTest</code> holds only the lifecycle.</p>
+    <p><b>Q14. The header appears on 40 pages. Where do its methods go?</b><br>Into a <code>Header</code> component class. Each page that shows the header holds a <code>Header</code> and exposes it. Putting header methods into <code>BasePage</code> would give them to pages without a header too.</p>
+    <p><b>Q15. Why mark base helper methods final?</b><br>So that a page cannot override <code>click</code> or <code>type</code> by accident and lose the wait or logging built into the base version.</p>
+    <p><b>Q16. Can a framework use more than one of these styles?</b><br>Yes, and large ones usually do. A typical mix is a thin inherited <code>BaseTest</code> for lifecycle, composition for helpers and components, fluent returns for fixed navigation, and sometimes a Screenplay or business-step layer on top.</p>
+    <p><b>Q17. How do you test a buyer and an admin interacting in one test?</b><br>In Screenplay I create two actors, each with its own browser ability. In composition style I create two browser sessions, each with its own helpers and pages. A <code>BaseTest</code> with one driver field has no clean place for the second browser.</p>
+    <p><b>Q18. What is constructor injection, and why use it for page objects?</b><br>It means a class receives the objects it needs through its constructor instead of creating them. A page that receives <code>UiActions</code> can be given a logging or a test version of it, and it is clear from the constructor what the page depends on.</p>
+    <p><b>Q19. With parallel="methods", tests in one class mix up browsers. The driver field is not static. Why?</b><br>TestNG runs all methods of a class on one test object. So the methods share that object's <code>driver</code> field, and each new browser replaces the last one. I keep the driver in a <code>ThreadLocal</code> and call <code>remove()</code> after <code>quit()</code>.</p>
+    <p><b>Q20. Smoke runs fail with a NullPointerException on the driver, but full runs pass. Why?</b><br>The base <code>@BeforeMethod</code> is not in the smoke group, so TestNG skips it in a group run. I add <code>alwaysRun = true</code> to it.</p>
+    <p><b>Q21. Your failure screenshot is missing or throws NoSuchSessionException. Why?</b><br>The browser was quit before the screenshot was taken. I take it before <code>quit()</code>, in the same <code>@AfterMethod</code> using <code>ITestResult</code>, or in the listener's <code>onTestFailure</code>, which runs before <code>@AfterMethod</code>.</p>
+    <p><b>Q22. CI shows 0 failures and 150 skips. What happened?</b><br>A setup method failed, so TestNG skipped the tests that needed it. I read the first configuration failure in the log. It is usually the driver start or the grid connection.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>
