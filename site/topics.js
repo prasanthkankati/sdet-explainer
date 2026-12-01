@@ -1071,10 +1071,11 @@ const TOPICS = [
     section: "S9. JavaScript & Advanced DOM",
     order: 1,
     title: "9.1 JavascriptExecutor: executeScript, executeAsyncScript, arguments[], Passing Elements & Collections, Return Types",
-    file: "",
+    file: "selenium-javascript-executor.html",
     summary: "Calling JavaScript from Java, argument and return-type mapping, async scripts with callbacks, JavascriptException.",
     keywords: "JavascriptExecutor, executeScript, executeAsyncScript, arguments[0], return value, JavascriptException",
-    status: "planned"
+    status: "done",
+    date: "2026-12-01"
   },
   {
     track: "Selenium",
