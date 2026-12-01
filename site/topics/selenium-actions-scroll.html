@@ -1,0 +1,1403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 8.3: Scroll — All Ways: scrollToElement, scrollByAmount, scrollFromOrigin, JS scrollIntoView, window.scrollBy, Scroll-Until-Visible, Infinite Scroll</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>8.3 Scroll — All Ways: scrollToElement, scrollByAmount, scrollFromOrigin, JS scrollIntoView, window.scrollBy, Scroll-Until-Visible, Infinite Scroll</h1>
+
+  <section><h2>1. Scrolling in one minute</h2>
+    <p class="def">A web page is often taller than the browser window. <b>Scrolling</b> moves the page so that another part of it shows in the window. A test scrolls for the same reason a person does. It needs to reach something that is not on the screen yet.</p>
+    <p>Three words appear in every part of this chapter.</p>
+    <ul>
+      <li>The <b>viewport</b> is the part of the browser window that shows the page. Everything outside it exists, but you cannot see it.</li>
+      <li><b>scrollY</b> is the number of pixels the page has been moved up. A pixel is one dot on the screen. A scrollY of 0 means you are at the top of the page.</li>
+      <li>A <b>scroll container</b> is a box inside the page with its own scroll bar. A chat panel, a long dialog and a table with a fixed height are typical examples.</li>
+    </ul>
+    <p>Selenium can scroll in two families of ways.</p>
+    <ul>
+      <li><b>Wheel actions</b> come from the <code>Actions</code> class. They work like a real mouse wheel. The methods are <code>scrollToElement</code>, <code>scrollByAmount</code> and <code>scrollFromOrigin</code>.</li>
+      <li><b>JavaScript scrolling</b> runs a small script inside the page. The script sets the scroll position directly. The usual scripts are <code>scrollIntoView</code>, <code>window.scrollBy</code>, <code>window.scrollTo</code> and <code>element.scrollTop</code>.</li>
+    </ul>
+    <p>Often you need neither of them. <code>click()</code> and <code>sendKeys()</code> scroll the element into view by themselves. This table shows what to use in each common case.</p>
+    <table>
+      <tr><th>You want to</th><th>Use</th></tr>
+      <tr><td>Click or type into an element below the screen</td><td>Nothing extra. The command scrolls by itself</td></tr>
+      <tr><td>Click an element that a sticky header or banner covers</td><td>JavaScript <code>scrollIntoView({block: 'center'})</code>, then click</td></tr>
+      <tr><td>Load a list that grows while you scroll</td><td>A loop that jumps to the end of the page until the count stops growing, with a limit</td></tr>
+      <tr><td>Scroll inside a box, not the page</td><td><code>scrollFromOrigin(ScrollOrigin.fromElement(box), 0, dy)</code>, or JavaScript <code>box.scrollTop</code></td></tr>
+      <tr><td>Test a page that reacts to the mouse wheel itself</td><td>Wheel actions, because JavaScript sends no wheel events</td></tr>
+      <tr><td>Go to an exact position, such as the top</td><td>JavaScript <code>window.scrollTo(0, 0)</code></td></tr>
+    </table>
+    <p>In this chapter, <code>dx</code> and <code>dy</code> are short names for <code>deltaX</code> and <code>deltaY</code>. They say how many pixels to scroll. <code>dx</code> is sideways, and <code>dy</code> is up or down. Section 5.2 explains them in full.</p>
+    <p>The sections below explain each of these points. They start with what the viewport is and which numbers change when a page scrolls.</p>
+  </section>
+
+  <section><h2>2. The viewport and what scrolling changes</h2>
+    <p><b>The page and the viewport are two different things.</b> The page is the whole document, from its first line to its last. The viewport is the window onto it. When you scroll down, the page moves up behind the viewport. The viewport itself never moves.</p>
+    <p><b>Two ways to measure a position.</b> Because of this, every position on the screen can be measured in two ways.</p>
+    <ul>
+      <li>A <b>page position</b> counts pixels from the top of the whole page. It does not change when you scroll.</li>
+      <li>A <b>viewport position</b> counts pixels from the top of the viewport. It changes every time you scroll.</li>
+    </ul>
+    <p>The link between them is one subtraction.</p>
+<pre><code>viewport position = page position - scrollY</code></pre>
+    <p>Take a button whose page position is 1560. If the page is scrolled by 943 pixels, the button's top is 1560 - 943 = 617 pixels below the top of the viewport.</p>
+    <p><b>Where these numbers come from.</b> The browser keeps all of them, and a page script can read them. A <b>script</b> here means code written in <b>JavaScript</b>, the programming language that runs inside every web page. From Java you can run one line of JavaScript and get its result back. Section 5 explains how. These are the numbers this chapter uses.</p>
+    <ul>
+      <li><code>window</code> is the JavaScript object for the browser tab. <code>window.innerHeight</code> is the height of the viewport in pixels. <code>window.innerWidth</code> is its width.</li>
+      <li><code>window.scrollY</code> is how far the page has been scrolled down. The smallest value is 0. The largest value is the page height minus the viewport height, because you cannot scroll past the last line.</li>
+      <li><code>document</code> is the JavaScript object for the loaded page, the DOM from Chapter 5.1. <code>document.documentElement</code> is the <code>&lt;html&gt;</code> element at the root of the DOM. Its <code>scrollHeight</code> is the full height of the page.</li>
+      <li><code>element.offsetTop</code> is the distance from the top of the element's positioned parent to the top of the element. <b>CSS</b> is the language that styles a page, for example sizes, colors and positions. CSS has a setting named <code>position</code>. Its default value is <code>static</code>. A positioned parent is an outer element whose <code>position</code> is set to anything other than <code>static</code>. In the program of this chapter, no parent of the buttons or the box has one. So their <code>offsetTop</code> is simply their page position.</li>
+      <li><code>element.getBoundingClientRect()</code> returns the element's box in viewport positions. Its <code>top</code> is the distance from the top of the viewport to the top of the element. Its <code>bottom</code> is the distance to the bottom edge. A negative <code>top</code> means the element is above the viewport. A <code>top</code> larger than <code>innerHeight</code> means it is below.</li>
+    </ul>
+    <p><b>What "in view" means.</b> An element is <b>in view</b> when at least part of its box is inside the viewport. It is <b>fully visible</b> when <code>top</code> is 0 or more and <code>bottom</code> is <code>innerHeight</code> or less. On a page with a sticky header, the top of the free area is the bottom of the header, not 0. So there an element is fully visible when its <code>top</code> is at least the header's <code>bottom</code>. The program's <code>visibleBelowHeader</code> helper and the <code>isFullyInView</code> helper in Section 14 check exactly this.</p>
+    <p><b>Scrolling does not change the DOM.</b> Scrolling only changes which part of the page is shown. Elements outside the viewport are still in the DOM, so <code>findElement</code> finds them without any scrolling. There is one exception. Some pages run a script that adds new elements when you scroll near the end. Then the page itself changes the DOM in reaction to scrolling. Section 11.11 and Section 12 cover these pages.</p>
+    <p><b>Fractions.</b> On screens with zoom, <code>scrollY</code> can be a fraction such as 942.5. The program rounds every position to a whole number, so its output is easy to compare.</p>
+    <p><b>The sticky header.</b> Many sites keep their top menu on the screen while the page scrolls. The CSS for that is <code>position: sticky; top: 0</code>. <code>position: sticky</code> lets the element scroll normally until it reaches the given edge, and then keeps it glued there. <code>top: 0</code> names the top edge of the viewport.</p>
+    <p>A sticky header is drawn on top of the page content that scrolls under it. The CSS setting <code>z-index</code> decides which element is drawn in front when two overlap. A higher number is in front. So an element that scrolls under a sticky header is in view, but covered. Section 4 explains why that breaks clicks.</p>
+  </section>
+
+  <section><h2>3. Scroll containers: scrolling inside a box</h2>
+    <p><b>How a box gets its own scroll bar.</b> A box gets its own scroll bar when two things are true.</p>
+    <ol>
+      <li>The box cannot grow to fit its content. The simplest way is a fixed height, for example <code>height: 200px</code>. A largest height, <code>max-height: 200px</code>, does the same. In a flex layout, the page's layout code can also limit the height. A flex layout is a CSS way to share space between boxes.</li>
+      <li>The box has the CSS setting <code>overflow: auto</code> or <code>overflow: scroll</code>. <code>auto</code> means "if the content is taller than the box, show a scroll bar". <code>scroll</code> means "always show a scroll bar".</li>
+    </ol>
+    <p>The content of the box then scrolls inside the box. The page around it stays where it is. <code>overflow-x: auto</code> does the same for content that is too wide, with a sideways scroll bar. <code>overflow-y</code> is the same setting for up and down only.</p>
+    <p><b>The numbers of a box.</b> A scroll container has its own set of numbers. They are separate from the page's numbers.</p>
+    <ul>
+      <li><code>box.scrollTop</code> is how far the content of the box has been scrolled down. <code>box.scrollLeft</code> is how far it has been scrolled sideways.</li>
+      <li><code>box.clientHeight</code> is the visible height of the box.</li>
+      <li><code>box.scrollHeight</code> is the full height of the content inside the box.</li>
+      <li>The largest possible <code>scrollTop</code> is <code>scrollHeight - clientHeight</code>. A box 200 pixels high with 20 rows of 50 pixels holds 1000 pixels of content. Its largest <code>scrollTop</code> is 1000 - 200 = 800.</li>
+    </ul>
+    <p><b>Two separate positions.</b> Scrolling the box does not change <code>window.scrollY</code>. Scrolling the page does not change <code>box.scrollTop</code>. That is why the program prints both numbers for every scroll near the box.</p>
+    <p><b>Where a mouse wheel goes.</b> A real mouse wheel scrolls the scrollable thing under the mouse pointer.</p>
+    <ul>
+      <li>If the pointer is over the box, the box scrolls.</li>
+      <li>If the pointer is over the page, or over something that cannot scroll, such as a header, the page scrolls.</li>
+      <li>If the pointer is over the box but the box is already at its end, the browser passes the scroll on to the next scrollable parent, usually the page. This is called <b>scroll chaining</b>.</li>
+    </ul>
+    <p>Wheel actions follow exactly these rules, because they act like a real wheel. JavaScript does not, because it names the element to scroll. Section 8 shows all three cases.</p>
+    <p><b>Where you meet boxes at work.</b> Chat panels, dialogs with long terms and conditions, data grids, long dropdown lists and side menus are usually scroll containers.</p>
+    <p><b>Sometimes the whole page is a box.</b> Many modern web apps never scroll the window. The body is exactly as high as the viewport, and one big box, often a <code>&lt;main&gt;</code> element, scrolls instead. On such a page <code>window.scrollY</code> stays 0, and <code>window.scrollTo</code> does nothing, without an error. Section 8 shows such a page in lines 36 to 39. Section 12.8 shows how to find the element that really scrolls.</p>
+  </section>
+
+  <section><h2>4. Why Selenium scrolls by itself, and when that is not enough</h2>
+    <p><b>The rule in the standard.</b> Chapter 5.1 explained that Selenium talks to the browser driver by the rules of the <b>W3C WebDriver</b> standard. For <code>click()</code> and <code>sendKeys()</code> on an element, that standard says the driver must first <b>scroll the element into view</b>. These are the steps.</p>
+    <ol>
+      <li>The driver checks whether the element is already in view. If it is, the driver does not scroll at all.</li>
+      <li>If it is not, the driver scrolls so that the element's bottom edge lines up with the bottom of the viewport. The standard writes this as <code>block: "end"</code>. Sideways it uses <code>inline: "nearest"</code>, which means "scroll sideways only as much as needed".</li>
+      <li>The driver works out the <b>in-view center point</b>. This is the middle of the part of the element that is inside the viewport.</li>
+      <li>For a click, the driver checks which element is drawn at that point. If another element is drawn on top, the click fails with <code>ElementClickInterceptedException</code>. If not, the driver clicks at that point.</li>
+    </ol>
+    <p>So a test rarely needs to scroll before <code>click()</code> or <code>sendKeys()</code>. Section 8 shows a click on a button that starts 1560 pixels down the page.</p>
+    <p><b>Boxes and frames.</b> The driver does step 2 with the browser's own <code>scrollIntoView</code> method, which Section 7.1 explains. That method scrolls every box that holds the element, not only the page. So <code>click()</code> also works on a button deep inside a scroll box. Line 39 in Section 8 proves it. An <b>iframe</b> is different. An iframe is a second page shown inside the first one. Selenium cannot see inside it until you switch to it with <code>driver.switchTo().frame(...)</code>. Chapter 6.3 covers iframes. Section 12.9 shows scrolling inside one.</p>
+    <p><b>moveToElement scrolls too.</b> <code>Actions.moveToElement(element)</code> moves the virtual mouse pointer to the middle of an element, without clicking. Chapter 8.1 covers it. Section 8 shows that in Chrome it also scrolled the element into view, with the same rule as a click.</p>
+    <p><b>What does not scroll.</b> <code>findElement</code> and <code>findElements</code> search the DOM and never scroll. Reading commands such as <code>getText()</code>, <code>getDomProperty()</code> and <code>isDisplayed()</code> also read the DOM and do not scroll. An element below the screen is still "displayed" in Selenium's sense, because it is not hidden. <code>executeScript</code> scrolls only if your script does. Section 8 shows that <code>findElement</code>, <code>getText()</code> and <code>isDisplayed()</code> left the page where it was.</p>
+    <p><b>When the automatic scroll is not enough.</b> There are six common cases.</p>
+    <ol>
+      <li><b>Something covers the element.</b> Step 1 checks only whether the element is in view. It does not check whether something covers it. Suppose an earlier step left the element just under a sticky header. The element is in view, so the driver does not scroll, and the click hits the header. The same happens with a sticky footer or a cookie banner at the bottom. Step 2 puts the element at the bottom edge, which is exactly where such a banner sits.</li>
+      <li><b>The element does not exist yet.</b> Some pages use <b>lazy loading</b>. They create an element, or load its picture, only when you scroll near it. This saves time when the page first opens. An <b>infinite scroll</b> list is one kind of lazy loading. It adds more items each time you reach its end. The automatic scroll needs an element, but <code>findElement</code> fails first with <code>NoSuchElementException</code>. You must scroll first to make the page create it.</li>
+      <li><b>You need to see it, not click it.</b> These checks all need a scroll without a click.
+        <ul>
+          <li>A screenshot of one section of the page.</li>
+          <li>A check that an image loaded when it came into view.</li>
+          <li>A check that a "Back to top" button appears after scrolling.</li>
+        </ul>
+      </li>
+      <li><b>The page reacts to the wheel itself.</b> Some carousels, maps and full-screen sliders listen for the mouse wheel. Only a wheel action can test them.</li>
+      <li><b>The content is inside a box.</b> Some data grids create only the rows you can see. To read row 500, you must scroll the grid, not the page.</li>
+      <li><b>The page cares about the position.</b> A header that shrinks after 100 pixels, or a progress bar that follows the reading position, can only be tested by scrolling to exact positions.</li>
+    </ol>
+  </section>
+
+  <section><h2>5. The tools: Actions, WheelInput, ScrollOrigin and JavascriptExecutor</h2>
+    <h3>5.1 Actions and perform()</h3>
+    <p><code>Actions</code> is a Selenium class in the package <code>org.openqa.selenium.interactions</code>. It builds a list of low-level input steps, such as "turn the wheel" or "press a key". You use it in three steps.</p>
+    <ol>
+      <li>Create it with <code>new Actions(driver)</code>.</li>
+      <li>Call one or more step methods, such as <code>scrollByAmount(0, 300)</code>. Each method adds a step and returns the same <code>Actions</code> object, so you can chain calls.</li>
+      <li>Call <code>perform()</code>. Nothing happens in the browser before this call. <code>perform()</code> sends all the steps to the browser in one message.</li>
+    </ol>
+    <p>Forgetting <code>perform()</code> is a common mistake. The code compiles and runs, and nothing scrolls.</p>
+    <h3>5.2 Input devices and WheelInput</h3>
+    <p>The W3C standard describes <b>virtual input devices</b>. These are pretend devices that the driver uses to send input to the page. There are four kinds.</p>
+    <ul>
+      <li>A <b>key</b> device is a keyboard. Chapter 8.2 covers it.</li>
+      <li>A <b>pointer</b> device is a mouse, a pen or a finger on a touch screen. Chapter 8.1 covers the mouse.</li>
+      <li>A <b>wheel</b> device is a mouse wheel or a touchpad scroll. This chapter covers it.</li>
+      <li>A <b>none</b> device does nothing. It is used only to add pauses.</li>
+    </ul>
+    <p><code>WheelInput</code> is Selenium's Java class for the wheel device. A wheel device has only one kind of step, <b>scroll</b>. A scroll step holds six values. The four bullets below describe them.</p>
+    <ul>
+      <li><code>origin</code> is what the point is measured from. It is either the viewport or an element.</li>
+      <li><code>x</code> and <code>y</code> give the point where the wheel turns, measured from the origin.</li>
+      <li><code>deltaX</code> and <code>deltaY</code> give how far to scroll, in pixels. A positive <code>deltaY</code> scrolls down, and a negative one scrolls up. A positive <code>deltaX</code> scrolls right, and a negative one scrolls left. Code often shortens them to <code>dx</code> and <code>dy</code>.</li>
+      <li><code>duration</code> is how long the scroll takes. Selenium uses 250 milliseconds. To change it, pass a duration to the <code>Actions</code> constructor, for example <code>new Actions(driver, Duration.ofMillis(100))</code>. <code>Duration</code> is the Java class for a length of time, from the package <code>java.time</code>.</li>
+    </ul>
+    <p>When you call <code>new Actions(driver).scrollByAmount(0, 300).perform()</code>, Selenium sends this message to the driver. The address is <code>POST /session/{sessionId}/actions</code>.</p>
+<pre><code>{"actions": [ {
+    "type": "wheel", "id": "default wheel",
+    "actions": [ {"type": "scroll", "origin": "viewport",
+                  "x": 0, "y": 0, "deltaX": 0, "deltaY": 300, "duration": 250} ]
+} ]}</code></pre>
+    <p>The message has two lists, both named <code>"actions"</code>.</p>
+    <ul>
+      <li>The outer list holds devices. Here it holds one device, the wheel.</li>
+      <li><code>"type": "wheel"</code> says what kind of device it is. <code>"id"</code> is the device's name. The driver uses the name to keep the same device across messages.</li>
+      <li>The inner list holds that device's steps. Here it holds one scroll step with the six values from above.</li>
+    </ul>
+    <p>When the origin is an element, <code>"origin"</code> holds the element reference from Chapter 5.1 instead of the word <code>"viewport"</code>. You rarely use <code>WheelInput</code> directly. The three <code>Actions</code> methods build it for you. Chapter 8.4 shows how to build input sequences by hand.</p>
+    <h3>5.3 ScrollOrigin: where the wheel turns</h3>
+    <p><code>ScrollOrigin</code> is a small class inside <code>WheelInput</code>. Its full name is <code>WheelInput.ScrollOrigin</code>. It describes the point where the wheel turns. You do not create it with <code>new</code>. You call one of its four <b>factory methods</b>. A factory method is a static method that creates the object for you.</p>
+    <table>
+      <tr><th>Factory method</th><th>The wheel turns at</th></tr>
+      <tr><td><code>ScrollOrigin.fromViewport()</code></td><td>The top-left corner of the viewport</td></tr>
+      <tr><td><code>ScrollOrigin.fromViewport(x, y)</code></td><td><code>x</code> pixels right and <code>y</code> pixels down from the top-left corner of the viewport</td></tr>
+      <tr><td><code>ScrollOrigin.fromElement(element)</code></td><td>The in-view center point of the element</td></tr>
+      <tr><td><code>ScrollOrigin.fromElement(element, x, y)</code></td><td><code>x</code> pixels right and <code>y</code> pixels down from that center point. Negative values go left and up</td></tr>
+    </table>
+    <p>Two rules decide what happens.</p>
+    <ul>
+      <li><b>The element comes into view first.</b> With an element origin, the browser first scrolls the element into view if it is not in view. It uses the same "bottom edge to the bottom" rule as a click.</li>
+      <li><b>The point must be inside the viewport.</b> If the final point is outside the viewport, the driver does not scroll. It throws <code>MoveTargetOutOfBoundsException</code>. Section 8 shows this twice.</li>
+    </ul>
+    <h3>5.4 JavascriptExecutor and executeScript</h3>
+    <p><code>JavascriptExecutor</code> is a Selenium interface with the method <code>executeScript</code>. <code>ChromeDriver</code> and every other browser driver class implement it. So a <code>ChromeDriver</code> object is both a <code>WebDriver</code> and a <code>JavascriptExecutor</code>. Your variable has the type <code>WebDriver</code>, and that type does not have <code>executeScript</code>. So you <b>cast</b> it first. The cast <code>(JavascriptExecutor) driver</code> tells Java to use the same object through its <code>JavascriptExecutor</code> type. Then you can call <code>executeScript</code> on it.</p>
+<pre><code>JavascriptExecutor js = (JavascriptExecutor) driver;
+js.executeScript("window.scrollBy(0, 250);");
+long y = ((Number) js.executeScript("return Math.round(window.scrollY);")).longValue();
+js.executeScript("arguments[0].scrollIntoView();", element);</code></pre>
+    <ul>
+      <li>The driver runs your string as the body of a small JavaScript function inside the page.</li>
+      <li><code>return</code> sends a value back to Java. A whole number comes back as a <code>Long</code>. A number with a fraction comes back as a <code>Double</code>. <code>true</code> and <code>false</code> come back as a <code>Boolean</code>. A page element comes back as a <code>WebElement</code>. Without <code>return</code>, you get <code>null</code>.</li>
+      <li>Because a number can come back as either <code>Long</code> or <code>Double</code>, cast it to <code>Number</code>, the parent class of both. Then call <code>longValue()</code>. A direct <code>(Long)</code> cast throws <code>ClassCastException</code> when the browser returns a fraction such as 942.5.</li>
+      <li>Extra arguments after the string arrive in the script as <code>arguments[0]</code>, <code>arguments[1]</code>, and so on. A <code>WebElement</code> that you pass becomes the real element in the page.</li>
+      <li>The message is <code>POST /session/{sessionId}/execute/sync</code>.</li>
+    </ul>
+    <p><code>Math.round</code> is a JavaScript function that rounds a number to the nearest whole number. Chapter 9.1 covers <code>executeScript</code> in full.</p>
+  </section>
+
+  <section><h2>6. Wheel actions in detail</h2>
+    <h3>6.1 scrollToElement(element)</h3>
+    <p>Its Java signature is <code>Actions scrollToElement(WebElement element)</code>. It takes a <code>WebElement</code>, adds one scroll step, and returns the same <code>Actions</code> object.</p>
+    <p>Here is what happens when you call <code>new Actions(driver).scrollToElement(promo).perform()</code>.</p>
+    <ol>
+      <li>Selenium sends one scroll step. Its origin is the element. Its point and both deltas are 0.</li>
+      <li>The browser checks whether the element is in view. If it is not, it scrolls until the element's bottom edge is at the bottom of the viewport.</li>
+      <li>The scroll itself has a delta of 0, so nothing else moves.</li>
+    </ol>
+    <p><b>Already in view means no movement.</b> Calling it on a visible element does nothing. It does not move the element to the middle or to the top. Section 8 shows this.</p>
+    <p><b>When to use it.</b> Use it to bring an element on screen without clicking it. Typical reasons are a screenshot or a check that an image loaded. Do not rely on it to make an infinite list load more. The last item can already be in view, or the page's load trigger can sit below a footer. Then nothing loads. Line 33 in Section 8 shows this.</p>
+    <h3>6.2 scrollByAmount(deltaX, deltaY)</h3>
+    <p>Its Java signature is <code>Actions scrollByAmount(int deltaX, int deltaY)</code>. It takes two whole numbers, scrolls by that many pixels, and returns the same <code>Actions</code> object.</p>
+    <ul>
+      <li>The origin is <code>ScrollOrigin.fromViewport()</code>, so the wheel turns at the top-left corner of the viewport.</li>
+      <li>Whatever is under that corner receives the wheel. On most pages that is the page itself or a header. A header cannot scroll, so the page scrolls.</li>
+      <li>The page moves by exactly the delta, unless it reaches the top or the bottom. There it stops quietly. No exception is thrown.</li>
+    </ul>
+    <p><b>It does not scroll boxes.</b> A box in the middle of the screen is not under the top-left corner, so <code>scrollByAmount</code> scrolls the page, not the box. For a box, use <code>scrollFromOrigin</code>.</p>
+    <h3>6.3 scrollFromOrigin(origin, deltaX, deltaY)</h3>
+    <p>Its Java signature is <code>Actions scrollFromOrigin(WheelInput.ScrollOrigin origin, int deltaX, int deltaY)</code>. It takes a starting point and two distances, and returns the same <code>Actions</code> object. This is the general form. The other two methods are shortcuts for it.</p>
+    <ul>
+      <li><code>scrollToElement(e)</code> is the same as <code>scrollFromOrigin(ScrollOrigin.fromElement(e), 0, 0)</code>.</li>
+      <li><code>scrollByAmount(dx, dy)</code> is the same as <code>scrollFromOrigin(ScrollOrigin.fromViewport(), dx, dy)</code>.</li>
+    </ul>
+    <p>The point decides what scrolls. If the point is over a box, the box scrolls. If it is over the page, the page scrolls. If the box is at its end, scroll chaining passes the rest to the page.</p>
+    <p><b>Offsets on an element are measured from its center.</b> <code>fromElement(box, 0, 80)</code> means "80 pixels below the middle of the box". If the box is 200 pixels high, its middle is 100 pixels from each edge. So an offset of 80 is still inside the box, and an offset of 150 is 50 pixels below it.</p>
+    <h3>6.4 What all wheel actions have in common</h3>
+    <ul>
+      <li>They fire a real <code>wheel</code> event in the page, and then a <code>scroll</code> event. An <b>event</b> is a signal the browser sends to page scripts when something happens, such as a click, a key press or a scroll.</li>
+      <li>They let the browser decide which scroller moves, with the same rules as a real wheel.</li>
+      <li>They exist since Selenium 4.2. They need a browser driver that supports wheel input. This chapter tested Chrome only. If a driver does not support them, use JavaScript scrolling.</li>
+      <li>In the program, the new position could be read right after <code>perform()</code> returned. No extra wait was needed.</li>
+    </ul>
+  </section>
+
+  <section><h2>7. JavaScript scrolling in detail</h2>
+    <h3>7.1 element.scrollIntoView()</h3>
+    <p><code>scrollIntoView</code> is a JavaScript method that every page element has. It scrolls until the element is on screen. It differs from the WebDriver rule in one way. With <code>start</code>, <code>center</code> or <code>end</code> (see the table below), it scrolls the element to that position even when the element is already in view. Only with <code>nearest</code> does it leave a fully visible element where it is.</p>
+    <p>You can pass an object that says where the element should end up. In JavaScript, <code>{ block: 'center' }</code> is an object with one setting named <code>block</code>.</p>
+    <table>
+      <tr><th>Call</th><th>Where the element ends up</th></tr>
+      <tr><td><code>scrollIntoView()</code> or <code>scrollIntoView(true)</code></td><td>Its top edge at the top of the viewport. This is the default, <code>block: 'start'</code></td></tr>
+      <tr><td><code>scrollIntoView(false)</code> or <code>{ block: 'end' }</code></td><td>Its bottom edge at the bottom of the viewport</td></tr>
+      <tr><td><code>{ block: 'center' }</code></td><td>In the middle of the viewport</td></tr>
+      <tr><td><code>{ block: 'nearest' }</code></td><td>It does not move if fully visible. Otherwise it moves the shortest distance</td></tr>
+      <tr><td><code>{ inline: 'center' }</code></td><td>The same four choices, <code>start</code>, <code>center</code>, <code>end</code> and <code>nearest</code>, for sideways scrolling</td></tr>
+      <tr><td><code>{ behavior: 'smooth' }</code></td><td>The page slides there in an animation instead of jumping</td></tr>
+      <tr><td><code>{ behavior: 'instant' }</code></td><td>The page jumps there at once, even if the page's CSS asks for smooth scrolling</td></tr>
+    </table>
+    <p>You can combine settings in one object, separated by commas, for example <code>{ block: 'center', behavior: 'instant' }</code>.</p>
+    <p>If the element is inside a scroll container, <code>scrollIntoView</code> scrolls the container and the page as needed. So it also works for an element inside a box.</p>
+    <p><b>The default is the dangerous one.</b> <code>scrollIntoView()</code> puts the element at the very top, which is exactly where a sticky header sits. Section 8 shows the click that fails after it. Use <code>{ block: 'center' }</code> in tests.</p>
+    <h3>7.2 window.scrollTo and window.scrollBy</h3>
+    <ul>
+      <li><code>window.scrollTo(x, y)</code> scrolls the page to an exact position. <code>window.scrollTo(0, 0)</code> goes to the top. <code>window.scrollTo(0, document.documentElement.scrollHeight)</code> goes to the bottom.</li>
+      <li><code>window.scrollBy(dx, dy)</code> scrolls by an amount from where the page is now. A negative amount scrolls up.</li>
+    </ul>
+    <p>Values past the end are cut to the largest possible value, without an error.</p>
+    <h3>7.3 element.scrollTop and element.scrollLeft</h3>
+    <p>For a box, you set its numbers directly. <code>box.scrollTop = 800</code> scrolls the box down to 800. <code>box.scrollLeft = 300</code> scrolls it sideways. <code>box.scrollTop = box.scrollHeight</code> is a common way to say "go to the end", because the browser cuts the value to the largest possible one. Boxes also have their own <code>scrollTo</code> and <code>scrollBy</code> methods, which work like the window versions.</p>
+    <h3>7.4 Smooth scrolling</h3>
+    <p>With <code>behavior: 'smooth'</code>, the call returns at once, and the page slides to its new position over the next few hundred milliseconds. A page can also make every scroll smooth with the CSS setting <code>scroll-behavior: smooth</code>. Then even a plain <code>window.scrollTo</code> animates.</p>
+    <p>A test that reads the position or clicks right after such a call works with a page that is still moving. There are two fixes.</p>
+    <ul>
+      <li><b>Wait until the position is final.</b> This works when you know the target, for example <code>scrollY == 0</code> after scrolling to the top. Line 21 in Section 8 shows it.</li>
+      <li><b>Ask for an instant scroll.</b> Pass <code>behavior: 'instant'</code> in the options. The scroll is then finished before the call returns, even on a page whose CSS says <code>scroll-behavior: smooth</code>. This is the better fix when you do not know the final position, such as after <code>scrollIntoView</code>. Lines 30 and 31 show both cases.</li>
+    </ul>
+    <p>Smooth pages are common. Bootstrap 5, a popular CSS library, turns on <code>scroll-behavior: smooth</code> for the whole page by default.</p>
+    <h3>7.5 What JavaScript scrolling does not do</h3>
+    <ul>
+      <li>It fires no <code>wheel</code> event. It fires only the <code>scroll</code> event. A page that listens for the wheel does not notice it.</li>
+      <li>It does not check whether the element is visible, enabled or covered. It moves the page and nothing more.</li>
+      <li>It never throws <code>MoveTargetOutOfBoundsException</code>. When the script itself fails, for example because an element is <code>null</code>, it throws <code>JavascriptException</code>.</li>
+      <li>It does not act like a user. Use it when you need a position. Use a wheel action when you need to imitate a user.</li>
+    </ul>
+  </section>
+
+  <section><h2>8. A complete program</h2>
+    <p>The program writes three small pages to temporary files and opens them. It needs no internet, so it prints the same result on every run. It needs Java 17 or newer.</p>
+    <p>Page A is a long page with these parts, from top to bottom.</p>
+    <ul>
+      <li>A sticky header, 60 pixels high.</li>
+      <li>A gap of 1500 pixels, then a <i>Buy</i> button, 40 pixels high. Clicking it changes its text to <i>Bought</i>.</li>
+      <li>Another gap, then a box 200 pixels high with 20 rows of 50 pixels. The box has <code>overflow: auto</code>.</li>
+      <li>A strip 300 pixels wide with content 1500 pixels wide, so it scrolls sideways. The strip is 65 pixels high. That is 50 pixels for its content and 15 pixels for its sideways scroll bar.</li>
+      <li>Another gap, then a <i>Promo</i> button. Clicking it changes its text to <i>Opened</i>.</li>
+      <li>Another gap, then a short paragraph, <i>End of page</i>.</li>
+      <li>A small script that counts wheel events.</li>
+    </ul>
+    <p>Page B is a feed. It starts with 10 items of 100 pixels. Each time you scroll near the end of the page, it adds 10 more, up to 50. Below the list sit a status line and a footer 300 pixels high, as on many real sites.</p>
+    <p>Page C is an app page. The window itself cannot scroll. A <code>&lt;main&gt;</code> box as high as the viewport scrolls instead. A <i>Pay</i> button sits 2000 pixels down inside that box.</p>
+    <p>Section 9 explains all three pages line by line. Each numbered output line proves one point from Sections 1 to 7. Every line prints the position before and after, so you can check the arithmetic yourself.</p>
+<pre data-file="ScrollDemo.java" data-run="scroll"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.ElementClickInterceptedException;
+import org.openqa.selenium.JavascriptException;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.interactions.Actions;
+import org.openqa.selenium.interactions.MoveTargetOutOfBoundsException;
+import org.openqa.selenium.interactions.WheelInput.ScrollOrigin;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+
+public class ScrollDemo {
+    static WebDriver driver;
+    static JavascriptExecutor js;
+
+    // Small helpers. Each one runs one line of JavaScript in the page and returns a whole number.
+    static long num(String script, Object... args) {
+        return ((Number) js.executeScript(script, args)).longValue();
+    }
+    static long pageY()                  { return num("return Math.round(window.scrollY);"); }
+    static long scrollTopOf(WebElement e) { return num("return Math.round(arguments[0].scrollTop);", e); }
+    static long topOf(WebElement e)       { return num("return Math.round(arguments[0].getBoundingClientRect().top);", e); }
+    static long bottomOf(WebElement e)    { return num("return Math.round(arguments[0].getBoundingClientRect().bottom);", e); }
+    // True when the whole element is inside the viewport and below the sticky header #bar.
+    static boolean visibleBelowHeader(WebElement e) {
+        return (Boolean) js.executeScript(
+                "var r = arguments[0].getBoundingClientRect();"
+              + " var headerBottom = document.getElementById('bar').getBoundingClientRect().bottom;"
+              + " return r.top &gt;= headerBottom &amp;&amp; r.bottom &lt;= window.innerHeight;", e);
+    }
+    // True when the middle of the element is at the middle of the viewport (1 pixel of rounding allowed).
+    static boolean centered(WebElement e) {
+        return (Boolean) js.executeScript(
+                "var r = arguments[0].getBoundingClientRect();"
+              + " return Math.abs((r.top + r.bottom) / 2 - window.innerHeight / 2) &lt;= 1;", e);
+    }
+    static Actions actions() { return new Actions(driver); }
+
+    public static void main(String[] args) throws Exception {
+        // Block 1: page A. A long page with a sticky header, a scroll box and a wide strip.
+        StringBuilder rows = new StringBuilder();
+        for (int i = 1; i &lt;= 20; i++) {
+            rows.append("&lt;div class=\"row\"&gt;Row ").append(i).append("&lt;/div&gt;");
+        }
+        String longPage = """
+            &lt;html&gt;&lt;head&gt;&lt;style&gt;
+              body   { margin: 0; }
+              #bar   { position: sticky; top: 0; height: 60px; background: #222; color: #fff; z-index: 10; }
+              .gap   { height: 1500px; }
+              button { display: block; width: 200px; height: 40px; }
+              #box   { width: 300px; height: 200px; overflow: auto; }
+              .row   { height: 50px; }
+              #strip { width: 300px; overflow-x: auto; }
+              #wide  { width: 1500px; height: 50px; }
+            &lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+              &lt;header id="bar"&gt;Sticky header&lt;/header&gt;
+              &lt;div class="gap"&gt;&lt;/div&gt;
+              &lt;button id="buy" onclick="this.textContent='Bought'"&gt;Buy&lt;/button&gt;
+              &lt;div class="gap"&gt;&lt;/div&gt;
+              &lt;div id="box"&gt;ROWS&lt;/div&gt;
+              &lt;div id="strip"&gt;&lt;div id="wide"&gt;A wide strip&lt;/div&gt;&lt;/div&gt;
+              &lt;div class="gap"&gt;&lt;/div&gt;
+              &lt;button id="promo" onclick="this.textContent='Opened'"&gt;Promo&lt;/button&gt;
+              &lt;div class="gap"&gt;&lt;/div&gt;
+              &lt;p id="last"&gt;End of page&lt;/p&gt;
+              &lt;script&gt;
+                var wheelEvents = 0;
+                window.addEventListener('wheel', function () { wheelEvents++; });
+              &lt;/script&gt;
+            &lt;/body&gt;&lt;/html&gt;
+            """.replace("ROWS", rows);
+
+        // Block 2: page B. A feed that adds 10 items each time you scroll near its end, up to 50.
+        // A tall footer sits below the list, as on many real sites.
+        String feedPage = """
+            &lt;html&gt;&lt;head&gt;&lt;style&gt;
+              body   { margin: 0; }
+              .item  { height: 100px; }
+              footer { height: 300px; }
+            &lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+              &lt;div id="feed"&gt;&lt;/div&gt;
+              &lt;p id="status"&gt;Scroll down for more&lt;/p&gt;
+              &lt;footer&gt;Site footer&lt;/footer&gt;
+              &lt;script&gt;
+                var count = 0;
+                var loading = false;
+                function addTen() {
+                  for (var i = 0; i &lt; 10; i++) {
+                    count++;
+                    var item = document.createElement('div');
+                    item.className = 'item';
+                    item.textContent = 'Item ' + count;
+                    document.getElementById('feed').appendChild(item);
+                  }
+                  if (count &gt;= 50) { document.getElementById('status').textContent = 'No more items'; }
+                  loading = false;
+                }
+                addTen();
+                window.addEventListener('scroll', function () {
+                  var nearBottom = window.scrollY + window.innerHeight
+                                   &gt;= document.documentElement.scrollHeight - 200;
+                  if (nearBottom &amp;&amp; !loading &amp;&amp; count &lt; 50) {
+                    loading = true;
+                    setTimeout(addTen, 300);
+                  }
+                });
+              &lt;/script&gt;
+            &lt;/body&gt;&lt;/html&gt;
+            """;
+
+        // Block 3: page C. An app page where the window cannot scroll. The &lt;main&gt; box scrolls instead.
+        String appPage = """
+            &lt;html&gt;&lt;head&gt;&lt;style&gt;
+              body   { margin: 0; height: 100vh; overflow: hidden; }
+              #app   { height: 100%; overflow: auto; }
+              .gap   { height: 2000px; }
+              button { display: block; width: 200px; height: 40px; }
+            &lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+              &lt;main id="app"&gt;
+                &lt;div class="gap"&gt;&lt;/div&gt;
+                &lt;button id="pay" onclick="this.textContent='Paid'"&gt;Pay&lt;/button&gt;
+              &lt;/main&gt;
+            &lt;/body&gt;&lt;/html&gt;
+            """;
+        Path pageA = Files.createTempFile("long-page", ".html");
+        Files.writeString(pageA, longPage);
+        Path pageB = Files.createTempFile("feed", ".html");
+        Files.writeString(pageB, feedPage);
+        Path pageC = Files.createTempFile("app", ".html");
+        Files.writeString(pageC, appPage);
+
+        // Block 4: start Chrome without a window, with a fixed window size.
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1200,800");
+        driver = new ChromeDriver(options);
+        js = (JavascriptExecutor) driver;
+        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(2));
+        try {
+            driver.get(pageA.toUri().toString());
+
+            // Block 5: the viewport, the page, and where #buy is.
+            System.out.println("1.  viewport " + num("return window.innerWidth;") + " x " + num("return window.innerHeight;")
+                    + ", page height " + num("return document.documentElement.scrollHeight;") + ", scrollY " + pageY());
+            WebElement buy = driver.findElement(By.id("buy"));
+            System.out.println("2.  #buy is " + num("return arguments[0].offsetTop;", buy)
+                    + " px down the page, its top in the viewport is " + topOf(buy)
+                    + ", text " + buy.getText() + ", isDisplayed " + buy.isDisplayed());
+
+            // Block 6: click() scrolls by itself.
+            long before = pageY();
+            buy.click();
+            System.out.println("3.  click() on #buy                    scrollY " + before + " -&gt; " + pageY()
+                    + ", text " + buy.getText() + ", button at " + topOf(buy) + ".." + bottomOf(buy));
+
+            // Block 7: JavaScript window.scrollTo.
+            before = pageY();
+            js.executeScript("window.scrollTo(0, 0);");
+            System.out.println("4.  JS window.scrollTo(0, 0)           scrollY " + before + " -&gt; " + pageY());
+
+            // Block 8: Actions.scrollToElement, twice.
+            WebElement promo = driver.findElement(By.id("promo"));
+            before = pageY();
+            actions().scrollToElement(promo).perform();
+            System.out.println("5.  scrollToElement(#promo)            scrollY " + before + " -&gt; " + pageY()
+                    + ", button at " + topOf(promo) + ".." + bottomOf(promo));
+            before = pageY();
+            actions().scrollToElement(promo).perform();
+            System.out.println("6.  scrollToElement(#promo) again      scrollY " + before + " -&gt; " + pageY());
+
+            // Block 9: scrollByAmount and scrollFromOrigin with a viewport origin.
+            before = pageY();
+            actions().scrollByAmount(0, 300).perform();
+            System.out.println("7.  scrollByAmount(0, 300)             scrollY " + before + " -&gt; " + pageY());
+            before = pageY();
+            actions().scrollByAmount(0, -500).perform();
+            System.out.println("8.  scrollByAmount(0, -500)            scrollY " + before + " -&gt; " + pageY());
+            before = pageY();
+            actions().scrollFromOrigin(ScrollOrigin.fromViewport(10, 100), 0, 200).perform();
+            System.out.println("9.  fromViewport(10, 100), 0, 200      scrollY " + before + " -&gt; " + pageY());
+
+            // Block 10: moveToElement also scrolls.
+            before = pageY();
+            actions().moveToElement(buy).perform();
+            System.out.println("10. moveToElement(#buy)                scrollY " + before + " -&gt; " + pageY()
+                    + ", button at " + topOf(buy) + ".." + bottomOf(buy));
+
+            // Block 11: scrolling inside the box (overflow: auto).
+            js.executeScript("window.scrollTo(0, 0);");
+            WebElement box = driver.findElement(By.id("box"));
+            before = pageY();
+            long boxBefore = scrollTopOf(box);
+            actions().scrollFromOrigin(ScrollOrigin.fromElement(box), 0, 150).perform();
+            System.out.println("11. fromElement(#box), 0, 150          scrollY " + before + " -&gt; " + pageY()
+                    + ", box scrollTop " + boxBefore + " -&gt; " + scrollTopOf(box) + ", box at " + topOf(box) + ".." + bottomOf(box));
+            before = pageY();
+            boxBefore = scrollTopOf(box);
+            actions().scrollFromOrigin(ScrollOrigin.fromElement(box, 0, 80), 0, 100).perform();
+            System.out.println("12. fromElement(#box, 0, 80), 0, 100   scrollY " + before + " -&gt; " + pageY()
+                    + ", box scrollTop " + boxBefore + " -&gt; " + scrollTopOf(box));
+
+            // Block 12: an origin point below the bottom edge of the viewport.
+            try {
+                actions().scrollFromOrigin(ScrollOrigin.fromElement(box, 0, 150), 0, 100).perform();
+            } catch (MoveTargetOutOfBoundsException e) {
+                System.out.println("13. fromElement(#box, 0, 150)          " + e.getClass().getSimpleName()
+                        + ": " + e.getMessage().split("\n")[0] + ", scrollY still " + pageY());
+            }
+
+            // Block 13: the wheel scrolls whatever is under the origin point.
+            before = pageY();
+            boxBefore = scrollTopOf(box);
+            actions().scrollByAmount(0, 200).perform();
+            System.out.println("14. scrollByAmount(0, 200)             scrollY " + before + " -&gt; " + pageY()
+                    + ", box scrollTop " + boxBefore + " -&gt; " + scrollTopOf(box) + ", box at " + topOf(box) + ".." + bottomOf(box));
+            before = pageY();
+            actions().scrollFromOrigin(ScrollOrigin.fromElement(box, 0, 150), 0, 100).perform();
+            System.out.println("15. fromElement(#box, 0, 150), 0, 100  scrollY " + before + " -&gt; " + pageY()
+                    + ", box scrollTop " + boxBefore + " -&gt; " + scrollTopOf(box));
+
+            // Block 14: sideways scrolling inside the strip.
+            WebElement strip = driver.findElement(By.id("strip"));
+            long leftBefore = num("return Math.round(arguments[0].scrollLeft);", strip);
+            actions().scrollFromOrigin(ScrollOrigin.fromElement(strip), 300, 0).perform();
+            System.out.println("16. fromElement(#strip), 300, 0        strip scrollLeft " + leftBefore + " -&gt; "
+                    + num("return Math.round(arguments[0].scrollLeft);", strip));
+
+            // Block 15: JavaScript scrollTop on the box, then a wheel scroll on a box that is at its end.
+            boxBefore = scrollTopOf(box);
+            js.executeScript("arguments[0].scrollTop = 800;", box);
+            System.out.println("17. JS box.scrollTop = 800             box scrollTop " + boxBefore + " -&gt; " + scrollTopOf(box)
+                    + ", largest possible " + num("return arguments[0].scrollHeight - arguments[0].clientHeight;", box));
+            before = pageY();
+            boxBefore = scrollTopOf(box);
+            actions().scrollFromOrigin(ScrollOrigin.fromElement(box), 0, 300).perform();
+            System.out.println("18. fromElement(#box), 0, 300          box scrollTop " + boxBefore + " -&gt; " + scrollTopOf(box)
+                    + ", scrollY " + before + " -&gt; " + pageY());
+
+            // Block 16: JavaScript scrolling fires no wheel event. A wheel action does.
+            long wheelsBefore = num("return wheelEvents;");
+            before = pageY();
+            js.executeScript("window.scrollBy(0, 250);");
+            System.out.println("19. JS window.scrollBy(0, 250)         scrollY " + before + " -&gt; " + pageY()
+                    + ", wheel events " + (num("return wheelEvents;") - wheelsBefore));
+            wheelsBefore = num("return wheelEvents;");
+            before = pageY();
+            actions().scrollByAmount(0, 250).perform();
+            System.out.println("20. scrollByAmount(0, 250)             scrollY " + before + " -&gt; " + pageY()
+                    + ", wheel events " + (num("return wheelEvents;") - wheelsBefore));
+
+            // Block 17: smooth scrolling returns before the page has moved.
+            before = pageY();
+            js.executeScript("window.scrollTo({ top: 0, behavior: 'smooth' });");
+            boolean atTopAtOnce = pageY() == 0;
+            wait.until(d -&gt; pageY() == 0);
+            System.out.println("21. JS smooth scrollTo top             scrollY " + before + ", at the top right after the call: " + atTopAtOnce
+                    + ", after waiting " + pageY());
+
+            // Block 18: scrollIntoView puts #promo under the sticky header.
+            js.executeScript("arguments[0].scrollIntoView();", promo);
+            System.out.println("22. JS promo.scrollIntoView()          button at " + topOf(promo) + ".." + bottomOf(promo)
+                    + ", header height " + num("return document.getElementById('bar').offsetHeight;"));
+            try {
+                promo.click();
+            } catch (ElementClickInterceptedException e) {
+                System.out.println("23. click()                            " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+
+            // Block 19: two fixes.
+            js.executeScript("arguments[0].scrollIntoView({ block: 'center' });", promo);
+            System.out.println("24. JS scrollIntoView center           button at " + topOf(promo) + ".." + bottomOf(promo));
+            promo.click();
+            System.out.println("    click() works, text " + promo.getText());
+            js.executeScript("arguments[0].scrollIntoView(); window.scrollBy(0, -60);", promo);
+            System.out.println("25. scrollIntoView + scrollBy -60      button at " + topOf(promo) + ".." + bottomOf(promo));
+            promo.click();
+            System.out.println("    click() works");
+
+            // Block 20: scroll until visible, with a limit.
+            js.executeScript("window.scrollTo(0, 0);");
+            WebElement last = driver.findElement(By.id("last"));
+            int steps = 0;
+            while (!visibleBelowHeader(last) &amp;&amp; steps &lt; 20) {
+                actions().scrollByAmount(0, 600).perform();
+                steps++;
+            }
+            if (!visibleBelowHeader(last)) {
+                throw new AssertionError("#last is still not visible after " + steps + " scrolls");
+            }
+            System.out.println("26. scroll until #last is visible      steps " + steps + ", scrollY " + pageY()
+                    + ", #last at " + topOf(last) + ".." + bottomOf(last));
+
+            // Block 21: scrolling past the end does nothing, and throws nothing.
+            before = pageY();
+            actions().scrollByAmount(0, 500).perform();
+            System.out.println("27. scrollByAmount(0, 500) at end      scrollY " + before + " -&gt; " + pageY());
+
+            // Block 22: a viewport origin below the viewport.
+            try {
+                actions().scrollFromOrigin(ScrollOrigin.fromViewport(10, 700), 0, 100).perform();
+            } catch (MoveTargetOutOfBoundsException e) {
+                System.out.println("28. fromViewport(10, 700)              " + e.getClass().getSimpleName()
+                        + ": " + e.getMessage().split("\n")[0]);
+            }
+
+            // Block 23: a script that scrolls an element that does not exist.
+            try {
+                js.executeScript("document.querySelector('#coupon').scrollIntoView();");
+            } catch (JavascriptException e) {
+                System.out.println("29. JS scroll on a missing #coupon     " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().split("\n")[0]);
+            }
+
+            // Block 24: the page's CSS makes every scroll smooth. behavior: 'instant' overrides it.
+            js.executeScript("document.documentElement.style.scrollBehavior = 'smooth';");
+            js.executeScript("arguments[0].scrollIntoView({ block: 'center' });", promo);
+            boolean centeredAtOnce = centered(promo);
+            wait.until(d -&gt; centered(promo));
+            System.out.println("30. CSS smooth, scrollIntoView center  centered right after the call: " + centeredAtOnce
+                    + ", after waiting: " + centered(promo));
+            js.executeScript("window.scrollTo({ top: 0, behavior: 'instant' });");
+            before = pageY();
+            js.executeScript("arguments[0].scrollIntoView({ block: 'center', behavior: 'instant' });", promo);
+            System.out.println("31. the same with behavior 'instant'   scrollY " + before + " -&gt; " + pageY()
+                    + ", centered right after the call: " + centered(promo) + ", button at " + topOf(promo) + ".." + bottomOf(promo));
+            js.executeScript("document.documentElement.style.scrollBehavior = '';");
+
+            // Block 25: infinite scroll. scrollToElement(last item) does not reach the load trigger.
+            driver.get(pageB.toUri().toString());
+            By items = By.cssSelector("#feed .item");
+            By item35 = By.xpath("//div[text()='Item 35']");
+            System.out.println("32. feed loaded                        items " + driver.findElements(items).size()
+                    + ", page height " + num("return document.documentElement.scrollHeight;")
+                    + ", Item 35 in the DOM: " + !driver.findElements(item35).isEmpty());
+            int firstCount = driver.findElements(items).size();
+            WebElement lastItem = driver.findElements(items).get(firstCount - 1);
+            before = pageY();
+            actions().scrollToElement(lastItem).perform();
+            long afterScroll = pageY();
+            String grew;
+            try {
+                wait.until(d -&gt; d.findElements(items).size() &gt; firstCount);
+                grew = "grew";
+            } catch (TimeoutException e) {
+                grew = "no growth in 2 s";
+            }
+            System.out.println("33. scrollToElement(last item)         scrollY " + before + " -&gt; " + afterScroll
+                    + ", items " + firstCount + " -&gt; " + driver.findElements(items).size() + ", " + grew);
+
+            // Block 26: the fix. Jump to the end of the page in each round, until the count stops growing.
+            boolean complete = false;
+            for (int round = 1; round &lt;= 20; round++) {
+                int countBefore = driver.findElements(items).size();
+                if (countBefore == 0) {
+                    throw new AssertionError("the feed shows no items");
+                }
+                js.executeScript("window.scrollTo(0, document.documentElement.scrollHeight);");
+                try {
+                    wait.until(d -&gt; d.findElements(items).size() &gt; countBefore);
+                    System.out.println("34. round " + round + ", jump to the end           items "
+                            + countBefore + " -&gt; " + driver.findElements(items).size());
+                } catch (TimeoutException e) {
+                    System.out.println("34. round " + round + ", jump to the end           items "
+                            + countBefore + " -&gt; " + driver.findElements(items).size() + ", no growth in 2 s, stop");
+                    complete = true;
+                    break;
+                }
+            }
+            if (!complete) {
+                throw new AssertionError("the feed was still growing after 20 rounds");
+            }
+            System.out.println("35. after the loop                     Item 35 in the DOM: " + !driver.findElements(item35).isEmpty()
+                    + ", status: " + driver.findElement(By.id("status")).getText());
+
+            // Block 27: page C. The window cannot scroll. A box does.
+            driver.get(pageC.toUri().toString());
+            WebElement app = driver.findElement(By.id("app"));
+            before = pageY();
+            js.executeScript("window.scrollTo(0, 500);");
+            System.out.println("36. app page, JS scrollTo(0, 500)      scrollY " + before + " -&gt; " + pageY()
+                    + ", page height " + num("return document.documentElement.scrollHeight;")
+                    + ", #app scrollTop " + scrollTopOf(app));
+            Object scroller = js.executeScript("""
+                    var all = document.querySelectorAll('*');
+                    for (var i = 0; i &lt; all.length; i++) {
+                      var overflowY = getComputedStyle(all[i]).overflowY;
+                      if ((overflowY === 'auto' || overflowY === 'scroll')
+                          &amp;&amp; all[i].scrollHeight &gt; all[i].clientHeight) {
+                        return all[i].tagName.toLowerCase() + '#' + all[i].id;
+                      }
+                    }
+                    return 'the window';
+                    """);
+            System.out.println("37. the element that really scrolls    " + scroller);
+            long appBefore = scrollTopOf(app);
+            js.executeScript("arguments[0].scrollTop = 500;", app);
+            System.out.println("38. JS app.scrollTop = 500             #app scrollTop " + appBefore + " -&gt; " + scrollTopOf(app)
+                    + ", scrollY still " + pageY());
+            WebElement pay = driver.findElement(By.id("pay"));
+            appBefore = scrollTopOf(app);
+            pay.click();
+            System.out.println("39. click() on #pay inside #app        #app scrollTop " + appBefore + " -&gt; " + scrollTopOf(app)
+                    + ", scrollY " + pageY() + ", text " + pay.getText() + ", button at " + topOf(pay) + ".." + bottomOf(pay));
+        } finally {
+            driver.quit();
+        }
+    }
+}</code></pre>
+    <p>Run it from the Maven project of Chapter 2.2. Put <code>ScrollDemo.java</code> in <code>src/main/java</code>, then run this command in the project folder.</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=ScrollDemo</code></pre>
+    <p>What it prints:</p>
+<pre data-output="scroll" data-main="ScrollDemo"><code class="bash">1.  viewport 1200 x 657, page height 6455, scrollY 0
+2.  #buy is 1560 px down the page, its top in the viewport is 1560, text Buy, isDisplayed true
+3.  click() on #buy                    scrollY 0 -&gt; 943, text Bought, button at 617..657
+4.  JS window.scrollTo(0, 0)           scrollY 943 -&gt; 0
+5.  scrollToElement(#promo)            scrollY 0 -&gt; 4248, button at 617..657
+6.  scrollToElement(#promo) again      scrollY 4248 -&gt; 4248
+7.  scrollByAmount(0, 300)             scrollY 4248 -&gt; 4548
+8.  scrollByAmount(0, -500)            scrollY 4548 -&gt; 4048
+9.  fromViewport(10, 100), 0, 200      scrollY 4048 -&gt; 4248
+10. moveToElement(#buy)                scrollY 4248 -&gt; 943, button at 617..657
+11. fromElement(#box), 0, 150          scrollY 0 -&gt; 2643, box scrollTop 0 -&gt; 150, box at 457..657
+12. fromElement(#box, 0, 80), 0, 100   scrollY 2643 -&gt; 2643, box scrollTop 150 -&gt; 250
+13. fromElement(#box, 0, 150)          MoveTargetOutOfBoundsException: move target out of bounds, scrollY still 2643
+14. scrollByAmount(0, 200)             scrollY 2643 -&gt; 2843, box scrollTop 250 -&gt; 250, box at 257..457
+15. fromElement(#box, 0, 150), 0, 100  scrollY 2843 -&gt; 2943, box scrollTop 250 -&gt; 250
+16. fromElement(#strip), 300, 0        strip scrollLeft 0 -&gt; 300
+17. JS box.scrollTop = 800             box scrollTop 250 -&gt; 800, largest possible 800
+18. fromElement(#box), 0, 300          box scrollTop 800 -&gt; 800, scrollY 2943 -&gt; 3243
+19. JS window.scrollBy(0, 250)         scrollY 3243 -&gt; 3493, wheel events 0
+20. scrollByAmount(0, 250)             scrollY 3493 -&gt; 3743, wheel events 1
+21. JS smooth scrollTo top             scrollY 3743, at the top right after the call: false, after waiting 0
+22. JS promo.scrollIntoView()          button at 0..40, header height 60
+23. click()                            ElementClickInterceptedException
+    message: element click intercepted: Element &lt;button id="promo" onclick="this.textContent='Opened'"&gt;...&lt;/button&gt; is not clickable at point (100, 20). Other element would receive the click: &lt;header id="bar"&gt;...&lt;/header&gt;
+24. JS scrollIntoView center           button at 308..348
+    click() works, text Opened
+25. scrollIntoView + scrollBy -60      button at 60..100
+    click() works
+26. scroll until #last is visible      steps 10, scrollY 5798, #last at 623..641
+27. scrollByAmount(0, 500) at end      scrollY 5798 -&gt; 5798
+28. fromViewport(10, 700)              MoveTargetOutOfBoundsException: move target out of bounds
+29. JS scroll on a missing #coupon     JavascriptException
+    message: javascript error: Cannot read properties of null (reading 'scrollIntoView')
+30. CSS smooth, scrollIntoView center  centered right after the call: false, after waiting: true
+31. the same with behavior 'instant'   scrollY 0 -&gt; 4557, centered right after the call: true, button at 308..348
+32. feed loaded                        items 10, page height 1350, Item 35 in the DOM: false
+33. scrollToElement(last item)         scrollY 0 -&gt; 343, items 10 -&gt; 10, no growth in 2 s
+34. round 1, jump to the end           items 10 -&gt; 20
+34. round 2, jump to the end           items 20 -&gt; 30
+34. round 3, jump to the end           items 30 -&gt; 40
+34. round 4, jump to the end           items 40 -&gt; 50
+34. round 5, jump to the end           items 50 -&gt; 50, no growth in 2 s, stop
+35. after the loop                     Item 35 in the DOM: true, status: No more items
+36. app page, JS scrollTo(0, 500)      scrollY 0 -&gt; 0, page height 657, #app scrollTop 0
+37. the element that really scrolls    main#app
+38. JS app.scrollTop = 500             #app scrollTop 0 -&gt; 500, scrollY still 0
+39. click() on #pay inside #app        #app scrollTop 500 -&gt; 1383, scrollY 0, text Paid, button at 617..657</code></pre>
+    <p>This output comes from a real run with Selenium 4.52.0 and headless Chrome 158 on Linux. The program was run twice. Between the runs only the spacing of two labels changed, and both runs printed the same numbers. The viewport height and the page height can differ on another machine or Chrome version. Then the positions change, but the points they prove stay the same.</p>
+    <p><b>How to read a line.</b> <code>scrollY 0 -&gt; 943</code> means scrollY was 0 before the step and 943 after it. <code>button at 617..657</code> means the button's top is at 617 and its bottom at 657, in viewport pixels. So the button is 40 pixels high and ends at the bottom of the 657-pixel viewport.</p>
+  </section>
+
+  <section><h2>9. Code details explained</h2>
+    <h3>The Java syntax first</h3>
+    <ul>
+      <li><b>Static fields and helpers.</b> <code>driver</code> and <code>js</code> are <code>static</code> fields, so the small helper methods can use them without parameters. Each helper runs one line of JavaScript.</li>
+      <li><b>Varargs.</b> <code>Object... args</code> in <code>num</code> means "any number of extra arguments". They are passed on to <code>executeScript</code>, where the script sees them as <code>arguments[0]</code> and so on.</li>
+      <li><b>Why the cast to Number.</b> <code>executeScript</code> returns <code>Object</code>. A JavaScript number can come back as a <code>Long</code> or a <code>Double</code>. Both are subclasses of <code>Number</code>, so <code>((Number) result).longValue()</code> works for both. The scripts also round with <code>Math.round</code>, so the value is always whole.</li>
+      <li><b>The cast to Boolean.</b> <code>visibleBelowHeader</code> and <code>centered</code> return the result of a JavaScript comparison. It comes back as a <code>Boolean</code>, and Java turns it into a <code>boolean</code> for the <code>return</code>.</li>
+      <li><b>The two check helpers.</b> <code>visibleBelowHeader</code> reads the bottom edge of the header <code>#bar</code> from the page, instead of writing 60 into the code. It returns <code>true</code> when the element's top is at or below that edge and its bottom is inside the viewport. <code>centered</code> works out the middle of the element, <code>(top + bottom) / 2</code>, and the middle of the viewport, <code>innerHeight / 2</code>. <code>Math.abs</code> gives the distance between them without a minus sign. A distance of 1 pixel or less counts as centered, because positions can be fractions.</li>
+      <li><b>StringBuilder and replace.</b> A <code>StringBuilder</code> builds a long string piece by piece. The loop adds 20 rows to it. <code>.replace("ROWS", rows)</code> then puts the rows into the page text in place of the word <code>ROWS</code>.</li>
+      <li><b>The text block.</b> <code>"""</code> starts and ends a string that can span many lines. It was added in Java 15. The program uses text blocks for the three pages and for the longer script in block 27.</li>
+      <li><b>Writing the pages to files.</b> <code>Files.createTempFile("feed", ".html")</code> creates a new empty file in the computer's temporary folder and returns its path as a <code>Path</code> object. <code>Files.writeString(path, text)</code> writes the page text into that file. Both come from the package <code>java.nio.file</code>.</li>
+      <li><b>Opening a file in the browser.</b> <code>pageA.toUri()</code> turns the file path into a <code>file:///</code> address, for example <code>file:///tmp/long-page123.html</code>. <code>toString()</code> makes it a string, and <code>driver.get</code> opens it like any web address.</li>
+      <li><b>The nested import.</b> <code>import org.openqa.selenium.interactions.WheelInput.ScrollOrigin;</code> imports a class that lives inside <code>WheelInput</code>. After it, you can write <code>ScrollOrigin.fromElement(...)</code> instead of <code>WheelInput.ScrollOrigin.fromElement(...)</code>.</li>
+      <li><b>A new Actions object each time.</b> <code>actions()</code> returns <code>new Actions(driver)</code>. Each scroll starts from an empty list of steps, so no step from an earlier line can be sent again by mistake.</li>
+      <li><b>Headless Chrome.</b> <code>--headless=new</code> starts Chrome without a visible window. <code>new</code> selects Chrome's current headless mode, which behaves like normal Chrome. Chapter 3.2 covers browser options.</li>
+      <li><b>The window size.</b> <code>--window-size=1200,800</code> sets the size of the browser window. The viewport is smaller than the window, because the window also counts space that belongs to the browser itself. That is why the program reads <code>innerHeight</code> instead of assuming 800.</li>
+      <li><b>Waiting with a lambda.</b> <code>wait.until(d -&gt; pageY() == 0)</code> repeats the check about every half second, until it returns <code>true</code> or 2 seconds pass. <code>d -&gt; ...</code> is a lambda, a short function written in place. <code>until</code> gives it the driver as <code>d</code>. If the time runs out, <code>until</code> throws <code>TimeoutException</code>. Chapter 7.3 covers <code>WebDriverWait</code>.</li>
+      <li><b>Effectively final.</b> A lambda may only use local variables that never change after they are set. That is why <code>countBefore</code> is declared fresh inside the loop on every pass, and why <code>firstCount</code> is its own variable.</li>
+      <li><b>try, catch and finally.</b> Each small <code>try</code>/<code>catch</code> shows an exception and lets the program continue. <code>finally</code> makes sure <code>driver.quit()</code> always closes the browser.</li>
+      <li><b>Failing on purpose.</b> <code>throw new AssertionError("...")</code> stops the program with a clear message. The program uses it when a loop reaches its limit without success. It does not use Java's <code>assert</code> keyword, because Java skips <code>assert</code> lines unless you start it with the <code>-ea</code> option. A test would then pass silently.</li>
+      <li><b>The complete flag.</b> In block 26, <code>complete</code> starts as <code>false</code>. It becomes <code>true</code> only when a round sees no growth. If the loop uses all 20 rounds without that, the check after the loop fails.</li>
+      <li><b>The exception name and message.</b> <code>e.getClass().getSimpleName()</code> gives the short class name of the exception, such as <code>JavascriptException</code>, without the package. <code>e.getMessage().split("\n")[0]</code> keeps only the first line of the message. The other lines hold session details.</li>
+    </ul>
+    <h3>The CSS and JavaScript in the pages</h3>
+    <p><b>The CSS of page A.</b> Each line inside <code>&lt;style&gt;</code> styles one kind of element.</p>
+    <ul>
+      <li><code>body { margin: 0; }</code> removes the default space around the page, so positions are round numbers.</li>
+      <li><code>#bar</code> is the sticky header. <code>position: sticky; top: 0</code> keeps it at the top of the viewport. <code>z-index: 10</code> draws it in front of the content.</li>
+      <li><code>.gap { height: 1500px; }</code> makes empty blocks that push the next element down the page.</li>
+      <li><code>button { display: block; width: 200px; height: 40px; }</code> gives every button a fixed size. <code>display: block</code> puts each button on its own line.</li>
+      <li><code>#box</code> has a fixed height and <code>overflow: auto</code>, so it gets its own scroll bar. <code>#strip</code> has <code>overflow-x: auto</code>, and its child <code>#wide</code> is 1500 pixels wide, so the strip scrolls sideways.</li>
+    </ul>
+    <p><b>The click handlers.</b> <code>onclick="this.textContent='Bought'"</code> is an attribute that holds JavaScript. The browser runs it when the button is clicked. <code>this</code> is the button. Setting <code>textContent</code> replaces the button's text. The program reads the text afterwards to prove that the click really happened.</p>
+    <p><b>The wheel counter of page A.</b></p>
+<pre><code>var wheelEvents = 0;
+window.addEventListener('wheel', function () { wheelEvents++; });</code></pre>
+    <ul>
+      <li><code>var wheelEvents = 0;</code> creates a variable that the whole page can see. A later <code>executeScript("return wheelEvents;")</code> can read it.</li>
+      <li><code>addEventListener('wheel', function () {...})</code> tells the browser "every time a wheel event happens, run this function". A wheel event happens when a mouse wheel turns over the page. A wheel action from WebDriver counts as a mouse wheel.</li>
+      <li><code>wheelEvents++</code> adds 1 to the counter.</li>
+    </ul>
+    <p><b>The feed script of page B.</b> It imitates a real infinite-scroll page.</p>
+    <ul>
+      <li><code>count</code> remembers how many items exist. <code>loading</code> is <code>true</code> while a load is running.</li>
+      <li><code>function addTen() {...}</code> defines a function that adds 10 items. For each item, <code>document.createElement('div')</code> creates a new <code>div</code> element. <code>className</code> sets its class, and <code>textContent</code> sets its text, such as <i>Item 11</i>. <code>appendChild</code> adds it as the last child of <code>#feed</code>, so it appears at the end of the list.</li>
+      <li>When <code>count</code> reaches 50, the status line changes to <i>No more items</i>. Then <code>loading</code> goes back to <code>false</code>.</li>
+      <li><code>addTen();</code> right after the function runs it once, so the page starts with 10 items.</li>
+      <li><code>addEventListener('scroll', ...)</code> runs a function every time the page's scroll position changes. A <code>scroll</code> event fires no matter what caused the scroll. A wheel, a key and a script all cause it.</li>
+      <li><code>nearBottom</code> is <code>true</code> when the bottom of the viewport, <code>scrollY + innerHeight</code>, is within 200 pixels of the end of the page.</li>
+      <li>If the page is near the bottom, no load is running and fewer than 50 items exist, the script sets <code>loading</code> to <code>true</code>. Then <code>setTimeout(addTen, 300)</code> runs <code>addTen</code> 300 milliseconds later. That delay stands for the time a real site needs to fetch more items from its server. The <code>loading</code> flag stops a second load from starting while the first one waits.</li>
+      <li><code>footer { height: 300px; }</code> makes the footer 300 pixels high. The footer pushes the end of the page 300 pixels below the list. So the last item can be on screen while the page is still more than 200 pixels from its end. Line 33 needs exactly this.</li>
+    </ul>
+    <p><b>The CSS of page C.</b></p>
+    <ul>
+      <li><code>body { height: 100vh; overflow: hidden; }</code> makes the body exactly as high as the viewport. <code>vh</code> means one percent of the viewport height, so <code>100vh</code> is the full height. <code>overflow: hidden</code> means "never show a scroll bar". So the window has nothing to scroll.</li>
+      <li><code>#app { height: 100%; overflow: auto; }</code> makes the <code>&lt;main&gt;</code> box as high as the body and gives it its own scroll bar. The 2000-pixel gap and the <i>Pay</i> button inside it make its content taller than the box.</li>
+    </ul>
+    <p><b>The scripts the program runs in the pages.</b></p>
+    <ul>
+      <li><code>document.documentElement.style.scrollBehavior = 'smooth'</code> sets the CSS setting <code>scroll-behavior: smooth</code> on the <code>&lt;html&gt;</code> element. Every scroll of the page is then smooth, as on a site that uses that CSS. Setting it back to <code>''</code>, an empty string, removes it.</li>
+      <li>The script in block 27 finds the element that really scrolls. <code>document.querySelectorAll('*')</code> returns every element of the page. The <code>for</code> loop looks at each one. <code>getComputedStyle(element).overflowY</code> returns the element's final <code>overflow-y</code> value after all CSS rules are applied. The script returns the first element whose value is <code>auto</code> or <code>scroll</code> and whose content is taller than the element itself, <code>scrollHeight &gt; clientHeight</code>. <code>tagName</code> is the element's tag name, such as <code>MAIN</code>, and <code>toLowerCase()</code> turns it into <code>main</code>. If no element matches, it returns the text <code>the window</code>.</li>
+    </ul>
+    <h3>Each output line</h3>
+    <p><b>Lines 1 and 2 show the starting numbers.</b> The viewport is 657 pixels high and the page is 6455 pixels high. So the largest scrollY is 6455 - 657 = 5798. The <i>Buy</i> button starts at page position 1560, which is the 60-pixel header plus the 1500-pixel gap. Its top in the viewport is also 1560, because scrollY is 0. That is far below the bottom of the viewport at 657. Even so, <code>getText()</code> returned <i>Buy</i> and <code>isDisplayed()</code> returned <code>true</code>, because the button is not hidden. None of these three commands scrolled the page. Line 3 starts from scrollY 0, which proves it.</p>
+    <p><b>Line 3 shows that click() scrolls by itself.</b> The program never scrolled, but scrollY went from 0 to 943 and the text became <i>Bought</i>. The button now sits at 617..657. Its bottom edge is exactly at the bottom of the viewport, which is the <code>block: "end"</code> rule from Section 4. Check the arithmetic: 1560 + 40 - 657 = 943.</p>
+    <p><b>Line 4 shows window.scrollTo.</b> The script set scrollY to exactly 0, the top of the page.</p>
+    <p><b>Lines 5 and 6 show scrollToElement.</b> The <i>Promo</i> button starts at page position 4865. It is the sum of everything above it. That is the 60-pixel header, a 1500-pixel gap, the 40-pixel <i>Buy</i> button, another gap, the 200-pixel box, the 65-pixel strip and a third gap. So 60 + 1500 + 40 + 1500 + 200 + 65 + 1500 = 4865. <code>scrollToElement</code> moved scrollY to 4248 = 4865 + 40 - 657, so again the bottom edge is at the bottom of the viewport. The second call did not move the page at all, because the button was already in view.</p>
+    <p><b>Lines 7 and 8 show scrollByAmount.</b> The page moved by exactly 300 down and then 500 up. The wheel turned at the top-left corner, over the header. The header cannot scroll, so the page did.</p>
+    <p><b>Line 9 shows fromViewport with a point.</b> The point 10 pixels right and 100 pixels down is below the 60-pixel header, over the page. The page scrolled down by exactly 200.</p>
+    <p><b>Line 10 shows that moveToElement also scrolls in Chrome.</b> The <i>Buy</i> button was far above the viewport. Moving the mouse to it scrolled the page up to 943. The button again ended at 617..657. Even when the page scrolls up, the bottom edge goes to the bottom.</p>
+    <p><b>Line 11 shows one action doing two things.</b> The box starts at page position 3100. With an element origin, the browser first scrolled the box into view. scrollY went from 0 to 2643, which is 3100 + 200 - 657, and the box now sits at 457..657. Then the wheel turned at the box's center, so the box's own content scrolled by 150.</p>
+    <p><b>Line 12 shows an offset inside the box.</b> The center of the box is at 557. The offset of 80 puts the point at 637, which is still inside the box. So the box scrolled by 100, and the page did not move.</p>
+    <p><b>Line 13 shows a point outside the viewport.</b> An offset of 150 puts the point at 557 + 150 = 707. The viewport ends at 657. The driver threw <code>MoveTargetOutOfBoundsException</code> and did not scroll. The box was already in view, so the browser did not move it either.</p>
+    <p><b>Line 14 shows that scrollByAmount ignores a visible box.</b> The page moved by 200 and the box stayed at 250. The box was on screen, but it was not under the top-left corner. Moving the page up by 200 also moved the box up to 257..457.</p>
+    <p><b>Line 15 shows that the point decides what scrolls.</b> The same offset of 150 that failed in line 13 now works. The center of the box is at 357, so the point is at 507. That is below the box, which ends at 457, and over the page. So the page scrolled by 100, and the box did not.</p>
+    <p><b>Line 16 shows sideways scrolling.</b> A <code>deltaX</code> of 300 over the strip moved the strip's content 300 pixels to the side.</p>
+    <p><b>Line 17 shows element.scrollTop.</b> The script set the box straight to 800. The largest possible value, <code>scrollHeight - clientHeight</code>, is 800. So the box is now at its end.</p>
+    <p><b>Line 18 shows scroll chaining.</b> The wheel turned over the box, but the box could not scroll further. The browser passed the scroll on to the page, which moved by 300. A test that wants to scroll only the box can be surprised by this.</p>
+    <p><b>Lines 19 and 20 show the event difference.</b> Both moved the page by 250. The JavaScript scroll fired 0 wheel events. The wheel action fired 1. A page that reacts to the wheel sees only the second one.</p>
+    <p><b>Line 21 shows smooth scrolling.</b> Right after the smooth <code>scrollTo</code> returned, the page was not at the top yet. Only the explicit wait made sure it got to 0. Without the wait, the next step would act on a moving page.</p>
+    <p><b>Lines 22 and 23 show the sticky header problem.</b> <code>scrollIntoView()</code> put the button's top at 0, so the button sits at 0..40. The header covers 0..60. The button is in view, so <code>click()</code> did not scroll again. The driver checked the button's center point, (100, 20). That is half of the 200-pixel width and half of the 40-pixel height. The header is drawn there, so the click failed. The message names both the button and the header, the element that would have received the click.</p>
+    <p><b>Lines 24 and 25 show two fixes.</b> <code>scrollIntoView({ block: 'center' })</code> put the button at 308..348, in the middle of the 657-pixel viewport, and the click worked. The second fix scrolls the button to the top and then 60 pixels back, the height of the header. The button sits at 60..100, just below the header, and the click worked again.</p>
+    <p><b>Line 26 shows scroll until visible.</b> The loop scrolled 600 pixels at a time and checked after each step whether <i>End of page</i> was fully visible below the header. It took 10 steps. Nine steps reach 5400. The tenth would reach 6000, but the page stopped at its largest value, 5798, without an error. The paragraph sits at 623..641.</p>
+    <p><b>Line 27 shows that scrolling past the end does nothing.</b> At the bottom, another 500 pixels left scrollY at 5798. No exception was thrown. A test cannot learn from <code>perform()</code> whether the page really moved. It has to read the position or check the target.</p>
+    <p><b>Line 28 shows the viewport version of the out-of-bounds error.</b> The point 700 pixels down is below the 657-pixel viewport.</p>
+    <p><b>Line 29 shows a JavaScript error.</b> <code>document.querySelector('#coupon')</code> returned <code>null</code>, because no element has that id. Calling <code>scrollIntoView</code> on <code>null</code> failed inside the page, and Selenium threw <code>JavascriptException</code>. The message is the browser's own error text.</p>
+    <p><b>Line 30 shows a page whose CSS makes every scroll smooth.</b> The program set <code>scroll-behavior: smooth</code> on the page. Then <code>scrollIntoView({ block: 'center' })</code> returned before the button reached the middle. The check right after the call printed <code>false</code>. Only after waiting was it centered. A click at that moment would hit a moving page.</p>
+    <p><b>Line 31 shows the fix, behavior: 'instant'.</b> The same page, still smooth, jumped from 0 to 4557 within the call. The button was centered at 308..348 right after the call returned. This is why the <code>scrollToCenter</code> helper in Section 14 passes <code>behavior: 'instant'</code>.</p>
+    <p><b>Line 32 shows that lazy content is not in the DOM.</b> The feed started with 10 items, and <i>Item 35</i> did not exist. No locator could have found it yet. The page is 1350 pixels high. That is 1000 for the items, 50 for the status line with its space above and below, and 300 for the footer.</p>
+    <p><b>Line 33 shows the trap with scrollToElement.</b> The program scrolled to the last item. The page moved from 0 to 343, so the item's bottom edge, at 1000, sat at the bottom of the viewport, because 343 + 657 = 1000. The page loads more only when the bottom of the viewport is within 200 pixels of the page end, which means at 1150 or lower. 1000 is not enough, because the footer is below the list. So nothing loaded, and the count stayed at 10. A loop built on <code>scrollToElement</code> would stop here and report a list of 10 items. The same happens when the last item is already in view, because then <code>scrollToElement</code> does not move at all (line 6).</p>
+    <p><b>Line 34 shows the infinite-scroll loop that works.</b> Each round jumped to the end of the page with <code>window.scrollTo(0, document.documentElement.scrollHeight)</code> and waited up to 2 seconds for more items. The browser cut the value to the largest possible scrollY, so the viewport reached the real end of the page, below the footer. Rounds 1 to 4 each added 10 items. In round 5 the count stayed at 50 for 2 seconds, so the loop stopped. The count stopping is the signal that the list is complete.</p>
+    <p><b>Line 35 shows the result.</b> <i>Item 35</i> now exists, and the page's status line agrees. It says <i>No more items</i>.</p>
+    <p><b>Lines 36 and 37 show a page where the window cannot scroll.</b> <code>window.scrollTo(0, 500)</code> left scrollY at 0 and threw no error. The page is exactly 657 pixels high, the same as the viewport, so there is nothing to scroll. The finder script then named <code>main#app</code> as the element that really scrolls.</p>
+    <p><b>Line 38 shows scrolling that box.</b> Setting <code>scrollTop</code> on <code>#app</code> moved it to 500. The window stayed at 0.</p>
+    <p><b>Line 39 shows that click() scrolls a box too.</b> The <i>Pay</i> button sits at 2000..2040 inside the box. <code>click()</code> scrolled the box from 500 to 1383, which is 2040 - 657. So the button ended at 617..657, with its bottom edge at the bottom, as in line 3. The window never moved, and the text became <i>Paid</i>.</p>
+  </section>
+
+  <section><h2>10. Wheel actions vs JavaScript scrolling: every difference</h2>
+    <table>
+      <tr><th>Point</th><th>Wheel actions</th><th>JavaScript scrolling</th></tr>
+      <tr><td>How the page moves</td><td>Like a real wheel. The browser picks the scroller under the point</td><td>Directly. You name the element or window to scroll</td></tr>
+      <tr><td>Events fired</td><td><code>wheel</code>, then <code>scroll</code></td><td><code>scroll</code> only</td></tr>
+      <tr><td>Scrolling a box</td><td>Point the origin at the box. Chaining can move the page too</td><td>Set <code>box.scrollTop</code>. Only the box moves</td></tr>
+      <tr><td>Scroll to an element</td><td><code>scrollToElement</code>. Bottom edge to the bottom, only if not in view</td><td><code>scrollIntoView</code>. Top, center or end, even if in view. Nearest leaves a visible element alone</td></tr>
+      <tr><td>Exact position</td><td>Not possible. Only "by an amount"</td><td><code>window.scrollTo(0, y)</code></td></tr>
+      <tr><td>Sticky header</td><td>Not taken into account</td><td>Not taken into account, but <code>block: 'center'</code> avoids it</td></tr>
+      <tr><td>Point outside the viewport</td><td><code>MoveTargetOutOfBoundsException</code></td><td>No such idea, no such error</td></tr>
+      <tr><td>Script or element missing</td><td><code>NoSuchElementException</code> earlier, when you find the element</td><td><code>JavascriptException</code> if the script uses <code>null</code></td></tr>
+      <tr><td>Past the end</td><td>Stops quietly</td><td>Cut to the largest value quietly</td></tr>
+      <tr><td>Finished when the call returns</td><td>Yes, in the program</td><td>Yes, unless the scroll is smooth. <code>behavior: 'instant'</code> makes it finish</td></tr>
+      <tr><td>Needs</td><td>Selenium 4.2 or newer and driver support</td><td>Any driver</td></tr>
+    </table>
+    <p><b>How the page moves.</b> This row is the real difference. A wheel action asks the browser to behave as if a user turned the wheel at one point. JavaScript tells the browser the result it wants. One imitates the user. The other sets a position.</p>
+    <p><b>Events fired.</b> Lines 19 and 20 in Section 8 prove this row. If the page you test listens for the wheel, only wheel actions test it. Pages that listen for the <code>scroll</code> event, such as most infinite-scroll lists, react to both.</p>
+    <p><b>Scrolling a box.</b> A wheel action scrolls whatever is under its point, so you must point at the box. When the box reaches its end, the page starts to move, as line 18 showed. JavaScript moves only the element you name.</p>
+    <p><b>Scroll to an element.</b> <code>scrollToElement</code> follows the WebDriver rule. It does nothing for an element in view, and otherwise it puts the bottom edge at the bottom. <code>scrollIntoView</code> with <code>start</code>, <code>center</code> or <code>end</code> moves the element to the place you choose, even if it is already in view. For "put it in the middle", only JavaScript can do it.</p>
+    <p><b>Exact position.</b> Wheel actions only know "scroll by". To go to the top with a wheel action, you would need to know how far down you are. <code>window.scrollTo(0, 0)</code> does it in one call.</p>
+    <p><b>Sticky header.</b> Neither family knows that a header exists. The difference is only in where the element ends up. Centering keeps it away from both a header and a footer.</p>
+    <p><b>Point outside the viewport and missing elements.</b> The two families fail in different ways. A wheel action fails when its point is off screen. A script fails when its own code breaks. If you pass a <code>WebElement</code> into the script as <code>arguments[0]</code>, a missing element fails earlier, in <code>findElement</code>, with a message that names your locator.</p>
+    <p><b>Past the end.</b> Neither family warns you. Lines 26 and 27 showed a page that stopped at 5798. Check the result, not the call.</p>
+    <p><b>Finished when the call returns.</b> In the program, every wheel action was complete when <code>perform()</code> returned. A smooth JavaScript scroll was not, as lines 21 and 30 showed. With <code>behavior: 'instant'</code> it was, as line 31 showed.</p>
+    <p><b>Needs.</b> Wheel actions were added in Selenium 4.2. Older Selenium versions and some older drivers can only scroll with JavaScript.</p>
+  </section>
+
+  <section><h2>11. Scrolling: every way</h2>
+    <p>There are eleven ways to scroll in a Selenium test. Ways 1 to 9 are single commands. Ways 10 and 11 are loops built from them.</p>
+    <ol>
+      <li>Let <code>click()</code> or <code>sendKeys()</code> scroll by themselves</li>
+      <li><code>Actions.scrollToElement</code></li>
+      <li><code>Actions.scrollByAmount</code></li>
+      <li><code>scrollFromOrigin</code> with <code>ScrollOrigin.fromViewport</code></li>
+      <li><code>scrollFromOrigin</code> with <code>ScrollOrigin.fromElement</code>, for boxes and offsets</li>
+      <li>JavaScript <code>scrollIntoView</code></li>
+      <li>JavaScript <code>window.scrollBy</code> and <code>window.scrollTo</code></li>
+      <li>JavaScript <code>element.scrollTop</code> and <code>element.scrollLeft</code></li>
+      <li>Keyboard keys such as Page Down and End</li>
+      <li>Scroll until visible</li>
+      <li>Infinite scroll, jumping to the end until the count stops growing</li>
+    </ol>
+    <p>The code below uses three variables. <code>driver</code> is the <code>WebDriver</code>, and <code>js</code> is the same driver cast to <code>JavascriptExecutor</code>, as in the program. <code>wait</code> is a <code>WebDriverWait</code>. The program used 2 seconds to keep its run short. In real tests use about 10 seconds, unless the text says otherwise.</p>
+
+    <h3>11.1 Let click() or sendKeys() scroll</h3>
+<pre><code>driver.findElement(By.id("buy")).click();          // scrolls first, if needed
+driver.findElement(By.id("note")).sendKeys("hi");  // the same rule</code></pre>
+    <p><b>How it works.</b> The driver follows the WebDriver rule from Section 4. It scrolls only if the element is not in view, and puts the bottom edge at the bottom. Line 3 in Section 8 proves it for <code>click()</code>. The program did not test <code>sendKeys()</code>, but the standard gives it the same rule.</p>
+    <p><b>Use it when</b> you only want to click or type. This is the normal case. Do not write extra scroll lines before single clicks in your test methods.</p>
+    <p><b>And the framework?</b> Section 14 puts one centering step inside the shared <code>click</code> helper of the base page. That does not break the rule above. The centering is written once, costs one message, and protects every click from sticky headers and banners. The mistake is scroll code repeated in each test.</p>
+    <p><b>Do not rely on it when</b> a sticky footer, a cookie banner or a chat bubble sits at the bottom of the screen. The automatic scroll puts the element exactly there.</p>
+    <p><b>Watch out.</b> If the element is already in view but covered, the driver does not scroll again. You get <code>ElementClickInterceptedException</code>, as in line 23.</p>
+
+    <h3>11.2 Actions.scrollToElement</h3>
+<pre><code>new Actions(driver).scrollToElement(driver.findElement(By.id("reviews"))).perform();</code></pre>
+    <p><b>How it works.</b> One wheel step with the element as origin and no delta. The element comes into view with its bottom edge at the bottom, as line 5 showed.</p>
+    <p><b>Use it when</b> you need an element on screen without clicking it. Examples are a screenshot of the reviews section, or making a lazy image start loading.</p>
+    <p><b>Do not use it when</b> you need the element away from the edges. It cannot center, and it does nothing for an element already in view, as line 6 showed.</p>
+    <p><b>Watch out.</b> You need the <code>WebElement</code> first. If the page creates the element only after a scroll, <code>findElement</code> fails before <code>scrollToElement</code> runs. Use ways 10 or 11 for such pages.</p>
+
+    <h3>11.3 Actions.scrollByAmount</h3>
+<pre><code>new Actions(driver).scrollByAmount(0, 400).perform();    // down 400
+new Actions(driver).scrollByAmount(0, -400).perform();   // up 400
+new Actions(driver).scrollByAmount(300, 0).perform();    // right 300, if the page is wider than the viewport</code></pre>
+    <p><b>How it works.</b> The wheel turns at the top-left corner of the viewport, and the page moves by the delta. Lines 7 and 8 showed exact amounts.</p>
+    <p><b>Use it when</b> you want to scroll the page step by step like a user, for example in a scroll-until-visible loop, or to test a header that changes after some scrolling.</p>
+    <p><b>Do not use it when</b> you want to scroll a box. Line 14 showed the page moving while a visible box stayed still. Also do not use it to reach a known element. Pixel amounts that work on your screen are wrong on a CI machine with another window size.</p>
+    <p><b>Watch out.</b> If something at the top-left corner scrolls by itself, such as a side menu with its own scroll bar, that menu receives the wheel instead of the page. Then use <code>fromViewport</code> with a point over the main content.</p>
+
+    <h3>11.4 scrollFromOrigin with fromViewport</h3>
+<pre><code>ScrollOrigin point = ScrollOrigin.fromViewport(600, 300);   // 600 right, 300 down
+new Actions(driver).scrollFromOrigin(point, 0, 200).perform();</code></pre>
+    <p><b>How it works.</b> The wheel turns at a point you choose, measured from the top-left corner of the viewport. Whatever is under that point scrolls. Line 9 showed the page moving by 200.</p>
+    <p><b>Use it when</b> you know which part of the screen should receive the wheel, for example the middle of the main content when a side menu sits at the corner.</p>
+    <p><b>Do not use it when</b> the target is an element. <code>fromElement</code> follows the element even if the layout changes.</p>
+    <p><b>Watch out.</b> The point must be inside the viewport. In line 28, a point 700 pixels down in a 657-pixel viewport threw <code>MoveTargetOutOfBoundsException</code>. In headless CI, the viewport can be smaller than on your machine, so keep points small, or compute them from <code>innerHeight</code>.</p>
+
+    <h3>11.5 scrollFromOrigin with fromElement</h3>
+<pre><code>WebElement box = driver.findElement(By.id("chat-messages"));
+new Actions(driver).scrollFromOrigin(ScrollOrigin.fromElement(box), 0, 300).perform();      // the box scrolls
+new Actions(driver).scrollFromOrigin(ScrollOrigin.fromElement(box, 0, 80), 0, 100).perform(); // a point lower in the box</code></pre>
+    <p><b>How it works.</b> The browser brings the element into view if needed. Then the wheel turns at the element's center plus the offset. Line 11 showed both steps in one action. Line 12 showed an offset that stayed inside the box.</p>
+    <p><b>Use it when</b> you must scroll inside a box like a user does. Chat panels, dialogs, data grids, and maps or carousels that react to the wheel are typical cases.</p>
+    <p><b>Do not use it when</b> you need an exact box position. <code>box.scrollTop</code> is simpler and exact.</p>
+    <p><b>Watch out.</b> There are two traps.</p>
+    <ul>
+      <li>When the browser brings the element into view, it puts the bottom edge at the bottom of the viewport. Any offset below the center can then fall outside the viewport, as line 13 showed.</li>
+      <li>When the box is at its end, scroll chaining moves the page instead, as line 18 showed. If your test then reads a position on the page, the numbers are off.</li>
+    </ul>
+
+    <h3>11.6 JavaScript scrollIntoView</h3>
+<pre><code>WebElement promo = driver.findElement(By.id("promo"));
+js.executeScript("arguments[0].scrollIntoView({ block: 'center' });", promo);
+promo.click();</code></pre>
+    <p><b>How it works.</b> The page's own <code>scrollIntoView</code> method moves the element to the place you name. With <code>center</code> it moves the element to the middle even if it is already in view. Line 24 showed the button at 308..348, in the middle of the viewport.</p>
+    <p><b>Use it when</b> a sticky header, footer or banner covers the element after the automatic scroll. Centering is the most common fix in real frameworks.</p>
+    <p><b>Do not use it when</b> the page should notice a real user scroll. It fires no wheel event.</p>
+    <p><b>Watch out.</b> The default <code>scrollIntoView()</code> puts the element at the top, under a sticky header. Lines 22 and 23 showed the click that failed because of it. Always pass <code>{ block: 'center' }</code>. If the site scrolls smoothly, also pass <code>behavior: 'instant'</code>, as line 31 showed.</p>
+
+    <h3>11.7 JavaScript window.scrollBy and window.scrollTo</h3>
+<pre><code>js.executeScript("window.scrollTo(0, 0);");                                     // top
+js.executeScript("window.scrollTo(0, document.documentElement.scrollHeight);"); // bottom
+js.executeScript("window.scrollBy(0, 250);");                                   // down 250
+long y = ((Number) js.executeScript("return window.scrollY;")).longValue();     // read the position</code></pre>
+    <p><b>How it works.</b> <code>scrollTo</code> sets an exact position. <code>scrollBy</code> adds to the current one. Lines 4 and 19 showed both.</p>
+    <p><b>Use it when</b> you need an exact position. Examples are returning to the top before each test step, or testing that a header shrinks after 100 pixels.</p>
+    <p><b>Do not use it when</b> the target is an element. Scroll to the element instead.</p>
+    <p><b>Watch out.</b> If the page uses smooth scrolling, the call returns before the page has moved. Wait for the position, as line 21 did, or pass <code>{ top: 0, behavior: 'instant' }</code> instead of two numbers. Also read <code>scrollY</code> after the call. If it is still 0, the window may not be what scrolls on this page, as line 36 showed. Section 12.8 explains that case.</p>
+
+    <h3>11.8 JavaScript element.scrollTop and element.scrollLeft</h3>
+<pre><code>WebElement terms = driver.findElement(By.id("terms"));
+js.executeScript("arguments[0].scrollTop = arguments[0].scrollHeight;", terms);   // to the end of the box
+long top = ((Number) js.executeScript("return Math.round(arguments[0].scrollTop);", terms)).longValue();</code></pre>
+    <p><b>How it works.</b> You set the box's scroll position directly. Line 17 showed a box set straight to its largest value. A value past the end is cut to the largest one, so <code>scrollHeight</code> is a safe way to say "the end".</p>
+    <p><b>Use it when</b> you need an exact position inside a box, or the end of a box, for example a terms box that enables its Accept button only at the end.</p>
+    <p><b>Do not use it when</b> the box reacts only to the wheel. Some carousels and maps do. Use way 5 then.</p>
+    <p><b>Watch out.</b> Make sure you hold the element that really scrolls. Pages often wrap a list in two or three <code>div</code> elements, and only one of them has <code>overflow: auto</code>. Setting <code>scrollTop</code> on the wrong one does nothing and throws nothing. The finder script of block 27 in Section 8 shows how to find the element that really scrolls.</p>
+
+    <h3>11.9 Keyboard keys</h3>
+<pre><code>import org.openqa.selenium.Keys;
+
+new Actions(driver).sendKeys(Keys.PAGE_DOWN).perform();   // one screen down
+new Actions(driver).sendKeys(Keys.END).perform();         // to the bottom
+new Actions(driver).sendKeys(Keys.HOME).perform();        // to the top</code></pre>
+    <p><b>How it works.</b> <code>Keys</code> is a Selenium enum, a fixed list of named values, with one value for each special key, such as <code>Keys.PAGE_DOWN</code> or <code>Keys.ENTER</code>. <code>Actions.sendKeys(key)</code> without an element sends the key to the page as if a user pressed it. The browser scrolls when it receives these keys. <code>Keys.SPACE</code> and the arrow keys also scroll. Chapter 8.2 covers key input.</p>
+    <p><b>Use it when</b> you test keyboard support, for example for accessibility.</p>
+    <p><b>Do not use it when</b> you just need to scroll. The keys go to the element that has <b>focus</b>. Focus means the element that receives keyboard input at the moment, for example the text field where the cursor blinks. If the cursor is in a text field, Page Down moves the cursor instead of the page.</p>
+    <p><b>Watch out.</b> The program in Section 8 does not test keyboard scrolling. How far Page Down scrolls depends on the browser and the viewport height.</p>
+
+    <h3>11.10 Scroll until visible</h3>
+<pre><code>WebElement last = driver.findElement(By.id("last"));
+int steps = 0;
+while (!visibleBelowHeader(last) &amp;&amp; steps &lt; 20) {
+    new Actions(driver).scrollByAmount(0, 600).perform();
+    steps++;
+}
+if (!visibleBelowHeader(last)) {
+    throw new AssertionError("#last is still not visible after " + steps + " scrolls");
+}</code></pre>
+    <p><b>How it works.</b> The loop checks a condition, scrolls one step, and checks again. The condition here is "fully visible below the header". The program's <code>visibleBelowHeader</code> helper checks it in JavaScript, with the header's real bottom edge read from the page. The limit of 20 steps stops the loop on a broken page. The check after the loop turns "not found" into a clear failure. Line 26 showed 10 steps.</p>
+    <p><b>Use it when</b> you must imitate a user who scrolls step by step, or when the target appears only after the page has scrolled near it.</p>
+    <p><b>An element that does not exist yet.</b> The snippet above calls <code>findElement</code> before the loop. If the page creates <code>#last</code> only after some scrolling, that line throws <code>NoSuchElementException</code> before the loop starts. For such pages, check for the element inside the loop condition instead. <code>findElements</code> returns an empty list when nothing matches, so it never throws.</p>
+<pre><code>By lastBy = By.id("last");
+int steps = 0;
+while (driver.findElements(lastBy).isEmpty() &amp;&amp; steps &lt; 20) {
+    new Actions(driver).scrollByAmount(0, 600).perform();
+    steps++;
+}
+if (driver.findElements(lastBy).isEmpty()) {
+    throw new AssertionError("#last does not exist after " + steps + " scrolls");
+}</code></pre>
+    <p>Section 14 has a framework version, <code>scrollUntilPresent</code>, that also stops at the end of the page and waits for new content after each step.</p>
+    <p><b>Do not use it when</b> the element already exists and you only want it on screen. One <code>scrollIntoView</code> does that.</p>
+    <p><b>Watch out.</b> There are three traps.</p>
+    <ul>
+      <li>A loop without a limit can run forever. Always count steps.</li>
+      <li>The loop can end because of the limit. Always check the condition once more after it, and fail with a clear message.</li>
+      <li>If the page loads content after each scroll, add a short wait for that content inside the loop. Do not use <code>Thread.sleep</code> for it. Chapter 7.6 explains why.</li>
+    </ul>
+
+    <h3>11.11 Infinite scroll: jump to the end until the count stops growing</h3>
+<pre><code>By items = By.cssSelector("#feed .item");
+WebDriverWait shortWait = new WebDriverWait(driver, Duration.ofSeconds(2));
+boolean complete = false;
+for (int round = 1; round &lt;= 20; round++) {
+    int countBefore = driver.findElements(items).size();
+    if (countBefore == 0) {
+        throw new AssertionError("the feed shows no items");
+    }
+    js.executeScript("window.scrollTo(0, document.documentElement.scrollHeight);");
+    try {
+        shortWait.until(d -&gt; d.findElements(items).size() &gt; countBefore);
+    } catch (TimeoutException e) {
+        complete = true;             // no new items, so the list is complete
+        break;
+    }
+}
+if (!complete) {
+    throw new AssertionError("the feed was still growing after 20 rounds");
+}</code></pre>
+    <p><b>How it works.</b> Each round does four things.</p>
+    <ol>
+      <li>It counts the items. If there are none, the page is broken, so it fails at once.</li>
+      <li>It jumps to the end of the page. The browser cuts the value to the largest possible scrollY, so the viewport reaches the real end, below any footer. This fires the <code>scroll</code> event, and the page's own loading code runs.</li>
+      <li>It waits until there are more items than before.</li>
+      <li>If no new items come within the short wait, it stops and marks the list as complete.</li>
+    </ol>
+    <p>The <code>TimeoutException</code> here is not a failure. It is the signal that the list has ended. Line 34 showed four rounds that grew and a fifth that did not. The check after the loop catches the other ending. If the loop used all 20 rounds and the list was still growing, the list is endless or broken. Then the test fails with a clear message instead of using a partial list.</p>
+    <p><b>Why not scrollToElement on the last item?</b> It looks natural, but it often loads nothing. Line 33 showed it. <code>scrollToElement</code> brings the last item's bottom edge to the bottom of the viewport. On page B, the load trigger sits lower, because a 300-pixel footer follows the list. So the count stayed at 10. A second case is worse. On a tall CI window, such as 1920 x 1080, the last item of a short batch is already in view. Then <code>scrollToElement</code> does not move at all (line 6), no <code>scroll</code> event fires, and nothing loads. In both cases the loop sees no growth and stops with a partial list.</p>
+    <p><b>Feeds that watch a marker.</b> Many feeds do not check the scroll position. They show a spinner or a hidden marker element below the list, and load more when that element comes into view. Jumping to the end brings it into view too. You can also scroll that element into view by name, for example <code>js.executeScript("arguments[0].scrollIntoView({ block: 'center', behavior: 'instant' });", spinner)</code>.</p>
+    <p><b>A feed inside a box.</b> If the list scrolls inside a box and not the window, jump to the end of the box instead, with <code>js.executeScript("arguments[0].scrollTop = arguments[0].scrollHeight;", box)</code>.</p>
+    <p><b>A faster stop.</b> Many pages show an end marker such as <i>No more items</i>, or hide a "loading" spinner when the list is complete. Checking for that marker after each round saves the last wait. Put this line after the <code>try</code>/<code>catch</code>, inside the loop.</p>
+<pre><code>if (driver.findElement(By.id("status")).getText().equals("No more items")) { complete = true; break; }</code></pre>
+    <p><b>Use it when</b> a list loads more items as you scroll. Social feeds, search results, product grids and log viewers often work this way.</p>
+    <p><b>Do not use it when</b> the list has a "Load more" button or page numbers. Click the button, or go through the pages, as Chapter 5.1, Section 16.3, shows.</p>
+    <p><b>Watch out.</b> There are five traps.</p>
+    <ul>
+      <li>The short wait must be longer than the page's slowest load. If it is too short, the loop stops early on a slow CI machine, and the test sees only part of the list.</li>
+      <li>Always keep the round limit and the check after the loop. A feed with no end, such as a social timeline, would otherwise never stop, or would stop silently at the limit.</li>
+      <li>Some lists remove old items while adding new ones. Then the count never grows, and the loop stops at once. For such lists, collect a key for each item while scrolling, as Section 12.4 shows.</li>
+      <li>The jump fires the <code>scroll</code> event, so it works on most feeds. A feed that listens only for the wheel needs a wheel action, such as <code>scrollByAmount</code> in a loop.</li>
+      <li>If the page is already at its end, a jump to the same place moves nothing and fires no event. That is fine after a load, because the new items make the page longer.</li>
+    </ul>
+  </section>
+
+  <section><h2>12. Real situations at work</h2>
+    <p>These are the scrolling problems that testers meet most often on real projects, with the fix for each.</p>
+
+    <h3>12.1 A sticky header covers the button</h3>
+    <p>A test clicks <i>Save</i> at the end of a long form. It passes on a large screen and fails in CI with <code>ElementClickInterceptedException</code>. The message says <code>Other element would receive the click: &lt;header ...&gt;</code>. On the smaller CI screen, an earlier step left the button partly under the header.</p>
+    <p>The fix is to put one centering step inside the shared <code>click</code> helper of the framework, as Section 14 shows. Every click then goes through it, and test methods need no scroll lines of their own.</p>
+    <p>Do not switch to a JavaScript click. A <b>JavaScript click</b> is <code>js.executeScript("arguments[0].click();", element)</code>. It calls the element's own <code>click</code> method inside the page. It does not check what is drawn on top, so it ignores the header. The test passes while a real user still cannot reach the button. Chapter 5.2 covers JavaScript clicks.</p>
+
+    <h3>12.2 A cookie banner covers the element at the bottom</h3>
+    <p>The automatic scroll puts the element at the bottom edge. A cookie banner or a chat bubble usually sits there too. The fix has two parts.</p>
+    <ul>
+      <li>Close or accept the banner once, at the start of the test. Many teams set the consent cookie instead. The banner script stores the user's choice in a <b>cookie</b>, a small named value that the browser keeps for the site, and hides itself when the cookie is there. Selenium can add a cookie only for the site that is open. So open any page of the site, add the cookie with <code>driver.manage().addCookie(new Cookie("cookie_consent", "accepted"))</code>. <code>Cookie</code> is Selenium's class <code>org.openqa.selenium.Cookie</code>. Then reload with <code>driver.navigate().refresh()</code>. The name and value depend on your site. Chapter 6.5 covers cookies.</li>
+      <li>Center elements before clicking, so they are away from both edges.</li>
+    </ul>
+
+    <h3>12.3 The Accept button is enabled only at the end of a terms box</h3>
+    <p>Sign-up pages often show terms in a box and enable <i>Accept</i> only after the user scrolls the box to the end. The page usually checks this in a <code>scroll</code> event on the box, so a JavaScript scroll is enough.</p>
+<pre><code>import org.openqa.selenium.support.ui.ExpectedConditions;
+
+WebElement terms = driver.findElement(By.id("terms"));
+js.executeScript("arguments[0].scrollTop = arguments[0].scrollHeight;", terms);
+wait.until(ExpectedConditions.elementToBeClickable(By.id("accept"))).click();</code></pre>
+    <p><code>ExpectedConditions</code> is a Selenium class with ready-made conditions for <code>wait.until</code>. <code>elementToBeClickable(by)</code> waits until the element exists, is displayed and is enabled, and then returns it. So the click happens only after the page has enabled the button. Chapter 7.3 covers all the conditions.</p>
+    <p>If the page checks the wheel instead, use <code>scrollFromOrigin(ScrollOrigin.fromElement(terms), 0, 500)</code> in a loop until <code>scrollTop + clientHeight</code> reaches <code>scrollHeight</code>. Keep a limit on the loop.</p>
+
+    <h3>12.4 A data grid keeps only the visible rows</h3>
+    <p>Large grids, such as admin tables with 10,000 rows, keep only the visible rows in the DOM. This is called a <b>virtual list</b>. When you scroll, the grid removes rows at the top and adds rows at the bottom. So <code>findElements(rows).size()</code> stays around 30, and old row references go stale.</p>
+    <p>Read the rows while you scroll, and keep each one under a unique key. Do not use the row text as the key. Two rows can have the same text, for example two orders with the same customer and amount. A set of texts would count them as one, and the loop could stop too early.</p>
+    <p>Many grid libraries give each row its number in the whole grid, in the attribute <code>aria-rowindex</code>. ARIA attributes describe the page for screen readers, the programs that read pages aloud to blind users. Because the number is unique, it makes a good key. If your grid has no such attribute, use another unique value, such as an order id in the first column.</p>
+<pre><code>WebElement grid = driver.findElement(By.cssSelector(".grid-body"));
+Map&lt;String, String&gt; seen = new LinkedHashMap&lt;&gt;();
+for (int round = 0; round &lt; 500; round++) {
+    int before = seen.size();
+    for (WebElement row : driver.findElements(By.cssSelector(".grid-body .row"))) {
+        seen.put(row.getDomAttribute("aria-rowindex"), row.getText());
+    }
+    if (seen.size() == before) break;                                   // nothing new, so this is the end
+    js.executeScript("arguments[0].scrollTop += arguments[0].clientHeight;", grid);
+    // a real grid redraws after a short delay, so wait for its loading marker here
+}</code></pre>
+    <ul>
+      <li><code>LinkedHashMap</code> is a Java map that keeps its entries in the order you added them. <code>put(key, value)</code> adds an entry. If the key is already there, it only replaces the value, so the size does not grow. Both come from <code>java.util</code>.</li>
+      <li><code>getDomAttribute("aria-rowindex")</code> reads the attribute exactly as it is written in the HTML. Chapter 5.4 covers it.</li>
+      <li><code>+=</code> in the script adds the box's visible height to its position, so each round scrolls one screen of rows.</li>
+      <li>When a round adds no new key, the grid has reached its end, and the loop stops. The limit of 500 rounds protects against a grid that never ends.</li>
+    </ul>
+    <p>This code compiles, but it was not run against a real grid. Real grids differ, so check how yours marks a finished redraw.</p>
+
+    <h3>12.5 Images load only when they come into view</h3>
+    <p>Pages often load images only when they come near the viewport. The HTML attribute <code>loading="lazy"</code> does this, and so do scripts. A check that "all product images loaded" fails if the test never scrolled. Scroll through the page in steps, as in Section 11.10, then check each image. A loaded image has a <code>naturalWidth</code> larger than 0. <code>naturalWidth</code> is the real width of the picture file.</p>
+<pre><code>Boolean allLoaded = (Boolean) js.executeScript(
+    "return Array.from(document.images).every(function (img) { return img.complete &amp;&amp; img.naturalWidth &gt; 0; });");</code></pre>
+    <p><code>document.images</code> is the list of all images on the page. <code>Array.from</code> turns it into a JavaScript array, and <code>every</code> returns <code>true</code> only if the function is true for every image. <code>img.complete</code> is <code>true</code> when the browser has finished loading the image.</p>
+
+    <h3>12.6 Pixel values that break in CI</h3>
+    <p>A test that does <code>scrollByAmount(0, 1800)</code> to reach the reviews works on a laptop. In CI the viewport is smaller, the layout is different, and the reviews are elsewhere. Never scroll a fixed number of pixels to reach an element. Scroll to the element itself. Set a fixed window size in CI, such as <code>--window-size=1920,1080</code>, so layouts match.</p>
+
+    <h3>12.7 A map or carousel that reacts to the wheel</h3>
+    <p>A map zooms when you turn the wheel over it. A carousel moves to the next slide. These widgets listen for <code>wheel</code> events, so JavaScript scrolling does nothing to them. Use a wheel action with the widget as origin.</p>
+<pre><code>WebElement map = driver.findElement(By.id("map"));
+new Actions(driver).scrollFromOrigin(ScrollOrigin.fromElement(map), 0, -300).perform();  // zoom in</code></pre>
+    <p>The direction that zooms in depends on the map library. Check the zoom level the page shows after the action.</p>
+
+    <h3>12.8 The window does not scroll, a box does</h3>
+    <p>Many single-page apps keep the body exactly as high as the viewport. One large box, often <code>&lt;main&gt;</code>, holds the content and scrolls instead. A single-page app is a web app that changes its content with scripts instead of loading new pages. On such a page every window scroll does nothing, and nothing warns you.</p>
+    <ul>
+      <li><code>window.scrollY</code> stays 0.</li>
+      <li><code>window.scrollTo</code> and <code>window.scrollBy</code> do nothing, as line 36 showed.</li>
+      <li>An infinite-scroll loop that jumps to the end of the window never loads more.</li>
+    </ul>
+    <p>Here is how to notice it and what to do.</p>
+    <ol>
+      <li>After a window scroll that matters, read <code>window.scrollY</code>. If it is still 0, suspect a scroll box.</li>
+      <li>Find the element that really scrolls. Run the finder script from block 27 of the program with <code>executeScript</code>. It returns the first element whose content is taller than itself and whose <code>overflow-y</code> is <code>auto</code> or <code>scroll</code>. Line 37 showed it naming <code>main#app</code>.</li>
+      <li>Scroll that element. Set its <code>scrollTop</code>, as line 38 did, or point a wheel action at it with <code>ScrollOrigin.fromElement</code>.</li>
+      <li>To reach one element, prefer <code>scrollIntoView</code> or <code>click()</code>. They scroll every box that holds the element, so you do not need to know which one scrolls. Line 39 showed <code>click()</code> scrolling the box.</li>
+    </ol>
+    <p>In the framework, keep the scroller's locator in the base page, for example <code>By.cssSelector("main")</code>. Then <code>loadAll</code> and similar helpers can scroll that box instead of the window.</p>
+
+    <h3>12.9 Scrolling inside an iframe</h3>
+    <p>Terms boxes, payment forms and embedded maps often sit inside an iframe. An iframe has its own page, its own window and its own scroll position. Selenium sees only the outer page until you switch.</p>
+<pre><code>driver.switchTo().frame(driver.findElement(By.cssSelector("iframe#terms-frame")));
+js.executeScript("window.scrollTo(0, document.documentElement.scrollHeight);");   // scrolls the frame's page
+driver.switchTo().defaultContent();                                              // back to the outer page</code></pre>
+    <ul>
+      <li><code>driver.switchTo().frame(element)</code> moves Selenium into the frame. From then on, <code>findElement</code> and <code>executeScript</code> work on the frame's page.</li>
+      <li>Inside a frame, <code>window</code> and <code>document</code> in a script mean the frame's own window and page. So <code>window.scrollTo</code> scrolls the frame, not the outer page.</li>
+      <li><code>driver.switchTo().defaultContent()</code> moves Selenium back to the outer page.</li>
+      <li>If the frame itself is below the screen, scroll the outer page to the frame first. A <code>click()</code> on an element inside the frame does this by itself.</li>
+    </ul>
+    <p>This code compiles, but it was not run, because the program has no iframe. Chapter 6.3 covers frames in full.</p>
+  </section>
+
+  <section><h2>13. Exceptions</h2>
+    <p>Two of these exceptions come from the scroll itself. The others come before or after it.</p>
+    <h3>Thrown by the scroll command</h3>
+    <table>
+      <tr><th>Exception</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>MoveTargetOutOfBoundsException</code></td><td><code>scrollFromOrigin</code> with a point outside the viewport</td><td>A <code>fromViewport(x, y)</code> point past the edge, or a <code>fromElement</code> offset that leaves the viewport after the element was brought to the bottom edge</td><td>Use a smaller offset. Center the element first with <code>scrollIntoView</code>. Compute points from <code>innerHeight</code></td></tr>
+      <tr><td><code>JavascriptException</code></td><td><code>executeScript</code></td><td>The script failed inside the page, most often because <code>document.querySelector</code> returned <code>null</code></td><td>Find the element with Selenium and pass it as <code>arguments[0]</code></td></tr>
+    </table>
+    <p>The real messages from the program look like this.</p>
+<pre><code class="bash">move target out of bounds
+javascript error: Cannot read properties of null (reading 'scrollIntoView')</code></pre>
+    <p><b>The out-of-bounds message is short.</b> It does not tell you which point was outside. Work it out from the numbers. Line 13 in Section 8 showed the arithmetic. The center was at 557, and 557 plus the offset of 150 is 707. That is more than the viewport height of 657.</p>
+    <h3>Thrown before or after the scroll</h3>
+    <table>
+      <tr><th>Exception</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>ElementClickInterceptedException</code></td><td><code>click()</code> after a scroll</td><td>The element is in view, but a sticky header, footer or banner is drawn on top of its center point</td><td>Center the element with <code>scrollIntoView({ block: 'center' })</code>, or scroll it below the header. Close banners first</td></tr>
+      <tr><td><code>NoSuchElementException</code></td><td><code>findElement</code> before the scroll</td><td>The page creates the element only after you scroll near it</td><td>Scroll in a loop until it exists (Section 11.10)</td></tr>
+      <tr><td><code>TimeoutException</code></td><td><code>wait.until(...)</code> after a scroll</td><td>No new content arrived in time. In the infinite-scroll loop this is the normal end signal</td><td>Catch it in the loop. Elsewhere, check the wait time and the page</td></tr>
+      <tr><td><code>StaleElementReferenceException</code></td><td>Using a row found before the scroll</td><td>A virtual list removed that row while scrolling</td><td>Find rows again after each scroll, and read them at once (Section 12.4)</td></tr>
+      <tr><td><code>ClassCastException</code></td><td>Reading a position with <code>(Long) js.executeScript(...)</code></td><td>The browser returned a fraction, such as 942.5, which arrives as a <code>Double</code>, not a <code>Long</code></td><td>Cast to <code>Number</code> and call <code>longValue()</code>, or round in the script with <code>Math.round</code></td></tr>
+    </table>
+    <p>The real message of the intercepted click from line 23 is below. It names the element you wanted, the point the driver tried, and the element that covers it.</p>
+<pre><code class="bash">element click intercepted: Element &lt;button id="promo" onclick="this.textContent='Opened'"&gt;...&lt;/button&gt; is not clickable at point (100, 20). Other element would receive the click: &lt;header id="bar"&gt;...&lt;/header&gt;</code></pre>
+    <h3>Silent failures: no exception at all</h3>
+    <p>These cases are more dangerous than exceptions, because the test continues as if all went well.</p>
+    <ul>
+      <li>Scrolling past the end does nothing, as line 27 showed.</li>
+      <li><code>scrollByAmount</code> moves the page, not the box you meant, as line 14 showed.</li>
+      <li>A wheel over a box that is at its end moves the page, as line 18 showed.</li>
+      <li>Setting <code>scrollTop</code> on an element that cannot scroll does nothing.</li>
+      <li>Forgetting <code>perform()</code> sends nothing at all.</li>
+      <li><code>scrollToElement</code> on the last item of a feed can leave the load trigger out of reach, so nothing loads, as line 33 showed.</li>
+      <li>A window scroll on a page where a box scrolls does nothing, as line 36 showed.</li>
+    </ul>
+    <p>So after an important scroll, check the result. Read the element's position, the item count, or the content you expected.</p>
+  </section>
+
+  <section><h2>14. Scrolling in a framework</h2>
+    <p>A framework puts scrolling in the base class of its page objects (Chapter 12.3), so every page uses the same tested code. These helpers extend the <code>BasePage</code> from Chapter 5.1, Section 18. Test methods call page methods only. They never contain scroll code of their own.</p>
+<pre><code>import org.openqa.selenium.By;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.interactions.Actions;
+import org.openqa.selenium.interactions.WheelInput.ScrollOrigin;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+import java.time.Duration;
+import java.util.List;
+
+public abstract class BasePage {
+    protected final WebDriver driver;
+    protected final WebDriverWait wait;
+    protected final JavascriptExecutor js;
+
+    protected BasePage(WebDriver driver) {
+        this.driver = driver;
+        this.wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+        this.js = (JavascriptExecutor) driver;
+    }
+
+    // Runs a script that returns a number, and gives it back as a long.
+    protected long number(String script, Object... args) {
+        return ((Number) js.executeScript(script, args)).longValue();
+    }
+
+    // How far the window is scrolled down, in whole pixels.
+    protected long pageY() {
+        return number("return Math.round(window.scrollY);");
+    }
+
+    // Puts the element in the middle of the viewport, away from sticky headers and footers.
+    // 'instant' jumps there at once, even when the page's CSS asks for smooth scrolling.
+    protected void scrollToCenter(WebElement element) {
+        js.executeScript(
+            "arguments[0].scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });", element);
+    }
+
+    // The one click every page object uses. Tests never add their own scroll before it.
+    protected void click(By by) {
+        WebElement element = wait.until(ExpectedConditions.visibilityOfElementLocated(by));
+        scrollToCenter(element);
+        wait.until(ExpectedConditions.elementToBeClickable(element)).click();
+    }
+
+    // True when the whole element is inside the viewport and below the sticky header.
+    protected boolean isFullyInView(WebElement element, By stickyHeader) {
+        WebElement header = driver.findElement(stickyHeader);
+        return (Boolean) js.executeScript(
+            "var r = arguments[0].getBoundingClientRect();"
+          + " var headerBottom = arguments[1].getBoundingClientRect().bottom;"
+          + " return r.top &gt;= headerBottom &amp;&amp; r.bottom &lt;= window.innerHeight;", element, header);
+    }
+
+    // Scrolls down step by step until an element that matches `by` exists. Then centers it.
+    // Fails when the page end is reached, or after maxSteps steps.
+    protected WebElement scrollUntilPresent(By by, Duration stepWait, int maxSteps) {
+        WebDriverWait shortWait = new WebDriverWait(driver, stepWait);
+        for (int step = 0; step &lt;= maxSteps; step++) {
+            List&lt;WebElement&gt; found = driver.findElements(by);
+            if (!found.isEmpty()) {
+                scrollToCenter(found.get(0));
+                return found.get(0);
+            }
+            if (step == maxSteps) {
+                break;
+            }
+            long yBefore = pageY();
+            long stepSize = number("return Math.round(window.innerHeight * 0.8);");
+            new Actions(driver).scrollByAmount(0, (int) stepSize).perform();
+            if (pageY() == yBefore) {
+                throw new AssertionError(by + " not found, and the page cannot scroll further");
+            }
+            try {
+                shortWait.until(d -&gt; !d.findElements(by).isEmpty());
+            } catch (TimeoutException e) {
+                // Not there yet. The next step scrolls further.
+            }
+        }
+        throw new AssertionError(by + " not found after " + maxSteps + " scroll steps");
+    }
+
+    // Jumps to the end of the page at once.
+    protected void scrollToPageEnd() {
+        js.executeScript(
+            "window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });");
+    }
+
+    // Scrolls a lazy list until its count stops growing. Returns the final count.
+    protected int loadAll(By items, Duration growWait, int maxRounds) {
+        WebDriverWait shortWait = new WebDriverWait(driver, growWait);
+        for (int round = 0; round &lt; maxRounds; round++) {
+            int countBefore = driver.findElements(items).size();
+            if (countBefore == 0) {
+                throw new AssertionError("List " + items + " shows no items");
+            }
+            scrollToPageEnd();
+            try {
+                shortWait.until(d -&gt; d.findElements(items).size() &gt; countBefore);
+            } catch (TimeoutException e) {
+                return countBefore;
+            }
+        }
+        throw new AssertionError("List " + items + " still growing after " + maxRounds + " rounds");
+    }
+
+    // Scrolls inside a box like a user, with the wheel over the box.
+    protected void scrollInside(WebElement box, int deltaY) {
+        new Actions(driver).scrollFromOrigin(ScrollOrigin.fromElement(box), 0, deltaY).perform();
+    }
+}</code></pre>
+    <p><b>The imports.</b> The class needs the Selenium types it uses, plus <code>Duration</code> and <code>List</code> from Java. The import of <code>WheelInput.ScrollOrigin</code> is the nested import from Section 9. It lets the code write <code>ScrollOrigin.fromElement</code> instead of the full <code>WheelInput.ScrollOrigin.fromElement</code>.</p>
+    <p><b>ExpectedConditions.</b> <code>ExpectedConditions</code> is a Selenium class with ready-made conditions for <code>wait.until</code>. <code>visibilityOfElementLocated(by)</code> waits until an element that matches the locator exists and is displayed, then returns it. <code>elementToBeClickable(element)</code> waits until that element is displayed and enabled. Chapter 7.3 covers them all.</p>
+    <p><b>Why click() centers first.</b> Centering costs one message and removes the most common cause of intercepted clicks. <code>elementToBeClickable</code> checks only that the element is visible and enabled. It does not check whether something covers it. Centering covers that gap. This is not a scroll "just in case" in a test. It is written once, in the one place every click goes through.</p>
+    <p><b>Why scrollToCenter uses behavior: 'instant'.</b> Many sites make every scroll smooth with CSS. Without <code>'instant'</code>, the click would run while the page is still sliding, as line 30 showed. With it, the scroll is finished before the call returns, as line 31 showed.</p>
+    <p><b>Why isFullyInView reads the header.</b> It reads the header's real bottom edge from the page instead of a fixed 60. If the design team makes the header taller, the helper still works. Use it to check that a "Back to top" button or a section heading is really on screen.</p>
+    <p><b>How scrollUntilPresent works.</b> It answers "does the element exist yet?", not "is it on screen?".</p>
+    <ol>
+      <li>If an element that matches the locator exists, it centers that element and returns it.</li>
+      <li>Otherwise it scrolls down by 80 percent of <code>innerHeight</code>. That is almost one screen, with some overlap, on every window size. A fixed pixel value would skip content on small screens and waste steps on large ones. The <code>(int)</code> cast is needed because <code>scrollByAmount</code> takes an <code>int</code>.</li>
+      <li>If scrollY did not change, the page is at its end, and the element will never appear. It fails at once, instead of wasting the remaining steps.</li>
+      <li>Otherwise it waits up to <code>stepWait</code> for the page to create the element, and goes back to step 1.</li>
+      <li>It scrolls at most <code>maxSteps</code> times. After the last check it fails with a clear message.</li>
+    </ol>
+    <p>It does not use <code>isDisplayed()</code>. That method is <code>true</code> for an element below the screen too (Q17), so it adds nothing here. If the locator also matches a hidden copy of the element, such as one in a closed mobile menu, make the locator more precise.</p>
+    <p><b>Why loadAll jumps to the end of the page.</b> Line 33 showed that <code>scrollToElement</code> on the last item can leave the load trigger out of reach. The jump always reaches the real end of the page. If your feed scrolls inside a box, change <code>scrollToPageEnd</code> to set that box's <code>scrollTop</code> to its <code>scrollHeight</code> (Section 12.8).</p>
+    <p><b>Why loadAll fails when the list never stops.</b> A list that is still growing after the limit is either endless or broken. Both deserve a clear failure, not a silent partial result. An empty list fails too, because a feed that shows nothing is broken.</p>
+    <p><b>A page object built on it.</b></p>
+<pre><code>public List&lt;String&gt; allProductNames() {
+    loadAll(By.cssSelector(".product-card"), Duration.ofSeconds(3), 30);
+    return driver.findElements(By.cssSelector(".product-card .name")).stream()
+            .map(WebElement::getText)
+            .toList();
+}</code></pre>
+    <p>The method first loads every card. Then it reads the names in three steps.</p>
+    <ul>
+      <li><code>.stream()</code> turns the list of name elements into a stream, a sequence that you can process step by step.</li>
+      <li><code>.map(WebElement::getText)</code> replaces each element with its text. <code>WebElement::getText</code> is a method reference, a short way to write the lambda <code>e -&gt; e.getText()</code>.</li>
+      <li><code>.toList()</code> collects the texts into a new <code>List&lt;String&gt;</code>. It was added in Java 16.</li>
+    </ul>
+    <p>Java Chapter 5.6 covers streams and lambdas.</p>
+    <p>The helpers and the page object in this section compile with Selenium 4.52.0, but they were not run against a real site. The patterns inside them are the ones the program in Section 8 ran for real.</p>
+  </section>
+
+  <section><h2>15. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Scroll code repeated in each test before clicks</td><td>Extra code in every test, and each test handles headers in its own way</td><td>Put one centering step inside the shared <code>click</code> helper of the base page. Tests only call page methods</td></tr>
+      <tr><td>Default <code>scrollIntoView()</code> on a page with a sticky header</td><td>The element ends under the header, and the click is intercepted</td><td><code>scrollIntoView({ block: 'center' })</code></td></tr>
+      <tr><td>Switching to a JavaScript click when a header intercepts</td><td>The test passes while a real user cannot click</td><td>Center the element, or close the banner, and keep the real click</td></tr>
+      <tr><td>Forgetting <code>perform()</code></td><td>Nothing scrolls, and no error appears</td><td>End every <code>Actions</code> chain with <code>perform()</code></td></tr>
+      <tr><td><code>scrollByAmount</code> to scroll a box</td><td>The page moves, and the box stays</td><td><code>scrollFromOrigin(ScrollOrigin.fromElement(box), 0, dy)</code></td></tr>
+      <tr><td>A large <code>fromElement</code> offset</td><td><code>MoveTargetOutOfBoundsException</code> when the element is at the edge</td><td>Keep offsets inside the element, or center it first</td></tr>
+      <tr><td>Fixed pixel scrolls to reach an element</td><td>Works locally, misses the element in CI</td><td>Scroll to the element, and set a fixed window size in CI</td></tr>
+      <tr><td>A scroll loop with no limit</td><td>The test hangs on an endless feed or a broken page</td><td>Count rounds, and fail clearly at the limit</td></tr>
+      <tr><td>Using <code>Thread.sleep</code> after each scroll</td><td>Slow tests, and still flaky on slow machines</td><td>Wait for the count, the marker or the position</td></tr>
+      <tr><td>Reading the position right after a smooth scroll</td><td>The page is still moving, so numbers and clicks are wrong</td><td>Pass <code>behavior: 'instant'</code>, or wait until the position is final</td></tr>
+      <tr><td><code>scrollToElement</code> on the last item to load more</td><td>Nothing loads when the item is already in view or the trigger is below a footer. The loop returns a partial list</td><td>Jump to the end of the page, or scroll the spinner or end marker into view</td></tr>
+      <tr><td>Window scrolls on an app where a box scrolls</td><td>scrollY stays 0, and nothing moves, without an error</td><td>Find the real scroller and set its <code>scrollTop</code>, or use <code>scrollIntoView</code></td></tr>
+      <tr><td><code>(Long)</code> cast on a script result</td><td><code>ClassCastException</code> when the position is a fraction</td><td><code>((Number) result).longValue()</code></td></tr>
+      <tr><td>Counting rows of a virtual list with <code>size()</code></td><td>The count is only the visible rows</td><td>Collect rows in a map under a unique key, such as <code>aria-rowindex</code>, while scrolling</td></tr>
+      <tr><td>Testing a wheel-driven widget with JavaScript scrolling</td><td>The widget never reacts, because no wheel event fired</td><td>Use a wheel action with the widget as origin</td></tr>
+    </table>
+  </section>
+
+  <section><h2>16. Rules to remember</h2>
+    <ol>
+      <li><code>click()</code> and <code>sendKeys()</code> scroll the element into view by themselves, even inside a scroll box. So test methods need no scroll lines before them. In a framework, one centering step lives inside the shared click helper.</li>
+      <li>The automatic scroll moves the page only when the element is not in view, and it puts the element's bottom edge at the bottom of the viewport.</li>
+      <li>Neither the driver nor JavaScript knows about sticky headers, so center the element with <code>scrollIntoView({ block: 'center', behavior: 'instant' })</code>. <code>'instant'</code> makes the scroll finish before the call returns, even on smooth pages.</li>
+      <li>Wheel actions act like a real mouse wheel, so they fire wheel events, and the browser scrolls whatever is under the point.</li>
+      <li><code>scrollByAmount</code> turns the wheel at the top-left corner, so it scrolls the page, not a box.</li>
+      <li>To scroll a box, point the wheel at it with <code>ScrollOrigin.fromElement</code>, or set its <code>scrollTop</code> with JavaScript.</li>
+      <li>A wheel point outside the viewport throws <code>MoveTargetOutOfBoundsException</code>, and offsets on an element count from its center.</li>
+      <li>JavaScript scrolling sets an exact position, fires no wheel event and checks nothing, so use it for positions, not for imitating users.</li>
+      <li>Scrolling past the end fails silently, so check the result after any scroll that matters.</li>
+      <li>Every scroll loop needs a limit and a clear failure after the limit. An infinite-scroll loop jumps to the end of the page each round and stops when the count stops growing.</li>
+      <li>If <code>window.scrollY</code> stays 0 after a window scroll, a box scrolls instead of the window. Find it and scroll it.</li>
+    </ol>
+  </section>
+
+  <section><h2>17. Interview questions</h2>
+    <p><b>Q1. Do you need to scroll before clicking an element below the screen?</b><br>No. The W3C WebDriver standard makes <code>click()</code> and <code>sendKeys()</code> scroll the element into view first. The driver puts the element's bottom edge at the bottom of the viewport, then clicks its center point.</p>
+    <p><b>Q2. What are the three wheel methods of the Actions class?</b><br><code>scrollToElement(element)</code> brings an element into view. <code>scrollByAmount(dx, dy)</code> scrolls by pixels from the top-left corner of the viewport. <code>scrollFromOrigin(origin, dx, dy)</code> scrolls from a point you choose with <code>ScrollOrigin.fromViewport</code> or <code>ScrollOrigin.fromElement</code>.</p>
+    <p><b>Q3. What is the difference between scrolling with Actions and scrolling with JavaScript?</b><br>Actions imitate a real mouse wheel. They fire wheel events, and the browser decides what scrolls, based on the point. JavaScript sets the position directly on the window or element you name, fires only the scroll event and checks nothing. I use Actions to imitate a user, and JavaScript for exact positions and centering.</p>
+    <p><b>Q4. Where does scrollToElement put the element?</b><br>If the element is not in view, its bottom edge goes to the bottom of the viewport. If it is already in view, nothing moves. It cannot center an element.</p>
+    <p><b>Q5. What is the difference between scrollIntoView() and scrollIntoView({block: 'center'})?</b><br>The default puts the element's top edge at the top of the viewport, where a sticky header sits. <code>center</code> puts it in the middle of the viewport. In tests I always use <code>center</code>.</p>
+    <p><b>Q6. Your click fails with ElementClickInterceptedException, and the message names the header. What happened, and how do you fix it?</b><br>The element was in view but under the sticky header. The driver does not scroll an element that is already in view. It checked the click point, found the header drawn there, and threw the exception without clicking. I center the element with <code>scrollIntoView({ block: 'center' })</code> and click again. I do not switch to a JavaScript click, because that would hide a real problem.</p>
+    <p><b>Q7. How do you scroll inside a scrollable div?</b><br>With <code>new Actions(driver).scrollFromOrigin(ScrollOrigin.fromElement(box), 0, 300).perform()</code>, which turns the wheel over the box. Or with JavaScript, <code>arguments[0].scrollTop = 300</code>. <code>scrollByAmount</code> does not work, because it turns the wheel at the top-left corner of the viewport.</p>
+    <p><b>Q8. When do you get MoveTargetOutOfBoundsException while scrolling?</b><br>When the point of <code>scrollFromOrigin</code> is outside the viewport. That happens with a <code>fromViewport</code> point past the edge, or a <code>fromElement</code> offset that leaves the viewport. Element offsets count from the center, and the element may have been brought to the bottom edge first, so a downward offset easily falls outside.</p>
+    <p><b>Q9. How do you load all items of an infinite-scroll list?</b><br>In a loop with a round limit, I count the items, jump to the end of the page with <code>window.scrollTo(0, document.documentElement.scrollHeight)</code>, and wait a short time for the count to grow. When the wait times out, the list is complete. If the loop uses all its rounds, I fail the test. If the page shows an end marker, I check it to save the last wait. I do not use <code>scrollToElement</code> on the last item, because it does nothing when the item is already in view.</p>
+    <p><b>Q10. Why might an infinite-scroll loop stop too early in CI?</b><br>The short wait for new items is shorter than the page's load time on the slower CI machine. The loop reads that as "no more items". I set the wait above the slowest load I have seen, and I check an end marker when the page has one.</p>
+    <p><b>Q11. A grid has 10,000 rows, but findElements returns 30. Why, and how do you read all rows?</b><br>It is a virtual list, so only the visible rows are in the DOM. I scroll the grid one screen at a time and read the rows after each scroll. I store them in a <code>LinkedHashMap</code> under a unique key, such as <code>aria-rowindex</code>, so rows with the same text are still counted. I stop when a scroll adds no new key.</p>
+    <p><b>Q12. A page reacts to scrolling with the mouse, but not to your JavaScript scroll. Why?</b><br>The page listens for <code>wheel</code> events. JavaScript scrolling fires only <code>scroll</code> events. A wheel action fires a real wheel event, so I use <code>scrollFromOrigin</code> or <code>scrollByAmount</code>.</p>
+    <p><b>Q13. Your test reads a position right after a JavaScript scroll and gets the wrong value. Why?</b><br>The page probably uses smooth scrolling, either with <code>behavior: 'smooth'</code> or the CSS <code>scroll-behavior: smooth</code>. The call returns before the page has moved. I pass <code>behavior: 'instant'</code> in the scroll options, so the scroll finishes before the call returns. When I know the target position, I can also wait until scrollY reaches it.</p>
+    <p><b>Q14. What happens when you scroll past the end of the page?</b><br>Nothing, and nothing is thrown. Both wheel actions and JavaScript stop at the largest position. That is why I check the result of an important scroll instead of trusting the call.</p>
+    <p><b>Q15. Why should you not scroll by a fixed number of pixels to reach an element?</b><br>Positions depend on the window size and the layout. A value that works on a laptop misses the element on a CI machine with another viewport. I scroll to the element itself, and I set a fixed window size in CI.</p>
+    <p><b>Q16. You must enable the Accept button at the end of a terms box. How do you automate it?</b><br>I set the box's <code>scrollTop</code> to its <code>scrollHeight</code> with JavaScript, which goes to the end. Then I wait for the button to be clickable and click it. If the page checks wheel events instead, I scroll the box with <code>scrollFromOrigin(fromElement(box), ...)</code> in a loop with a limit.</p>
+    <p><b>Q17. Does element.isDisplayed() return false for an element below the screen?</b><br>No. <code>isDisplayed()</code> checks whether the element is hidden, not whether it is in the viewport. To check that it is on screen, I compare its <code>getBoundingClientRect()</code> with <code>window.innerHeight</code> and with the bottom of any sticky header, in a script. The <code>isFullyInView</code> helper in Section 14 does this.</p>
+    <p><b>Q18. How do you handle scrolling in your framework?</b><br>The base page has a <code>click</code> helper that waits, centers the element with <code>behavior: 'instant'</code> and clicks. It has <code>scrollUntilPresent</code>, which scrolls by 80 percent of the viewport, waits after each step and fails at the page end or the step limit. It has <code>loadAll</code> for lazy lists, <code>isFullyInView</code> for on-screen checks and <code>scrollInside</code> for boxes. Page objects use only these helpers, and tests contain no scroll code, so scroll logic lives in one place.</p>
+    <p><b>Q19. loadAll returns 20 items in CI and 50 on your laptop. What is wrong?</b><br>The CI window is taller, so the last item of a batch was already on screen. A loop that uses <code>scrollToElement</code> on the last item then does not move the page. No <code>scroll</code> event fires, nothing loads, and the loop reads that as the end. I jump to the end of the page, or scroll the spinner into view, instead. I also check that the wait is longer than the slowest load in CI.</p>
+    <p><b>Q20. window.scrollTo does nothing in your app, and scrollY stays 0. Why?</b><br>The window does not scroll on this page. A box, often <code>&lt;main&gt;</code> with <code>overflow: auto</code>, scrolls instead. I find that element with a script that looks for <code>scrollHeight &gt; clientHeight</code> and <code>overflow-y</code> of <code>auto</code> or <code>scroll</code>. Then I set its <code>scrollTop</code>, or I use <code>scrollIntoView</code> on the target, which scrolls every box that holds it.</p>
+    <p><b>Q21. A click is still intercepted now and then, even after centering. What do you check?</b><br>Something moved the element after the scroll. Images that load above it can push it down, and a header can slide in when the page scrolls up. Smooth scrolling can also still be running. I use <code>behavior: 'instant'</code>, then wait until the element's position stops changing between two reads, then click. If the click still fails, the helper centers again and retries once. I do not switch to a JavaScript click.</p>
+    <p><b>Q22. How do you test a "Back to top" button?</b><br>I scroll down with <code>window.scrollTo(0, 600)</code>, or with a wheel action if the page shows the button only on wheel events. I wait until the button is visible and click it. Then I wait until scrollY is 0, because the page usually scrolls back smoothly. Finally I check that the button is hidden again.</p>
+    <p><b>Q23. You must scroll a terms text that sits inside an iframe. How?</b><br>I switch into the frame with <code>driver.switchTo().frame(...)</code>. Inside the frame, <code>window</code> in a script is the frame's own window, so <code>window.scrollTo(0, document.documentElement.scrollHeight)</code> scrolls the frame's page. Then I switch back with <code>driver.switchTo().defaultContent()</code>.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

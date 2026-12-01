@@ -899,7 +899,7 @@ const TOPICS = [
     summary: "Differences between get and navigate, history navigation, reading URL and title, when getPageSource is useful.",
     keywords: "driver.get, navigate().to, back, forward, refresh, getCurrentUrl, getTitle, getPageSource",
     status: "done",
-    date: "2026-11-25"
+    date: "2026-12-01"
   },
   {
     track: "Selenium",
@@ -954,7 +954,7 @@ const TOPICS = [
     summary: "TakesScreenshot on driver and element, full-page via Firefox and CDP and AShot, base64 embedding, naming, PDF printing with PrintOptions.",
     keywords: "TakesScreenshot, getScreenshotAs, element screenshot, full page screenshot, AShot, base64, print to pdf, PrintOptions",
     status: "done",
-    date: "2026-11-25"
+    date: "2026-12-01"
   },
   {
     track: "Selenium",
@@ -1049,20 +1049,22 @@ const TOPICS = [
     section: "S8. Actions API & Input Devices",
     order: 3,
     title: "8.3 Scroll — All Ways: scrollToElement, scrollByAmount, scrollFromOrigin, JS scrollIntoView, window.scrollBy, Scroll-Until-Visible, Infinite Scroll",
-    file: "",
+    file: "selenium-actions-scroll.html",
     summary: "Wheel actions versus JavaScript scrolling, when each is needed, lazy-loaded lists and infinite scroll patterns.",
     keywords: "scrollToElement, scrollByAmount, scrollFromOrigin, WheelInput, scrollIntoView, window.scrollBy, infinite scroll",
-    status: "planned"
+    status: "done",
+    date: "2026-12-01"
   },
   {
     track: "Selenium",
     section: "S8. Actions API & Input Devices",
     order: 4,
     title: "8.4 Composition: build() vs perform(), pause, tick, Sequence/PointerInput/KeyInput, Pen & Touch, Resetting State",
-    file: "",
+    file: "selenium-actions-composition.html",
     summary: "How Actions compiles into W3C input sequences, low-level sequences, pen and touch input, releasing stuck keys.",
     keywords: "Actions build perform, pause, Sequence, PointerInput, KeyInput, pen input, touch, release actions",
-    status: "planned"
+    status: "done",
+    date: "2026-12-01"
   },
   {
     track: "Selenium",
