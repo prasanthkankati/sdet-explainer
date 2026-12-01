@@ -1,8 +1,8 @@
-﻿# Progress Tracker (Current Version: `v5.9.16`)
+﻿# Progress Tracker (Current Version: `v5.9.17`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
-## Selenium / UI Automation Track: 60 of 93 Published (27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
+## Selenium / UI Automation Track: 61 of 93 Published (27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
 Full plan: Selenium every component every way (S1–S11), Framework design & code quality (S12–S13), Build & run (S14), Grid/Docker/parallel (S15), CI/CD (S16), Strategy & hybrid (S17). All 93 chapters are listed in `site/topics.js` (25 `done`, 68 `planned`, shown greyed in the doctree). Existing 25 pages are mapped to the new numbering and will be republished in the story format (commented program + Code details explained + all-the-ways sections).
 - **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 ✓ · 1.3 ✓ · 1.4 ✓ · 1.5 ✓ — all in story format + 30-Q banks
 - **S2 Project Setup & Structure (6):** 2.1 ✓ · 2.2 ✓ · 2.3 ✓ · 2.4 ✓ · 2.5 ✓ · 2.6 ✓ — all in story format + 30-Q banks
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-12-01 (`v5.9.17`):** Published **Selenium 9.2 JS Utility Catalogue** in the 5.1 depth standard: one program run for real (re-run by the coordinator, identical output), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-12-01 (`v5.9.16`):** Published **Selenium 8.3 Scroll** and **8.4 Actions Composition**, and republished **6.1 Navigation** and **6.6 Screenshots & PDF** in the 5.1 depth standard: each with one program run for real (Selenium 4.52.0, Chrome 158 headless; re-run by the coordinator, output identical), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied. Fixed 8.2: keyDown() accepts any single key in Selenium 4.52 (keyDown("a") and keyDown(Keys.ENTER) do not throw; keyDown("ab") throws), verified by a real run.
 - **2026-11-26 (`v5.9.15`):** Published **Selenium 7.6 StaleElementReferenceException & Thread.sleep** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-11-26 (`v5.9.14`):** Published **Selenium 7.5 Wait Utility Styles** in the 5.1 depth standard: one program run for real (Selenium 4.52.0, Chrome 158 headless), four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.

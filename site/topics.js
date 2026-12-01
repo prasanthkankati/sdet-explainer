@@ -1081,10 +1081,11 @@ const TOPICS = [
     section: "S9. JavaScript & Advanced DOM",
     order: 2,
     title: "9.2 JS Utility Catalogue: Click, Scroll, Highlight, Set Value, innerText, readyState, Remove Attribute, Open Tab, Computed Style; When JS Is a Smell",
-    file: "",
+    file: "selenium-js-utility-catalogue.html",
     summary: "The scripts every framework ends up with, their exact code, and the cases where using JS hides a real product bug.",
     keywords: "javascript click, highlight element, set value javascript, document.readyState, removeAttribute, window.open, getComputedStyle",
-    status: "planned"
+    status: "done",
+    date: "2026-12-01"
   },
   {
     track: "Selenium",
