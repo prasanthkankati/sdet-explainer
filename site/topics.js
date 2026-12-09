@@ -1291,10 +1291,11 @@ const TOPICS = [
     section: "S13. Code Quality & Collaboration",
     order: 2,
     title: "13.2 Static Analysis & Formatting: Checkstyle, SpotBugs, PMD, Spotless, EditorConfig, Pre-commit Hooks",
-    file: "",
+    file: "selenium-static-analysis.html",
     summary: "Wiring quality tools into Maven/Gradle and the IDE, and failing the build on violations.",
     keywords: "checkstyle, spotbugs, pmd, spotless, google-java-format, editorconfig, pre-commit",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
