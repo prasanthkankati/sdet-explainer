@@ -1345,10 +1345,11 @@ const TOPICS = [
     section: "S14. Build & Run",
     order: 3,
     title: "14.3 Running Tests — All Entry Points: IDE, testng.xml, Maven, Gradle, CLI java -cp, Fat JAR; Passing Browser/Env/Tags",
-    file: "",
+    file: "selenium-running-tests-entry-points.html",
     summary: "Every way a suite is started and how parameters flow from each entry point into the framework.",
     keywords: "run testng from command line, java -cp org.testng.TestNG, fat jar, maven exec, gradle test, -Dbrowser, -Denv, groups",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",

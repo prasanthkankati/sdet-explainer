@@ -1,8 +1,8 @@
-﻿# Progress Tracker (Current Version: `v5.9.36`)
+﻿# Progress Tracker (Current Version: `v5.9.37`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
-## Selenium / UI Automation Track: 80 of 93 Published (27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
+## Selenium / UI Automation Track: 81 of 93 Published (27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
 Full plan: Selenium every component every way (S1–S11), Framework design & code quality (S12–S13), Build & run (S14), Grid/Docker/parallel (S15), CI/CD (S16), Strategy & hybrid (S17). All 93 chapters are listed in `site/topics.js` (25 `done`, 68 `planned`, shown greyed in the doctree). Existing 25 pages are mapped to the new numbering and will be republished in the story format (commented program + Code details explained + all-the-ways sections).
 - **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 ✓ · 1.3 ✓ · 1.4 ✓ · 1.5 ✓ — all in story format + 30-Q banks
 - **S2 Project Setup & Structure (6):** 2.1 ✓ · 2.2 ✓ · 2.3 ✓ · 2.4 ✓ · 2.5 ✓ · 2.6 ✓ — all in story format + 30-Q banks
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-12-09 (`v5.9.37`):** Published **Selenium 14.3 Running Tests — All Entry Points** in the 5.1 depth standard: one program run for real, four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-12-09 (`v5.9.36`):** Published **Selenium 13.4 Framework as a Library** in the 5.1 depth standard: one program run for real, four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-12-09 (`v5.9.35`):** Published **Selenium 13.3 Git for Automation** in the 5.1 depth standard: one program run for real, four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-12-09 (`v5.9.34`):** Published **Selenium 13.2 Static Analysis & Formatting** in the 5.1 depth standard: one program run for real, four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.

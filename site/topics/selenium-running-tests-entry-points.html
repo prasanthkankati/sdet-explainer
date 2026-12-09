@@ -1,0 +1,1309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 14.3: Running Tests, All Entry Points: IDE, testng.xml, Maven, Gradle, CLI java -cp, Fat JAR; Passing Browser/Env/Tags</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>14.3 Running Tests, All Entry Points: IDE, testng.xml, Maven, Gradle, CLI java -cp, Fat JAR; Passing Browser/Env/Tags</h1>
+
+  <section><h2>1. Running tests in one minute</h2>
+    <p class="def">A test suite does nothing until something starts it. The thing that starts it is called the <b>entry point</b>. You can start the same tests from your editor, from a build tool, or from a plain <code>java</code> command. Each way can also hand the tests some settings, such as which browser to use.</p>
+    <p>Three words appear in every part of this chapter.</p>
+    <ul>
+      <li>A <b>suite</b> is the set of tests you want to run in one go. In TestNG it is usually written in a file called <code>testng.xml</code>.</li>
+      <li>A <b>setting</b> is a value the tests read at run time. The three most common ones are the browser (<code>chrome</code>, <code>firefox</code>, <code>edge</code>), the environment (<code>qa</code>, <code>staging</code>, <code>prod</code>) and the groups to run (<code>smoke</code>, <code>regression</code>).</li>
+      <li>A <b>group</b> is a label you put on a test, such as <code>smoke</code>. You use it to run only some tests. JUnit 5 and Cucumber call the same idea a <b>tag</b>.</li>
+    </ul>
+    <p>There are six common entry points.</p>
+    <table>
+      <tr><th>Entry point</th><th>Typical command or action</th><th>Who uses it</th></tr>
+      <tr><td>IDE (Integrated Development Environment, such as IntelliJ IDEA or Eclipse)</td><td>Click the green run icon next to a test</td><td>You, while writing a test</td></tr>
+      <tr><td>testng.xml with TestNG's own main</td><td><code>java -cp ... org.testng.TestNG testng.xml</code></td><td>Anyone with only Java and the jars</td></tr>
+      <tr><td>Your own main with the programmatic TestNG API</td><td><code>java -cp ... demo.SuiteMain --browser=firefox</code></td><td>Custom launchers and scripts. It is also what a fat JAR starts.</td></tr>
+      <tr><td>Maven</td><td><code>mvn test -Dbrowser=firefox -Dgroups=smoke</code></td><td>CI servers, most Java teams</td></tr>
+      <tr><td>Gradle</td><td><code>gradle test -Pbrowser=firefox -Pgroups=smoke</code></td><td>Teams that build with Gradle</td></tr>
+      <tr><td>Fat JAR</td><td><code>java -jar tests-all.jar --browser=firefox</code></td><td>Machines that have Java but no build tool</td></tr>
+    </table>
+    <p>A <b>launcher</b> is a small class with a <code>main</code> method that starts TestNG for you. The third row is a launcher you write yourself. The <b>programmatic API</b> is the set of normal Java methods on TestNG's classes that let your code build and run a suite.</p>
+    <p>A CI server, such as Jenkins, is not a seventh entry point. It runs one of these six commands for you. The note at the end of Section 11 explains this.</p>
+    <p>Every one of them ends the same way. A Java program starts, TestNG gets a list of tests, and the tests run. Only two things change from one entry point to the next.</p>
+    <ol>
+      <li>How the Java program is started, and how it finds the code it needs.</li>
+      <li>How your settings travel from the command into the test.</li>
+    </ol>
+    <p>The sections below explain both, starting with what happens when any Java program starts.</p>
+  </section>
+
+  <section><h2>2. Words used in this chapter</h2>
+    <ul>
+      <li><b>Entry point.</b> The command or button that starts the suite. "Running the tests from Maven" means Maven is the entry point.</li>
+      <li><b>IDE.</b> Short for Integrated Development Environment. It is the program you write code in, such as IntelliJ IDEA or Eclipse. It can also run tests.</li>
+      <li><b>Launcher.</b> A small class with a <code>main</code> method whose only job is to start TestNG. TestNG ships one, <code>org.testng.TestNG</code>. You can also write your own.</li>
+      <li><b>Build tool.</b> A program that compiles code, downloads libraries and runs tests by following a project file. Maven reads <code>pom.xml</code> (Chapter 14.1). Gradle reads <code>build.gradle</code> (Chapter 14.2).</li>
+      <li><b>Plugin.</b> A part of a build tool that does one job. In Maven, <b>Surefire</b> is the plugin that runs tests, and <b>maven-shade-plugin</b> builds fat JARs.</li>
+      <li><b>Phase.</b> Maven builds a project in fixed steps called phases. The main ones are <code>compile</code>, <code>test</code> and <code>package</code>, and they run in that order. <code>mvn test</code> runs every phase up to and including <code>test</code>. <code>mvn package</code> goes one step further and builds the jar files.</li>
+      <li><b>Goal.</b> One job of a plugin. Surefire's <code>test</code> goal runs the tests during the <code>test</code> phase. You can also run one goal directly by writing <code>plugin:goal</code>. For example, <code>mvn dependency:copy-dependencies</code> runs the <code>copy-dependencies</code> goal of the dependency plugin, without the phases.</li>
+      <li><b>System property.</b> A name and a value that live inside one JVM. You set it with <code>-Dname=value</code> and read it with <code>System.getProperty("name")</code>.</li>
+      <li><b>Environment variable.</b> A name and a value that the operating system gives to every program it starts. You set it in the shell or in the CI server, and read it with <code>System.getenv("NAME")</code>.</li>
+      <li><b>Program argument.</b> A word after the main class (or after <code>-jar file.jar</code>). It arrives in <code>main(String[] args)</code>.</li>
+      <li><b>Standard output and standard error.</b> Every program has two output streams. Normal lines go to standard output. Error and warning lines usually go to standard error. Both show up in your terminal. But a pipe (<code>|</code>) passes on only standard output, unless you add <code>2&gt;&amp;1</code> (Section 9).</li>
+      <li><b>Exit code.</b> A number a program returns to whoever started it when it ends. Zero means success. Anything else means a problem. CI servers read it to decide if a step passed (Section 7).</li>
+      <li><b>CI.</b> Continuous Integration. A server, such as Jenkins or GitHub Actions, that runs your tests automatically, for example on every code change (Chapter 16.1).</li>
+      <li><b>Fat JAR.</b> One jar file that holds your classes and every library they need. It is also called an uber JAR. You run it with <code>java -jar</code>, with no build tool and no other jars.</li>
+      <li><b>Headless.</b> A headless browser runs without a visible window. It still loads pages and runs JavaScript. CI machines usually have no screen, so the program in this chapter uses headless mode by default.</li>
+      <li><b>Artifact.</b> A file that a build produces, such as a jar. A CI server can also keep files after a job, such as the report folder, so you can download them later. Those kept files are called artifacts too.</li>
+      <li><b>Manifest.</b> The file <code>META-INF/MANIFEST.MF</code> inside a jar. Its line <code>Main-Class: demo.SuiteMain</code> tells <code>java -jar</code> which main class to start.</li>
+    </ul>
+  </section>
+
+  <section><h2>3. What every entry point does underneath</h2>
+    <p>Every entry point, even the IDE button, ends up running one <code>java</code> command. To read those commands you need six small ideas.</p>
+    <ul>
+      <li>A <b>class file</b> is what the Java compiler makes from a <code>.java</code> file. <code>CheckoutTests.java</code> becomes <code>CheckoutTests.class</code>. The compiler is the program <code>javac</code>.</li>
+      <li>The <b>JVM</b>, short for Java Virtual Machine, is the program that runs class files. You start it with the <code>java</code> command. One <code>java</code> command starts one JVM. When the program ends, the JVM ends.</li>
+      <li>A <b>jar</b> file is a zip file full of class files. Selenium, TestNG and every other library come as jar files. A jar can also hold a small text file, <code>META-INF/MANIFEST.MF</code>, that describes the jar.</li>
+      <li>The <b>classpath</b> is the list of folders and jar files where the JVM looks for classes. If a class is not on the classpath, the JVM cannot load it. You give the classpath with <code>-cp</code>.</li>
+      <li>A <b>main method</b> is the method <code>public static void main(String[] args)</code>. The JVM calls it first. A class with this method is called a <b>main class</b>.</li>
+      <li>A <b>package</b> is the folder-like name in front of a class name. <code>demo.SuiteMain</code> is the class <code>SuiteMain</code> in the package <code>demo</code>. Its class file lives at <code>demo/SuiteMain.class</code>.</li>
+    </ul>
+    <p><b>The shape of a java command.</b> Here is one command from this chapter, split into its parts.</p>
+<pre><code class="bash">java -Dbrowser=edge -cp "target/classes:target/dependency/*" org.testng.TestNG -groups regression testng.xml</code></pre>
+    <ol>
+      <li><code>java</code> starts a JVM.</li>
+      <li><code>-Dbrowser=edge</code> is a JVM option. It creates a <b>system property</b> named <code>browser</code> with the value <code>edge</code>. Section 5 explains system properties.</li>
+      <li><code>-cp "target/classes:target/dependency/*"</code> is the classpath. It has two entries, separated by a colon. <code>target/classes</code> is a folder with your compiled classes. <code>target/dependency/*</code> means every jar file in that folder. On Windows the separator is a semicolon instead of a colon. Maven creates both folders. <code>mvn compile</code> fills <code>target/classes</code>, and <code>mvn dependency:copy-dependencies</code> fills <code>target/dependency</code> (Section 8).</li>
+      <li><code>org.testng.TestNG</code> is the main class. The JVM looks for it on the classpath and calls its <code>main</code> method.</li>
+      <li><code>-groups regression testng.xml</code> are <b>program arguments</b>. The JVM does not read them. It passes them to <code>main</code> in the <code>String[] args</code> array. Here TestNG reads them.</li>
+    </ol>
+    <p><b>Order matters.</b> Everything before the main class belongs to the JVM. Everything after it belongs to the program.</p>
+    <ul>
+      <li><code>java -Dbrowser=edge -cp ... org.testng.TestNG testng.xml</code> sets the system property. The tests see <code>edge</code>.</li>
+      <li><code>java -cp ... org.testng.TestNG -Dbrowser=edge testng.xml</code> does not. The JVM never sees it. TestNG gets it as a program argument, treats it as the name of a suite file, and looks for a file called <code>-Dbrowser=edge</code>.</li>
+    </ul>
+    <p>Here is what the second command really did when this chapter was written. TestNG printed this error, followed by a stack trace. A stack trace is the list of method calls, printed under an exception, that shows where it was thrown.</p>
+<pre><code>java.io.FileNotFoundException: .../entry-points-demo/-Dbrowser=edge (No such file or directory)</code></pre>
+    <p>Then TestNG ran <code>testng.xml</code> anyway, on <code>chrome</code>. All three tests passed, and the exit code was 0. So a CI job with this mistake stays green, but it tests the wrong browser.</p>
+    <p><b>Why the star is in quotes.</b> Without quotes, the shell (the program that reads your commands, such as bash) would replace <code>*</code> with a list of file names before Java sees it. With quotes, Java receives the star itself. Java then adds every <code>.jar</code> file in that folder to the classpath. The star matches jar files only, not class files and not sub-folders.</p>
+    <p><b>The forked JVM.</b> Maven, Gradle and the IDE are Java programs themselves. They do not run your tests inside their own JVM. They start a second JVM just for the tests. Starting a second process like this is called <b>forking</b>, and the second JVM is the <b>forked JVM</b> or <b>test JVM</b>. This one fact explains most "my setting did not arrive" problems. A value must reach the test JVM, not just the build tool's JVM. Sections 5 and 11 come back to this.</p>
+  </section>
+
+  <section><h2>4. The TestNG runner, the suite file and groups</h2>
+    <p><b>The runner.</b> Your test classes have no <code>main</code> method. Something else must find the <code>@Test</code> methods and call them. That something is the <b>test runner</b>. For TestNG it is the class <code>org.testng.TestNG</code>. It has a <code>main</code> method, so you can start it with <code>java</code>. It also has normal Java methods, so your own code can create and run it. Maven, Gradle and the IDE all create this same class in the end.</p>
+    <p><b>The suite file.</b> <code>testng.xml</code> tells the runner what to run. It is written in <b>XML</b>, a text format made of tags in angle brackets, like HTML. A tag such as <code>&lt;suite&gt;</code> opens an element, and <code>&lt;/suite&gt;</code> closes it. A tag ending in <code>/&gt;</code>, such as <code>&lt;class name="demo.CheckoutTests"/&gt;</code>, opens and closes in one go. <code>name="..."</code> is an attribute, which is extra information inside the tag. Text between <code>&lt;!--</code> and <code>--&gt;</code> is a comment.</p>
+    <p>The file in this chapter has four kinds of element.</p>
+    <ul>
+      <li><code>&lt;suite&gt;</code> is the whole run. It has a name, which appears in reports.</li>
+      <li><code>&lt;parameter&gt;</code> is a name and a value. A test method can ask for it by name with <code>@Parameters</code>. A parameter inside <code>&lt;suite&gt;</code> is seen by every test. A parameter inside a <code>&lt;test&gt;</code> is seen only there, and it wins over a suite parameter with the same name.</li>
+      <li><code>&lt;test&gt;</code> is one block of the run. A suite can have many. Each one has its own name and its own list of classes. Do not confuse it with a <code>@Test</code> method.</li>
+      <li><code>&lt;class&gt;</code> names one test class with its full name, package included.</li>
+    </ul>
+    <p>Chapter 2.6 covers the full TestNG file. This chapter only needs these four elements.</p>
+    <p><b>Groups.</b> You add a test to one or more groups in the annotation, for example <code>@Test(groups = "smoke")</code> or <code>@Test(groups = {"smoke", "regression"})</code>. Then you tell the runner which groups to <b>include</b>. Only tests in at least one included group run. If you include no group at all, there is no filter, and every test runs. You can also <b>exclude</b> groups. An excluded group never runs, even if it is also included.</p>
+    <p><b>The setup trap with groups.</b> Setup methods such as <code>@BeforeClass</code> are filtered by groups too. If you run only <code>smoke</code>, a <code>@BeforeClass</code> that is in no group is skipped. Your tests then run without their setup, and usually fail with a <code>NullPointerException</code> on the driver. The fix is <code>@BeforeClass(alwaysRun = true)</code>. It means "run this setup no matter which groups are selected". The program in Section 8 uses it.</p>
+    <p><b>Where groups are chosen, by entry point.</b></p>
+    <table>
+      <tr><th>Entry point</th><th>How you choose groups</th></tr>
+      <tr><td>testng.xml</td><td><code>&lt;groups&gt;&lt;run&gt;&lt;include name="smoke"/&gt;&lt;/run&gt;&lt;/groups&gt;</code> inside a <code>&lt;test&gt;</code></td></tr>
+      <tr><td>TestNG's own main</td><td><code>-groups smoke</code> and <code>-excludegroups slow</code></td></tr>
+      <tr><td>Programmatic API</td><td><code>xmlTest.setIncludedGroups(...)</code> or <code>testng.setGroups("smoke")</code></td></tr>
+      <tr><td>Maven</td><td><code>-Dgroups=smoke</code> and <code>-DexcludedGroups=slow</code></td></tr>
+      <tr><td>Gradle</td><td><code>includeGroups</code> and <code>excludeGroups</code> inside <code>useTestNG { }</code> in <code>build.gradle</code> (Section 11.5)</td></tr>
+      <tr><td>IDE</td><td>The run configuration has a "Group" choice</td></tr>
+    </table>
+  </section>
+
+  <section><h2>5. The four channels that carry a value into a test</h2>
+    <p>Say you want the same tests to run on Firefox today and on Chrome tomorrow. You do not want to edit code for that. You want to pass <code>firefox</code> from outside. There are exactly four channels that can carry a value from outside into a running test.</p>
+    <ol>
+      <li>A system property</li>
+      <li>An environment variable</li>
+      <li>A <code>&lt;parameter&gt;</code> in the suite file</li>
+      <li>A program argument</li>
+    </ol>
+    <p>A config file, such as <code>config-staging.properties</code>, is not a fifth channel. One of the four channels still has to say which file to load. Chapter 12.4 covers config files.</p>
+
+    <h3>5.1 System property</h3>
+    <p><b>What it is.</b> Every JVM keeps a table of names and values called the system properties. Java fills some of them itself, such as <code>java.version</code> and <code>user.dir</code>, the folder the program was started in. You can add your own.</p>
+    <p><b>How to set and read it.</b></p>
+<pre><code class="bash">java -Dbrowser=firefox -cp ... org.testng.TestNG testng.xml</code></pre>
+<pre><code>String browser = System.getProperty("browser");          // "firefox", or null if not set
+String browser2 = System.getProperty("browser", "chrome"); // "chrome" when not set</code></pre>
+    <p><b>Its limit.</b> A system property lives only in the JVM where it was set. Maven passes the <code>-D</code> values you type to the test JVM it forks, as Section 8 proves. Gradle does not do this by default. You must forward each value in <code>build.gradle</code> (Section 11.5).</p>
+    <p><b>Why it is the most used channel.</b> Every entry point supports it, it needs no code beyond one method call, and it does not depend on the operating system.</p>
+
+    <h3>5.2 Environment variable</h3>
+    <p><b>What it is.</b> When the operating system starts a program, it gives the program a copy of a table of names and values. That table is the environment. A child process, such as the forked test JVM, gets a copy of its parent's environment. So environment variables pass through Maven and Gradle to the test JVM without any setup.</p>
+    <p><b>How to set and read it.</b> In bash, you write <code>NAME=value</code> in front of a command. The variable then exists only for that one command.</p>
+<pre><code class="bash">TEST_ENV=staging mvn test          # only for this command
+export TEST_ENV=staging            # for every later command in this shell</code></pre>
+<pre><code>String env = System.getenv("TEST_ENV");   // "staging", or null if not set</code></pre>
+    <p><b>Why the names in this chapter start with TEST_.</b> Short names clash with names the system already uses. <code>ENV</code> is a real example. Some shells read a variable called <code>ENV</code> to find a start-up file. A prefix such as <code>TEST_</code> keeps your names apart.</p>
+    <p><b>When to use it.</b> CI servers set environment variables easily, and they are the safe way to pass secrets such as passwords. A secret typed as <code>-Dpassword=...</code> is part of the command, so it can show up in build logs. It also shows up in the process list. That is the list of running programs, with their full commands, that tools such as <code>ps</code> on Linux and macOS show to anyone logged in to the machine.</p>
+
+    <h3>5.3 A parameter in testng.xml</h3>
+    <p><b>What it is.</b> A fixed value written in the suite file, for example <code>&lt;parameter name="browser" value="chrome"/&gt;</code>. A test method receives it through <code>@Parameters</code>.</p>
+<pre><code>@Parameters({"browser", "env"})
+@BeforeClass(alwaysRun = true)
+public void readSettings(@Optional("") String xmlBrowser, @Optional("") String xmlEnv) { ... }</code></pre>
+    <ul>
+      <li><code>@Parameters({"browser", "env"})</code> says "fill my first argument with the parameter <code>browser</code> and my second with <code>env</code>".</li>
+      <li><code>@Optional("")</code> gives a value to use when the parameter does not exist. Without it, a missing parameter is an error (Section 14).</li>
+    </ul>
+    <p><b>Its limit.</b> The value is written in a file. To change it, you edit the file or keep several files. And when you run a class directly from the IDE, without the suite file, there are no parameters at all. So treat suite parameters as defaults, not as the way to switch browsers.</p>
+
+    <h3>5.4 Program argument</h3>
+    <p><b>What it is.</b> Words after the main class, such as <code>--browser=firefox</code>. They arrive in <code>main(String[] args)</code>, and only your own main method can read them. The <code>--name=value</code> form is a common habit, not a Java rule. Your code decides the format.</p>
+    <p><b>Its limit.</b> Maven and Gradle start TestNG for you, so you cannot add program arguments there. This channel works only where you own the main method. That means your own main with the programmatic API, and the fat JAR. The program in Section 8 turns each argument into a system property right away. After that, the tests read every value in the same way.</p>
+
+    <h3>5.5 What the env value changes</h3>
+    <p>A browser name picks an options class. An environment name picks <b>which copy of the application</b> the tests talk to. Most companies run several copies of the same site. A qa copy is for testers. A staging copy is set up like production. Production is the real site. Each copy has its own address, its own test users and its own database.</p>
+    <p>So the env value usually picks one of these two things.</p>
+    <ul>
+      <li>The <b>base URL</b>. That is the start of every address the tests open, such as <code>https://staging.shop.example</code>.</li>
+      <li>A config file, such as <code>config-staging.properties</code>, that holds the base URL, user names and timeouts for that copy (Chapter 12.4).</li>
+    </ul>
+    <p>The program in Section 8 keeps it simple. It builds the base URL from the env value and prints it on the <code>baseUrl</code> line. <code>shop.example</code> is a made-up address. Names that end in <code>.example</code> are reserved for examples and never point to a real site.</p>
+  </section>
+
+  <section><h2>6. Which value wins (precedence)</h2>
+    <p>A value can arrive through more than one channel at once. For example, <code>testng.xml</code> says <code>chrome</code> and the command says <code>-Dbrowser=firefox</code>. Your framework must decide which one wins. This order is called <b>precedence</b>. Java and TestNG do not decide it for you. You write it once, in one class.</p>
+    <p>The program in Section 8 uses this order. The first value that is not empty wins.</p>
+    <ol>
+      <li>System property, for example <code>-Dbrowser=firefox</code></li>
+      <li>Environment variable, for example <code>TEST_BROWSER=firefox</code></li>
+      <li>Parameter in <code>testng.xml</code></li>
+      <li>Default written in code</li>
+    </ol>
+    <p><b>Why this order.</b> The more specific and short-lived a value is, the higher it ranks.</p>
+    <ul>
+      <li>A <code>-D</code> value is typed for one run, so it ranks first.</li>
+      <li>An environment variable is usually set for a whole CI job or machine, so it comes next.</li>
+      <li>The suite file is shared by everyone, so it is only a default.</li>
+      <li>The code default makes the tests run even with no settings at all.</li>
+    </ul>
+    <p><b>The trap with one browser per &lt;test&gt;.</b> A cross-browser suite file often has three <code>&lt;test&gt;</code> blocks. Each one sets its own <code>browser</code> parameter, such as <code>chrome</code>, <code>firefox</code> and <code>edge</code>. With the order above, one <code>-Dbrowser=chrome</code> from CI beats all three. Every block then runs on Chrome, and nothing warns you. There are two fixes.</p>
+    <ol>
+      <li>Do not pass <code>-Dbrowser</code> to a suite file that already sets a browser in each <code>&lt;test&gt;</code>.</li>
+      <li>Let a value written inside the <code>&lt;test&gt;</code> win. In the setup method, read it first, before the system property.</li>
+    </ol>
+<pre><code>String perTest = context.getCurrentXmlTest().getLocalParameters().get("browser");
+// perTest is the value written inside this &lt;test&gt;, or null if only &lt;suite&gt; sets it</code></pre>
+    <ul>
+      <li><code>context</code> is an <code>ITestContext</code> object. TestNG passes it to a setup method that asks for it. It describes the <code>&lt;test&gt;</code> block that is running (Section 9).</li>
+      <li><code>getCurrentXmlTest()</code> returns that <code>&lt;test&gt;</code> block as an <code>XmlTest</code> object.</li>
+      <li><code>getLocalParameters()</code> returns only the parameters written inside that block, as a map from name to value. Parameters written at <code>&lt;suite&gt;</code> level are not in it.</li>
+    </ul>
+    <p><b>Print what won, and where it came from.</b> When a CI run uses the wrong browser, the first question is "where did this value come from?". The program prints the source next to every value, for example <code>edge (from system property browser)</code>. Section 8 shows this for every entry point. Do the same in your framework's start-up log.</p>
+  </section>
+
+  <section><h2>7. Exit codes, and how CI knows the result</h2>
+    <p>A CI server does not read your test report to decide if a step passed. It looks only at the exit code of the command.</p>
+    <ul>
+      <li>Exit code 0 means the step passed, and the pipeline goes on.</li>
+      <li>Any other exit code means the step failed, and the pipeline goes red.</li>
+    </ul>
+    <p>In bash, <code>$?</code> holds the exit code of the last command. <code>echo $?</code> prints it.</p>
+    <p><b>What each entry point returns.</b></p>
+    <ul>
+      <li><b>TestNG's own main</b> adds up fixed numbers, one for each kind of problem.
+        <ul>
+          <li>It adds 1 if any test failed, or if any setup or teardown method failed.</li>
+          <li>It adds 2 if any test was skipped.</li>
+          <li>It adds 8 if no test ran at all.</li>
+          <li>It adds 4 only in a rare case. That is a test that uses TestNG's <code>successPercentage</code> setting and failed some of its runs.</li>
+        </ul>
+        0 means every test passed. Because the numbers are 1, 2, 4 and 8, every total can be split back into its parts. For example, 3 can only be 1 + 2, a failure and a skip.</li>
+      <li><b>Maven</b> returns 1 for <code>BUILD FAILURE</code> and 0 for <code>BUILD SUCCESS</code>. Surefire turns a failed test, or a failed setup method, into <code>BUILD FAILURE</code>. Skipped tests alone do not fail the build.</li>
+      <li><b>Gradle</b> also returns a non-zero code when a test fails. The failed test fails the <code>test</code> task, and a failed task fails the whole build.</li>
+      <li><b>Your own main</b> returns whatever you pass to <code>System.exit(...)</code>. If you forget it, Java returns 0 even when every test failed. The program in Section 8 calls <code>System.exit(testng.getStatus())</code> for this reason.</li>
+    </ul>
+    <p><b>Why 1 can appear with "Failures: 0".</b> A setup method is a method such as <code>@BeforeClass</code> that prepares the tests. TestNG calls setup and teardown methods <b>configuration methods</b>. The "Failures" count in TestNG's summary counts only test methods. But the exit code adds 1 for a failed configuration method too. Run 5 in Section 8 shows exactly this. It says <code>Failures: 0</code>, yet the exit code is 3.</p>
+    <p><b>Decide what a skip means for CI.</b> A test can throw <code>SkipException</code> to tell TestNG "skip me", for example when a feature is switched off. One skipped test makes TestNG's main, or your own launcher, return 2. CI then goes red, even though no test failed. Maven acts differently, because skipped tests alone give <code>BUILD SUCCESS</code>. Pick one rule for your team and write it down. If skips should not fail the job, your launcher can turn status 2 into 0.</p>
+<pre><code>int status = testng.getStatus();
+System.exit(status == 2 ? 0 : status);   // only skips: pass. Anything else: keep the code</code></pre>
+    <p><code>a ? b : c</code> is Java's conditional operator. It gives <code>b</code> when <code>a</code> is true, and <code>c</code> otherwise.</p>
+    <p><b>Zero tests is not a pass.</b> If a group name is misspelled, the runner may run nothing and still report success. Section 14 shows this with Maven, and Section 13 shows how to guard against it.</p>
+  </section>
+
+  <section><h2>8. A complete program</h2>
+    <p>The project below is one tiny TestNG suite with three tests. A shell script runs it six times. It uses three entry points. They are TestNG's own main, our own main, and Maven. Each run prints the browser, environment and groups that reached the test, and where each value came from.</p>
+    <p>No browser is started. The program only builds the options object that a browser would get, so the output is the same on every machine. It needs JDK 17 or newer and Maven 3.9 or newer.</p>
+    <p>The project has these files.</p>
+<pre><code>entry-points-demo/
+  pom.xml                              Maven project: libraries, Surefire, maven-shade-plugin
+  build.gradle                         The same project for Gradle
+  testng.xml                           The suite file
+  testng-smoke.xml                     A second suite file that runs only the smoke group
+  run-all.sh                           Runs the suite six times, through three entry points
+  src/main/java/demo/
+    RunSettings.java                   Decides each setting's value and where it came from
+    BrowserOptionsFactory.java         Turns a browser name into Selenium options
+    CheckoutTests.java                 The three tests
+    SuiteMain.java                     Our own main: programmatic API and fat JAR entry point</code></pre>
+    <p><b>Why the tests are in src/main/java.</b> Normally tests live in <code>src/test/java</code>. But Maven never puts <code>src/test</code> classes into a jar. This project builds a fat JAR that must contain the tests, so the tests live in <code>src/main/java</code>. Section 11.6 explains the choice and its cost.</p>
+<pre data-file="pom.xml" data-run="running-tests-entry-points"><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!-- Block 1: who this project is (Chapter 2.2). --&gt;
+&lt;project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+  &lt;groupId&gt;com.example.qa&lt;/groupId&gt;
+  &lt;artifactId&gt;entry-points-demo&lt;/artifactId&gt;
+  &lt;version&gt;1.0.0&lt;/version&gt;
+
+  &lt;properties&gt;
+    &lt;maven.compiler.release&gt;17&lt;/maven.compiler.release&gt;
+    &lt;project.build.sourceEncoding&gt;UTF-8&lt;/project.build.sourceEncoding&gt;
+    &lt;!-- The default suite file. Override it per run: mvn test -DsuiteXmlFile=testng-smoke.xml --&gt;
+    &lt;suiteXmlFile&gt;testng.xml&lt;/suiteXmlFile&gt;
+  &lt;/properties&gt;
+
+  &lt;!--
+    Block 2: libraries. No &lt;scope&gt;test&lt;/scope&gt;: the tests live in src/main/java,
+    so they and their libraries can go into the fat JAR (Block 4).
+  --&gt;
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+      &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+      &lt;version&gt;4.52.0&lt;/version&gt;
+    &lt;/dependency&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.testng&lt;/groupId&gt;
+      &lt;artifactId&gt;testng&lt;/artifactId&gt;
+      &lt;version&gt;7.10.2&lt;/version&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+
+  &lt;build&gt;
+    &lt;plugins&gt;
+      &lt;!--
+        Block 3: Surefire runs the suite file in the "test" phase.
+        Because suiteXmlFiles is set, Surefire does not look for test classes by name.
+        TestNG reads the suite file and loads the classes it names.
+        ${suiteXmlFile} is the property from Block 1, so the command line can pick another file.
+        -Dbrowser=... on the mvn command line is copied into the test JVM as a system property.
+        -Dgroups=... is read by Surefire itself and handed to TestNG as the group filter.
+      --&gt;
+      &lt;plugin&gt;
+        &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+        &lt;artifactId&gt;maven-surefire-plugin&lt;/artifactId&gt;
+        &lt;version&gt;3.5.2&lt;/version&gt;
+        &lt;configuration&gt;
+          &lt;suiteXmlFiles&gt;
+            &lt;suiteXmlFile&gt;${suiteXmlFile}&lt;/suiteXmlFile&gt;
+          &lt;/suiteXmlFiles&gt;
+        &lt;/configuration&gt;
+      &lt;/plugin&gt;
+
+      &lt;!--
+        Block 4: maven-shade-plugin builds the fat JAR in the "package" phase.
+        It unpacks our classes and every library into ONE jar file.
+      --&gt;
+      &lt;plugin&gt;
+        &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+        &lt;artifactId&gt;maven-shade-plugin&lt;/artifactId&gt;
+        &lt;version&gt;3.6.0&lt;/version&gt;
+        &lt;executions&gt;
+          &lt;execution&gt;
+            &lt;phase&gt;package&lt;/phase&gt;
+            &lt;goals&gt;
+              &lt;goal&gt;shade&lt;/goal&gt;
+            &lt;/goals&gt;
+            &lt;configuration&gt;
+              &lt;!-- Keep the normal jar and add a second one named ...-all.jar --&gt;
+              &lt;shadedArtifactAttached&gt;true&lt;/shadedArtifactAttached&gt;
+              &lt;shadedClassifierName&gt;all&lt;/shadedClassifierName&gt;
+              &lt;transformers&gt;
+                &lt;!-- Writes Main-Class: demo.SuiteMain into META-INF/MANIFEST.MF, so java -jar knows where to start --&gt;
+                &lt;transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer"&gt;
+                  &lt;mainClass&gt;demo.SuiteMain&lt;/mainClass&gt;
+                &lt;/transformer&gt;
+                &lt;!-- Merges the META-INF/services files of all libraries instead of keeping only one --&gt;
+                &lt;transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/&gt;
+              &lt;/transformers&gt;
+              &lt;filters&gt;
+                &lt;!-- Drops signature files of signed libraries; a merged jar cannot keep valid signatures --&gt;
+                &lt;filter&gt;
+                  &lt;artifact&gt;*:*&lt;/artifact&gt;
+                  &lt;excludes&gt;
+                    &lt;exclude&gt;META-INF/*.SF&lt;/exclude&gt;
+                    &lt;exclude&gt;META-INF/*.DSA&lt;/exclude&gt;
+                    &lt;exclude&gt;META-INF/*.RSA&lt;/exclude&gt;
+                  &lt;/excludes&gt;
+                &lt;/filter&gt;
+              &lt;/filters&gt;
+            &lt;/configuration&gt;
+          &lt;/execution&gt;
+        &lt;/executions&gt;
+      &lt;/plugin&gt;
+    &lt;/plugins&gt;
+  &lt;/build&gt;
+&lt;/project&gt;</code></pre>
+<pre data-file="testng.xml" data-run="running-tests-entry-points"><code>&lt;!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd"&gt;
+&lt;!-- The suite file. TestNG reads it when you pass it to org.testng.TestNG,
+     to Surefire (suiteXmlFiles) or to Gradle (useTestNG { suites ... }). --&gt;
+&lt;suite name="Shop suite"&gt;
+  &lt;!-- Values the tests receive through @Parameters. Only the default in code is weaker:
+       a system property (-D) and an environment variable both win over them. --&gt;
+  &lt;parameter name="browser" value="chrome"/&gt;
+  &lt;parameter name="env" value="qa"/&gt;
+
+  &lt;test name="Checkout"&gt;
+    &lt;classes&gt;
+      &lt;class name="demo.CheckoutTests"/&gt;
+    &lt;/classes&gt;
+  &lt;/test&gt;
+&lt;/suite&gt;</code></pre>
+<pre data-file="testng-smoke.xml" data-run="running-tests-entry-points"><code>&lt;!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd"&gt;
+&lt;!-- A second suite file: the same class, but only the smoke group.
+     Pick it with: mvn test -DsuiteXmlFile=testng-smoke.xml --&gt;
+&lt;suite name="Smoke suite"&gt;
+  &lt;parameter name="browser" value="chrome"/&gt;
+  &lt;parameter name="env" value="qa"/&gt;
+
+  &lt;test name="Checkout smoke"&gt;
+    &lt;groups&gt;
+      &lt;run&gt;
+        &lt;include name="smoke"/&gt;
+      &lt;/run&gt;
+    &lt;/groups&gt;
+    &lt;classes&gt;
+      &lt;class name="demo.CheckoutTests"/&gt;
+    &lt;/classes&gt;
+  &lt;/test&gt;
+&lt;/suite&gt;</code></pre>
+<pre data-file="src/main/java/demo/RunSettings.java" data-run="running-tests-entry-points"><code>package demo;
+
+/*
+ * Block 1: RunSettings decides the final value of one setting, such as "browser".
+ * It looks in four places, in this order, and the first non-empty value wins:
+ *   1. a Java system property      (java -Dbrowser=firefox ..., mvn test -Dbrowser=firefox)
+ *   2. an environment variable     (TEST_BROWSER=firefox, set by the shell or the CI server)
+ *   3. a &lt;parameter&gt; in testng.xml (passed in by TestNG)
+ *   4. a default written in code
+ * It also remembers WHERE the value came from, so the test can print it.
+ */
+public final class RunSettings {
+
+    /* Block 2: a record is a small class that only holds data (Java 16+). */
+    public record Setting(String value, String source) {
+        @Override
+        public String toString() {
+            return value + " (from " + source + ")";
+        }
+    }
+
+    private RunSettings() {
+        // Only static methods. Nobody needs an object of this class.
+    }
+
+    /* Block 3: the lookup itself. */
+    public static Setting resolve(String key, String xmlValue, String defaultValue) {
+        String fromSystem = System.getProperty(key);
+        if (hasText(fromSystem)) {
+            return new Setting(fromSystem, "system property " + key);
+        }
+        String envName = "TEST_" + key.toUpperCase();
+        String fromEnv = System.getenv(envName);
+        if (hasText(fromEnv)) {
+            return new Setting(fromEnv, "environment variable " + envName);
+        }
+        if (hasText(xmlValue)) {
+            return new Setting(xmlValue, "testng.xml");
+        }
+        return new Setting(defaultValue, "default in code");
+    }
+
+    private static boolean hasText(String s) {
+        return s != null &amp;&amp; !s.isBlank();
+    }
+}</code></pre>
+<pre data-file="src/main/java/demo/BrowserOptionsFactory.java" data-run="running-tests-entry-points"><code>package demo;
+
+import org.openqa.selenium.MutableCapabilities;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.edge.EdgeOptions;
+import org.openqa.selenium.firefox.FirefoxOptions;
+
+/*
+ * Block 1: turns the browser NAME (a plain string that arrived from the command line)
+ * into a Selenium options object. A real framework passes this object to
+ * new ChromeDriver(options) or to new RemoteWebDriver(gridUrl, options) (Chapters 3.2, 3.6).
+ * This demo stops here and does not start a browser, so it runs the same on every machine.
+ */
+public final class BrowserOptionsFactory {
+
+    private BrowserOptionsFactory() {
+    }
+
+    public static MutableCapabilities optionsFor(String browser, boolean headless) {
+        /* Block 2: a switch on the lower-case name. An unknown name fails fast with a clear message. */
+        switch (browser.toLowerCase()) {
+            case "chrome": {
+                ChromeOptions o = new ChromeOptions();
+                if (headless) {
+                    o.addArguments("--headless=new");
+                }
+                return o;
+            }
+            case "firefox": {
+                FirefoxOptions o = new FirefoxOptions();
+                if (headless) {
+                    o.addArguments("-headless");
+                }
+                return o;
+            }
+            case "edge": {
+                EdgeOptions o = new EdgeOptions();
+                if (headless) {
+                    o.addArguments("--headless=new");
+                }
+                return o;
+            }
+            default:
+                throw new IllegalArgumentException(
+                        "Unknown browser '" + browser + "'. Use chrome, firefox or edge.");
+        }
+    }
+}</code></pre>
+<pre data-file="src/main/java/demo/CheckoutTests.java" data-run="running-tests-entry-points"><code>package demo;
+
+import org.openqa.selenium.MutableCapabilities;
+import org.testng.ITestContext;
+import org.testng.annotations.BeforeClass;
+import org.testng.annotations.Optional;
+import org.testng.annotations.Parameters;
+import org.testng.annotations.Test;
+
+import java.util.Arrays;
+
+/*
+ * The tiny suite: three tests in two groups.
+ * Every entry point in this chapter runs THIS class. Only the way it is started changes.
+ */
+public class CheckoutTests {
+
+    /*
+     * Block 1: runs once before the tests of this class.
+     * @Parameters asks TestNG for the &lt;parameter&gt; values named "browser" and "env".
+     * @Optional("") gives an empty string when no testng.xml value exists, instead of failing.
+     * alwaysRun = true makes it run even when only some groups are selected.
+     * ITestContext is filled in by TestNG: it describes the &lt;test&gt; that is running.
+     */
+    @Parameters({"browser", "env"})
+    @BeforeClass(alwaysRun = true)
+    public void readSettings(@Optional("") String xmlBrowser,
+                             @Optional("") String xmlEnv,
+                             ITestContext context) {
+        RunSettings.Setting browser = RunSettings.resolve("browser", xmlBrowser, "chrome");
+        RunSettings.Setting env = RunSettings.resolve("env", xmlEnv, "qa");
+        RunSettings.Setting headless = RunSettings.resolve("headless", "", "true");
+
+        /*
+         * Block 2: use the settings.
+         * env picks the address of the site under test. A real framework loads
+         * config-&lt;env&gt;.properties here instead (Chapter 12.4).
+         * headless = true means the browser would run with no visible window.
+         */
+        String baseUrl = "https://" + env.value() + ".shop.example";
+        MutableCapabilities options =
+                BrowserOptionsFactory.optionsFor(browser.value(), Boolean.parseBoolean(headless.value()));
+
+        System.out.println("  browser  = " + browser);
+        System.out.println("  env      = " + env);
+        System.out.println("  baseUrl  = " + baseUrl);
+        System.out.println("  headless = " + headless);
+        System.out.println("  groups   = " + Arrays.toString(context.getIncludedGroups()));
+        System.out.println("  options  = " + options.getClass().getSimpleName()
+                + ", browserName=" + options.getBrowserName());
+    }
+
+    /* Block 3: the tests. Each one prints its name and groups to prove it ran. */
+    @Test(groups = "smoke")
+    public void loginWorks() {
+        System.out.println("  ran: loginWorks       [smoke]");
+    }
+
+    @Test(groups = "regression")
+    public void couponApplies() {
+        System.out.println("  ran: couponApplies    [regression]");
+    }
+
+    @Test(groups = {"smoke", "regression"})
+    public void cartTotalIsRight() {
+        System.out.println("  ran: cartTotalIsRight [smoke, regression]");
+    }
+}</code></pre>
+<pre data-file="src/main/java/demo/SuiteMain.java" data-run="running-tests-entry-points"><code>package demo;
+
+import org.testng.TestNG;
+import org.testng.xml.XmlClass;
+import org.testng.xml.XmlSuite;
+import org.testng.xml.XmlTest;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+/*
+ * Our own main method. It is the entry point of the fat JAR (java -jar ...),
+ * and it can also be started with java -cp ... demo.SuiteMain.
+ * It uses the TestNG programmatic API: the suite is built in Java instead of read from testng.xml.
+ */
+public final class SuiteMain {
+
+    public static void main(String[] args) {
+        /* Block 1: turn every --name=value argument into a system property. */
+        for (String arg : args) {
+            if (!arg.startsWith("--") || !arg.contains("=")) {
+                throw new IllegalArgumentException("Use --name=value, got: " + arg);
+            }
+            String[] pair = arg.substring(2).split("=", 2);
+            System.setProperty(pair[0], pair[1]);
+        }
+
+        /* Block 2: the same suite as testng.xml, built with objects. */
+        XmlSuite suite = new XmlSuite();
+        suite.setName("Shop suite");
+        suite.setParameters(Map.of("browser", "chrome", "env", "qa"));
+
+        XmlTest test = new XmlTest(suite);
+        test.setName("Checkout");
+        test.setXmlClasses(List.of(new XmlClass(CheckoutTests.class)));
+
+        /* Block 3: groups. "smoke,regression" becomes the list [smoke, regression]. */
+        String groups = System.getProperty("groups");
+        if (groups != null &amp;&amp; !groups.isBlank()) {
+            test.setIncludedGroups(Arrays.asList(groups.split(",")));
+        }
+
+        /* Block 4: run it, then exit with TestNG's status. 0 means every test passed. */
+        TestNG testng = new TestNG();
+        testng.setXmlSuites(List.of(suite));
+        testng.setOutputDirectory("target/testng-from-main");
+        testng.run();
+        System.exit(testng.getStatus());
+    }
+}</code></pre>
+<pre data-file="run-all.sh" data-run="running-tests-entry-points"><code class="bash">#!/usr/bin/env bash
+# Runs the same tiny suite through several entry points and prints what reached the test.
+# Run it from the project folder:  ./run-all.sh
+# Needs: JDK 17+, Maven 3.9+. No browser is started.
+
+# Treat a misspelled (unset) variable as an error. There is no "set -e" on purpose:
+# Run 5 fails on purpose, and the script must go on to print its exit code.
+set -u
+
+# Keep only the lines this chapter talks about: the lines our test prints (they start
+# with two spaces), TestNG's own summary lines and Surefire's final count.
+# Every command below ends with 2&gt;&amp;1, so error lines also pass through this filter.
+# The filter drops them too: here they are only Maven [INFO] logs, blank lines,
+# banners and three SLF4J warnings (Section 14). Remove "| keep" to see everything.
+keep() {
+  grep -E '^  |^Total tests run|^Configuration Failures|^\[INFO\] Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+$'
+}
+
+# Step 0: compile, and copy every library jar into target/dependency/ for java -cp.
+# Its log is not needed, so it goes to /dev/null. If the build fails, stop here.
+if ! mvn -q compile dependency:copy-dependencies &gt; /dev/null 2&gt;&amp;1; then
+  echo "Build failed. Run: mvn compile dependency:copy-dependencies   to see why."
+  exit 1
+fi
+
+CP="target/classes:target/dependency/*"
+
+echo "=== Run 1: java -cp ... org.testng.TestNG testng.xml"
+java -cp "$CP" org.testng.TestNG testng.xml 2&gt;&amp;1 | keep
+
+echo "=== Run 2: TEST_ENV=staging java -Dbrowser=edge -cp ... org.testng.TestNG -groups regression testng.xml"
+TEST_ENV=staging java -Dbrowser=edge -cp "$CP" org.testng.TestNG -groups regression testng.xml 2&gt;&amp;1 | keep
+
+echo "=== Run 3: java -cp ... demo.SuiteMain --browser=firefox --env=prod --groups=smoke"
+java -cp "$CP" demo.SuiteMain --browser=firefox --env=prod --groups=smoke 2&gt;&amp;1 | keep
+
+echo "=== Run 4: mvn test -Dbrowser=firefox -Denv=staging -Dgroups=smoke"
+mvn test -Dbrowser=firefox -Denv=staging -Dgroups=smoke 2&gt;&amp;1 | keep
+
+echo "=== Run 5: java -Dbrowser=safari -cp ... org.testng.TestNG testng.xml"
+java -Dbrowser=safari -cp "$CP" org.testng.TestNG testng.xml 2&gt;&amp;1 | keep
+# PIPESTATUS[0] is the exit code of the first command in the pipe (java), not of grep.
+echo "  exit code: ${PIPESTATUS[0]}"
+# TestNG wrote the reason into its XML report in test-output/.
+echo "  reason in test-output/testng-results.xml: $(grep -o "Unknown browser[^]]*" test-output/testng-results.xml | head -1)"
+
+echo "=== Run 6: mvn test -DsuiteXmlFile=testng-smoke.xml -Denv=staging"
+mvn test -DsuiteXmlFile=testng-smoke.xml -Denv=staging 2&gt;&amp;1 | keep</code></pre>
+<pre data-file="build.gradle" data-run="running-tests-entry-points"><code>// build.gradle: the same project for Gradle (Chapter 2.3). Not run in this chapter: Gradle is not installed here.
+// Block 1: the java plugin adds the compileJava, test and jar tasks.
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+}
+
+// Block 2: the same two libraries as pom.xml. "implementation" = needed to compile and run main code.
+dependencies {
+    implementation 'org.seleniumhq.selenium:selenium-java:4.52.0'
+    implementation 'org.testng:testng:7.10.2'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+// Block 3: the test task. Gradle runs tests in a separate JVM (the "test worker").
+tasks.named('test') {
+    // The tests live in src/main, so look for test classes there.
+    // Without this line Gradle finds no test classes, prints NO-SOURCE and runs nothing.
+    testClassesDirs = sourceSets.main.output.classesDirs
+
+    useTestNG {
+        // Run a suite file instead of scanning test classes.
+        // gradle test -PsuiteXmlFile=testng-smoke.xml picks another file.
+        suites(project.findProperty('suiteXmlFile') ?: 'testng.xml')
+        // gradle test -Pgroups=smoke  -&gt;  only the smoke group.
+        def groups = project.findProperty('groups')
+        if (groups) {
+            includeGroups(*groups.toString().split(','))
+        }
+    }
+
+    // Block 4: copy browser/env/headless into the test JVM.
+    // Without these lines, -Pbrowser=... or -Dbrowser=... stays in the Gradle JVM and the test sees nothing.
+    ['browser', 'env', 'headless'].each { key -&gt;
+        def value = project.findProperty(key) ?: System.getProperty(key)
+        if (value != null) {
+            systemProperty key, value
+        }
+    }
+
+    // Block 5: show System.out of the tests in the console (Gradle hides it by default).
+    testLogging {
+        showStandardStreams = true
+    }
+}</code></pre>
+    <p>Run it from the project folder.</p>
+<pre><code class="bash">chmod +x run-all.sh
+./run-all.sh</code></pre>
+    <p><code>chmod +x</code> marks the script as a program you may run. You need it once.</p>
+    <p><b>About the filter.</b> Every command in the script ends with <code>2&gt;&amp;1 | keep</code>. So both standard output and standard error go through the <code>keep</code> filter. On this machine, standard error held only start-up warnings, such as the three SLF4J lines in Section 14. The filter also drops Maven's log lines and TestNG's banner lines. Remove <code>| keep</code> from a line to see everything that command prints.</p>
+    <p>What it prints:</p>
+<pre data-output="running-tests-entry-points" data-main="run-all.sh"><code class="bash">=== Run 1: java -cp ... org.testng.TestNG testng.xml
+  browser  = chrome (from testng.xml)
+  env      = qa (from testng.xml)
+  baseUrl  = https://qa.shop.example
+  headless = true (from default in code)
+  groups   = []
+  options  = ChromeOptions, browserName=chrome
+  ran: cartTotalIsRight [smoke, regression]
+  ran: couponApplies    [regression]
+  ran: loginWorks       [smoke]
+Total tests run: 3, Passes: 3, Failures: 0, Skips: 0
+=== Run 2: TEST_ENV=staging java -Dbrowser=edge -cp ... org.testng.TestNG -groups regression testng.xml
+  browser  = edge (from system property browser)
+  env      = staging (from environment variable TEST_ENV)
+  baseUrl  = https://staging.shop.example
+  headless = true (from default in code)
+  groups   = [regression]
+  options  = EdgeOptions, browserName=MicrosoftEdge
+  ran: cartTotalIsRight [smoke, regression]
+  ran: couponApplies    [regression]
+Total tests run: 2, Passes: 2, Failures: 0, Skips: 0
+=== Run 3: java -cp ... demo.SuiteMain --browser=firefox --env=prod --groups=smoke
+  browser  = firefox (from system property browser)
+  env      = prod (from system property env)
+  baseUrl  = https://prod.shop.example
+  headless = true (from default in code)
+  groups   = [smoke]
+  options  = FirefoxOptions, browserName=firefox
+  ran: cartTotalIsRight [smoke, regression]
+  ran: loginWorks       [smoke]
+Total tests run: 2, Passes: 2, Failures: 0, Skips: 0
+=== Run 4: mvn test -Dbrowser=firefox -Denv=staging -Dgroups=smoke
+  browser  = firefox (from system property browser)
+  env      = staging (from system property env)
+  baseUrl  = https://staging.shop.example
+  headless = true (from default in code)
+  groups   = [smoke]
+  options  = FirefoxOptions, browserName=firefox
+  ran: cartTotalIsRight [smoke, regression]
+  ran: loginWorks       [smoke]
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+=== Run 5: java -Dbrowser=safari -cp ... org.testng.TestNG testng.xml
+Total tests run: 3, Passes: 0, Failures: 0, Skips: 3
+Configuration Failures: 1, Skips: 0
+  exit code: 3
+  reason in test-output/testng-results.xml: Unknown browser 'safari'. Use chrome, firefox or edge.
+=== Run 6: mvn test -DsuiteXmlFile=testng-smoke.xml -Denv=staging
+  browser  = chrome (from testng.xml)
+  env      = staging (from system property env)
+  baseUrl  = https://staging.shop.example
+  headless = true (from default in code)
+  groups   = [smoke]
+  options  = ChromeOptions, browserName=chrome
+  ran: cartTotalIsRight [smoke, regression]
+  ran: loginWorks       [smoke]
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0</code></pre>
+    <p><b>Two entry points were not run here.</b> The machine used to write this chapter has no Gradle. Its Maven also works offline only. Three small libraries that maven-jar-plugin needs were never downloaded to it. That plugin builds the normal jar, and the fat JAR is built after it. So <code>mvn -DskipTests package</code> stopped with <code>BUILD FAILURE</code>. For these reasons <code>gradle test</code> and the fat JAR were not run, and their output is not shown. Here is what you should see on a normal machine.</p>
+    <ul>
+      <li><code>mvn -DskipTests package</code> creates <code>target/entry-points-demo-1.0.0-all.jar</code>. It is much larger than the normal jar, because it holds every library. Then <code>java -jar target/entry-points-demo-1.0.0-all.jar --browser=firefox --env=prod --groups=smoke</code> starts the same <code>SuiteMain</code> as Run 3. It should print the same lines as Run 3.</li>
+      <li><code>gradle test -Pbrowser=firefox -Penv=staging -Pgroups=smoke</code> should print the same settings lines as Run 4. Gradle mixes them with its own log lines and ends with its own summary instead of Maven's. This works only because of the <code>testClassesDirs</code> line in Block 3 of <code>build.gradle</code>.</li>
+    </ul>
+  </section>
+
+  <section><h2>9. Code details explained</h2>
+    <h3>The Java, XML and shell syntax first</h3>
+    <ul>
+      <li><b>The record.</b> <code>public record Setting(String value, String source)</code> declares a small class that only holds data. Java writes the constructor, the methods <code>value()</code> and <code>source()</code>, and <code>equals</code> for you. Records were added in Java 16.</li>
+      <li><b>The nested record.</b> <code>Setting</code> is declared inside <code>RunSettings</code>, so other classes write <code>RunSettings.Setting</code>.</li>
+      <li><b>toString.</b> Java calls <code>toString()</code> when an object is joined to a string with <code>+</code>. The record overrides it, so <code>"browser = " + browser</code> prints <code>firefox (from system property browser)</code>.</li>
+      <li><b>The private constructor.</b> <code>private RunSettings() {}</code> stops anyone from writing <code>new RunSettings()</code>. The class has only <code>static</code> methods, which are called on the class itself, so an object would be useless.</li>
+      <li><b>The switch.</b> <code>switch (browser.toLowerCase())</code> jumps to the <code>case</code> whose text matches. <code>toLowerCase()</code> makes <code>Firefox</code> and <code>FIREFOX</code> work too. <code>default</code> runs when no case matches.</li>
+      <li><b>MutableCapabilities.</b> This is a Selenium class. <code>ChromeOptions</code>, <code>FirefoxOptions</code> and <code>EdgeOptions</code> all extend it, some through classes in between. The method returns this shared parent type, so one method can return any of the three. Chapter 3.2 covers options.</li>
+      <li><b>The annotations.</b> <code>@Test</code> marks a test method. <code>@BeforeClass</code> marks a method TestNG runs once before the tests of the class. <code>@Parameters</code> and <code>@Optional</code> are explained in Section 5.3.</li>
+      <li><b>ITestContext.</b> A TestNG interface that describes the <code>&lt;test&gt;</code> block that is running. If a setup or test method has a parameter of this type, TestNG fills it in. Its method <code>getIncludedGroups()</code> returns the selected groups as a <code>String[]</code>. An empty array means "no filter".</li>
+      <li><b>Arrays.toString.</b> Printing an array directly gives a code such as <code>[Ljava.lang.String;@1b6d3586</code>. <code>Arrays.toString</code> prints its items, such as <code>[smoke]</code>.</li>
+      <li><b>split with a limit.</b> <code>"browser=a=b".split("=", 2)</code> splits at the first <code>=</code> only, giving <code>browser</code> and <code>a=b</code>. Without the <code>2</code>, a value that contains <code>=</code>, such as a URL with a query, would be cut.</li>
+      <li><b>Map.of and List.of.</b> They create small fixed maps and lists in one line. You cannot add to them later.</li>
+      <li><b>System.exit.</b> <code>System.exit(n)</code> ends the JVM at once and returns <code>n</code> as the exit code (Section 7).</li>
+      <li><b>The XML header.</b> <code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;</code> says which XML version and character set the file uses. <code>&lt;!DOCTYPE suite SYSTEM "..."&gt;</code> names the rule file that describes a valid TestNG suite. TestNG has a copy inside its jar, so it does not go online.</li>
+      <li><b>The pom.xml header.</b> The <code>xmlns</code> and <code>xsi:schemaLocation</code> attributes on <code>&lt;project&gt;</code> name the set of tags a Maven file may use. Every <code>pom.xml</code> has them, and you never change them.</li>
+      <li><b>${name} in pom.xml.</b> Maven replaces <code>${suiteXmlFile}</code> with the value of the property <code>suiteXmlFile</code>. The value comes from <code>&lt;properties&gt;</code>. A <code>-DsuiteXmlFile=...</code> on the command line wins over it. Run 6 uses this.</li>
+      <li><b>Groovy in build.gradle.</b> <code>build.gradle</code> is written in Groovy, a language that runs on the JVM and looks like short Java. These pieces appear in it.
+        <ul>
+          <li>Groovy lets you call a method without parentheses. <code>systemProperty key, value</code> means <code>systemProperty(key, value)</code>, and <code>id 'java'</code> means <code>id('java')</code>.</li>
+          <li><code>plugins { }</code>, <code>dependencies { }</code> and <code>java { }</code> are sections of the build file. Each one sets one part of the build.</li>
+          <li><code>toolchain { languageVersion = JavaLanguageVersion.of(17) }</code> tells Gradle to compile and test with Java 17, and to find or download that JDK.</li>
+          <li><code>tasks.named('test') { ... }</code> changes the settings of the existing task called <code>test</code>. A task is one job of a Gradle build, like a goal in Maven.</li>
+          <li><code>testClassesDirs = sourceSets.main.output.classesDirs</code> tells the test task where to look for test classes. <code>sourceSets.main.output.classesDirs</code> is the folder of compiled <code>src/main</code> classes.</li>
+          <li><code>def</code> declares a variable without writing its type.</li>
+          <li><code>['browser', 'env', 'headless']</code> is a list.</li>
+          <li><code>.each { key -&gt; ... }</code> runs the block once for every item, with the item in <code>key</code>. A block in braces like this is called a closure.</li>
+          <li><code>a ?: b</code> gives <code>a</code> if it has a value, otherwise <code>b</code>.</li>
+          <li><code>if (groups)</code> is true when <code>groups</code> is neither <code>null</code> nor empty.</li>
+          <li><code>project.findProperty('groups')</code> reads a value given with <code>-Pgroups=...</code>, and returns <code>null</code> when there is none.</li>
+        </ul>
+      </li>
+      <li><b>The shebang.</b> The first line, <code>#!/usr/bin/env bash</code>, tells the system to run the script with bash. Lines starting with <code>#</code> after it are comments.</li>
+      <li><b>set -u.</b> It makes bash stop with an error if the script uses a variable that was never set. That catches typos in variable names.</li>
+      <li><b>The function.</b> <code>keep() { ... }</code> defines a small command named <code>keep</code> that the script can use later.</li>
+      <li><b>The pipe.</b> <code>command | keep</code> sends the printed output of <code>command</code> into <code>keep</code> as its input. It carries only standard output.</li>
+      <li><b>2&gt;&amp;1.</b> In bash, stream 1 is standard output and stream 2 is standard error. <code>2&gt;&amp;1</code> sends stream 2 to the same place as stream 1. So <code>command 2&gt;&amp;1 | keep</code> sends both streams into the filter. <code>2&gt;err.txt</code> would instead write standard error to the file <code>err.txt</code>.</li>
+      <li><b>&gt; /dev/null.</b> <code>&gt;</code> sends standard output to a file. <code>/dev/null</code> is a special file that throws away everything written to it. Step 0 uses <code>&gt; /dev/null 2&gt;&amp;1</code> to hide both streams.</li>
+      <li><b>if ! ... then ... fi.</b> <code>if command; then ... fi</code> runs the lines between <code>then</code> and <code>fi</code> when the command returns exit code 0. The <code>!</code> turns this around, so the lines run when the command fails. <code>exit 1</code> then ends the script with exit code 1.</li>
+      <li><b>grep -E.</b> <code>grep</code> prints only the input lines that match a pattern. <code>-E</code> allows <code>|</code>, which means "or". <code>^</code> means "at the start of the line". <code>[0-9]+</code> means "one or more digits". <code>\[</code> means a real <code>[</code> character, and <code>$</code> means "end of the line".</li>
+      <li><b>Variables in bash.</b> <code>CP="..."</code> stores a text. <code>"$CP"</code> uses it. The quotes keep the star from being expanded by the shell (Section 3).</li>
+      <li><b>A variable for one command.</b> <code>TEST_ENV=staging java ...</code> sets the environment variable only for that <code>java</code> command (Section 5.2).</li>
+      <li><b>PIPESTATUS.</b> After a pipe, <code>$?</code> holds the exit code of the last command in the pipe, which is <code>grep</code>. <code>${PIPESTATUS[0]}</code> holds the exit code of the first one, which is <code>java</code>.</li>
+      <li><b>Command substitution.</b> <code>$(grep ... | head -1)</code> runs the commands inside and puts their output into the text at that place. <code>head -1</code> keeps only the first line.</li>
+    </ul>
+
+    <h3>pom.xml, block by block</h3>
+    <p><b>Block 1</b> names the project. <code>maven.compiler.release</code> set to 17 makes the compiler produce code for Java 17, even on a newer JDK. <code>&lt;suiteXmlFile&gt;testng.xml&lt;/suiteXmlFile&gt;</code> inside <code>&lt;properties&gt;</code> is our own property. It holds the default suite file, and Block 3 uses it.</p>
+    <p><b>Block 2</b> adds Selenium and TestNG. There is no <code>&lt;scope&gt;test&lt;/scope&gt;</code>. Test scope would hide the libraries from <code>src/main/java</code>, where the tests live, and it would also keep them out of the fat JAR.</p>
+    <p><b>Block 3</b> sets up Surefire, Maven's test plugin. Its <code>test</code> goal runs in the <code>test</code> phase. <code>suiteXmlFiles</code> makes Surefire hand a suite file to TestNG. TestNG then loads the classes the file names.</p>
+    <ul>
+      <li>The file name is <code>${suiteXmlFile}</code>, so it is <code>testng.xml</code> unless the command says otherwise. <code>mvn test -DsuiteXmlFile=testng-smoke.xml</code> picks the other file. Run 6 proves it.</li>
+      <li>Without a suite file, Surefire would look in the compiled <code>src/test</code> folder for classes whose names start with <code>Test</code>, or end with <code>Test</code>, <code>Tests</code> or <code>TestCase</code>. It would find nothing here.</li>
+    </ul>
+    <p>Two more things in Block 3 happen without any extra lines.</p>
+    <ul>
+      <li>A value typed as <code>-Dbrowser=firefox</code> on the <code>mvn</code> command is a Maven <b>user property</b>. Surefire copies user properties into the forked test JVM as system properties. Run 4 proves it.</li>
+      <li><code>-Dgroups=smoke</code> is different. Surefire reads it itself, as its own <code>groups</code> setting, and passes it to TestNG as the group filter.</li>
+    </ul>
+    <p><b>Block 4</b> sets up maven-shade-plugin. The <code>&lt;execution&gt;</code> element says when the plugin runs and what it does.</p>
+    <ul>
+      <li><code>&lt;phase&gt;package&lt;/phase&gt;</code> ties it to the <code>package</code> phase, the step that builds jars. It runs after maven-jar-plugin has built the normal jar in the same phase.</li>
+      <li><code>&lt;goal&gt;shade&lt;/goal&gt;</code> is the plugin's job. It merges your classes and every library into one jar.</li>
+      <li>A <b>classifier</b> is an extra word in a jar's file name. It tells two jars of the same project apart. <code>shadedArtifactAttached</code> set to true, with the classifier <code>all</code>, keeps the normal jar <code>entry-points-demo-1.0.0.jar</code> and writes the fat one next to it, as <code>entry-points-demo-1.0.0-all.jar</code>.</li>
+      <li><code>ManifestResourceTransformer</code> writes <code>Main-Class: demo.SuiteMain</code> into the manifest. Without it, <code>java -jar</code> fails with <code>no main manifest attribute</code>.</li>
+      <li><code>ServicesResourceTransformer</code> handles files in <code>META-INF/services/</code>. Java's <code>ServiceLoader</code> reads these files to find implementations of an interface at run time. Selenium uses this mechanism. Several libraries ship a file with the same name. Without this transformer, only one copy would survive in the fat JAR. With it, the files are merged.</li>
+      <li>The <code>filters</code> drop <code>.SF</code>, <code>.DSA</code> and <code>.RSA</code> files. These are signature files from signed libraries. A signature proves that a jar was not changed. A fat JAR is a changed jar, so old signatures would no longer match, and Java would refuse to start (Section 14).</li>
+    </ul>
+
+    <h3>testng.xml</h3>
+    <p>It declares one suite, two suite-level parameters, and one <code>&lt;test&gt;</code> with one class. It has no <code>&lt;groups&gt;</code> element on purpose. The groups come from the command, so one file serves smoke runs and regression runs.</p>
+    <h3>testng-smoke.xml</h3>
+    <p>It is the same suite with a fixed group filter. <code>&lt;groups&gt;</code> inside the <code>&lt;test&gt;</code> holds a <code>&lt;run&gt;</code> element. <code>&lt;include name="smoke"/&gt;</code> inside it selects the smoke group. Teams often keep one suite file per kind of run, such as smoke, regression and cross-browser. CI then picks the file by name. Run 6 does this with Maven.</p>
+
+    <h3>RunSettings.java</h3>
+    <p><b>Block 1</b> is the comment that states the precedence from Section 6. <b>Block 2</b> is the record that holds a value and its source. <b>Block 3</b> is the lookup. It tries the system property, then the environment variable <code>TEST_</code> plus the upper-case key, then the XML value, then the default. <code>hasText</code> treats <code>null</code> and blank text the same, so <code>-Dbrowser=</code> with nothing after it does not win.</p>
+
+    <h3>BrowserOptionsFactory.java</h3>
+    <p><b>Block 1</b> explains the class's job. A browser name is only a string. The driver needs an options object. <b>Block 2</b> picks the options class by name and adds the headless switch. Chrome and Edge use <code>--headless=new</code>. Firefox uses <code>-headless</code>. An unknown name throws <code>IllegalArgumentException</code> with a message that lists the valid names. Run 5 shows that message. A real framework would pass the options to <code>new ChromeDriver(options)</code> or to a Grid (Chapters 3.6 and 15.1). This demo stops before that step.</p>
+
+    <h3>CheckoutTests.java</h3>
+    <p><b>Block 1</b> is the setup method. It has four annotations or settings to notice.</p>
+    <ul>
+      <li><code>@Parameters({"browser", "env"})</code> receives the two suite parameters.</li>
+      <li><code>@Optional("")</code> makes both arguments empty strings when there is no suite file, for example in an IDE run of the class.</li>
+      <li><code>alwaysRun = true</code> keeps the setup running when only <code>smoke</code> or only <code>regression</code> is selected (Section 4).</li>
+      <li><code>ITestContext context</code> is filled in by TestNG and used to print the groups.</li>
+    </ul>
+    <p>It resolves three settings, each with its source. <code>headless</code> has no suite parameter, so its XML value is <code>""</code>.</p>
+    <p><b>Block 2</b> uses the settings. It builds the base URL from the env value (Section 5.5). It builds the options for the chosen browser, with headless mode when <code>headless</code> is true. Then it prints every value, the options class and its <code>browserName</code>. <b>Block 3</b> holds the three tests. <code>loginWorks</code> is only in <code>smoke</code>. <code>couponApplies</code> is only in <code>regression</code>. <code>cartTotalIsRight</code> is in both.</p>
+
+    <h3>SuiteMain.java</h3>
+    <p><b>Block 1</b> reads the program arguments. Each must look like <code>--name=value</code>, or the program stops with a clear message. <code>arg.substring(2)</code> removes the two dashes. Then <code>System.setProperty</code> stores the value as a system property. From here on, <code>RunSettings</code> finds it exactly as if it had been passed with <code>-D</code>.</p>
+    <p><b>Block 2</b> builds the same suite as <code>testng.xml</code>, but with Java objects. <code>XmlSuite</code> is the <code>&lt;suite&gt;</code> element. <code>XmlTest</code> is a <code>&lt;test&gt;</code> element, and passing <code>suite</code> to its constructor adds it to that suite. <code>XmlClass</code> is a <code>&lt;class&gt;</code> element. Writing <code>CheckoutTests.class</code> instead of the text <code>"demo.CheckoutTests"</code> means a typo is caught by the compiler.</p>
+    <p><b>Block 3</b> turns <code>smoke,regression</code> into a list and sets it as the included groups of the <code>&lt;test&gt;</code>.</p>
+    <p><b>Block 4</b> creates the runner, gives it the suite, and sets the report folder. <code>run()</code> runs everything. <code>getStatus()</code> returns the number described in Section 7, and <code>System.exit</code> hands it to the shell.</p>
+
+    <h3>run-all.sh</h3>
+    <p>Step 0 runs <code>mvn -q compile dependency:copy-dependencies</code>. <code>-q</code> means quiet. <code>compile</code> is a phase, and it builds <code>target/classes</code>. <code>dependency:copy-dependencies</code> is a goal. It copies every library jar, including the libraries those libraries need, into <code>target/dependency/</code>. After that, plain <code>java</code> can run the suite with no build tool involved. The <code>if !</code> check stops the script with a clear message when this step fails. Without it, every later run would fail with confusing class errors.</p>
+    <p>The six runs follow, each with a header line. Run 5 also prints the exit code and the reason, which TestNG wrote into its report file <code>test-output/testng-results.xml</code>. Run 6 is a second Maven run that picks the suite file from the command line.</p>
+
+    <h3>build.gradle</h3>
+    <p>It was not run here, so read it as a recipe. <b>Block 1</b> applies the <code>java</code> plugin. <b>Block 2</b> declares the same two libraries. <b>Block 3</b> sets up the <code>test</code> task in three steps.</p>
+    <ol>
+      <li><code>testClassesDirs</code> points it at the compiled <code>src/main</code> classes, because that is where the tests live. Without this line, Gradle finds no test classes, prints <code>NO-SOURCE</code> next to the task and runs nothing. The suite file alone does not change that.</li>
+      <li><code>suites(...)</code> runs <code>testng.xml</code>, or the file given with <code>-PsuiteXmlFile=...</code>.</li>
+      <li>It turns <code>-Pgroups=smoke</code> into <code>includeGroups</code>. The <code>*</code> in front of the list spreads it into separate arguments.</li>
+    </ol>
+    <p> <b>Block 4</b> is the line most teams forget. It copies each setting into the test JVM with <code>systemProperty</code>. <b>Block 5</b> shows the tests' printed lines, which Gradle hides by default.</p>
+
+    <h3>Each output line</h3>
+    <p><b>Run 1 shows the suite file alone.</b> Nothing was passed on the command line.</p>
+    <ul>
+      <li><code>browser</code> and <code>env</code> came from <code>testng.xml</code>.</li>
+      <li><code>headless</code> came from the default in code, because nothing else sets it.</li>
+      <li><code>groups = []</code> means there was no group filter, so all three tests ran.</li>
+      <li><code>baseUrl = https://qa.shop.example</code> is built from the env value <code>qa</code>.</li>
+      <li>Here TestNG ran the tests in alphabetical order of method name. The order was <code>cartTotalIsRight</code>, <code>couponApplies</code>, <code>loginWorks</code>, not the order in the file. TestNG promises no order unless you use <code>priority</code> or <code>dependsOnMethods</code>. Never let one test depend on another having run first.</li>
+      <li><code>Total tests run: 3, Passes: 3</code> is TestNG's own summary.</li>
+    </ul>
+    <p><b>Run 2 shows three channels at once.</b></p>
+    <ul>
+      <li><code>browser = edge (from system property browser)</code>. The <code>-D</code> value beat the <code>chrome</code> in the suite file.</li>
+      <li><code>env = staging (from environment variable TEST_ENV)</code>. The environment variable beat the <code>qa</code> in the suite file. So <code>baseUrl</code> now points at the staging copy.</li>
+      <li><code>groups = [regression]</code>. The <code>-groups</code> argument reached the <code>&lt;test&gt;</code>, even though the file has no groups.</li>
+      <li><code>browserName=MicrosoftEdge</code>. Selenium's name for Edge is <code>MicrosoftEdge</code>, not <code>edge</code>. That is the name a Grid or a cloud service sees.</li>
+      <li>Only the two tests in <code>regression</code> ran. <code>loginWorks</code>, which is only in <code>smoke</code>, did not.</li>
+    </ul>
+    <p><b>Run 3 shows the programmatic API.</b> No suite file was read. <code>--browser=firefox</code> and <code>--env=prod</code> became system properties in Block 1 of <code>SuiteMain</code>, so their source says "system property". <code>--groups=smoke</code> selected the two smoke tests. This is the same main method that the fat JAR runs.</p>
+    <p><b>Run 4 shows Maven.</b> The <code>-D</code> values on the <code>mvn</code> command reached the forked test JVM as system properties. <code>-Dgroups=smoke</code> reached TestNG as the group filter. The last line is Surefire's summary. Maven's words are <code>Failures</code>, <code>Errors</code> and <code>Skipped</code>, where TestNG says <code>Failures</code> and <code>Skips</code>.</p>
+    <p><b>Run 5 shows a bad value.</b> <code>-Dbrowser=safari</code> made the setup method throw. Five things follow.</p>
+    <ul>
+      <li>No settings lines were printed, because the exception happened before the print statements.</li>
+      <li><code>Configuration Failures: 1</code> counts the failed <code>@BeforeClass</code>.</li>
+      <li><code>Skips: 3</code>. TestNG skips every test whose setup failed. It does not run them and does not mark them as failed.</li>
+      <li><code>exit code: 3</code> is 1 + 2. The 2 is for the skipped tests. The 1 comes from the failed <code>@BeforeClass</code>. TestNG adds 1 for a failed setup method too, even though the summary says <code>Failures: 0</code> (Section 7). CI would turn red.</li>
+      <li>The reason, <code>Unknown browser 'safari'. Use chrome, firefox or edge.</code>, is not printed to the console at TestNG's default level of detail. Standard error was merged into the filter here, and it held only the start-up warnings. The reason is in the report file, which is why the script reads it from there.</li>
+    </ul>
+    <p><b>Seeing the reason in the console.</b> TestNG's <code>-verbose</code> option sets how much it prints, from 0 to 10. Level 2 also prints each test result and the reason for every failure. Running Run 5 again with <code>-verbose 2</code> printed these two lines first, followed by a stack trace and one <code>SKIPPED:</code> line for each test.</p>
+<pre><code>java -Dbrowser=safari -cp "$CP" org.testng.TestNG -verbose 2 testng.xml</code></pre>
+<pre><code>FAILED CONFIGURATION: @BeforeClass demo.CheckoutTests.readSettings("safari", "qa", org.testng.TestRunner@6dbb137d)
+java.lang.IllegalArgumentException: Unknown browser 'safari'. Use chrome, firefox or edge.</code></pre>
+    <p>Maven prints the reason without any option. <code>mvn test -Dbrowser=safari</code> on the same project printed these lines and ended with <code>BUILD FAILURE</code> and exit code 1. Surefire counts the failed setup method as a fourth test, and as the one failure.</p>
+<pre><code>[ERROR] Failures: 
+[ERROR]   CheckoutTests.readSettings:42 » IllegalArgument Unknown browser 'safari'. Use chrome, firefox or edge.
+[ERROR] Tests run: 4, Failures: 1, Errors: 0, Skipped: 3</code></pre>
+    <p><b>Run 6 picks the suite file from the command line.</b> <code>-DsuiteXmlFile=testng-smoke.xml</code> replaced the default <code>testng.xml</code> from <code>&lt;properties&gt;</code>.</p>
+    <ul>
+      <li><code>groups = [smoke]</code> came from the <code>&lt;groups&gt;</code> element inside that file. The command gave no group.</li>
+      <li><code>env = staging</code> came from <code>-Denv</code>, and <code>browser = chrome</code> came from the file's parameter.</li>
+      <li>Only the two smoke tests ran.</li>
+    </ul>
+  </section>
+
+  <section><h2>10. Entry points compared</h2>
+    <table>
+      <tr><th>Point</th><th>IDE</th><th>TestNG main + testng.xml</th><th>Programmatic API</th><th>Maven</th><th>Gradle</th><th>Fat JAR</th></tr>
+      <tr><td>Needs a build tool at run time</td><td>No, but it uses the build file to set up</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+      <tr><td>Who builds the classpath</td><td>The IDE</td><td>You, with <code>-cp</code></td><td>You, with <code>-cp</code></td><td>Maven</td><td>Gradle</td><td>Inside the jar</td></tr>
+      <tr><td>Reads Surefire settings in pom.xml</td><td>IntelliJ reads some of them</td><td>No</td><td>No</td><td>Yes</td><td>Not applicable</td><td>No</td></tr>
+      <tr><td><code>-D</code> reaches the test</td><td>If typed in VM options</td><td>Yes, before the main class</td><td>Yes</td><td>Yes, copied by Surefire</td><td>Only if forwarded in build.gradle</td><td>Yes, before <code>-jar</code></td></tr>
+      <tr><td>Program arguments</td><td>Only for a main class</td><td>TestNG's options</td><td>Your own format</td><td>No</td><td>No</td><td>Your own format</td></tr>
+      <tr><td>Choosing groups</td><td>Run configuration</td><td><code>-groups</code></td><td>Your code</td><td><code>-Dgroups</code></td><td><code>includeGroups</code></td><td>Your code</td></tr>
+      <tr><td>Exit code for CI</td><td>Not used</td><td>TestNG status</td><td>Only if you call <code>System.exit</code></td><td>0 or 1</td><td>0 or non-zero</td><td>Only if you call <code>System.exit</code></td></tr>
+      <tr><td>Best for</td><td>Writing and debugging one test</td><td>Quick runs, checking a suite file</td><td>Suites built at run time</td><td>CI and daily runs</td><td>CI on Gradle projects</td><td>Machines with only Java</td></tr>
+    </table>
+    <p><b>Needs a build tool at run time.</b> Maven and Gradle must be installed where the tests run, and they may download libraries on the first run. The other ways need only Java and the jars. The IDE reads <code>pom.xml</code> or <code>build.gradle</code> once to learn the libraries, then runs Java itself.</p>
+    <p><b>Who builds the classpath.</b> With plain <code>java</code>, you must list every jar. A missing jar gives <code>ClassNotFoundException</code>. The build tools and the IDE work it out from the project file. A fat JAR carries everything inside, so there is nothing to list.</p>
+    <p><b>Reads Surefire settings.</b> The Surefire block of <code>pom.xml</code> holds settings such as <code>suiteXmlFiles</code>, <code>groups</code> and <code>systemPropertyVariables</code>. IntelliJ, in its default setup, copies three of them into its own test run. They are <code>argLine</code> (extra JVM options for the test JVM), <code>systemPropertyVariables</code> and <code>environmentVariables</code>. You find this under Settings, then Build Tools, Maven, Running Tests. IntelliJ ignores the rest, such as <code>suiteXmlFiles</code>, <code>groups</code>, and the <code>parallel</code> and <code>forkCount</code> settings that decide how many tests or JVMs run at once. So a run in the IDE can pick other tests or other groups than <code>mvn test</code>. This is one reason why "it works in Maven but not in the IDE" happens.</p>
+    <p><b>-D reaches the test.</b> This is the row that causes the most confusion. Surefire copies <code>-D</code> values to the forked JVM. Gradle does not, unless <code>build.gradle</code> says so. With plain <code>java</code>, the <code>-D</code> must come before the main class or before <code>-jar</code>.</p>
+    <p><b>Program arguments.</b> Only entry points with a main method you control accept your own arguments. With TestNG's main, the arguments are TestNG's options, such as <code>-groups</code>.</p>
+    <p><b>Choosing groups.</b> Each entry point has its own spelling for the same idea. A framework usually reads one setting, such as <code>groups</code>, and the launcher passes it on.</p>
+    <p><b>Exit code for CI.</b> TestNG's main and the build tools return a useful exit code by themselves. Your own main returns 0 unless you call <code>System.exit</code> with the status. That includes the fat JAR.</p>
+    <p><b>Best for.</b> In practice, people use the IDE while writing tests and Maven or Gradle in CI. A fat JAR is the answer when the machine that runs the tests may not have a build tool, or may not reach the internet.</p>
+  </section>
+
+  <section><h2>11. Every entry point, one by one</h2>
+    <p>These are the six entry points from Section 1, in the order they are explained. A note on CI pipelines follows them.</p>
+    <ol>
+      <li>The IDE</li>
+      <li>testng.xml with TestNG's own main</li>
+      <li>Your own main with the programmatic TestNG API</li>
+      <li>Maven</li>
+      <li>Gradle</li>
+      <li>The fat JAR</li>
+    </ol>
+
+    <h3>11.1 The IDE</h3>
+    <p><b>How it works.</b> The IDE reads <code>pom.xml</code> or <code>build.gradle</code> to learn the libraries. When you click the green run icon next to a method, a class or <code>testng.xml</code>, it builds a <code>java</code> command with the right classpath and starts TestNG in a new JVM. The IDE then shows the results as a tree.</p>
+    <p><b>In IntelliJ IDEA.</b></p>
+    <ol>
+      <li>Click the green icon next to <code>loginWorks</code> and choose Run. Only that method runs.</li>
+      <li>Right-click <code>testng.xml</code> and choose Run. The whole suite runs, with its parameters.</li>
+      <li>To pass settings, open Run, then Edit Configurations. Pick your TestNG configuration.</li>
+      <li>Type <code>-Dbrowser=firefox</code> in the "VM options" field. That is a system property.</li>
+      <li>Add <code>TEST_ENV=staging</code> in the "Environment variables" field.</li>
+      <li>To run groups, set "Test kind" to "Group" and type <code>smoke</code>.</li>
+    </ol>
+    <p><b>In Eclipse.</b> Install the TestNG plugin. Right-click a class and choose Run As, then TestNG Test. Right-click <code>testng.xml</code> and choose Run As, then TestNG Suite. In Run Configurations, the Arguments tab has a "VM arguments" box for <code>-D</code> values, and the Environment tab holds environment variables.</p>
+    <p><b>Gradle projects.</b> By default IntelliJ hands a test run of a Gradle project to Gradle. Then <code>build.gradle</code> rules apply, including the forwarding of system properties (Section 11.5).</p>
+    <p><b>Use it when</b> you are writing or fixing one test. You can set a breakpoint, which pauses the test at a line, and look at every variable.</p>
+    <p><b>Do not use it</b> to judge if the suite is ready for CI. The IDE ignores <code>suiteXmlFiles</code>, <code>groups</code> and the parallel settings of the Surefire block (Section 10), so it can pass where Maven fails.</p>
+    <p><b>Watch out.</b> When you run a class directly, there is no <code>testng.xml</code>, so <code>@Parameters</code> values are missing. Without <code>@Optional</code>, the setup fails with "Parameter 'browser' is required". Also, VM options typed into one run configuration do not apply to the next configuration the IDE creates for you.</p>
+
+    <h3>11.2 testng.xml with TestNG's own main</h3>
+<pre><code class="bash">mvn -q compile dependency:copy-dependencies         # once: classes + jars into target/
+java -cp "target/classes:target/dependency/*" org.testng.TestNG testng.xml
+java -cp "target/classes:target/dependency/*" org.testng.TestNG -groups smoke -excludegroups slow testng.xml
+java -cp "target/classes:target/dependency/*" org.testng.TestNG -testclass demo.CheckoutTests
+java -cp "target/classes:target/dependency/*" org.testng.TestNG -methods demo.CheckoutTests.loginWorks
+java -cp "target/classes:target/dependency/*" org.testng.TestNG -verbose 2 testng.xml
+java -cp "target/classes:target/dependency/*" org.testng.TestNG -d build/reports testng.xml</code></pre>
+    <p><b>How it works.</b> <code>org.testng.TestNG</code> has a <code>main</code> method. It reads options, then one or more suite files.</p>
+    <ul>
+      <li><code>-groups</code> and <code>-excludegroups</code> take a comma-separated list of groups.</li>
+      <li><code>-testclass</code> runs classes without a suite file. TestNG names that suite "Command line suite".</li>
+      <li><code>-methods</code> runs single methods, written as the full class name, a dot and the method name. When this chapter was written, <code>-methods demo.CheckoutTests.loginWorks</code> ran 1 test. With no suite file, the setup used the defaults in code.</li>
+      <li><code>-verbose 2</code> prints each test result and the reason for each failure (Section 9).</li>
+      <li><code>-d</code> sets the report folder. The default is <code>test-output</code> in the current folder.</li>
+    </ul>
+    <p><b>Use it when</b> you want to check a suite file quickly, or run tests where only Java is installed. It is also the clearest way to see what a build tool does for you.</p>
+    <p><b>Do not use it</b> as the main CI command of a Maven or Gradle project. You would have to keep the classpath up to date by hand.</p>
+    <p><b>Watch out.</b> If a class named in <code>testng.xml</code> does not exist, TestNG 7.10 prints no error at all. It runs zero tests, prints no summary line, and returns exit code 8. That happened when this chapter was written, with <code>demo.CheckoutTest</code> instead of <code>demo.CheckoutTests</code>. The check was made with standard error visible too. It held only the start-up warnings. So a missing "Total tests run" line, or exit code 8, means nothing ran.</p>
+
+    <h3>11.3 Your own main with the programmatic TestNG API</h3>
+    <p><b>How it works.</b> You create <code>new TestNG()</code> in your own code, give it work, and call <code>run()</code>. You start your main class with plain <code>java -cp ... demo.SuiteMain</code>, as Run 3 does. There are three ways to give it work.</p>
+<pre><code>TestNG testng = new TestNG();
+
+// Way 1: build the suite with objects (what SuiteMain does)
+testng.setXmlSuites(List.of(suite));
+
+// Way 2: run existing suite files from disk
+testng.setTestSuites(List.of("testng.xml", "testng-smoke.xml"));
+
+// Way 3: run classes directly
+testng.setTestClasses(new Class[] { CheckoutTests.class });
+
+testng.setGroups("smoke");                        // include groups, for every &lt;test&gt;
+testng.setExcludedGroups("slow");
+testng.addListener(new MyReportListener());        // your own listener (Chapter 12.6)
+testng.run();
+System.exit(testng.getStatus());</code></pre>
+    <p><code>MyReportListener</code> stands for any listener class you write. A listener is a class whose methods TestNG calls when a test starts, passes or fails.</p>
+    <p><b>Use it when</b> the list of tests is decided at run time. Examples are rerunning only the tests that failed last night, or reading the test list from a spreadsheet. It is also the base of every fat JAR.</p>
+    <p><b>Do not use it</b> just to avoid learning <code>testng.xml</code>. A suite file is easier for the rest of the team to read.</p>
+    <p><b>Watch out.</b> Without <code>System.exit(testng.getStatus())</code>, the program returns 0 even when tests fail, and CI stays green. Also, keep the argument parsing strict. A silently ignored typo such as <code>--browsr=firefox</code> runs the whole suite on the default browser.</p>
+
+    <h3>11.4 Maven</h3>
+<pre><code class="bash">mvn test                                            # the suite in suiteXmlFiles
+mvn test -Dbrowser=firefox -Denv=staging            # settings, copied to the test JVM
+mvn test -Dgroups=smoke                             # only the smoke group
+mvn test -Dgroups=smoke,regression -DexcludedGroups=slow
+mvn test -Dtest=LoginTest                           # one class (standard src/test layout)
+mvn test -Dtest=LoginTest#loginWorks                # one method
+mvn test -DsuiteXmlFile=testng-smoke.xml            # another suite file (Run 6)
+mvn clean test                                      # delete target/ first, then test
+mvn verify                                          # test, then integration tests (Chapter 14.1)
+./mvnw test                                         # the same, with the Maven wrapper
+mvn test -pl ui-tests -Dtest=LoginTest              # one module of a multi-module project</code></pre>
+    <p><b>How it works.</b> <code>mvn test</code> runs the build phases up to <code>test</code>. In that phase, Surefire forks a JVM and starts TestNG in it. <code>mvn verify</code> goes further. It also runs <b>Failsafe</b>, a second test plugin made for <b>integration tests</b>. Those are tests that need the whole application, or several parts of it, running together. Chapter 14.1 explains phases, Surefire and Failsafe in full.</p>
+    <p><b>The Maven wrapper.</b> <code>./mvnw</code> is a small script kept in the project. It downloads and runs the Maven version the project expects. So every machine and every CI job uses the same Maven. On Windows the script is <code>mvnw.cmd</code>.</p>
+    <p><b>Choosing the suite file from the command line.</b> CI jobs often run smoke on every change and regression at night. Do not edit <code>pom.xml</code> for that. Put a property in <code>&lt;suiteXmlFile&gt;</code>, give it a default in <code>&lt;properties&gt;</code>, and override it per run. Block 1 and Block 3 of this chapter's <code>pom.xml</code> do exactly this, and Run 6 shows it working.</p>
+<pre><code>&lt;properties&gt;
+  &lt;suiteXmlFile&gt;testng.xml&lt;/suiteXmlFile&gt;          &lt;!-- default --&gt;
+&lt;/properties&gt;
+...
+&lt;suiteXmlFiles&gt;
+  &lt;suiteXmlFile&gt;${suiteXmlFile}&lt;/suiteXmlFile&gt;    &lt;!-- mvn test -DsuiteXmlFile=testng-smoke.xml --&gt;
+&lt;/suiteXmlFiles&gt;</code></pre>
+    <p><b>How values reach the test.</b> <code>-Dname=value</code> creates a Maven user property. Surefire copies user properties into the test JVM as system properties, as Run 4 showed. A property defined only inside <code>&lt;properties&gt;</code> in <code>pom.xml</code> is not copied. To pass that one, list it under <code>systemPropertyVariables</code> in the Surefire block. Chapter 14.1 shows this.</p>
+    <p><b>Use it when</b> you run tests in CI, or want the same run as CI on your machine. It is the default entry point of most Java test projects.</p>
+    <p><b>Do not use it</b> for a quick debug of one test. The IDE is faster for that.</p>
+    <p><b>Where the results go.</b> Surefire writes its reports to <code>target/surefire-reports/</code>. The files named <code>TEST-*.xml</code> hold the results in the JUnit XML format, which every CI server can read, even for TestNG runs. In this chapter's project the file was <code>TEST-TestSuite.xml</code>. TestNG's own HTML report, <code>index.html</code>, is in the same folder.</p>
+    <p><b>Multi-module projects.</b> A multi-module project is one Maven project made of several smaller projects, called modules. Each module has its own folder and its own <code>pom.xml</code>. Without <code>-pl</code>, <code>-Dtest=LoginTest</code> applies to every module. Each module that has no <code>LoginTest</code> then fails the build, because Surefire found no test that matches. Two switches fix it.</p>
+    <ul>
+      <li><code>-pl ui-tests</code> (project list) builds only the module in the folder <code>ui-tests</code>.</li>
+      <li><code>-Dsurefire.failIfNoSpecifiedTests=false</code> tells Surefire not to fail a module where <code>-Dtest</code> matched nothing.</li>
+    </ul>
+    <p><b>Watch out.</b> <code>-Dtest=...</code> searches only compiled <code>src/test</code> classes. In this chapter's project, the tests are in <code>src/main</code>, so <code>mvn test -Dtest=CheckoutTests</code> ran 0 tests and still printed <code>BUILD SUCCESS</code>. In the standard layout, <code>-Dtest</code> works and replaces <code>suiteXmlFiles</code> for that run.</p>
+
+    <h3>11.5 Gradle</h3>
+<pre><code class="bash">gradle test                                         # or ./gradlew test with the Gradle wrapper
+gradle test -Pbrowser=firefox -Penv=staging -Pgroups=smoke
+gradle test --tests 'demo.CheckoutTests.loginWorks' # one method
+gradle test -PsuiteXmlFile=testng-smoke.xml         # another suite file
+gradle test --rerun                                 # run even if nothing changed (Gradle 7.6+)
+gradle cleanTest test                               # the same on older Gradle</code></pre>
+    <p><b>How it works.</b> The <code>test</code> task starts a separate JVM, called the test worker, and runs TestNG inside it. <code>./gradlew</code> is the Gradle wrapper, a small script in the project that downloads and runs the right Gradle version. Chapter 14.2 covers Gradle in full.</p>
+    <p><b>How values reach the test.</b> <code>-Pname=value</code> sets a Gradle <b>project property</b>. <code>-Dname=value</code> sets a system property in Gradle's own JVM. Neither one reaches the test worker by itself. Block 4 of <code>build.gradle</code> copies each one across with <code>systemProperty</code>. Without that block, the tests silently use their defaults.</p>
+    <p><b>Gradle skips work that looks done.</b> If nothing that the <code>test</code> task depends on has changed, Gradle prints <code>UP-TO-DATE</code> and does not run the tests. Values set with <code>systemProperty</code> count as inputs, so a new browser value does make the tests run again. A value the tests read some other way, for example straight from an environment variable, does not count. Use <code>--rerun</code> when in doubt.</p>
+    <p><b>Where the results go.</b> Gradle writes the HTML report to <code>build/reports/tests/test/</code> and the XML result files to <code>build/test-results/test/</code>. CI servers read the XML files.</p>
+    <p><b>Use it when</b> the project builds with Gradle.</p>
+    <p><b>Watch out.</b> Gradle hides the tests' printed output unless you turn on <code>showStandardStreams</code>. Your settings log will be missing from the console until you do. And if Gradle prints <code>NO-SOURCE</code> next to the <code>test</code> task, it found no test classes and ran nothing. Check <code>testClassesDirs</code>, as in Block 3.</p>
+
+    <h3>11.6 The fat JAR</h3>
+<pre><code class="bash">mvn -DskipTests package                             # builds target/entry-points-demo-1.0.0-all.jar
+java -jar target/entry-points-demo-1.0.0-all.jar --browser=firefox --env=prod --groups=smoke
+java -Dbrowser=edge -jar target/entry-points-demo-1.0.0-all.jar          # -D goes before -jar
+TEST_ENV=staging java -jar target/entry-points-demo-1.0.0-all.jar</code></pre>
+    <p><b>How it works.</b></p>
+    <ol>
+      <li>maven-shade-plugin unpacks the class files of your code and of every library into one jar.</li>
+      <li>It writes <code>Main-Class: demo.SuiteMain</code> into the manifest.</li>
+      <li><code>java -jar file.jar</code> reads the manifest and calls <code>demo.SuiteMain.main</code> with the words after the jar name.</li>
+      <li><code>SuiteMain</code> uses the programmatic API from Section 11.3.</li>
+    </ol>
+    <p><code>mvn -DskipTests package</code> runs the phases up to <code>package</code>, which builds the jars. <code>-DskipTests</code> skips running the tests during that build, so building the jar does not start the suite.</p>
+    <p>With <code>-jar</code>, Java ignores <code>-cp</code> completely. It also ignores the <code>CLASSPATH</code> environment variable, an old way to give Java a classpath without <code>-cp</code>. The jar is the whole classpath.</p>
+    <p><b>Why the tests moved to src/main/java.</b> Maven puts only <code>src/main</code> classes into a jar. There are two ways around it.</p>
+    <ul>
+      <li>Put the tests in <code>src/main/java</code>, as this project does. It is simple. The cost is that <code>mvn test -Dtest=...</code> no longer finds them (Section 11.4).</li>
+      <li>Keep the tests in <code>src/test/java</code> and use maven-assembly-plugin. You give it a descriptor, a small XML file that lists what goes into the jar. Yours would add the test classes and the test-scope libraries. It keeps the normal layout, but the build is more complex.</li>
+    </ul>
+    <p><b>Use it when</b> the tests must run on a machine with Java but no build tool, or with no internet. Examples are a locked-down lab machine, a scheduled job on a server, or a small Docker image with only Java in it. A Docker image is a packaged, ready-to-run copy of a small system, with its programs and files (Chapter 15.3). Every library version is fixed inside the jar, so nothing is downloaded at run time.</p>
+    <p><b>Do not use it</b> for daily local work. Every code change needs a new jar, and the jar is large.</p>
+    <p><b>Watch out.</b> You own the launcher. Argument parsing, the exit code and the report folder are now your code. Test them like any other code.</p>
+
+    <h3>A note on CI pipelines</h3>
+    <p>A CI server is not a new entry point. It runs one of the commands above in a shell, on a clean machine. A <b>pipeline</b> is the list of steps a CI job runs, such as build, test and publish reports. It passes settings in two ways.</p>
+    <ul>
+      <li>In the command, for example <code>mvn test -Dbrowser=${BROWSER} -Dgroups=smoke</code>. Here <code>${BROWSER}</code> is a variable of the CI job.</li>
+      <li>As environment variables of the job, which reach the test JVM by themselves (Section 5.2).</li>
+    </ul>
+    <p>The CI server reads only the exit code to decide pass or fail. It keeps the report folder as an artifact, so you can download it after the job.</p>
+    <p><b>Keeping the results when tests fail.</b> A red test step can stop the pipeline before it saves the results. In Jenkins, two pieces solve this.</p>
+    <ol>
+      <li>Run <code>mvn test -Dmaven.test.failure.ignore=true</code>. Surefire still runs every test and writes every report, but Maven returns 0 even when tests fail.</li>
+      <li>Add the step <code>junit 'target/surefire-reports/TEST-*.xml'</code> after it, in a <code>post { always { ... } }</code> block so it runs even after a failure. <code>junit</code> is a step from Jenkins' JUnit plugin. It reads the result files. If any test failed, it marks the job UNSTABLE (yellow) instead of red, and shows each failure on its own page.</li>
+    </ol>
+    <p>Jenkins was not available when this chapter was written, so these steps were not run here. Chapters 16.2 to 16.4 show complete pipeline files for Jenkins and other CI servers.</p>
+  </section>
+
+  <section><h2>12. Passing browser, env and groups in every entry point</h2>
+    <p>This table shows how to send the same three settings through each entry point.</p>
+    <table>
+      <tr><th>Entry point</th><th>browser and env</th><th>groups</th></tr>
+      <tr><td>IntelliJ</td><td><code>-Dbrowser=firefox -Denv=staging</code> in the VM options field</td><td>Test kind set to Group, then <code>smoke</code></td></tr>
+      <tr><td>TestNG main</td><td><code>java -Dbrowser=firefox -Denv=staging -cp ... org.testng.TestNG testng.xml</code></td><td><code>-groups smoke</code> after the main class</td></tr>
+      <tr><td>Own main or fat JAR</td><td><code>--browser=firefox --env=staging</code> or <code>-D</code> before the class or <code>-jar</code></td><td><code>--groups=smoke</code></td></tr>
+      <tr><td>Maven</td><td><code>mvn test -Dbrowser=firefox -Denv=staging</code></td><td><code>-Dgroups=smoke</code></td></tr>
+      <tr><td>Gradle</td><td><code>gradle test -Pbrowser=firefox -Penv=staging</code>, forwarded in build.gradle</td><td><code>-Pgroups=smoke</code>, turned into <code>includeGroups</code></td></tr>
+      <tr><td>Any of them</td><td><code>TEST_BROWSER=firefox TEST_ENV=staging</code> in front of the command</td><td>Only if your code reads <code>TEST_GROUPS</code></td></tr>
+    </table>
+    <p><b>IntelliJ.</b> The values live in the run configuration, not in the project files. A teammate does not get them unless you share the configuration.</p>
+    <p><b>TestNG main.</b> The <code>-D</code> values go before the main class. The groups go after it, because they are TestNG's own option.</p>
+    <p><b>Own main or fat JAR.</b> Both styles work, because <code>SuiteMain</code> turns arguments into system properties. Arguments are easier to read in scripts. <code>-D</code> is the same in every entry point.</p>
+    <p><b>Maven.</b> One flag style for everything. Surefire copies <code>browser</code> and <code>env</code>, and reads <code>groups</code> itself.</p>
+    <p><b>Gradle.</b> Use <code>-P</code>, the Gradle way, and forward the values in <code>build.gradle</code>. The forwarding block in this chapter accepts <code>-D</code> too.</p>
+    <p><b>Any of them.</b> Environment variables cross every boundary without setup. The group filter is not read from the environment by any runner. Only code you write, such as a launcher or the forwarding block in <code>build.gradle</code>, can turn <code>TEST_GROUPS</code> into a filter.</p>
+    <p><b>Other names for groups.</b> JUnit 5 uses <code>@Tag("smoke")</code>. Maven selects tags with the same <code>-Dgroups=smoke</code>. Gradle uses <code>useJUnitPlatform { includeTags 'smoke' }</code>. Cucumber uses tags in feature files and selects them with <code>-Dcucumber.filter.tags="@smoke"</code> (Chapter 17.3).</p>
+    <p><b>Choosing the environment by profile.</b> Maven profiles, such as <code>mvn test -Pstaging</code>, can set several properties at once. Chapter 14.1 shows how. Note that Maven's <code>-P</code> picks a profile, while Gradle's <code>-P</code> sets a property. The same two letters mean different things.</p>
+  </section>
+
+  <section><h2>13. Real situations at work</h2>
+    <h3>13.1 "It passes in the IDE but fails in mvn test"</h3>
+    <p>The two runs are not the same run. Compare them point by point.</p>
+    <ol>
+      <li>Which tests ran? The IDE ran one class. Maven ran the suite file, maybe with other classes that change shared data first.</li>
+      <li>Which settings arrived? The IDE run configuration may have a <code>-D</code> value that the Maven command does not.</li>
+      <li>Which JVM and which libraries? The IDE may use a different JDK from the one on the CI machine.</li>
+      <li>Read the settings log at the start of both runs. The program in this chapter prints it for exactly this reason.</li>
+    </ol>
+
+    <h3>13.2 The nightly regression run used Chrome instead of Firefox</h3>
+    <p>The CI job set <code>-Dbrowser=firefox</code> on a Gradle command, but <code>build.gradle</code> did not forward it. The test worker never saw it, so the default <code>chrome</code> won. The fix is the forwarding block from Section 8. Add a start-up line that prints each setting and its source, so the next mistake is visible in the first lines of the log.</p>
+
+    <h3>13.3 A smoke run that ran nothing and stayed green</h3>
+    <p>Someone typed <code>-Dgroups=smok</code>. Section 14 shows the real result. Maven printed <code>Tests run: 0</code> and <code>BUILD SUCCESS</code>. Two guards help.</p>
+    <ul>
+      <li>Check the group name against a fixed list at start-up, and stop with a clear message if it is unknown.</li>
+      <li>Make CI fail when the test count is zero (Chapter 16.6).</li>
+    </ul>
+    <p>Surefire's own switch, <code>-DfailIfNoTests=true</code>, did not help in this chapter's project. It failed the build even with a correct group, because the project has no <code>src/test</code> classes. In the standard layout it is a useful guard.</p>
+
+    <h3>13.4 Run the same suite on three browsers</h3>
+    <p>Run the same command three times with a different value, one per CI job. Most CI servers call this a matrix.</p>
+<pre><code class="bash">mvn test -Dbrowser=chrome  -Dgroups=smoke
+mvn test -Dbrowser=firefox -Dgroups=smoke
+mvn test -Dbrowser=edge    -Dgroups=smoke</code></pre>
+    <p>Keep the reports apart, for example by adding the browser name to the report folder name. Otherwise the second run overwrites the first. Running browsers in parallel inside one JVM is covered in Chapter 15.4.</p>
+    <p>If you use one suite file with a <code>&lt;test&gt;</code> block per browser instead, do not also pass <code>-Dbrowser</code>. It would beat every block (Section 6).</p>
+
+    <h3>13.5 Tests on a machine with no Maven and no internet</h3>
+    <p>A test lab machine has Java but blocks downloads. <code>mvn test</code> fails because it cannot download plugins. Build the fat JAR on the CI machine, copy the one file to the lab machine, and run <code>java -jar tests-all.jar --env=lab</code>. Collect the report folder afterwards.</p>
+
+    <h3>13.6 Rerunning only the failed tests</h3>
+    <p>After every run, TestNG writes <code>test-output/testng-failed.xml</code>. It is a suite file that lists only the tests that failed, together with the setup methods they need. Under Maven, the same file is written to <code>target/surefire-reports/</code>. Run it with any entry point that takes a suite file.</p>
+<pre><code class="bash">java -cp "target/classes:target/dependency/*" org.testng.TestNG test-output/testng-failed.xml</code></pre>
+    <p>Use a rerun to tell a flaky test from a real failure, but report both. Hiding failures behind automatic reruns is a bad habit (Chapter 7.1).</p>
+
+    <h3>13.7 A secret in the command line</h3>
+    <p>A tester passed <code>-Dpassword=Secret123</code> in a CI job. The full command appeared in the build log, and anyone with log access could read it. Pass secrets as environment variables from the CI server's secret store. Most CI servers then hide the value in logs.</p>
+
+    <h3>13.8 Jenkins must run smoke or regression from a dropdown</h3>
+    <p>The team wants one Jenkins job with a choice of suite. Keep one suite file per kind of run, such as <code>testng-smoke.xml</code> and <code>testng-regression.xml</code>. Use the <code>${suiteXmlFile}</code> property from Section 11.4. The job then runs <code>mvn test -DsuiteXmlFile=${SUITE}</code>, where <code>SUITE</code> is the job's choice parameter. Publish the results in a <code>post { always { ... } }</code> step, so they are kept even when tests fail.</p>
+
+    <h3>13.9 After a library upgrade, Maven runs 0 tests and stays green</h3>
+    <p>Someone added or upgraded a library, and it pulled in JUnit 5 (<code>junit-jupiter</code>). Surefire picks its <b>provider</b>, the part that talks to one test framework, by looking at the classpath. With JUnit 5 present, it can pick the JUnit provider, which does not run TestNG tests. Look for this line in the Maven log. This chapter's real log shows it.</p>
+<pre><code>[INFO] Using auto detected provider org.apache.maven.surefire.testng.TestNGProvider</code></pre>
+    <p>If it names another provider, find the library with <code>mvn dependency:tree</code>, which prints every library and who pulled it in. Then remove it, or exclude JUnit from it with an <code>&lt;exclusion&gt;</code>. Also make CI fail when the test count is zero. This case was not reproduced here.</p>
+
+    <h3>13.10 A cross-browser suite runs everything on Chrome in CI</h3>
+    <p>The suite file has a <code>&lt;test&gt;</code> for each of Chrome, Firefox and Edge. Locally it works. In CI every block runs on Chrome. The CI job passes <code>-Dbrowser=chrome</code> for all its jobs, and in the precedence order a system property beats every <code>&lt;test&gt;</code> parameter. Remove the <code>-D</code> from that job, or let the <code>&lt;test&gt;</code> value win, as shown in Section 6.</p>
+
+    <h3>13.11 The pipeline is red, but no test failed</h3>
+    <p>The job runs a custom launcher, and the log says <code>Failures: 0</code>. Check the exit code. It is 2 when tests were skipped, and 3 when a setup method failed and its tests were skipped (Run 5). Read the skip reason in the report or with <code>-verbose 2</code>. Then apply your team's skip rule from Section 7.</p>
+  </section>
+
+  <section><h2>14. Failures and error messages</h2>
+    <p>Each failure below was produced for real while this chapter was written, unless the row says otherwise.</p>
+    <table>
+      <tr><th>Message</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>Error: Could not find or load main class org.testng.TestNG</code><br><code>Caused by: java.lang.ClassNotFoundException: org.testng.TestNG</code></td><td><code>java -cp target/classes org.testng.TestNG testng.xml</code></td><td>The TestNG jar is not on the classpath</td><td>Add <code>target/dependency/*</code> to <code>-cp</code>, in quotes</td></tr>
+      <tr><td><code>no main manifest attribute, in .../plain.jar</code></td><td><code>java -jar</code> on a normal jar</td><td>The manifest has no <code>Main-Class</code> line</td><td>Add <code>ManifestResourceTransformer</code> with <code>mainClass</code> to the shade setup</td></tr>
+      <tr><td><code>java.io.FileNotFoundException: .../testng-smoke.xml (No such file or directory)</code></td><td>TestNG main with a suite file that does not exist</td><td>The path is wrong, or the command was started from another folder</td><td>Start from the project folder, or give the full path</td></tr>
+      <tr><td><code>Parameter 'browser' is required by BeforeClass on method setUp but has not been marked @Optional or defined</code></td><td>A class run without a suite file, or a suite file without that parameter</td><td><code>@Parameters</code> asked for a value that nobody provided</td><td>Add <code>@Optional("...")</code>, or the <code>&lt;parameter&gt;</code></td></tr>
+      <tr><td><code>Total tests run: 3, Passes: 0, Failures: 0, Skips: 3</code><br><code>Configuration Failures: 1</code></td><td>Run 5, with <code>-Dbrowser=safari</code></td><td>The setup method threw, so TestNG skipped every test that needed it</td><td>Read the reason in the report. Here it was <code>Unknown browser 'safari'</code></td></tr>
+      <tr><td><code>Tests run: 0, Failures: 0, Errors: 0, Skipped: 0</code> and <code>BUILD SUCCESS</code></td><td><code>mvn test -Dgroups=smok</code>, or <code>-Dtest=...</code> in this project</td><td>The filter matched no test, and zero tests is not an error by default</td><td>Check group names at start-up, and fail CI on a zero count</td></tr>
+      <tr><td>No message and no summary line, exit code 8</td><td>A misspelled class name in <code>testng.xml</code>, with TestNG 7.10</td><td>TestNG found no test to run</td><td>Treat a missing "Total tests run" line, or exit code 8, as a failure</td></tr>
+      <tr><td><code>java.io.FileNotFoundException: .../-Dbrowser=edge (No such file or directory)</code>, then a normal run on the wrong browser</td><td><code>java -cp ... org.testng.TestNG -Dbrowser=edge testng.xml</code></td><td>The <code>-D</code> came after the main class, so TestNG took it as a suite file name</td><td>Put <code>-D</code> before the main class (Section 3)</td></tr>
+      <tr><td><code>[ERROR] CheckoutTests.readSettings:42 » IllegalArgument Unknown browser 'safari'...</code><br><code>Tests run: 4, Failures: 1, Errors: 0, Skipped: 3</code> and <code>BUILD FAILURE</code></td><td><code>mvn test -Dbrowser=safari</code></td><td>The setup method threw. Surefire counts it as a failed test</td><td>Pass a valid browser name</td></tr>
+      <tr><td><code>Tests run: 0</code> after a library change. Not run here</td><td>JUnit 5 came onto the classpath</td><td>Surefire picked the JUnit provider (Section 13.9)</td><td>Check the "Using auto detected provider" line, and exclude JUnit</td></tr>
+      <tr><td><code>[ERROR] ... maven-surefire-plugin:3.5.2:test ... No tests to run!</code></td><td><code>mvn test -DfailIfNoTests=true</code> in this project, even with correct groups</td><td>Surefire looked at the empty <code>src/test</code> output before handing the suite to TestNG</td><td>Use this switch only in the standard layout</td></tr>
+      <tr><td><code>java.lang.SecurityException: Invalid signature file digest for Manifest main attributes</code></td><td><code>java -jar</code> on a fat JAR. Not run here; this is the standard JVM message</td><td>Signature files from a signed library were copied into the fat JAR</td><td>Exclude <code>META-INF/*.SF</code>, <code>*.DSA</code> and <code>*.RSA</code> in the shade filters</td></tr>
+      <tr><td>The test uses the default browser, with no error</td><td><code>gradle test -Dbrowser=firefox</code> without forwarding. Not run here</td><td>The value stayed in Gradle's JVM</td><td>Forward it with <code>systemProperty</code> in <code>build.gradle</code></td></tr>
+    </table>
+    <p><b>The "No tests to run." line in a normal Maven run.</b> In this project, Surefire prints <code>[INFO] No tests to run.</code> and then runs the suite anyway. The line comes from the same check as the <code>failIfNoTests</code> row. It is harmless here. Look at the "Tests run" summary instead.</p>
+    <p><b>SLF4J lines.</b> Every run in this chapter also printed three lines to standard error. The first one is <code>SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".</code> A library in the classpath wants a logging back end, and none is installed. It does not affect the tests. The <code>keep</code> filter dropped these lines. Chapter 12.7 shows how to add a logging back end.</p>
+    <p><b>Read standard error too.</b> Java writes errors to standard error, not to standard output (Section 2). <code>2&gt;err.txt</code> writes standard error to a file. <code>2&gt;&amp;1</code> merges it into standard output, so a pipe or a log file gets both. When a CI log looks empty, check that the step keeps standard error.</p>
+  </section>
+
+  <section><h2>15. Entry points in a framework</h2>
+    <p>A framework should not care how it was started. All entry points should lead to the same few lines of code. These four habits make that true.</p>
+    <p><b>One settings class.</b> Read every setting in one place, as <code>RunSettings</code> does. Tests and page objects never call <code>System.getProperty</code> themselves. Then the precedence is written once, and changing it later is one edit. Chapter 12.4 builds a full configuration class on this idea.</p>
+    <p><b>Check values early.</b> Turn a bad value into a clear error before any browser starts. <code>BrowserOptionsFactory</code> does that for the browser name. Do the same for the environment name and the group names.</p>
+    <p><b>Log what was used.</b> Print every setting and its source once at the start, as the program does. Never print secret values. Print "set" or "not set" instead.</p>
+    <p><b>Document the commands.</b> Put a short table in the project's README file. List the command for a smoke run, a regression run, a single test and the fat JAR. A new team member then runs the suite on day one without asking.</p>
+    <p>A framework launcher usually looks like this. It builds on <code>SuiteMain</code> and adds the checks.</p>
+<pre><code>public final class Launcher {
+    private static final Set&lt;String&gt; KNOWN_GROUPS = Set.of("smoke", "regression", "sanity");
+
+    public static void main(String[] args) {
+        Map&lt;String, String&gt; options = parse(args);               // --name=value pairs, strict
+        options.forEach(System::setProperty);                     // one channel from here on
+
+        List&lt;String&gt; groups = new ArrayList&lt;&gt;();
+        for (String raw : System.getProperty("groups", "smoke").split(",")) {
+            String g = raw.trim();                                // "smoke, regression" works too
+            if (!KNOWN_GROUPS.contains(g)) {
+                throw new IllegalArgumentException("Unknown group '" + g + "'. Known: " + KNOWN_GROUPS);
+            }
+            groups.add(g);
+        }
+
+        TestNG testng = new TestNG();
+        testng.setTestSuites(List.of(System.getProperty("suiteXmlFile", "testng.xml")));
+        testng.setGroups(String.join(",", groups));
+        testng.setOutputDirectory("reports/" + System.getProperty("browser", "chrome"));
+        testng.run();
+        System.exit(testng.getStatus());
+    }
+}</code></pre>
+    <ul>
+      <li><code>Set.of(...)</code> creates a fixed set. <code>contains</code> answers whether a value is in it.</li>
+      <li><code>trim()</code> removes spaces at both ends, so <code>smoke, regression</code> with a space still matches. Without it, <code>" regression"</code> would be rejected as unknown.</li>
+      <li><code>String.join(",", groups)</code> joins the checked names back into one text, such as <code>smoke,regression</code>, for <code>setGroups</code>.</li>
+      <li><code>parse(args)</code> stands for a small method you write. It works like Block 1 of <code>SuiteMain</code>, but returns a map.</li>
+      <li><code>options.forEach(System::setProperty)</code> calls <code>System.setProperty(name, value)</code> for every pair in the map. <code>System::setProperty</code> is a method reference, short for <code>(name, value) -&gt; System.setProperty(name, value)</code>.</li>
+      <li>The report folder includes the browser name, so runs on different browsers do not overwrite each other.</li>
+    </ul>
+  </section>
+
+  <section><h2>16. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td><code>-Dbrowser=firefox</code> after the main class or after the jar name</td><td>It becomes a program argument, and the property is never set</td><td>Put <code>-D</code> before the main class or before <code>-jar</code></td></tr>
+      <tr><td>Forgetting the quotes around <code>"target/dependency/*"</code></td><td>The shell expands the star, and the classpath breaks</td><td>Always quote a classpath that contains a star</td></tr>
+      <tr><td>Using a colon on Windows</td><td>The classpath is read as one wrong path</td><td>Use a semicolon on Windows</td></tr>
+      <tr><td><code>@BeforeClass</code> without <code>alwaysRun = true</code> in a group run</td><td>Setup is skipped, and tests fail with <code>NullPointerException</code></td><td>Add <code>alwaysRun = true</code> to setup and teardown methods</td></tr>
+      <tr><td>Expecting Gradle to pass <code>-D</code> values to the tests</td><td>Tests silently use defaults</td><td>Forward each value with <code>systemProperty</code></td></tr>
+      <tr><td>A custom main without <code>System.exit(testng.getStatus())</code></td><td>Exit code 0 even when tests fail, so CI stays green</td><td>Always exit with the status</td></tr>
+      <tr><td>Trusting <code>BUILD SUCCESS</code> without reading the count</td><td>A misspelled group or class runs 0 tests and passes</td><td>Check the count, and validate group names</td></tr>
+      <tr><td>Calling <code>System.getProperty</code> all over the framework</td><td>Different classes use different defaults and orders</td><td>Read settings in one class</td></tr>
+      <tr><td>Short environment variable names such as <code>ENV</code></td><td>Clashes with variables the system already uses</td><td>Use a prefix, such as <code>TEST_ENV</code></td></tr>
+      <tr><td>Passing passwords with <code>-D</code></td><td>The secret shows up in logs and the process list</td><td>Use environment variables from the CI secret store</td></tr>
+      <tr><td>Building a fat JAR without the services transformer or the signature filter</td><td>Odd errors at run time, or <code>SecurityException</code> at start</td><td>Use both, as in Block 4 of <code>pom.xml</code></td></tr>
+      <tr><td>Passing <code>-Dbrowser</code> to a suite file with one browser per <code>&lt;test&gt;</code></td><td>Every block runs on the same browser</td><td>Drop the <code>-D</code>, or let the <code>&lt;test&gt;</code> value win (Section 6)</td></tr>
+      <tr><td>Editing <code>pom.xml</code> to switch between smoke and regression</td><td>Changes get committed by mistake, and CI runs the wrong suite</td><td>Use the <code>${suiteXmlFile}</code> property and <code>-DsuiteXmlFile=...</code></td></tr>
+      <tr><td>Publishing test results only when the build passes</td><td>When tests fail, nobody can see which ones</td><td>Use <code>-Dmaven.test.failure.ignore=true</code> and publish <code>TEST-*.xml</code> in an "always" step</td></tr>
+      <tr><td>Making tests depend on run order</td><td>A test passes alone and fails in the suite, or the other way round</td><td>Make each test set up its own data</td></tr>
+    </table>
+  </section>
+
+  <section><h2>17. Rules to remember</h2>
+    <ol>
+      <li>Every entry point starts a JVM, builds a classpath and calls a main method that runs TestNG. Only the way it is started and the way values arrive change.</li>
+      <li>A value can enter a test through only four channels. They are a system property, an environment variable, a suite file parameter and a program argument.</li>
+      <li>Write the precedence once, in one settings class, and print each value with its source at start-up.</li>
+      <li>JVM options such as <code>-D</code> go before the main class or before <code>-jar</code>. Program arguments go after it.</li>
+      <li>Maven copies <code>-D</code> values into the test JVM. Gradle does not, unless <code>build.gradle</code> forwards them.</li>
+      <li>Environment variables reach every child process, so they cross every boundary. Use them for secrets.</li>
+      <li>Mark setup and teardown methods with <code>alwaysRun = true</code> when you run by groups.</li>
+      <li>A custom main must end with <code>System.exit(testng.getStatus())</code>, or CI cannot see failures.</li>
+      <li>Zero tests run is a failure. Check the count, and check group names before the run starts.</li>
+      <li>Pick the suite file with a property such as <code>-DsuiteXmlFile=...</code>, never by editing <code>pom.xml</code>.</li>
+      <li>Exit code 3 with <code>Failures: 0</code> means a setup method failed. Find the reason in the report or with <code>-verbose 2</code>.</li>
+      <li>Use the IDE to write tests, Maven or Gradle for CI, and a fat JAR only when the target machine has no build tool.</li>
+    </ol>
+  </section>
+
+  <section><h2>18. Interview questions</h2>
+    <p><b>Q1. In how many ways can you run a TestNG suite?</b><br>In six ways. From the IDE. With TestNG's own main and a <code>testng.xml</code>. With my own main that uses the programmatic API, started with <code>java -cp</code>. With <code>mvn test</code>. With <code>gradle test</code>. And from a fat JAR with <code>java -jar</code>. A CI server is not a seventh way. It runs one of these commands. Underneath, all of them start a JVM and run <code>org.testng.TestNG</code>.</p>
+    <p><b>Q2. How do you pass the browser name to your tests without changing code?</b><br>As a system property, for example <code>mvn test -Dbrowser=firefox</code>. Our settings class reads it with <code>System.getProperty</code>, and falls back to an environment variable, then the suite parameter, then a default. It logs the final value and where it came from.</p>
+    <p><b>Q3. What is the difference between a system property and an environment variable?</b><br>A system property lives inside one JVM and is set with <code>-D</code>. An environment variable is given by the operating system to a process and copied to its child processes. So environment variables pass through Maven and Gradle to the test JVM by themselves, while system properties may need forwarding.</p>
+    <p><b>Q4. You run gradle test -Dbrowser=firefox but the tests open Chrome. Why?</b><br>Gradle runs tests in a separate worker JVM. The <code>-D</code> value stays in Gradle's own JVM. I add <code>systemProperty 'browser', ...</code> in the <code>test</code> task to forward it, and I prefer <code>-Pbrowser=firefox</code> on the command line.</p>
+    <p><b>Q5. How do you run only smoke tests from Maven?</b><br><code>mvn test -Dgroups=smoke</code>. Surefire passes it to TestNG as the group filter. To exclude a group I add <code>-DexcludedGroups=slow</code>.</p>
+    <p><b>Q6. You run only the smoke group and every test fails with NullPointerException on the driver. Why?</b><br>The <code>@BeforeMethod</code> or <code>@BeforeClass</code> that creates the driver is not in the smoke group, so TestNG skipped it. I add <code>alwaysRun = true</code> to the setup and teardown methods.</p>
+    <p><b>Q7. What does java -cp "target/classes:target/dependency/*" org.testng.TestNG testng.xml do?</b><br>It starts a JVM whose classpath is my compiled classes plus every jar in <code>target/dependency</code>. It calls TestNG's main method, which reads <code>testng.xml</code> and runs the classes it lists. The quotes stop the shell from expanding the star.</p>
+    <p><b>Q8. What is a fat JAR and when would you use one for tests?</b><br>One jar with my classes and every library inside, plus a manifest with <code>Main-Class</code>. I build it with maven-shade-plugin and run it with <code>java -jar</code>. I use it when the machine that runs the tests has Java but no Maven, or no internet, such as a lab machine or a small Docker image.</p>
+    <p><b>Q9. What must you configure in maven-shade-plugin for a Selenium fat JAR?</b><br>The main class through <code>ManifestResourceTransformer</code>. The <code>ServicesResourceTransformer</code>, so the <code>META-INF/services</code> files of all libraries are merged. And a filter that removes signature files, or Java throws "Invalid signature file digest".</p>
+    <p><b>Q10. Your custom launcher runs the suite, two tests fail, but the Jenkins job is green. Why?</b><br>The main method did not exit with TestNG's status, so the JVM returned 0. Jenkins only reads the exit code. I end the main with <code>System.exit(testng.getStatus())</code>.</p>
+    <p><b>Q11. A smoke run shows BUILD SUCCESS, but nobody sees any test results. What do you check?</b><br>The test count. A misspelled group such as <code>smok</code> gives "Tests run: 0" and still passes. I check group names against a known list at start-up and make the pipeline fail on a zero count.</p>
+    <p><b>Q12. A test passes in IntelliJ but fails with mvn test. How do you investigate?</b><br>I compare the two runs. I check which tests ran with it, which settings arrived, which JDK and which library versions. IntelliJ copies <code>argLine</code>, <code>systemPropertyVariables</code> and <code>environmentVariables</code> from Surefire, but it ignores <code>suiteXmlFiles</code>, <code>groups</code> and the parallel settings. So the IDE may run other tests, alone and in another order. Our settings log at the start of each run shows the values side by side.</p>
+    <p><b>Q13. Where do @Parameters values come from, and what happens when you run the class directly from the IDE?</b><br>From <code>&lt;parameter&gt;</code> elements in <code>testng.xml</code>. When I run the class directly, there is no suite file, so TestNG fails the setup with "Parameter 'browser' is required ... but has not been marked @Optional". I use <code>@Optional</code> with a default, and I let system properties override the suite values.</p>
+    <p><b>Q14. How do you run the same suite on Chrome, Firefox and Edge in CI?</b><br>I run the same command three times with a different <code>-Dbrowser</code> value, as three jobs in a CI matrix. Each job writes its report to a folder named after the browser, so nothing is overwritten.</p>
+    <p><b>Q15. How do you rerun only the failed tests?</b><br>TestNG writes <code>test-output/testng-failed.xml</code> after each run. I pass it to any entry point that takes a suite file. I still report the first failure, so flaky tests get fixed and are not hidden.</p>
+    <p><b>Q16. Why should a password not be passed with -D?</b><br>The full command, with the value, can appear in the CI log and in the machine's process list. I pass secrets as environment variables from the CI secret store, which most CI servers mask in logs.</p>
+    <p><b>Q17. Why did java -Dbrowser=edge -jar tests.jar work, but java -jar tests.jar -Dbrowser=edge did not?</b><br>Everything before <code>-jar</code> is for the JVM, so the first form sets a system property. Everything after the jar name goes to <code>main</code> as a program argument. My launcher expects <code>--name=value</code>, so it rejects <code>-Dbrowser=edge</code>.</p>
+    <p><b>Q18. When would you use the programmatic TestNG API instead of testng.xml?</b><br>When the list of tests is decided at run time, for example from a list of failed tests or from a test management tool. I also use it as the main class of a fat JAR. For a fixed suite, <code>testng.xml</code> is easier for the team to read.</p>
+    <p><b>Q19. Jenkins must run smoke or regression from a dropdown. How do you set it up?</b><br>I keep one suite file per kind of run. In <code>pom.xml</code> the Surefire block uses <code>&lt;suiteXmlFile&gt;${suiteXmlFile}&lt;/suiteXmlFile&gt;</code>, with <code>testng.xml</code> as the default in <code>&lt;properties&gt;</code>. The job runs <code>mvn test -DsuiteXmlFile=${SUITE}</code>. A <code>post { always { junit 'target/surefire-reports/TEST-*.xml' } }</code> step publishes the results, even when tests fail.</p>
+    <p><b>Q20. After a dependency upgrade, Maven runs 0 tests and the build is green. What happened?</b><br>Most likely JUnit 5 came onto the classpath, and Surefire switched to the JUnit provider, which does not run TestNG tests. I check the "Using auto detected provider" line in the log, find the library with <code>mvn dependency:tree</code>, and exclude JUnit. I also make CI fail when the test count is zero.</p>
+    <p><b>Q21. A cross-browser testng.xml runs everything on Chrome in CI, but works locally. Why?</b><br>The CI job passes <code>-Dbrowser=chrome</code>, and our settings class ranks a system property above the <code>&lt;test&gt;</code> parameters. So it beats all three blocks. I drop the <code>-D</code> for that job, or I read <code>getLocalParameters()</code> of the current <code>&lt;test&gt;</code> first.</p>
+    <p><b>Q22. The pipeline is red, but the summary says Failures: 0. What do you check?</b><br>The exit code. With TestNG's main or a custom launcher, 2 means skipped tests, and 3 means a setup method failed and its tests were skipped. I read the reason in <code>testng-results.xml</code> or rerun with <code>-verbose 2</code>. Then I apply our skip rule. If skips should not fail the job, the launcher maps status 2 to 0.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>
