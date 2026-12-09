@@ -1247,10 +1247,11 @@ const TOPICS = [
     section: "S12. Framework Design",
     order: 6,
     title: "12.6 Utilities Layer: Waits, Elements, Files, Dates, Random, JSON, Screenshots & WebDriverListener/EventFiringDecorator",
-    file: "",
+    file: "selenium-utilities-listeners.html",
     summary: "The utility packages every framework needs and the Selenium 4 event listener that logs or screenshots every action.",
     keywords: "utilities, WebDriverListener, EventFiringDecorator, element utils, file utils, date utils, screenshot util",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",

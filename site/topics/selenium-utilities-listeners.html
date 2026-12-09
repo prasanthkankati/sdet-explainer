@@ -1,0 +1,1871 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 12.6: Utilities Layer: Waits, Elements, Files, Dates, Random, JSON, Screenshots &amp; WebDriverListener/EventFiringDecorator</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>12.6 Utilities Layer: Waits, Elements, Files, Dates, Random, JSON, Screenshots &amp; WebDriverListener/EventFiringDecorator</h1>
+
+  <section><h2>1. Utilities and listeners in one minute</h2>
+    <p class="def">Tests repeat the same small jobs again and again. They wait for an element, type into a field, save a file, format a date, make a unique email, read JSON and take a screenshot. A <b>utility</b> is a small class that does one of these jobs in one place. Tests and page objects call the utility instead of repeating the code.</p>
+    <p>A <b>page object</b> is a class that holds the locators and actions of one page, such as <code>LoginPage</code> (Chapter 12.1). Page objects are the main users of utilities.</p>
+    <p>The second half of the chapter is about a <b>listener</b>. A listener is a class whose methods Selenium runs for you, automatically, before and after every driver action. You never call these methods yourself. In Selenium 4 a listener is built from two pieces.</p>
+    <ul>
+      <li><code>WebDriverListener</code> is an interface. You write a class that implements it, and you fill in the methods you care about, such as <code>beforeClick</code> or <code>onError</code>.</li>
+      <li><code>EventFiringDecorator</code> is a class. It takes your listener and your driver, and it gives back a new driver object. Every call on that new object runs your listener methods around the real call.</li>
+    </ul>
+    <p>The new driver object is called the <b>decorated driver</b>. The driver you started with is called the <b>original driver</b>. Three lines connect them.</p>
+<pre><code>WebDriver original = new ChromeDriver();
+// shots is the folder (a Path) where the listener saves screenshots.
+// ActionLogListener is the listener class we write in Section 7.
+WebDriver driver = new EventFiringDecorator&lt;&gt;(new ActionLogListener(original, shots)).decorate(original);
+driver.findElement(By.id("login")).click();   // the listener now logs the find and the click</code></pre>
+    <p>The difference between the two halves fits in one table.</p>
+    <table>
+      <tr><th>Point</th><th>Utility</th><th>Listener</th></tr>
+      <tr><td>Who calls it</td><td>Your code calls it</td><td>Selenium calls it</td></tr>
+      <tr><td>When it runs</td><td>Only when you call it</td><td>Before and after every call made through the decorated driver, and when a call fails</td></tr>
+      <tr><td>Typical jobs</td><td>Wait, type, read JSON, make test data</td><td>Log every action, hide passwords in the log, take a screenshot on an error</td></tr>
+    </table>
+    <p>The sections below start with what a utility class is in Java. They then explain each of the seven utilities, then the listener and the decorator, and then one program that uses all of them.</p>
+  </section>
+
+  <section><h2>2. What a utility class is</h2>
+    <p>A utility class is an ordinary Java class with a narrow job. Most utility classes use three Java features. Each one is explained here, because the program uses all three.</p>
+    <p><b>A static method belongs to the class, not to an object.</b> You call it with the class name, such as <code>DateUtils.timestamp()</code>. You do not need to write <code>new DateUtils()</code> first. A method without <code>static</code> is an instance method, and it needs an object.</p>
+    <p><b>A final class cannot be extended.</b> Writing <code>public final class DateUtils</code> means no other class can write <code>extends DateUtils</code>. A class that only holds static methods has nothing to inherit, so <code>final</code> states that clearly.</p>
+    <p><b>A private constructor stops anyone from creating an object.</b> A constructor is the special method that runs on <code>new</code>. If the only constructor is <code>private</code>, code outside the class cannot call <code>new DateUtils()</code>. The compiler rejects it.</p>
+<pre><code>public final class DateUtils {          // final: nobody can extend it
+
+    private DateUtils() {                // private: nobody can write new DateUtils()
+    }
+
+    public static String timestamp() {   // static: call it as DateUtils.timestamp()
+        return LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS"));
+    }
+}</code></pre>
+
+    <h3>2.1 Two kinds of utility</h3>
+    <p>Some utilities need a browser and some do not. That decides how you write them.</p>
+    <ul>
+      <li>A <b>static utility</b> needs no driver. Dates, random data, JSON and files work the same in every test. Their methods take everything they need as parameters and keep nothing between calls. They are written as static methods.</li>
+      <li>An <b>instance utility</b> needs a driver. Waiting and clicking only make sense for one particular browser. These utilities keep the driver in a field, so they are objects. You create one with <code>new WaitUtils(driver, timeout)</code>.</li>
+    </ul>
+    <p>A <b>thread</b> is one path of execution inside a Java program. A normal program runs on one thread. A parallel test run starts several threads, and each one runs a different test at the same time.</p>
+    <p><b>Why not keep the driver in a static field?</b> A static field has one value for the whole program. In a parallel run, several test threads run at the same time, and each one has its own browser (Chapter 15.4). If a static field held "the driver", every thread would read the same field. Test A would end up clicking in test B's browser. An object per driver avoids that, because each thread creates its own object.</p>
+    <p><b>A static method may still use a driver.</b> The rule is about storing, not about using. <code>ScreenshotUtils.page(driver, folder, name)</code> is static, and it receives the driver as a parameter on each call. It never stores it. So it is safe in parallel runs.</p>
+    <p><b>State</b> means data that a class keeps in fields and changes over time. A static method without state is safe to call from many threads at the same time, because the threads share nothing.</p>
+
+    <h3>2.2 Why wrap the Java API at all</h3>
+    <p>Java already has <code>Files</code>, <code>LocalDate</code> and <code>WebDriverWait</code>. A utility adds four things on top.</p>
+    <ol>
+      <li><b>One place to change.</b> If the timestamp format changes, you change one constant, not fifty tests.</li>
+      <li><b>One style.</b> Every file is written as UTF-8, every month name is English, and every wait uses the same timeout.</li>
+      <li><b>No checked exceptions in tests.</b> A <b>checked exception</b> is one that Java forces you to handle. <code>IOException</code> is one. Every method that might throw it must catch it or declare <code>throws IOException</code>. The utilities catch it and throw <code>UncheckedIOException</code> instead. That class extends <code>RuntimeException</code>, so Java does not force anyone to catch it. Tests stay short, and a file problem still fails the test.</li>
+      <li><b>Names that read like the test.</b> <code>ui.type(By.id("user"), "standard_user")</code> says what happens. The four lines it replaces do not.</li>
+    </ol>
+    <p><b>When not to write a utility.</b> Do not wrap a one-line Java call that is already clear, such as <code>Files.exists(path)</code>. A wrapper then adds a name to learn and nothing else. Also avoid one huge <code>CommonUtils</code> class with eighty unrelated methods. Nobody can find anything in it. Keep one class per job, as this chapter does.</p>
+  </section>
+
+  <section><h2>3. The utility classes every framework needs</h2>
+    <p>Most Selenium frameworks end up with these seven classes. The names vary from team to team. The jobs do not.</p>
+    <ol>
+      <li><code>WaitUtils</code> waits for elements and page states.</li>
+      <li><code>ElementUtils</code> waits and then acts. It clicks, types and reads text.</li>
+      <li><code>FileUtils</code> creates folders and reads and writes files.</li>
+      <li><code>DateUtils</code> formats, parses and moves dates.</li>
+      <li><code>RandomUtils</code> makes test data that is different on every run.</li>
+      <li><code>JsonUtils</code> turns Java objects into JSON text and back.</li>
+      <li><code>ScreenshotUtils</code> saves what the browser shows.</li>
+    </ol>
+    <table>
+      <tr><th>Class</th><th>Built on</th><th>Static or object</th><th>More in chapter</th></tr>
+      <tr><td><code>WaitUtils</code></td><td><code>WebDriverWait</code>, <code>ExpectedConditions</code></td><td>Object, because it needs a driver</td><td>7.3, 7.5</td></tr>
+      <tr><td><code>ElementUtils</code></td><td><code>WaitUtils</code>, <code>findElements</code>, <code>JavascriptExecutor</code></td><td>Object, because it needs a driver</td><td>5.2, 9.2</td></tr>
+      <tr><td><code>FileUtils</code></td><td><code>java.nio.file.Files</code></td><td>Static</td><td>5.7</td></tr>
+      <tr><td><code>DateUtils</code></td><td><code>java.time</code></td><td>Static</td><td>This chapter</td></tr>
+      <tr><td><code>RandomUtils</code></td><td><code>ThreadLocalRandom</code>, <code>UUID</code></td><td>Static</td><td>12.5</td></tr>
+      <tr><td><code>JsonUtils</code></td><td>Jackson <code>ObjectMapper</code></td><td>Static</td><td>12.5</td></tr>
+      <tr><td><code>ScreenshotUtils</code></td><td><code>TakesScreenshot</code>, <code>OutputType</code></td><td>Static, with the driver passed in</td><td>6.6</td></tr>
+    </table>
+    <p>Section 4 explains every row. For each class it shows what the class does, what the Java or Selenium class under it does, and the traps. In the program, the classes sit in three packages. A <b>package</b> is a folder of Java classes with a shared name, declared at the top of each file with <code>package utils;</code>.</p>
+<pre><code>src/main/java/
+  utils/       WaitUtils, ElementUtils, FileUtils, DateUtils, RandomUtils, JsonUtils, ScreenshotUtils
+  listeners/   ActionLogListener
+  demo/        User, UtilitiesDemo   (the program that uses them)</code></pre>
+    <p>The demo puts everything under <code>src/main/java</code>, because it is a program with a <code>main</code> method. In a test-only framework the same packages usually live under <code>src/test/java</code>. When several projects share the framework as a library, they live under <code>src/main/java</code> (Chapter 13.4).</p>
+  </section>
+
+
+  <section><h2>4. The seven utilities in detail</h2>
+    <p>Each part below shows the class from the program, explains the Java or Selenium API it is built on, and lists the traps. The complete files are in Section 7.</p>
+
+    <h3>4.1 WaitUtils: one place for explicit waits</h3>
+    <p><b>What it does.</b> It wraps one <code>WebDriverWait</code> with a fixed timeout. It offers four named waits.</p>
+    <ul>
+      <li><code>visible(by)</code> waits until the element can be seen.</li>
+      <li><code>clickable(by)</code> waits until the element can be clicked.</li>
+      <li><code>gone(by)</code> waits until the element is hidden or removed, for example a loading spinner.</li>
+      <li><code>pageLoaded()</code> waits until the browser says the page has finished loading.</li>
+    </ul>
+    <p><b>What WebDriverWait does.</b> <code>WebDriverWait</code> is Selenium's explicit wait. Its <code>until(condition)</code> method checks the condition again and again, every 500 milliseconds by default. While it checks, it ignores <code>NoSuchElementException</code>, because "not there yet" is expected. It returns as soon as the condition gives a value that is not <code>null</code> and not <code>false</code>. If the timeout runs out first, it throws <code>TimeoutException</code>. Chapter 7.3 covers it in full.</p>
+    <p><b>The conditions it uses.</b> <code>ExpectedConditions</code> is a Selenium class full of ready-made conditions.</p>
+    <ul>
+      <li><code>visibilityOfElementLocated(by)</code> waits until the element is in the page and displayed. It returns the element.</li>
+      <li><code>elementToBeClickable(by)</code> waits until the element is visible and enabled. It returns the element. It does <b>not</b> check whether another element covers it. If a loading overlay, a cookie banner or a spinner lies on top, the wait passes, and then <code>click()</code> throws <code>ElementClickInterceptedException</code>. The browser's message says which element would get the click instead. Here it is from a small check run, shortened. <code>element click intercepted: Element &lt;button id="buy"&gt; is not clickable at point (29, 20). Other element would receive the click: &lt;div id="spinner"&gt;</code>. The fix is to wait until the overlay is gone first. <code>ElementUtils.clickAfter</code> in Section 4.2 does exactly that.</li>
+      <li><code>invisibilityOfElementLocated(by)</code> waits until the element is hidden or gone from the page. It returns <code>true</code>.</li>
+    </ul>
+    <p><b>The page-loaded wait uses a lambda.</b> A <b>lambda</b> is a short function written inline, in the form <code>parameter -&gt; result</code>. Here <code>d -&gt; ...</code> receives the driver and returns <code>true</code> or <code>false</code>. <code>until</code> calls it repeatedly until it returns <code>true</code>.</p>
+<pre><code>wait.until(d -&gt; "complete".equals(
+        ((JavascriptExecutor) d).executeScript("return document.readyState")));</code></pre>
+    <p>The lambda runs one line of JavaScript in the page. <code>document.readyState</code> is a value the browser keeps for every page. It is <code>"loading"</code> while the HTML is read, <code>"interactive"</code> when the DOM is built, and <code>"complete"</code> when images and other files have loaded too. The JavaScript word <code>return</code> sends the value back to Java. <code>executeScript</code> is explained in Section 4.2.</p>
+    <p><b>The limit of pageLoaded.</b> A single-page app is a site built with a framework such as React or Angular. It loads one HTML page and then fetches its data in the background. Its <code>readyState</code> is already <code>"complete"</code> while the data is still on its way, so the table or list you want is not there yet. On such pages, wait for the element you need, such as <code>waits.visible(By.id("orders"))</code>, instead of <code>pageLoaded()</code>.</p>
+    <p><b>What happens when the time runs out.</b> <code>until</code> stops checking and throws <code>TimeoutException</code>. Line 27 of the program shows the real message. It names the condition and the locator, and it ends with the last exception the wait ignored.</p>
+<pre><code class="bash">Expected condition failed: waiting for visibility of element found by By.id: coupon, but... org.openqa.selenium.NoSuchElementException: no such element: ...</code></pre>
+    <p><code>TimeoutException</code> is thrown by the Java code of <code>WebDriverWait</code> itself. It is not a call to the browser. This matters for listeners. A listener's <code>onError</code> never sees a <code>TimeoutException</code>, as Section 7 proves.</p>
+    <p><b>Why it is an object.</b> A <code>WebDriverWait</code> belongs to one driver. Each test thread creates its own <code>WaitUtils</code> for its own driver (Section 2.1).</p>
+    <p><b>Traps.</b> Keep the implicit wait at zero when you use explicit waits. The <b>implicit wait</b> is a driver setting that makes every <code>findElement</code> keep trying for a fixed time before it throws. Inside an explicit wait, each check calls <code>findElement</code>. With an implicit wait set, each check itself waits up to the implicit time. So a 5 second explicit wait plus a 5 second implicit wait can last about 10 seconds before it fails. The sum is not exact, which is why the times become unpredictable (Chapter 7.2). Chapter 7.5 compares other ways to build a wait utility, such as static helpers and fluent builders.</p>
+
+    <h3>4.2 ElementUtils: wait first, then act</h3>
+    <p><b>What it does.</b> Every action first waits through <code>WaitUtils</code>, then acts. Page objects call <code>ui.click(by)</code> instead of <code>driver.findElement(by).click()</code>. The wait is then built into every action, and nobody forgets it.</p>
+<pre><code>public void type(By by, String text) {
+    WebElement field = waits.visible(by);   // wait until the field is visible
+    field.clear();                          // remove any old text
+    field.sendKeys(text);                   // type the new text
+    if (!text.equals(field.getDomProperty("value"))) {
+        // clear() did not stick: select all, delete, type again (full code in Section 7)
+    }
+}</code></pre>
+    <p><b>Why type() checks the value.</b> <code>getDomProperty("value")</code> reads what the field holds right now. Some apps, often React apps, keep their own copy of the field's text. After <code>clear()</code> the app can put the old text back, so the field ends up with old text plus new text. When the check finds a different value, <code>type()</code> selects all text with Ctrl+A, deletes it with the Delete key and types again. <code>Keys.chord(Keys.CONTROL, "a")</code> presses Ctrl and A together. On a Mac browser the key is <code>Keys.COMMAND</code>. If the value is still wrong, <code>type()</code> throws <code>IllegalStateException</code>. Its message names the field, never the text, because the text may be a password. There is one limit. A field that formats what you type, such as a phone field that shows <code>(040) 1234-5678</code>, never equals the raw text. Use a separate method without the check for such fields.</p>
+    <p><b>Why every method takes a By, not a WebElement.</b> A <code>WebElement</code> points to one element in the page at one moment. If the page draws that part again, for example after a list refresh, the old element is gone. Any call on it then throws <code>StaleElementReferenceException</code>. A <code>By</code> is only the description, so the utility can find a fresh element every time. That is why <code>click(by)</code> can retry. If the click throws <code>StaleElementReferenceException</code>, it finds the element again by its <code>By</code> and clicks once more. One retry is enough for a re-draw. More retries would hide a real bug.</p>
+    <p><b>Clicking after an overlay.</b> <code>clickAfter(overlay, by)</code> first calls <code>waits.gone(overlay)</code>, then <code>click(by)</code>. Use it on pages that show a loading spinner over the content. It prevents the <code>ElementClickInterceptedException</code> from Section 4.1. Do not use <code>jsClick</code> to get past an overlay. It would click through the spinner, which a user cannot do.</p>
+    <p><b>How it gets its helpers.</b> The constructor receives the driver and a <code>WaitUtils</code>. Building a class from other objects this way is called <b>composition</b>. Chapter 12.3 compares it with inheritance from a base class.</p>
+    <p><b>Optional elements.</b> <code>isPresent(by)</code> returns <code>!driver.findElements(by).isEmpty()</code>. <code>findElements</code> returns an empty list when nothing matches, instead of throwing. With the implicit wait at zero, the answer is instant (Chapter 5.1). With an implicit wait set, <code>findElements</code> waits that full time before it returns the empty list, so every <code>isPresent</code> that answers <code>false</code> costs the whole implicit time.</p>
+    <p><b>Reading many texts.</b> <code>texts(by)</code> uses a <b>stream</b>, a Java way to process the items of a list one after another. It works in three steps.</p>
+    <ol>
+      <li><code>stream()</code> starts the processing of the list of elements.</li>
+      <li><code>map(WebElement::getText)</code> replaces each element with its text.</li>
+      <li><code>toList()</code> collects the texts into a new list and returns it.</li>
+    </ol>
+    <p><code>WebElement::getText</code> is a <b>method reference</b>, short for <code>e -&gt; e.getText()</code>.</p>
+    <p><b>The JavaScript click.</b> <code>jsClick(by)</code> clicks through JavaScript.</p>
+<pre><code>((JavascriptExecutor) driver).executeScript("arguments[0].click();", element);</code></pre>
+    <ul>
+      <li><code>JavascriptExecutor</code> is a Selenium interface with the method <code>executeScript(script, args...)</code>. It runs JavaScript inside the page. <code>ChromeDriver</code> implements it, so the cast works. Chapter 9.1 covers it.</li>
+      <li><code>arguments</code> is the JavaScript name for the list of values that Java passed after the script. <code>arguments[0]</code> is the first one, here the element.</li>
+      <li><code>.click()</code> is the browser's own click method on that element. It runs the element's click code at once. It does not check whether the element is visible or covered.</li>
+    </ul>
+    <p>That last point is the danger. A real user cannot click a hidden button, but a JavaScript click can. So a JavaScript click can make a test pass on a broken page. Use it only as a last resort, for example for a control that the page hides on purpose and styles with an image. Section 7 shows a JavaScript click succeed on a hidden button where a normal click fails.</p>
+
+    <h3>4.3 FileUtils: folders, text and the newest file</h3>
+    <p><b>The two Java classes under it.</b> <code>Path</code> describes the location of a file or folder, such as <code>/tmp/utils-demo/data/user.json</code>. It does not open anything. <code>Files</code> is a class of static methods that do the real work on a <code>Path</code>. They create, read, write and list. Both live in the package <code>java.nio.file</code>.</p>
+    <p><b>Two Path methods used everywhere.</b> <code>folder.resolve("user.json")</code> adds a file or folder name to the end of a path and returns the new path. So <code>work.resolve("data").resolve("user.json")</code> is <code>&lt;work&gt;/data/user.json</code>. It only builds the name. It creates nothing on disk. <code>page.toUri()</code> turns a path into a <code>file:///</code> address, such as <code>file:///tmp/utils-demo123/login.html</code>. <code>driver.get</code> needs an address like that, not a plain path.</p>
+    <ul>
+      <li><code>ensureFolder(folder)</code> calls <code>Files.createDirectories</code>. It creates the folder and any missing parent folders. If the folder already exists, it does nothing and does not fail.</li>
+      <li><code>writeText(file, text)</code> creates the parent folder first, then calls <code>Files.writeString</code> with UTF-8.</li>
+      <li><code>writeBytes(file, bytes)</code> does the same for raw bytes, such as a PNG screenshot.</li>
+      <li><code>readText(file)</code> reads the whole file as UTF-8 text.</li>
+    </ul>
+    <p><b>Why UTF-8 is fixed.</b> A file stores bytes, not letters. A <b>character set</b> is the rule that turns letters into bytes and back. UTF-8 can store every language. Older classes such as <code>FileReader</code>, <code>FileWriter</code> and <code>new String(bytes)</code> used the machine's default character set before Java 18, and that default differs between Windows and Linux. A test data file with a name like "Zoë" could then read back wrong on the build server. The <code>Files.readString</code> and <code>Files.writeString</code> methods always default to UTF-8, and since Java 18 the default is UTF-8 everywhere. Writing <code>StandardCharsets.UTF_8</code> anyway makes the rule visible to every reader, and keeps it safe if someone later swaps in an older class.</p>
+    <p><b>The newest file.</b> <code>newestFile(folder, ".pdf")</code> finds the most recently changed file with that ending. It is how a test finds a file it just downloaded (Chapter 5.7).</p>
+<pre><code>try (Stream&lt;Path&gt; files = Files.list(folder)) {
+    return files
+            .filter(p -&gt; p.getFileName().toString().endsWith(extension))
+            .max(Comparator.comparingLong(p -&gt; p.toFile().lastModified()));
+}</code></pre>
+    <ul>
+      <li><code>Files.list(folder)</code> returns a <code>Stream&lt;Path&gt;</code> of the entries in the folder. The stream keeps the folder open until it is closed.</li>
+      <li><code>try (...)</code> with a resource in brackets is <b>try-with-resources</b>. Java closes the resource automatically when the block ends, even after an exception. Without it, each call would leave the folder open, and a long run can run out of open files.</li>
+      <li><code>filter</code> keeps only the names that end with the extension.</li>
+      <li><code>max(Comparator.comparingLong(...))</code> keeps the entry with the largest "last modified" time. A <b>comparator</b> decides which of two items is bigger. <code>Comparator.comparingLong</code> builds one that compares the files by the number the lambda returns. Here that number is <code>lastModified()</code>, the time of the last change in milliseconds.</li>
+      <li>The result is an <code>Optional&lt;Path&gt;</code>. An <b>Optional</b> is an object that holds either one value or nothing. It forces the caller to decide what "no file" means. <code>orElseThrow()</code> takes the value out, or throws <code>NoSuchElementException</code> when there is none. That is <code>java.util.NoSuchElementException</code>, a different class from Selenium's exception with the same short name.</li>
+    </ul>
+    <p><b>The trap of newestFile.</b> It returns the newest file that is in the folder, not a file that this test created. If an old <code>report.pdf</code> from an earlier run is still there, <code>newestFile</code> returns it at once, and a broken Download button goes unnoticed. Section 11.8 shows the two fixes, a fresh folder per test and a "changed after the click" check.</p>
+    <p><b>Safe file names.</b> <code>safeFileName(name)</code> replaces every unsafe character with an underscore.</p>
+<pre><code>name.replaceAll("[^A-Za-z0-9._-]", "_")</code></pre>
+    <p>The first argument is a <b>regular expression</b>, a small pattern language for text. <code>[...]</code> means "one character from this set". The <code>^</code> at the start of the set turns it around. It then means "one character that is <i>not</i> in this set". The set is the letters, the digits, the dot, the underscore and the hyphen. So spaces, colons and slashes become <code>_</code>. Windows does not allow <code>: \ / * ? " &lt; &gt; |</code> in file names, and test names often contain some of them.</p>
+
+    <h3>4.4 DateUtils: format, parse, move and stamp</h3>
+    <p><b>The Java classes under it.</b> They all come from the package <code>java.time</code>.</p>
+    <ul>
+      <li><code>LocalDate</code> is a date without a time and without a time zone, such as 30 January 2026.</li>
+      <li><code>LocalDateTime</code> is a date and a time, still without a time zone.</li>
+      <li><code>DateTimeFormatter</code> turns a date into text and text into a date, following a pattern.</li>
+      <li><code>Locale</code> names a language and region. It decides words such as month names.</li>
+      <li><code>DayOfWeek</code> is a list of the seven days, from <code>MONDAY</code> to <code>SUNDAY</code>.</li>
+    </ul>
+    <p><b>Pattern letters.</b> A pattern such as <code>"EEE dd-MMM-yyyy"</code> is built from letters. Upper case and lower case mean different things, and mixing them up is the most common date bug in tests.</p>
+    <table>
+      <tr><th>Letters</th><th>Meaning</th><th>Example</th></tr>
+      <tr><td><code>yyyy</code></td><td>Year</td><td>2026</td></tr>
+      <tr><td><code>MM</code></td><td>Month as a number</td><td>01</td></tr>
+      <tr><td><code>MMM</code></td><td>Short month name</td><td>Jan</td></tr>
+      <tr><td><code>dd</code></td><td>Day of the month</td><td>30</td></tr>
+      <tr><td><code>EEE</code></td><td>Short day name</td><td>Fri</td></tr>
+      <tr><td><code>HH</code></td><td>Hour, 0 to 23</td><td>17</td></tr>
+      <tr><td><code>hh</code></td><td>Hour, 1 to 12, used with <code>a</code> for AM or PM</td><td>05</td></tr>
+      <tr><td><code>mm</code></td><td>Minutes</td><td>07</td></tr>
+      <tr><td><code>ss</code></td><td>Seconds</td><td>09</td></tr>
+      <tr><td><code>SSS</code></td><td>Milliseconds</td><td>519</td></tr>
+      <tr><td><code>YYYY</code></td><td>Week-based year. Not the calendar year</td><td>Shows 2026 on 29 Dec 2025</td></tr>
+    </table>
+    <p>The <code>YYYY</code> example needs a word of explanation. A <b>week-based year</b> counts whole weeks. The week that contains 1 January 2026 started on Monday 29 December 2025, so that Monday already belongs to week 1 of 2026. Which week counts as week 1 depends on the locale. A check run on this machine showed it. For 31 December 2026, <code>YYYY</code> printed 2027 with <code>Locale.ENGLISH</code> and <code>Locale.US</code>, but 2026 with <code>Locale.UK</code> and <code>Locale.GERMANY</code>. For 29 December 2025 all four printed 2026.</p>
+    <p>Three rows are traps. <code>MM</code> is the month and <code>mm</code> is minutes. <code>HH</code> is the 24-hour clock and <code>hh</code> is the 12-hour clock. <code>YYYY</code> looks like the year, but in the last days of December it can already show the next year. Always use <code>yyyy</code>.</p>
+    <p><b>Why Locale.ENGLISH.</b> <code>MMM</code> prints the month name in the machine's language. On a machine set to German it prints "Jan." with a dot, and on one set to French it prints "janv.". A test that expects "Jan" then fails on some machines only. Passing <code>Locale.ENGLISH</code> makes the output the same everywhere. Use the locale that the application under test shows.</p>
+    <p><b>Parsing.</b> <code>parse("05/02/2026", "dd/MM/yyyy")</code> reads the text with the pattern and returns <code>2026-02-05</code>. Printing a <code>LocalDate</code> always uses the standard year-month-day form. If the text does not match the pattern, <code>parse</code> throws <code>DateTimeParseException</code> (Section 12).</p>
+    <p><b>Business days.</b> <code>plusBusinessDays(start, days)</code> moves forward one day at a time and counts only Monday to Friday. Delivery dates and due dates in many applications follow this rule. It does not know public holidays. If the application skips holidays, the utility needs the same holiday list.</p>
+    <p><b>The file timestamp.</b> <code>timestamp()</code> formats the current time with <code>yyyyMMdd_HHmmss_SSS</code>. The result has no spaces and no colons, so it is safe in a file name. It also sorts by time when the names are sorted as text. The milliseconds keep two screenshots in the same second apart.</p>
+    <p><b>Time zones.</b> <code>LocalDate.now()</code> uses the time zone of the machine. Build servers often run in UTC, while your laptop runs in your local zone. <b>UTC</b> is the world reference time, with no offset. Every time zone is written as UTC plus or minus some hours, and India is UTC+5:30. Near midnight the two machines disagree about today's date. When the application shows dates in one fixed zone, ask for that zone directly, for example <code>LocalDate.now(ZoneId.of("Asia/Kolkata"))</code>.</p>
+
+    <h3>4.5 RandomUtils: data that is new on every run</h3>
+    <p><b>Why random data.</b> Many applications reject a second user with the same email. A test that always registers <code>buyer@test.example</code> passes once and then fails. Two tests running in parallel can also fight over the same record. Unique data on every run avoids both problems.</p>
+    <p><b>ThreadLocalRandom.</b> <code>ThreadLocalRandom.current()</code> returns a random number generator that belongs to the current thread. Threads do not wait for each other to get numbers, which matters in parallel runs.</p>
+    <ul>
+      <li><code>nextInt(bound)</code> returns a number from 0 up to <code>bound - 1</code>.</li>
+      <li><code>nextInt(origin, bound)</code> returns a number from <code>origin</code> up to <code>bound - 1</code>. The upper value is never returned. That is why <code>between(min, max)</code> passes <code>max + 1</code>, so that <code>max</code> itself is possible.</li>
+    </ul>
+    <p><b>UUID.</b> <code>UUID.randomUUID()</code> creates a 128-bit random value, written as 36 characters such as <code>3f2b9c1e-7d4a-4e5b-9a1c-0b2d4e6f8a10</code>. Two full UUIDs are practically never equal. <code>uniqueEmail</code> removes the hyphens and keeps the first 12 characters. Each character is one hexadecimal digit (0 to 9 and a to f), which carries 4 random bits, so 12 characters carry 48 bits.</p>
+    <p><b>Why 12 characters and not 8.</b> Eight characters carry only 32 bits, about 4.3 billion values. That sounds like a lot, but repeats come much sooner than that. Among about 77,000 values, the chance that two are equal is already about one half. A shared QA database can hold that many test users after a few months. With 48 bits, the same one-half chance needs about 20 million values.</p>
+    <p><b>The email shape.</b> <code>buyer+250c98eb5bd3@test.example</code> uses two tricks.</p>
+    <ul>
+      <li>The part after <code>+</code> is called plus addressing. Many mail systems deliver <code>buyer+anything@domain</code> to <code>buyer@domain</code>. So a real test mailbox can receive all these unique addresses.</li>
+      <li>The domain <code>test.example</code> ends in <code>.example</code>, which is reserved for documentation and tests. It can never belong to a real person, so a test can never email a stranger.</li>
+    </ul>
+    <p>Some sign-up forms reject the <code>+</code> sign in an email address. For those apps, put the random part before the <code>@</code> without a plus, such as <code>buyer250c98eb5bd3@test.example</code>.</p>
+    <p><b>Clean up what you create.</b> Every run adds new users to the shared QA environment, and they pile up. Delete them after the test, usually with one API call in an <code>@AfterMethod</code> method. <code>@AfterMethod</code> is the TestNG annotation for a method that runs after each test.</p>
+    <p><b>The cost of random data.</b> When a test with random data fails, you cannot rerun it with the same values unless you know them. So log every random value the test uses. When you need the same "random" values every time, create <code>new Random(42)</code>. The number is called a <b>seed</b>, and the same seed always gives the same sequence. <code>ThreadLocalRandom</code> cannot be seeded. Calling <code>ThreadLocalRandom.current().setSeed(42)</code> throws <code>UnsupportedOperationException</code>, as a check run on this machine showed. So a seeded run needs a <code>Random</code> object passed into the utility instead. For realistic names, addresses and phone numbers, use the Datafaker library (Chapter 12.5).</p>
+
+    <h3>4.6 JsonUtils: Java objects to JSON and back</h3>
+    <p><b>JSON in brief.</b> JSON is a text format for data. Curly brackets hold an object made of <code>"key": value</code> pairs. Square brackets hold a list. A value can be text in quotes, a number, <code>true</code>, <code>false</code>, <code>null</code>, another object or a list.</p>
+<pre><code>{"id": 7, "address": {"city": "Hyderabad", "pin": "500081"}, "extra": true}</code></pre>
+    <p><b>Jackson and ObjectMapper.</b> Jackson is the most used JSON library for Java. Its main class is <code>ObjectMapper</code>.</p>
+    <ul>
+      <li><code>writeValueAsString(object)</code> turns a Java object into JSON text. This is called <b>serialization</b>.</li>
+      <li><code>readValue(json, User.class)</code> builds a <code>User</code> object from JSON text. This is called <b>deserialization</b>. It can also read straight from a file.</li>
+      <li><code>readTree(json)</code> reads JSON into a tree of <code>JsonNode</code> objects, without any Java class. It is useful when you need one value.</li>
+    </ul>
+    <p><b>One shared mapper.</b> <code>JsonUtils</code> creates the mapper once, in a <code>private static final</code> field. Creating a mapper is slow, because it builds internal caches. Once configured, one mapper is safe to use from many threads at the same time.</p>
+    <p><b>Unknown fields.</b> By default, Jackson throws <code>UnrecognizedPropertyException</code> when the JSON has a field that the Java class does not have. Test data files and API responses gain new fields all the time. The utility turns this check off with <code>FAIL_ON_UNKNOWN_PROPERTIES</code> set to <code>false</code>, so a new field does not break old tests.</p>
+    <p><b>The generic method.</b> <code>public static &lt;T&gt; T fromJson(String json, Class&lt;T&gt; type)</code> works for any class. <code>&lt;T&gt;</code> declares a <b>type parameter</b>, a placeholder for a class name. When you pass <code>User.class</code>, <code>T</code> becomes <code>User</code>, and the method returns a <code>User</code>. No cast is needed.</p>
+    <p><b>The exception it wraps.</b> Jackson's methods throw <code>JsonProcessingException</code> when the text is not valid JSON or does not fit the class. It is a checked exception, and it extends <code>IOException</code>. That is why the utility can wrap it in <code>UncheckedIOException</code>, whose constructor takes an <code>IOException</code>.</p>
+    <p><b>Reading a list.</b> Test data for a TestNG DataProvider is usually a JSON list of objects. A <b>DataProvider</b> is a TestNG method that hands a test several rows of data, and the test runs once per row. <code>readList</code> reads such a list.</p>
+<pre><code>List&lt;User&gt; users = JsonUtils.readList(usersFile, new TypeReference&lt;List&lt;User&gt;&gt;() {});</code></pre>
+    <p>Why not simply pass <code>List&lt;User&gt;.class</code>? Because it does not exist. Java removes generic types when it compiles, which is called <b>type erasure</b>. At run time there is only <code>List.class</code>, and Jackson would not know what to put in the list. It would fill it with <code>LinkedHashMap</code> objects, one map of keys and values per JSON object. <code>TypeReference</code> is a small Jackson class that solves this. The <code>{}</code> at the end creates an anonymous subclass of it. Java does keep the type written in a subclass declaration, so Jackson can read <code>List&lt;User&gt;</code> from it.</p>
+    <p>The trap is to build the <code>TypeReference</code> inside a generic method, as <code>new TypeReference&lt;List&lt;T&gt;&gt;() {}</code>. There <code>T</code> is erased too. A check run on this machine got <code>LinkedHashMap</code> objects back, and the first <code>User u = users.get(0)</code> threw <code>class java.util.LinkedHashMap cannot be cast to class ...User</code>. So the caller writes the <code>TypeReference</code> with the real class, as above.</p>
+    <p><b>Missing fields.</b> If a JSON object has no value for a field, Jackson leaves that field <code>null</code>. Line 12 of the program shows it. The second user in <code>users.json</code> has no <code>role</code>, so it prints <code>role=null</code>.</p>
+    <p><b>Reading one value with a JSON Pointer.</b> <code>valueAt(json, "/address/city")</code> uses <code>readTree(json).at(pointer).asText()</code>. A <b>JSON Pointer</b> is a path through the JSON. Each <code>/name</code> steps one level into an object, and <code>/0</code> steps into the first item of a list. If the path does not exist, <code>at</code> returns a "missing" node, and <code>asText()</code> on it returns an empty string, not an exception. When the value is required, check <code>node.isMissingNode()</code> first.</p>
+    <p><b>Records.</b> The program's <code>User</code> is a <b>record</b>, a short class that only carries data. Java writes its constructor, its getters, <code>equals</code>, <code>hashCode</code> and <code>toString</code>. Jackson 2.12 and newer can read and write records.</p>
+    <p>Gson is another JSON library that does the same jobs. Chapter 12.5 compares them for test data.</p>
+
+    <h3>4.7 ScreenshotUtils: page, element and Base64</h3>
+    <p><b>TakesScreenshot.</b> It is a Selenium interface with one method, <code>getScreenshotAs(OutputType)</code>. Every browser driver class implements it. <code>WebElement</code> also extends it, so an element can take a picture of itself. To call it on a variable of type <code>WebDriver</code>, you cast, as in <code>((TakesScreenshot) driver)</code>. A <b>cast</b> tells Java "treat this object as that type". It works only if the object really implements the interface. Otherwise Java throws <code>ClassCastException</code>.</p>
+    <p><b>OutputType decides the result.</b></p>
+    <ul>
+      <li><code>OutputType.BYTES</code> returns the PNG as a <code>byte[]</code>. The utility writes these bytes to a file.</li>
+      <li><code>OutputType.FILE</code> returns a temporary file. You must copy it somewhere yourself, because the temporary folder is not your report folder.</li>
+      <li><code>OutputType.BASE64</code> returns the PNG as text.</li>
+    </ul>
+    <p><b>Base64 and PNG.</b> <b>PNG</b> is the image format the browser returns. Every PNG file starts with the same 8 bytes, which is how the program checks that a file really is a PNG. <b>Base64</b> is a way to write any bytes as plain text, using 64 safe characters. A PNG written in Base64 always starts with <code>iVBORw0K</code>, because those characters encode the fixed first bytes. HTML reports embed Base64 images directly, as <code>&lt;img src="data:image/png;base64,iVBORw0K..."&gt;</code>, so the report needs no separate image files (Chapter 12.8).</p>
+    <p><b>What is captured.</b> In Chrome, a page screenshot shows only the visible part of the page, called the <b>viewport</b>. An element screenshot is cut down to that one element, so its file is smaller. Full-page screenshots need other methods (Chapter 6.6).</p>
+    <p><b>Names that do not collide.</b> Every file name gets <code>DateUtils.timestamp()</code> and the name of the current thread, and the whole name goes through <code>FileUtils.safeFileName</code>. So "after login" becomes <code>after_login_20261209_064102_723_main.png</code>. Here <code>main</code> is the thread name. The timestamp alone is not enough. In a parallel run, two threads can fail in the same millisecond and would write the same name, so one screenshot would overwrite the other. Each thread in a parallel run has its own name, so the names stay different. One utility using two others is normal. Small utilities are built from smaller ones.</p>
+    <p>A thread name still does not tell you which test took the screenshot. Section 13 shows how a framework adds the test name too.</p>
+  </section>
+
+  <section><h2>5. WebDriverListener: the hooks Selenium calls</h2>
+    <h3>5.1 Words you need first</h3>
+    <p>The listener part of the chapter uses a few words that come from Java itself. Here is each one.</p>
+    <ul>
+      <li>An <b>event</b> is a moment during the run that code can react to. "A click is about to run" is an event. "The click failed" is another.</li>
+      <li>A <b>hook</b> is a method that is called at a fixed moment, such as just before a click. Every method in a listener is a hook.</li>
+      <li>A <b>default method</b> is an interface method that has a body. It is marked with the word <code>default</code>. A class that implements the interface may override it, but it does not have to. Every hook in <code>WebDriverListener</code> is a default method with an empty body. So your listener overrides only the few hooks it needs, and the rest do nothing. The interface has one more default method that is not a hook, <code>throwsExceptions()</code>, which returns <code>false</code> (Section 5.2).</li>
+      <li>A <b>decorator</b> is an object that wraps another object of the same type. It passes every call on to the wrapped object, and it adds its own work before and after. The caller cannot tell the difference from the outside.</li>
+      <li>A <b>proxy</b> is an object that stands in front of another object and receives its calls first. Selenium's decorator works by creating a proxy for your driver.</li>
+      <li><b>ByteBuddy</b> is a Java library that creates new classes while the program runs. Selenium ships with it and uses it to build the proxy class. You never call it yourself. You only see its name in class names and stack traces.</li>
+      <li><b>Reflection</b> is Java's way of calling a method whose name is only known at run time. A <code>java.lang.reflect.Method</code> object describes one method. <code>method.invoke(object, args)</code> calls it. Selenium uses reflection in two places. It calls the real driver method on the original driver by reflection. It also calls your <b>specific</b> hooks, such as <code>beforeGetTitle</code>, by reflection, because it finds them by name. The <b>generic</b> hooks (<code>beforeAnyCall</code>, <code>afterAnyCall</code>, the <code>beforeAny...Call</code> and <code>afterAny...Call</code> hooks) and <code>onError</code> are called directly through the interface, without reflection.</li>
+      <li><code>InvocationTargetException</code> is the exception that reflection throws when the method it called threw an exception. It is only a wrapper. The real exception is inside it, and <code>getTargetException()</code> returns it.</li>
+      <li><code>WrapsDriver</code> is a small Selenium interface with one method, <code>getWrappedDriver()</code>. Any object that wraps a driver can implement it, so that code can get the inner driver back.</li>
+    </ul>
+
+    <h3>5.2 The hooks</h3>
+    <p><b>What it is.</b> <code>WebDriverListener</code> is an interface in the package <code>org.openqa.selenium.support.events</code>. It lives in the <code>selenium-support</code> jar, which the <code>selenium-java</code> dependency already includes. It declares a pair of hooks for almost every Selenium method, and every hook is a default method with an empty body.</p>
+    <p><b>The naming rule.</b> For a Selenium method called <code>x</code>, the hooks are called <code>beforeX</code> and <code>afterX</code>.</p>
+    <ul>
+      <li>The <b>before</b> hook receives the object the call was made on, followed by the call's own arguments.</li>
+      <li>The <b>after</b> hook receives the same values, plus the result, when the method returns something.</li>
+    </ul>
+    <p>Two examples show the rule.</p>
+<pre><code>// WebElement findElement(By by), called on the driver
+void beforeFindElement(WebDriver driver, By locator)
+void afterFindElement(WebDriver driver, By locator, WebElement result)
+
+// void click(), called on an element
+void beforeClick(WebElement element)
+void afterClick(WebElement element)</code></pre>
+    <p><b>Hooks are grouped by the object they watch.</b> A driver hands out helper objects.</p>
+    <ul>
+      <li><code>navigate()</code> returns a <code>Navigation</code>.</li>
+      <li><code>manage()</code> returns an <code>Options</code>, and <code>manage().timeouts()</code> and <code>manage().window()</code> return a <code>Timeouts</code> and a <code>Window</code>.</li>
+      <li><code>switchTo()</code> returns a <code>TargetLocator</code>, and <code>switchTo().alert()</code> returns an <code>Alert</code>.</li>
+    </ul>
+    <p>Each kind of object has its own hooks, and one generic hook that fires for any of its methods.</p>
+    <table>
+      <tr><th>Object watched</th><th>Generic hook</th><th>Examples of specific hooks</th></tr>
+      <tr><td><code>WebDriver</code></td><td><code>beforeAnyWebDriverCall</code></td><td><code>beforeGet</code>, <code>beforeFindElement</code>, <code>beforeFindElements</code>, <code>beforeGetTitle</code>, <code>beforeExecuteScript</code>, <code>beforePerform</code>, <code>beforeGetScreenshotAs</code>, <code>beforeQuit</code></td></tr>
+      <tr><td><code>WebElement</code></td><td><code>beforeAnyWebElementCall</code></td><td><code>beforeClick</code>, <code>beforeSendKeys</code>, <code>beforeClear</code>, <code>beforeGetText</code>, <code>beforeGetAttribute</code>, <code>beforeIsDisplayed</code>, <code>beforeFindElement(WebElement, By)</code></td></tr>
+      <tr><td><code>Navigation</code></td><td><code>beforeAnyNavigationCall</code></td><td><code>beforeTo</code>, <code>beforeBack</code>, <code>beforeForward</code>, <code>beforeRefresh</code></td></tr>
+      <tr><td><code>Alert</code></td><td><code>beforeAnyAlertCall</code></td><td><code>beforeAccept</code>, <code>beforeDismiss</code>, <code>beforeGetText</code>, <code>beforeSendKeys</code></td></tr>
+      <tr><td><code>Options</code></td><td><code>beforeAnyOptionsCall</code></td><td><code>beforeAddCookie</code>, <code>beforeGetCookies</code>, <code>beforeDeleteAllCookies</code></td></tr>
+      <tr><td><code>Timeouts</code></td><td><code>beforeAnyTimeoutsCall</code></td><td><code>beforeImplicitlyWait</code>, <code>beforePageLoadTimeout</code>, <code>beforeScriptTimeout</code></td></tr>
+      <tr><td><code>Window</code></td><td><code>beforeAnyWindowCall</code></td><td><code>beforeMaximize</code>, <code>beforeSetSize</code>, <code>beforeFullscreen</code></td></tr>
+      <tr><td><code>TargetLocator</code></td><td><code>beforeAnyTargetLocatorCall</code></td><td><code>beforeFrame</code>, <code>beforeWindow</code>, <code>beforeNewWindow</code>, <code>beforeAlert</code></td></tr>
+      <tr><td>Any of the above</td><td><code>beforeAnyCall</code></td><td>None. It fires for every call</td></tr>
+    </table>
+    <p>Every <code>before</code> hook in the table has a matching <code>after</code> hook. <code>beforePerform</code> fires when an <code>Actions</code> chain runs (Chapter 8.1). <code>beforeGetScreenshotAs</code> fires when the decorated driver takes a screenshot.</p>
+    <p><b>The order inside one listener.</b> For one call, the hooks run from general to specific on the way in, and from specific to general on the way out. On Selenium 4.52, a call to <code>getTitle()</code> runs them in this order.</p>
+    <ol>
+      <li><code>beforeAnyCall</code></li>
+      <li><code>beforeAnyWebDriverCall</code></li>
+      <li><code>beforeGetTitle</code></li>
+      <li>The real <code>getTitle()</code> runs.</li>
+      <li><code>afterGetTitle</code></li>
+      <li><code>afterAnyWebDriverCall</code></li>
+      <li><code>afterAnyCall</code></li>
+    </ol>
+    <p><b>onError.</b> When the real call throws, Selenium does not run the <code>after</code> hooks. It runs <code>onError</code> instead.</p>
+<pre><code>void onError(Object target, Method method, Object[] args, InvocationTargetException e)</code></pre>
+    <ul>
+      <li><code>target</code> is the object the call was made on. It is a driver for <code>findElement</code> and an element for <code>click</code>, which is why its type is <code>Object</code>.</li>
+      <li><code>method</code> describes the method that failed. <code>method.getName()</code> gives its name, such as <code>"click"</code>.</li>
+      <li><code>args</code> holds the arguments of the failed call.</li>
+      <li><code>e</code> is the reflection wrapper from Section 5.1. <code>e.getTargetException()</code> returns the real Selenium exception.</li>
+    </ul>
+    <p><b>onError only sees failed browser calls.</b> It runs when a call made through the decorated driver throws. Two common failures are not such calls, so <code>onError</code> never runs for them.</p>
+    <ul>
+      <li>A <code>TimeoutException</code> from <code>WebDriverWait</code>. The wait throws it in Java after its last check (Section 4.1). <code>onError</code> only saw the <code>NoSuchElementException</code> of each check before it. Lines 27 and 28 of the program prove this.</li>
+      <li>A failed assertion in the test, such as TestNG's <code>Assert.assertEquals</code>. It is plain Java code, not a Selenium call.</li>
+    </ul>
+    <p>So the "test failed" screenshot must come from a test-level listener (Section 10.7), not from <code>onError</code>.</p>
+    <p><b>onError cannot hide the failure.</b> After every listener's <code>onError</code> has run, Selenium throws the original exception to your code. The test fails exactly as it would without the listener. The listener only gets a chance to log it or take a screenshot first. Section 7 proves this.</p>
+    <p><b>throwsExceptions.</b> Your listener can have bugs too. <code>throwsExceptions()</code> is a default method that returns <code>false</code>.</p>
+    <ul>
+      <li>With <code>false</code>, an exception thrown inside your listener is written to the log as a warning, and the driver call goes on as if nothing happened.</li>
+      <li>If you override it to return <code>true</code>, Selenium wraps your listener's exception in <code>WebDriverListenerException</code> and throws it to the test.</li>
+    </ul>
+    <p>The default keeps a broken log line from failing a good test. The price is that a listener bug can go unnoticed, so read the warnings in the log. One hook is special. An exception thrown inside <code>onError</code> itself is always caught and logged as a warning, whatever <code>throwsExceptions()</code> returns. The bytecode of <code>EventFiringDecorator</code> 4.52 shows this. After that warning, the test still receives the original Selenium exception.</p>
+    <p><b>What the hooks receive.</b> The driver and element passed to your hooks are the <b>original</b> objects, not the decorated ones. On Selenium 4.52, <code>beforeFindElement</code> receives a <code>ChromeDriver</code>, and <code>beforeClick</code> receives a plain <code>RemoteWebElement</code>. <code>RemoteWebElement</code> is the class Selenium uses for real elements in the browser. So calling <code>element.getTagName()</code> inside a hook sends a normal command and does not fire your listener again.</p>
+    <p>The opposite is a trap. If your listener keeps a reference to the <i>decorated</i> driver and calls it, the call goes through the decorator and fires hooks again. A <code>beforeFindElement</code> that calls the decorated <code>findElement</code> fires <code>beforeFindElement</code> again, which calls it again, without end. That is why the program's listener keeps the original driver for its screenshots.</p>
+    <p><b>The listener class must be public.</b> Selenium finds the specific hooks, such as <code>beforeGetTitle</code>, by name and calls them by reflection from its own package. Java only allows that when the class is <code>public</code>. An anonymous class, written as <code>new WebDriverListener() { ... }</code>, is never public.</p>
+    <p>We checked this with a <b>probe</b>. A probe is a small separate program we ran on this machine to check one fact. It is not part of this chapter's project. Its class was called <code>Probe</code>, in a package called <code>probe</code>. It decorated a driver with an anonymous listener that overrode <code>beforeAnyCall</code> and <code>beforeGetTitle</code>, and then called <code>getTitle()</code>.</p>
+    <ul>
+      <li><code>beforeAnyCall</code> ran. It is a generic hook, which Selenium calls directly through the interface (Section 5.1). Java allows that call.</li>
+      <li><code>beforeGetTitle</code> never ran. It is a specific hook, called by reflection, and reflection refused.</li>
+    </ul>
+    <p>The log showed this warning instead. The second line is the <code>IllegalAccessException</code>, the exception reflection throws when Java does not allow the call.</p>
+<pre><code class="bash">WARNING: class org.openqa.selenium.support.events.EventFiringDecorator cannot access a member of class probe.Probe$1 with public access
+java.lang.IllegalAccessException: class org.openqa.selenium.support.events.EventFiringDecorator cannot access a member of class probe.Probe$1 with public access</code></pre>
+    <p><code>probe.Probe$1</code> is the name Java gave to the first anonymous class inside the class <code>Probe</code>. A lambda is not possible either. A lambda can only implement an interface that has exactly one method without a body. <code>WebDriverListener</code> has no method without a body, so a lambda cannot implement it. Write a named <code>public</code> class, either in its own file or as a <code>public static</code> class inside another class.</p>
+  </section>
+
+  <section><h2>6. EventFiringDecorator: how the decorated driver works</h2>
+    <p><b>What it is.</b> <code>EventFiringDecorator</code> is a class in the same package as the listener. Its constructor takes one or more listeners. Its <code>decorate(original)</code> method returns the decorated driver.</p>
+<pre><code>WebDriver driver = new EventFiringDecorator&lt;&gt;(listenerA, listenerB).decorate(original);</code></pre>
+    <ul>
+      <li>The constructor parameter is <code>WebDriverListener...</code>. The three dots mean <b>varargs</b>. You can pass any number of listeners, separated by commas.</li>
+      <li>The class is generic. Its full name is <code>EventFiringDecorator&lt;T extends WebDriver&gt;</code>. The empty <code>&lt;&gt;</code>, called the <b>diamond</b>, lets Java work out <code>T</code> from the code around it. Here <code>T</code> is <code>WebDriver</code>.</li>
+      <li>A second constructor also takes a class first, as in <code>new EventFiringDecorator&lt;&gt;(ChromeDriver.class, listener)</code>. It tries to build a subclass of <code>ChromeDriver</code>. On Selenium 4.52 that failed with an error in our probe (Section 12.1). Do not use it. Use the constructor that takes only listeners, and work with interfaces.</li>
+    </ul>
+    <p><b>What decorate builds.</b> Selenium uses ByteBuddy to create a new proxy class while the program runs, and returns an object of that class. In a probe run (a small separate check program, Section 5.2), the class was called <code>net.bytebuddy.renamed.java.lang.Object$ByteBuddy$Hey6Y6oP</code>. The last part is random. The class has three properties.</p>
+    <ol>
+      <li>It implements every interface the original object implements. For a <code>ChromeDriver</code>, that includes <code>WebDriver</code>, <code>JavascriptExecutor</code>, <code>TakesScreenshot</code> and <code>HasCapabilities</code>. <code>HasCapabilities</code> is a Selenium interface with one method, <code>getCapabilities()</code>. It returns the browser's name, version and settings for this session. The probe also confirmed <code>HasDownloads</code>, the interface for Grid downloads (Section 11.8).</li>
+      <li>It also implements <code>WrapsDriver</code>, so <code>getWrappedDriver()</code> returns the original.</li>
+      <li>It does <b>not</b> extend <code>ChromeDriver</code>. Its parent class is plain <code>Object</code>.</li>
+    </ol>
+    <p>Three practical results follow. Section 7 proves all three.</p>
+    <ul>
+      <li><code>driver instanceof JavascriptExecutor</code> and <code>driver instanceof TakesScreenshot</code> are <code>true</code>. So the casts in <code>ElementUtils</code> and <code>ScreenshotUtils</code> work on the decorated driver without any change.</li>
+      <li><code>driver instanceof ChromeDriver</code> is <code>false</code>, and the cast <code>(ChromeDriver) driver</code> throws <code>ClassCastException</code>. To call a method that exists only on the <code>ChromeDriver</code> class, use the original object.</li>
+      <li><code>((WrapsDriver) driver).getWrappedDriver()</code> returns the very same original object.</li>
+    </ul>
+    <p><b>What happens on one call.</b> Here is the path of <code>driver.findElement(By.id("user"))</code> through the decorated driver.</p>
+    <ol>
+      <li>The call reaches the proxy object, not <code>ChromeDriver</code>.</li>
+      <li>The proxy hands the call to the decorator. The decorator runs the before hooks of every listener, in the order the listeners were passed to the constructor. Each hook receives the original driver.</li>
+      <li>The decorator calls <code>findElement</code> on the original <code>ChromeDriver</code> by reflection. The original sends the normal HTTP command to chromedriver (Chapter 1.2).</li>
+      <li>If the call succeeds, the decorator wraps the returned <code>WebElement</code> in a proxy of its own. That is why a later <code>click()</code> on the element fires <code>beforeClick</code>. The after hooks run, and the decorated element is returned to your code.</li>
+      <li>If the call fails, reflection wraps the Selenium exception in <code>InvocationTargetException</code>. The decorator calls <code>onError</code> on every listener and then throws the original Selenium exception to your code.</li>
+    </ol>
+    <p>The same wrapping happens to everything the driver hands out. <code>navigate()</code>, <code>manage()</code>, <code>switchTo()</code> and <code>switchTo().alert()</code> all return decorated objects. That is why the Navigation, Options, TargetLocator and Alert hooks exist.</p>
+    <p><b>Several listeners.</b> With <code>new EventFiringDecorator&lt;&gt;(a, b)</code>, all before hooks of <code>a</code> run, then all before hooks of <code>b</code>. After the call, the after hooks run in the same order, <code>a</code> first. You can also decorate a decorated driver. Then the outer decorator's before hooks run first, and its after hooks run last.</p>
+    <p><b>Cost.</b> The decorator's own work runs in Java, inside your test process, and is small. What your hooks do is not always small. Every call a hook makes on an element, such as <code>getTagName()</code> or <code>getDomAttribute("type")</code>, is one more command sent to the browser. The program's listener sends two such commands for each click and three for each typing step. On a local browser that adds a few milliseconds. On a remote browser, such as a Selenium Grid or a cloud service, each command crosses the network, and the suite can become clearly slower. So a real listener reads elements only when its log lines are really written (Section 13), and the framework can switch the listener off in its configuration.</p>
+    <p><b>The Selenium 3 way is gone.</b> Selenium 3 had <code>EventFiringWebDriver</code> and the <code>WebDriverEventListener</code> interface. Selenium 4.0 marked them deprecated, and later releases removed them. The <code>selenium-support</code> 4.52.0 jar contains only three classes in this package. They are <code>EventFiringDecorator</code>, <code>WebDriverListener</code> and <code>WebDriverListenerException</code>. Section 9.2 compares the two designs, and Chapter 11.4 covers the move.</p>
+  </section>
+
+  <section><h2>7. A complete program</h2>
+    <p>The program is a small Maven project. It builds the seven utilities and one listener, and a <code>main</code> method uses all of them. It writes its own test page to a temporary folder, so it needs no internet and no test site. It needs Java 17 or newer.</p>
+    <p>The project has these files.</p>
+    <ul>
+      <li><code>pom.xml</code> is the build file. It names the two libraries, Selenium 4.52.0 and Jackson 2.18.2.</li>
+      <li><code>demo/User.java</code> is a record used for the JSON examples.</li>
+      <li>Seven files in <code>utils/</code> are the utilities from Section 4.</li>
+      <li><code>listeners/ActionLogListener.java</code> is the listener. It logs finds, clicks, typing and scripts, hides passwords, and takes a screenshot in <code>onError</code>.</li>
+      <li><code>demo/UtilitiesDemo.java</code> is the program that runs everything and prints numbered lines.</li>
+    </ul>
+    <p>The test page has a user field, a password field and a Login button. A click on Login adds a "Welcome" message 1.2 seconds later, so the program has to wait for it. The page also has a hidden button called <code>secret</code>, used to cause an error on purpose. It has no element with the id <code>coupon</code>, which the program uses to show what happens when an element is missing.</p>
+    <p>Each numbered output line proves one point from Sections 2 to 6. Lines that start with <code>[listener]</code> are printed by the listener, not by <code>main</code>. Section 8 explains the code, and then every output line.</p>
+
+    <h3>The build file</h3>
+<pre data-file="pom.xml"><code class="xml">&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+
+  &lt;groupId&gt;com.example&lt;/groupId&gt;
+  &lt;artifactId&gt;utilities-listeners&lt;/artifactId&gt;
+  &lt;version&gt;1.0&lt;/version&gt;
+
+  &lt;properties&gt;
+    &lt;maven.compiler.release&gt;17&lt;/maven.compiler.release&gt;
+    &lt;project.build.sourceEncoding&gt;UTF-8&lt;/project.build.sourceEncoding&gt;
+  &lt;/properties&gt;
+
+  &lt;dependencies&gt;
+    &lt;!-- WebDriver, WebDriverWait, ExpectedConditions, EventFiringDecorator, WebDriverListener --&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+      &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+      &lt;version&gt;4.52.0&lt;/version&gt;
+    &lt;/dependency&gt;
+    &lt;!-- ObjectMapper for JsonUtils --&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.fasterxml.jackson.core&lt;/groupId&gt;
+      &lt;artifactId&gt;jackson-databind&lt;/artifactId&gt;
+      &lt;version&gt;2.18.2&lt;/version&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+&lt;/project&gt;</code></pre>
+
+    <h3>The data record</h3>
+<pre data-file="src/main/java/demo/User.java"><code>package demo;
+
+/*
+ * A record is a short class that only carries data.
+ * Java writes the constructor, the getters username(), password(), role(),
+ * and equals(), hashCode() and toString() for it.
+ * Jackson (2.12 and newer) can write records to JSON and read them back.
+ */
+public record User(String username, String password, String role) {
+}</code></pre>
+
+    <h3>The utilities</h3>
+<pre data-file="src/main/java/utils/WaitUtils.java"><code>package utils;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+import java.time.Duration;
+
+/*
+ * WaitUtils: the explicit waits of the framework, with one timeout.
+ * It is an object, not a set of static methods, because it needs a driver.
+ * Each test thread creates its own WaitUtils for its own driver.
+ */
+public class WaitUtils {
+
+    private final WebDriverWait wait;
+
+    public WaitUtils(WebDriver driver, Duration timeout) {
+        this.wait = new WebDriverWait(driver, timeout);
+    }
+
+    public WebElement visible(By by) {
+        return wait.until(ExpectedConditions.visibilityOfElementLocated(by));
+    }
+
+    public WebElement clickable(By by) {
+        return wait.until(ExpectedConditions.elementToBeClickable(by));
+    }
+
+    public boolean gone(By by) {
+        return wait.until(ExpectedConditions.invisibilityOfElementLocated(by));
+    }
+
+    public void pageLoaded() {
+        // A lambda condition: it runs again and again until it returns true.
+        wait.until(d -&gt; "complete".equals(
+                ((JavascriptExecutor) d).executeScript("return document.readyState")));
+    }
+}</code></pre>
+<pre data-file="src/main/java/utils/ElementUtils.java"><code>package utils;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.Keys;
+import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+
+import java.util.List;
+
+/*
+ * ElementUtils: the actions every page object repeats.
+ * Every action waits first (through WaitUtils), then acts.
+ * Page objects call these methods instead of driver.findElement(...).click().
+ * Every method takes a By, not a WebElement, so it can find the element again.
+ */
+public class ElementUtils {
+
+    private final WebDriver driver;
+    private final WaitUtils waits;
+
+    public ElementUtils(WebDriver driver, WaitUtils waits) {
+        this.driver = driver;
+        this.waits = waits;
+    }
+
+    public void click(By by) {
+        try {
+            waits.clickable(by).click();
+        } catch (StaleElementReferenceException e) {
+            // The page drew the element again between the wait and the click.
+            // Find it again by its By and click once more. Only one retry.
+            waits.clickable(by).click();
+        }
+    }
+
+    // For pages with a loading overlay: wait until the overlay is gone, then click.
+    public void clickAfter(By overlay, By by) {
+        waits.gone(overlay);
+        click(by);
+    }
+
+    public void type(By by, String text) {
+        WebElement field = waits.visible(by);
+        field.clear();
+        field.sendKeys(text);
+        if (!text.equals(field.getDomProperty("value"))) {
+            // Some apps (often React) put the old value back after clear().
+            // Select all and delete with the keyboard, then type again.
+            // On a Mac browser, use Keys.COMMAND instead of Keys.CONTROL.
+            field.sendKeys(Keys.chord(Keys.CONTROL, "a"), Keys.DELETE);
+            field.sendKeys(text);
+            if (!text.equals(field.getDomProperty("value"))) {
+                // The message names the field, never the text: it may be a password.
+                throw new IllegalStateException("Field " + by + " did not keep the typed text");
+            }
+        }
+    }
+
+    public String text(By by) {
+        return waits.visible(by).getText();
+    }
+
+    // Optional elements: an empty list means "not there". No exception.
+    public boolean isPresent(By by) {
+        return !driver.findElements(by).isEmpty();
+    }
+
+    public List&lt;String&gt; texts(By by) {
+        return driver.findElements(by).stream().map(WebElement::getText).toList();
+    }
+
+    // Last resort only: a JavaScript click skips the checks a real user would hit.
+    public void jsClick(By by) {
+        WebElement element = driver.findElement(by);
+        ((JavascriptExecutor) driver).executeScript("arguments[0].click();", element);
+    }
+}</code></pre>
+<pre data-file="src/main/java/utils/FileUtils.java"><code>package utils;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.Optional;
+import java.util.stream.Stream;
+
+/*
+ * FileUtils: small wrappers around java.nio.file.Files.
+ * - create folders before writing into them
+ * - read and write text with one fixed character set (UTF-8)
+ * - find the newest file in a folder, for example a download
+ * - make any text safe to use as a file name
+ */
+public final class FileUtils {
+
+    private FileUtils() {
+    }
+
+    public static Path ensureFolder(Path folder) {
+        try {
+            return Files.createDirectories(folder);   // does nothing if it already exists
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public static Path writeText(Path file, String text) {
+        try {
+            ensureFolder(file.getParent());
+            return Files.writeString(file, text, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public static Path writeBytes(Path file, byte[] bytes) {
+        try {
+            ensureFolder(file.getParent());
+            return Files.write(file, bytes);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public static String readText(Path file) {
+        try {
+            return Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public static Optional&lt;Path&gt; newestFile(Path folder, String extension) {
+        // Files.list keeps the folder open until the stream is closed: try-with-resources closes it.
+        try (Stream&lt;Path&gt; files = Files.list(folder)) {
+            return files
+                    .filter(p -&gt; p.getFileName().toString().endsWith(extension))
+                    .max(Comparator.comparingLong(p -&gt; p.toFile().lastModified()));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    // Test names can contain spaces, colons or slashes. File systems reject some of them.
+    public static String safeFileName(String name) {
+        return name.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+}</code></pre>
+<pre data-file="src/main/java/utils/DateUtils.java"><code>package utils;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
+
+/*
+ * DateUtils: every date job a test needs, in one place.
+ * - format and parse dates with one pattern style for the whole framework
+ * - move a date forward by working days (Monday to Friday)
+ * - build a timestamp that is safe to use in a file name
+ * All methods are static because they need no driver and keep no state.
+ */
+public final class DateUtils {
+
+    // Used in screenshot and report file names: no spaces, no colons, sorts by time.
+    public static final String FILE_STAMP = "yyyyMMdd_HHmmss_SSS";
+
+    private DateUtils() {
+        // A utility class is never created with "new". The private constructor forbids it.
+    }
+
+    public static String format(LocalDate date, String pattern) {
+        // Locale.ENGLISH makes "MMM" print "Jan" on every machine, whatever its language.
+        return date.format(DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH));
+    }
+
+    public static LocalDate parse(String text, String pattern) {
+        return LocalDate.parse(text, DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH));
+    }
+
+    public static LocalDate plusBusinessDays(LocalDate start, int days) {
+        LocalDate date = start;
+        int added = 0;
+        while (added &lt; days) {
+            date = date.plusDays(1);
+            DayOfWeek day = date.getDayOfWeek();
+            if (day != DayOfWeek.SATURDAY &amp;&amp; day != DayOfWeek.SUNDAY) {
+                added++;
+            }
+        }
+        return date;
+    }
+
+    public static String timestamp() {
+        return LocalDateTime.now().format(DateTimeFormatter.ofPattern(FILE_STAMP));
+    }
+}</code></pre>
+<pre data-file="src/main/java/utils/RandomUtils.java"><code>package utils;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+
+/*
+ * RandomUtils: test data that is different on every run.
+ * Unique data stops two runs (or two parallel tests) from fighting over the
+ * same user name or email. ThreadLocalRandom gives each thread its own
+ * random generator, so parallel tests do not block each other.
+ */
+public final class RandomUtils {
+
+    private static final String LETTERS_AND_DIGITS = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+    private RandomUtils() {
+    }
+
+    public static String alphanumeric(int length) {
+        StringBuilder text = new StringBuilder(length);
+        for (int i = 0; i &lt; length; i++) {
+            int index = ThreadLocalRandom.current().nextInt(LETTERS_AND_DIGITS.length());
+            text.append(LETTERS_AND_DIGITS.charAt(index));
+        }
+        return text.toString();
+    }
+
+    // min and max are both possible results.
+    public static int between(int min, int max) {
+        return ThreadLocalRandom.current().nextInt(min, max + 1);
+    }
+
+    public static &lt;T&gt; T pick(List&lt;T&gt; items) {
+        return items.get(ThreadLocalRandom.current().nextInt(items.size()));
+    }
+
+    // 12 hex characters of a random UUID: 48 random bits. Fewer characters repeat
+    // too soon in a shared test database (8 characters = only 32 bits).
+    public static String uniqueEmail(String prefix) {
+        String random = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        return prefix + "+" + random + "@test.example";
+    }
+}</code></pre>
+<pre data-file="src/main/java/utils/JsonUtils.java"><code>package utils;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.util.List;
+
+/*
+ * JsonUtils: turn Java objects into JSON text and back, with Jackson.
+ * One ObjectMapper is created once and shared. It is safe to share between
+ * threads after it is configured, and creating one is slow.
+ * Jackson's checked exceptions (JsonProcessingException extends IOException)
+ * are wrapped in UncheckedIOException, so callers need no "throws".
+ */
+public final class JsonUtils {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            // A new field in the JSON file must not break old tests.
+            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+
+    private JsonUtils() {
+    }
+
+    public static String toJson(Object value) {
+        try {
+            return MAPPER.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public static &lt;T&gt; T fromJson(String json, Class&lt;T&gt; type) {
+        try {
+            return MAPPER.readValue(json, type);
+        } catch (JsonProcessingException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public static &lt;T&gt; T readFile(Path file, Class&lt;T&gt; type) {
+        try {
+            return MAPPER.readValue(file.toFile(), type);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    // A JSON list, for example the rows of a DataProvider.
+    // Call it as readList(file, new TypeReference&lt;List&lt;User&gt;&gt;() {}).
+    // List&lt;User&gt;.class does not exist, so the TypeReference carries the full type.
+    public static &lt;T&gt; List&lt;T&gt; readList(Path file, TypeReference&lt;List&lt;T&gt;&gt; type) {
+        try {
+            return MAPPER.readValue(file.toFile(), type);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    // pointer looks like "/address/city": each "/name" steps one level into the JSON.
+    public static String valueAt(String json, String pointer) {
+        try {
+            return MAPPER.readTree(json).at(pointer).asText();
+        } catch (JsonProcessingException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}</code></pre>
+<pre data-file="src/main/java/utils/ScreenshotUtils.java"><code>package utils;
+
+import org.openqa.selenium.OutputType;
+import org.openqa.selenium.TakesScreenshot;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+
+import java.nio.file.Path;
+
+/*
+ * ScreenshotUtils: save what the browser shows, as a PNG file or as text.
+ * - page(...)    the visible part of the page
+ * - element(...) only one element
+ * - base64(...)  the PNG as Base64 text, to embed inside an HTML report
+ * File names get a timestamp and the thread name. Two parallel threads that
+ * fail in the same millisecond still write two different files.
+ */
+public final class ScreenshotUtils {
+
+    private ScreenshotUtils() {
+    }
+
+    public static Path page(WebDriver driver, Path folder, String name) {
+        // The cast works only if the driver object implements TakesScreenshot.
+        byte[] png = ((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES);
+        return FileUtils.writeBytes(folder.resolve(fileName(name)), png);
+    }
+
+    public static Path element(WebElement element, Path folder, String name) {
+        byte[] png = element.getScreenshotAs(OutputType.BYTES);
+        return FileUtils.writeBytes(folder.resolve(fileName(name)), png);
+    }
+
+    public static String base64(WebDriver driver) {
+        return ((TakesScreenshot) driver).getScreenshotAs(OutputType.BASE64);
+    }
+
+    private static String fileName(String name) {
+        String thread = Thread.currentThread().getName();
+        return FileUtils.safeFileName(name + "_" + DateUtils.timestamp() + "_" + thread) + ".png";
+    }
+}</code></pre>
+
+    <h3>The listener</h3>
+<pre data-file="src/main/java/listeners/ActionLogListener.java"><code>package listeners;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.NoSuchElementException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.events.WebDriverListener;
+import utils.ScreenshotUtils;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.nio.file.Path;
+
+/*
+ * ActionLogListener: Selenium calls these methods around every driver and
+ * element call made through the decorated driver.
+ * - before/after findElement, click and sendKeys: one log line each
+ * - sendKeys into a password field: the text is hidden in the log
+ * - onError: log the error and save a screenshot
+ * It keeps the ORIGINAL driver for screenshots. A screenshot taken through the
+ * decorated driver would fire this listener again from inside itself.
+ * Cost: describe() and getDomAttribute() each send one more command to the
+ * browser. A real framework guards them with LOG.isDebugEnabled() (Section 13).
+ */
+public class ActionLogListener implements WebDriverListener {
+
+    private final WebDriver original;
+    private final Path screenshotFolder;
+    private int findCalls;
+    private int errors;
+    private String lastError;
+    private Path lastScreenshot;
+
+    public ActionLogListener(WebDriver original, Path screenshotFolder) {
+        this.original = original;
+        this.screenshotFolder = screenshotFolder;
+    }
+
+    private static void log(String text) {
+        System.out.println("    [listener] " + text);
+    }
+
+    // ---------- driver events ----------
+
+    @Override
+    public void beforeGet(WebDriver driver, String url) {
+        log("open    " + url.substring(url.lastIndexOf('/') + 1));
+    }
+
+    @Override
+    public void beforeFindElement(WebDriver driver, By locator) {
+        findCalls++;
+        log("find    " + locator);
+    }
+
+    @Override
+    public void afterFindElement(WebDriver driver, By locator, WebElement result) {
+        log("found   " + locator);
+    }
+
+    @Override
+    public void beforeExecuteScript(WebDriver driver, String script, Object[] args) {
+        log("script  " + script);
+    }
+
+    // ---------- element events ----------
+
+    @Override
+    public void beforeClick(WebElement element) {
+        log("click   " + describe(element));
+    }
+
+    @Override
+    public void afterClick(WebElement element) {
+        // Do not read the element here: a click that opens a new page makes it stale.
+        log("clicked");
+    }
+
+    @Override
+    public void beforeSendKeys(WebElement element, CharSequence... keysToSend) {
+        String text = String.join("", keysToSend);
+        boolean secret = "password".equals(element.getDomAttribute("type"));
+        log("type    " + describe(element) + " &lt;- " + (secret ? "*****" : text));
+    }
+
+    @Override
+    public void afterSendKeys(WebElement element, CharSequence... keysToSend) {
+        log("typed");
+    }
+
+    // ---------- errors ----------
+
+    @Override
+    public void onError(Object target, Method method, Object[] args, InvocationTargetException e) {
+        errors++;
+        Throwable cause = e.getTargetException();   // the real Selenium exception
+        lastError = cause.getClass().getSimpleName();
+        log("ERROR   " + method.getName() + " -&gt; " + cause.getClass().getSimpleName());
+
+        // An explicit wait calls findElement many times and expects NoSuchElementException
+        // while it waits. A screenshot for each of those would flood the folder.
+        if (cause instanceof NoSuchElementException) {
+            return;
+        }
+        lastScreenshot = ScreenshotUtils.page(original, screenshotFolder, "onError_" + method.getName());
+        log("saved   " + lastScreenshot.getFileName());
+    }
+
+    // ---------- helpers ----------
+
+    private static String describe(WebElement element) {
+        return "&lt;" + element.getTagName() + " id=" + element.getDomAttribute("id") + "&gt;";
+    }
+
+    public int findCalls() {
+        return findCalls;
+    }
+
+    public int errors() {
+        return errors;
+    }
+
+    public String lastError() {
+        return lastError;
+    }
+
+    public Path lastScreenshot() {
+        return lastScreenshot;
+    }
+}</code></pre>
+
+    <h3>The program</h3>
+<pre data-file="src/main/java/demo/UtilitiesDemo.java" data-run="utilities-listeners"><code>package demo;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import listeners.ActionLogListener;
+import org.openqa.selenium.By;
+import org.openqa.selenium.ElementNotInteractableException;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.NoSuchElementException;
+import org.openqa.selenium.TakesScreenshot;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WrapsDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.support.events.EventFiringDecorator;
+import org.openqa.selenium.support.events.WebDriverListener;
+import org.openqa.selenium.support.events.WebDriverListenerException;
+import utils.DateUtils;
+import utils.ElementUtils;
+import utils.FileUtils;
+import utils.JsonUtils;
+import utils.RandomUtils;
+import utils.ScreenshotUtils;
+import utils.WaitUtils;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.List;
+
+public class UtilitiesDemo {
+
+    public static void main(String[] args) throws Exception {
+        /* ---------- Block 1: date utilities ---------- */
+        LocalDate friday = LocalDate.of(2026, 1, 30);
+        System.out.println("1.  DateUtils.format           -&gt; " + DateUtils.format(friday, "EEE dd-MMM-yyyy"));
+        LocalDate next = DateUtils.plusBusinessDays(friday, 1);
+        System.out.println("2.  plusBusinessDays(Fri, 1)   -&gt; " + DateUtils.format(next, "EEE dd-MMM-yyyy"));
+        System.out.println("3.  parse(\"05/02/2026\")        -&gt; " + DateUtils.parse("05/02/2026", "dd/MM/yyyy"));
+        String stamp = DateUtils.timestamp();
+        System.out.println("4.  timestamp()                -&gt; " + stamp
+                + ", safe for file names " + stamp.matches("\\d{8}_\\d{6}_\\d{3}"));
+
+        /* ---------- Block 2: random test data ---------- */
+        String code = RandomUtils.alphanumeric(8);
+        System.out.println("5.  alphanumeric(8)            -&gt; " + code + ", length " + code.length());
+        String email1 = RandomUtils.uniqueEmail("buyer");
+        String email2 = RandomUtils.uniqueEmail("buyer");
+        System.out.println("6.  uniqueEmail(\"buyer\")       -&gt; " + email1 + ", second call differs "
+                + !email1.equals(email2));
+        boolean inRange = true;
+        for (int i = 0; i &lt; 1000; i++) {
+            int n = RandomUtils.between(1, 6);
+            if (n &lt; 1 || n &gt; 6) {
+                inRange = false;
+            }
+        }
+        System.out.println("7.  between(1, 6) x 1000       -&gt; all in 1..6 " + inRange);
+
+        /* ---------- Block 3: JSON and files ---------- */
+        User user = new User("standard_user", "secret_sauce", "buyer");
+        String json = JsonUtils.toJson(user);
+        System.out.println("8.  toJson(user)               -&gt; " + json);
+        User back = JsonUtils.fromJson(json, User.class);
+        System.out.println("9.  fromJson(json)             -&gt; " + back + ", equals " + back.equals(user));
+        String order = "{\"id\":7,\"address\":{\"city\":\"Hyderabad\",\"pin\":\"500081\"},\"extra\":true}";
+        System.out.println("10. valueAt(\"/address/city\")   -&gt; " + JsonUtils.valueAt(order, "/address/city"));
+
+        Path work = Files.createTempDirectory("utils-demo");
+        Path userFile = FileUtils.writeText(work.resolve("data").resolve("user.json"), json);
+        User fromFile = JsonUtils.readFile(userFile, User.class);
+        System.out.println("11. write + readFile           -&gt; " + userFile.getFileName()
+                + ", same user " + fromFile.equals(user));
+        String usersJson = "[" + json + ",{\"username\":\"locked_out_user\",\"password\":\"secret_sauce\"}]";
+        Path usersFile = FileUtils.writeText(work.resolve("data").resolve("users.json"), usersJson);
+        List&lt;User&gt; users = JsonUtils.readList(usersFile, new TypeReference&lt;List&lt;User&gt;&gt;() {});
+        System.out.println("12. readList(users.json)       -&gt; " + users.size() + " items of type "
+                + users.get(1).getClass().getSimpleName() + ", second " + users.get(1));
+
+        /* ---------- Block 4: the test page ---------- */
+        String html = """
+            &lt;html&gt;&lt;head&gt;&lt;title&gt;Utilities demo&lt;/title&gt;&lt;/head&gt;&lt;body&gt;
+              &lt;input id="user"&gt; &lt;input id="pass" type="password"&gt;
+              &lt;button id="login" onclick="setTimeout(function () {
+                  var p = document.createElement('p');
+                  p.id = 'msg';
+                  p.textContent = 'Welcome, ' + document.getElementById('user').value;
+                  document.body.appendChild(p);
+                }, 1200)"&gt;Login&lt;/button&gt;
+              &lt;button id="secret" style="display:none" onclick="this.textContent='clicked by JS'"&gt;Secret&lt;/button&gt;
+            &lt;/body&gt;&lt;/html&gt;
+            """;
+        Path page = FileUtils.writeText(work.resolve("login.html"), html);
+        Path shots = FileUtils.ensureFolder(work.resolve("screenshots"));
+
+        /* ---------- Block 5: decorate the driver with the listener ---------- */
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1280,800");
+        WebDriver original = new ChromeDriver(options);
+        ActionLogListener listener = new ActionLogListener(original, shots);
+        WebDriver driver = new EventFiringDecorator&lt;&gt;(listener).decorate(original);
+        try {
+            System.out.println("13. original class             -&gt; " + original.getClass().getSimpleName());
+            System.out.println("14. decorated instanceof       -&gt; ChromeDriver " + (driver instanceof ChromeDriver)
+                    + ", JavascriptExecutor " + (driver instanceof JavascriptExecutor)
+                    + ", TakesScreenshot " + (driver instanceof TakesScreenshot));
+            System.out.println("15. unwrap with WrapsDriver    -&gt; same object as original "
+                    + (((WrapsDriver) driver).getWrappedDriver() == original));
+
+            /* ---------- Block 6: utilities on the decorated driver ---------- */
+            WaitUtils waits = new WaitUtils(driver, Duration.ofSeconds(5));
+            ElementUtils ui = new ElementUtils(driver, waits);
+
+            driver.get(page.toUri().toString());
+            ui.type(By.id("user"), "standard_user");
+            ui.type(By.id("pass"), "secret_sauce");
+            ui.click(By.id("login"));
+            int findsBefore = listener.findCalls();
+            int errorsBefore = listener.errors();
+            String message = ui.text(By.id("msg"));        // appears 1.2 seconds after the click
+            System.out.println("16. text(#msg) after waiting   -&gt; " + message);
+            System.out.println("17. that one wait caused       -&gt; " + (listener.findCalls() - findsBefore)
+                    + " findElement calls and " + (listener.errors() - errorsBefore) + " onError calls");
+
+            /* ---------- Block 7: onError takes a screenshot; the test still gets the exception ---------- */
+            try {
+                driver.findElement(By.id("secret")).click();
+            } catch (ElementNotInteractableException e) {
+                System.out.println("18. click on hidden button     -&gt; test received "
+                        + e.getClass().getSimpleName());
+            }
+            byte[] shot = Files.readAllBytes(listener.lastScreenshot());
+            System.out.println("19. onError screenshot         -&gt; " + shot.length + " bytes, PNG " + isPng(shot));
+
+            /* ---------- Block 8: JavaScript through the decorated driver ---------- */
+            ui.jsClick(By.id("secret"));
+            String secretText = (String) ((JavascriptExecutor) driver)
+                    .executeScript("return document.getElementById('secret').textContent");
+            System.out.println("20. jsClick on hidden button   -&gt; text now \"" + secretText + "\"");
+
+            /* ---------- Block 9: screenshot utilities ---------- */
+            Path pageShot = ScreenshotUtils.page(driver, shots, "after login");
+            System.out.println("21. ScreenshotUtils.page       -&gt; PNG " + isPng(Files.readAllBytes(pageShot))
+                    + ", name starts with " + pageShot.getFileName().toString().substring(0, 12));
+            Path fieldShot = ScreenshotUtils.element(driver.findElement(By.id("user")), shots, "user field");
+            System.out.println("22. ScreenshotUtils.element    -&gt; PNG " + isPng(Files.readAllBytes(fieldShot))
+                    + ", smaller than page " + (Files.size(fieldShot) &lt; Files.size(pageShot)));
+            String base64 = ScreenshotUtils.base64(driver);
+            System.out.println("23. ScreenshotUtils.base64     -&gt; starts with " + base64.substring(0, 8));
+            System.out.println("24. newestFile(shots, .png)    -&gt; "
+                    + FileUtils.newestFile(shots, ".png").orElseThrow().getFileName().toString().substring(0, 10));
+
+            /* ---------- Block 10: a missing element ---------- */
+            System.out.println("25. isPresent(#coupon)         -&gt; " + ui.isPresent(By.id("coupon")));
+            try {
+                driver.findElement(By.id("coupon"));
+            } catch (NoSuchElementException e) {
+                System.out.println("26. findElement(#coupon)       -&gt; test received "
+                        + e.getClass().getSimpleName());
+            }
+
+            /* ---------- Block 11: a wait that times out does not reach onError ---------- */
+            WaitUtils shortWait = new WaitUtils(driver, Duration.ofSeconds(1));
+            int errorsBeforeTimeout = listener.errors();
+            Path shotBeforeTimeout = listener.lastScreenshot();
+            try {
+                shortWait.visible(By.id("coupon"));
+            } catch (TimeoutException e) {
+                System.out.println("27. visible(#coupon), 1 s wait -&gt; test received " + e.getClass().getSimpleName());
+                System.out.println("    message: " + e.getMessage().lines().findFirst().orElse(""));
+            }
+            System.out.println("28. onError during that wait   -&gt; " + (listener.errors() - errorsBeforeTimeout)
+                    + " calls, last one saw " + listener.lastError()
+                    + ", new screenshot " + (listener.lastScreenshot() != shotBeforeTimeout));
+
+            /* ---------- Block 12: a listener that throws ---------- */
+            WebDriver quiet = new EventFiringDecorator&lt;&gt;(new BrokenListener()).decorate(original);
+            System.out.println("29. listener throws, default   -&gt; getTitle still returns \"" + quiet.getTitle() + "\"");
+            WebDriver loud = new EventFiringDecorator&lt;&gt;(new StrictBrokenListener()).decorate(original);
+            try {
+                loud.getTitle();
+            } catch (WebDriverListenerException e) {
+                // The listener's own exception is two levels down: Selenium called it by reflection.
+                System.out.println("30. throwsExceptions() true    -&gt; test received " + e.getClass().getSimpleName());
+                System.out.println("    cause chain: " + e.getCause().getClass().getSimpleName()
+                        + " -&gt; " + e.getCause().getCause());
+            }
+        } finally {
+            original.quit();
+        }
+    }
+
+    // Selenium calls specific hooks such as beforeGetTitle by reflection, so a listener
+    // class must be public. In an anonymous class (new WebDriverListener() { ... })
+    // those hooks are never called.
+    public static class BrokenListener implements WebDriverListener {
+        @Override
+        public void beforeGetTitle(WebDriver driver) {
+            throw new IllegalStateException("bug in listener");
+        }
+    }
+
+    // Same bug, but this listener asks Selenium to pass its exceptions on to the test.
+    public static class StrictBrokenListener extends BrokenListener {
+        @Override
+        public boolean throwsExceptions() {
+            return true;
+        }
+    }
+
+    // Every PNG file starts with the same 8 bytes. The first four are 0x89 'P' 'N' 'G'.
+    private static boolean isPng(byte[] bytes) {
+        return bytes.length &gt; 8 &amp;&amp; (bytes[0] &amp; 0xFF) == 0x89 &amp;&amp; bytes[1] == 'P' &amp;&amp; bytes[2] == 'N' &amp;&amp; bytes[3] == 'G';
+    }
+}</code></pre>
+    <p>Run it from the project folder, the folder that holds <code>pom.xml</code>. Google Chrome must be installed. You do not need to download chromedriver yourself. Selenium Manager, a tool inside Selenium, finds or downloads the matching chromedriver the first time, which needs internet once.</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=demo.UtilitiesDemo</code></pre>
+    <p>Each part of the command has one job.</p>
+    <ul>
+      <li><code>mvn</code> starts Maven.</li>
+      <li><code>-q</code> means quiet. Maven prints only errors, so the program's own lines are easy to read.</li>
+      <li><code>compile</code> compiles every file under <code>src/main/java</code>. Maven downloads the two libraries first if they are not on your machine yet.</li>
+      <li><code>exec:java</code> runs a Java class inside Maven, with the libraries already on the class path. It comes from the Exec Maven plugin, which Maven fetches by itself.</li>
+      <li><code>-Dexec.mainClass=demo.UtilitiesDemo</code> tells <code>exec:java</code> which class has the <code>main</code> method. <code>-D</code> sets a setting for this one run. The value is the package name plus the class name.</li>
+    </ul>
+    <p>The run below was made without Maven. The same files were compiled with <code>javac --release 17</code> and run with <code>java</code>, using the same two libraries the <code>pom.xml</code> names, Selenium 4.52.0 and Jackson 2.18.2. The browser was Chrome 158, headless. The way of compiling does not change what the program prints.</p>
+    <p>Lines 4, 5 and 6 contain the time and random values, so they are different on every run. Line 17 depends on timing, as Section 8.6 explains.</p>
+    <p>What it prints:</p>
+<pre data-output="utilities-listeners" data-main="demo.UtilitiesDemo"><code class="bash">1.  DateUtils.format           -&gt; Fri 30-Jan-2026
+2.  plusBusinessDays(Fri, 1)   -&gt; Mon 02-Feb-2026
+3.  parse("05/02/2026")        -&gt; 2026-02-05
+4.  timestamp()                -&gt; 20261209_064056_042, safe for file names true
+5.  alphanumeric(8)            -&gt; y8d0rh1j, length 8
+6.  uniqueEmail("buyer")       -&gt; buyer+250c98eb5bd3@test.example, second call differs true
+7.  between(1, 6) x 1000       -&gt; all in 1..6 true
+8.  toJson(user)               -&gt; {"username":"standard_user","password":"secret_sauce","role":"buyer"}
+9.  fromJson(json)             -&gt; User[username=standard_user, password=secret_sauce, role=buyer], equals true
+10. valueAt("/address/city")   -&gt; Hyderabad
+11. write + readFile           -&gt; user.json, same user true
+12. readList(users.json)       -&gt; 2 items of type User, second User[username=locked_out_user, password=secret_sauce, role=null]
+13. original class             -&gt; ChromeDriver
+14. decorated instanceof       -&gt; ChromeDriver false, JavascriptExecutor true, TakesScreenshot true
+15. unwrap with WrapsDriver    -&gt; same object as original true
+    [listener] open    login.html
+    [listener] find    By.id: user
+    [listener] found   By.id: user
+    [listener] type    &lt;input id=user&gt; &lt;- standard_user
+    [listener] typed
+    [listener] find    By.id: pass
+    [listener] found   By.id: pass
+    [listener] type    &lt;input id=pass&gt; &lt;- *****
+    [listener] typed
+    [listener] find    By.id: login
+    [listener] found   By.id: login
+    [listener] click   &lt;button id=login&gt;
+    [listener] clicked
+    [listener] find    By.id: msg
+    [listener] ERROR   findElement -&gt; NoSuchElementException
+    [listener] find    By.id: msg
+    [listener] ERROR   findElement -&gt; NoSuchElementException
+    [listener] find    By.id: msg
+    [listener] ERROR   findElement -&gt; NoSuchElementException
+    [listener] find    By.id: msg
+    [listener] found   By.id: msg
+16. text(#msg) after waiting   -&gt; Welcome, standard_user
+17. that one wait caused       -&gt; 4 findElement calls and 3 onError calls
+    [listener] find    By.id: secret
+    [listener] found   By.id: secret
+    [listener] click   &lt;button id=secret&gt;
+    [listener] ERROR   click -&gt; ElementNotInteractableException
+    [listener] saved   onError_click_20261209_064102_723_main.png
+18. click on hidden button     -&gt; test received ElementNotInteractableException
+19. onError screenshot         -&gt; 8977 bytes, PNG true
+    [listener] find    By.id: secret
+    [listener] found   By.id: secret
+    [listener] script  arguments[0].click();
+    [listener] script  return document.getElementById('secret').textContent
+20. jsClick on hidden button   -&gt; text now "clicked by JS"
+21. ScreenshotUtils.page       -&gt; PNG true, name starts with after_login_
+    [listener] find    By.id: user
+    [listener] found   By.id: user
+22. ScreenshotUtils.element    -&gt; PNG true, smaller than page true
+23. ScreenshotUtils.base64     -&gt; starts with iVBORw0K
+24. newestFile(shots, .png)    -&gt; user_field
+25. isPresent(#coupon)         -&gt; false
+    [listener] find    By.id: coupon
+    [listener] ERROR   findElement -&gt; NoSuchElementException
+26. findElement(#coupon)       -&gt; test received NoSuchElementException
+    [listener] find    By.id: coupon
+    [listener] ERROR   findElement -&gt; NoSuchElementException
+    [listener] find    By.id: coupon
+    [listener] ERROR   findElement -&gt; NoSuchElementException
+    [listener] find    By.id: coupon
+    [listener] ERROR   findElement -&gt; NoSuchElementException
+27. visible(#coupon), 1 s wait -&gt; test received TimeoutException
+    message: Expected condition failed: waiting for visibility of element found by By.id: coupon, but... org.openqa.selenium.NoSuchElementException: no such element: Unable to locate element: {"method":"css selector","selector":"#coupon"}.
+28. onError during that wait   -&gt; 3 calls, last one saw NoSuchElementException, new screenshot false
+29. listener throws, default   -&gt; getTitle still returns "Utilities demo"
+30. throwsExceptions() true    -&gt; test received WebDriverListenerException
+    cause chain: InvocationTargetException -&gt; java.lang.IllegalStateException: bug in listener</code></pre>
+    <p>The run also wrote warning lines to the error stream. Java's built-in logging prints there, not to normal output, so they are not in the block above. Section 12 shows them, because they are the evidence for line 29.</p>
+  </section>
+
+  <section><h2>8. Code details explained</h2>
+    <h3>8.1 The Java syntax first</h3>
+    <ul>
+      <li><b>Packages and imports.</b> <code>package utils;</code> at the top says which package the class belongs to. <code>import utils.DateUtils;</code> in another package lets that file use the short name <code>DateUtils</code>.</li>
+      <li><b>The record.</b> <code>public record User(String username, String password, String role) {}</code> declares a data class in one line. The getters are called <code>username()</code>, not <code>getUsername()</code>. Its <code>toString()</code> prints <code>User[username=..., ...]</code>, and its <code>equals()</code> compares the three fields.</li>
+      <li><b>static final constants.</b> <code>public static final String FILE_STAMP = "yyyyMMdd_HHmmss_SSS";</code> is one value for the whole program that can never change. Constant names are written in capitals.</li>
+      <li><b>The generic method.</b> <code>public static &lt;T&gt; T fromJson(String json, Class&lt;T&gt; type)</code> is explained in Section 4.6. <code>&lt;T&gt; T pick(List&lt;T&gt; items)</code> in <code>RandomUtils</code> uses the same idea. It returns an item of whatever type the list holds.</li>
+      <li><b>Wrapping checked exceptions.</b> Each <code>try { ... } catch (IOException e) { throw new UncheckedIOException(e); }</code> turns a checked exception into an unchecked one (Section 2.2). The original exception stays inside as the cause, so its message is not lost.</li>
+      <li><b>The text block.</b> <code>"""</code> starts and ends a string that spans many lines. It was added in Java 15. The HTML page is written this way.</li>
+      <li><b>try and finally.</b> The code in <code>finally</code> runs even when the code in <code>try</code> throws. So <code>original.quit()</code> always closes the browser.</li>
+      <li><b>Varargs in a hook.</b> <code>beforeSendKeys(WebElement element, CharSequence... keysToSend)</code> receives the typed text as an array. <code>CharSequence</code> is the interface that <code>String</code> implements. <code>String.join("", keysToSend)</code> glues the pieces into one string.</li>
+      <li><b>@Override.</b> It asks the compiler to check that the method really overrides a method from the interface. If you misspell a hook name, the compiler reports an error instead of silently creating a new method that Selenium never calls.</li>
+      <li><b>The conditional operator.</b> <code>secret ? "*****" : text</code> means "if <code>secret</code> is true, use <code>"*****"</code>, otherwise use <code>text</code>".</li>
+      <li><b>instanceof.</b> <code>driver instanceof JavascriptExecutor</code> is <code>true</code> when the object implements that interface or extends that class.</li>
+      <li><b>Nested public static classes.</b> <code>public static class BrokenListener</code> is a class declared inside <code>UtilitiesDemo</code>. <code>static</code> means it does not need a <code>UtilitiesDemo</code> object. <code>public</code> lets Selenium call its hooks (Section 5).</li>
+      <li><b>The PNG check.</b> <code>(bytes[0] &amp; 0xFF) == 0x89</code> needs a short explanation. <code>0x89</code> is the number 137 written in hexadecimal, base 16. A Java <code>byte</code> holds -128 to 127, so the first byte of a PNG is stored as -119. <code>&amp; 0xFF</code> turns the byte back into the range 0 to 255, where it equals 137. The next three bytes are the letters P, N and G.</li>
+      <li><b>The anonymous TypeReference.</b> <code>new TypeReference&lt;List&lt;User&gt;&gt;() {}</code> creates an object of a new, nameless subclass of <code>TypeReference</code>. The empty <code>{}</code> is the body of that subclass. Section 4.6 explains why Jackson needs it.</li>
+      <li><b>The first line of a message.</b> <code>e.getMessage().lines().findFirst().orElse("")</code> splits the exception message into lines and keeps the first one. Selenium messages add several lines of system details after it.</li>
+      <li><b>Comparing objects with ==.</b> <code>listener.lastScreenshot() != shotBeforeTimeout</code> asks whether the field now points to a different object. If no new screenshot was saved, the field still holds the very same <code>Path</code> object, and the answer is <code>false</code>.</li>
+      <li><b>Keys.</b> <code>Keys</code> is a Selenium list of special keyboard keys, such as <code>Keys.CONTROL</code>, <code>Keys.DELETE</code> and <code>Keys.ENTER</code>. <code>Keys.chord(...)</code> presses the given keys together and then releases them.</li>
+      <li><b>catch for one exception type.</b> <code>catch (StaleElementReferenceException e)</code> in <code>ElementUtils.click</code> catches only that exception. Every other exception still reaches the test.</li>
+    </ul>
+
+    <h3>8.2 The test page and its JavaScript</h3>
+    <p>The page in Block 4 is plain HTML with a few lines of JavaScript inside <code>onclick</code> attributes. An <code>onclick</code> attribute holds JavaScript that the browser runs when the element is clicked.</p>
+    <ul>
+      <li><code>setTimeout(function () { ... }, 1200)</code> runs the function once, 1200 milliseconds later. This is how the page makes the message appear late, like a real page waiting for a server.</li>
+      <li><code>document.createElement('p')</code> creates a new paragraph element. It is not in the page yet.</li>
+      <li><code>p.id = 'msg'</code> gives it the id <code>msg</code>, so <code>By.id("msg")</code> can find it later.</li>
+      <li><code>document.getElementById('user').value</code> reads what is typed in the user field. <code>p.textContent = 'Welcome, ' + ...</code> sets the paragraph's text.</li>
+      <li><code>document.body.appendChild(p)</code> adds the paragraph to the end of the page. Only now can Selenium find it.</li>
+      <li><code>style="display:none"</code> on the <code>secret</code> button hides it. It is in the DOM, but it is not drawn, so a real click is impossible.</li>
+      <li><code>this.textContent='clicked by JS'</code> changes the button's own text when its click code runs. <code>this</code> is the element that was clicked.</li>
+    </ul>
+
+    <h3>8.3 The build file in brief</h3>
+    <p><code>pom.xml</code> is written in XML, a text format of nested tags such as <code>&lt;version&gt;1.0&lt;/version&gt;</code>. <code>groupId</code>, <code>artifactId</code> and <code>version</code> name this project. <code>maven.compiler.release</code> set to 17 makes the compiler produce code for Java 17. Each <code>&lt;dependency&gt;</code> names one library that Maven downloads and puts on the class path. <code>selenium-java</code> brings the driver classes, the waits and the event classes. <code>jackson-databind</code> brings <code>ObjectMapper</code>. Chapter 14.1 covers Maven in depth.</p>
+
+    <h3>8.4 The program, block by block</h3>
+    <p><b>Block 1, dates.</b> It formats 30 January 2026, a Friday, adds one business day, parses a day-first date, and makes a timestamp. <code>stamp.matches("\\d{8}_\\d{6}_\\d{3}")</code> checks the shape with a regular expression. <code>\d</code> means one digit and <code>{8}</code> means exactly eight of them. In a Java string the backslash is written twice.</p>
+    <p><b>Block 2, random data.</b> It makes an 8-character code and two emails, and checks that the emails differ. Then it calls <code>between(1, 6)</code> a thousand times and checks that every result stays inside 1 to 6.</p>
+    <p><b>Block 3, JSON and files.</b> It turns a <code>User</code> into JSON and back, and compares the two objects with <code>equals</code>. It reads one value from a nested order JSON with a JSON Pointer. That JSON has an <code>extra</code> field, which would matter if it were read into a class. Then it creates a temporary folder with <code>Files.createTempDirectory</code>, writes the user JSON into a <code>data</code> subfolder that does not exist yet, and reads it back from the file. <code>work.resolve("data").resolve("user.json")</code> builds that path (Section 4.3). Last, it writes a JSON list of two users to <code>users.json</code> and reads it with <code>readList</code>. The second user in that list has no <code>role</code> on purpose.</p>
+    <p><b>Block 4, the page.</b> It writes the HTML from Section 8.2 to <code>login.html</code> and creates a <code>screenshots</code> folder.</p>
+    <p><b>Block 5, decorating the driver.</b> It starts headless Chrome as <code>original</code>. It creates the listener and gives it the original driver and the screenshot folder. Then <code>new EventFiringDecorator&lt;&gt;(listener).decorate(original)</code> returns <code>driver</code>, the decorated driver. From here on, the program does almost everything through <code>driver</code>. It prints the class of the original, three <code>instanceof</code> checks on the decorated driver, and whether unwrapping returns the original.</p>
+    <p><b>Block 6, utilities on the decorated driver.</b> <code>WaitUtils</code> and <code>ElementUtils</code> are created with the decorated driver. So every find and click they make goes through the listener. The block opens the page with <code>driver.get(page.toUri().toString())</code>. <code>toUri()</code> turns the file path into a <code>file:///</code> address, and <code>toString()</code> makes it the text that <code>get</code> expects. Then the block types the user name and password, and clicks Login. Then it reads the message, which appears 1.2 seconds later. Before and after that read, it asks the listener how many finds and errors it has counted. The difference shows how many calls one wait made.</p>
+    <p><b>Block 7, onError.</b> It finds the hidden <code>secret</code> button and clicks it. The click fails. The listener's <code>onError</code> logs the error and saves a screenshot, and the test code still receives the exception in its <code>catch</code>. Then the block reads the screenshot file and checks that it is a PNG.</p>
+    <p><b>Block 8, JavaScript through the decorated driver.</b> <code>ui.jsClick</code> clicks the same hidden button with JavaScript. Then the program casts the decorated driver to <code>JavascriptExecutor</code> and reads the button's text.</p>
+    <p><b>Block 9, screenshot utilities.</b> It takes a page screenshot, an element screenshot of the user field and a Base64 screenshot, all through the decorated driver. Then <code>newestFile</code> looks for the latest PNG in the folder.</p>
+    <p><b>Block 10, a missing element.</b> <code>isPresent</code> checks for <code>#coupon</code>, which does not exist. Then a bare <code>findElement</code> looks for it and fails.</p>
+    <p><b>Block 11, a wait that times out.</b> It creates a second <code>WaitUtils</code> with a 1 second timeout, so the program does not wait long. It remembers the listener's error count and its last screenshot. Then it waits for <code>#coupon</code> to become visible. The wait fails with <code>TimeoutException</code>, and the block prints the exception's name and the first line of its message. Last, it prints how many <code>onError</code> calls the wait caused, which exception the last of them saw, and whether a new screenshot was saved.</p>
+    <p><b>Block 12, a listener with a bug.</b> <code>BrokenListener</code> throws an exception inside <code>beforeGetTitle</code>. The block decorates the original driver with it and calls <code>getTitle()</code>. Then it does the same with <code>StrictBrokenListener</code>, which also overrides <code>throwsExceptions()</code> to return <code>true</code>. Both decorate the same original driver as the main decorated driver. One browser can have several decorated drivers in front of it at the same time.</p>
+
+    <h3>8.5 The listener, method by method</h3>
+    <ul>
+      <li>The <b>fields</b> hold the original driver, the screenshot folder, two counters, the name of the last exception <code>onError</code> saw, and the path of the last screenshot. The getters at the bottom let the program read them.</li>
+      <li><code>beforeGet</code> logs the page being opened. It prints only the file name, the part after the last <code>/</code>.</li>
+      <li><code>beforeFindElement</code> counts the call and logs the locator. Printing a <code>By</code> gives readable text such as <code>By.id: user</code>. <code>afterFindElement</code> logs that the element was found.</li>
+      <li><code>beforeExecuteScript</code> logs every script the decorated driver runs.</li>
+      <li><code>beforeClick</code> logs a short description of the element. <code>afterClick</code> does not touch the element. A click that opens a new page removes the element, and reading it would throw <code>StaleElementReferenceException</code> inside the listener.</li>
+      <li><code>beforeSendKeys</code> reads the element's <code>type</code> attribute with <code>getDomAttribute</code>. For a password field it logs <code>*****</code> instead of the text. <code>afterSendKeys</code> logs that typing finished.</li>
+      <li><code>onError</code> counts the error, takes the real exception out with <code>getTargetException()</code>, stores its short class name in <code>lastError</code>, and logs the method name and the exception name. For <code>NoSuchElementException</code> it stops there, because waits cause that exception on purpose. For every other error it saves a screenshot through the <b>original</b> driver, so that taking the screenshot does not go through the decorator again.</li>
+      <li><code>describe</code> builds text like <code>&lt;button id=login&gt;</code> from the tag name and the id. The element it receives is the original element, so these two reads do not fire hooks.</li>
+    </ul>
+    <p>The listener does not override <code>beforeFindElements</code> or <code>beforeGetScreenshotAs</code>. Those calls still go through the decorator, but nothing is logged for them. A listener only reacts to the hooks it overrides.</p>
+
+    <h3>8.6 Each output line</h3>
+    <p><b>Lines 1 to 4 show the date utilities.</b> Line 1 prints the Friday with an English day and month name. Line 2 shows that one business day after Friday is Monday, 2 February, because Saturday and Sunday were skipped. Line 3 shows <code>05/02/2026</code> read as day 5, month 2, and printed in the standard <code>2026-02-05</code> form. Line 4 shows a timestamp with no spaces or colons, and the shape check says <code>true</code>.</p>
+    <p><b>Lines 5 to 7 show the random utilities.</b> Line 5 is an 8-character code. Line 6 shows a unique email with 12 random characters, and a second call gave a different one. Line 7 shows that 1000 calls to <code>between(1, 6)</code> all stayed inside 1 to 6, so the <code>max + 1</code> in the code is right.</p>
+    <p><b>Lines 8 and 9 show JSON both ways.</b> Line 8 is the JSON text Jackson wrote for the record. The keys come from the record's field names. Line 9 is the record built back from that text. Its <code>toString</code> prints the fields, and <code>equals</code> with the original is <code>true</code>.</p>
+    <p><b>Line 10 shows a JSON Pointer.</b> <code>/address/city</code> stepped into the <code>address</code> object and returned <code>Hyderabad</code>.</p>
+    <p><b>Line 11 shows files.</b> <code>writeText</code> created the missing <code>data</code> folder and wrote <code>user.json</code>. <code>readFile</code> read it into a record equal to the original.</p>
+    <p><b>Line 12 shows a JSON list.</b> <code>readList</code> returned 2 items, and each item is a real <code>User</code>, not a <code>LinkedHashMap</code>. So the <code>TypeReference</code> carried the full type. The second user prints <code>role=null</code>, because its JSON had no <code>role</code>.</p>
+    <p><b>Lines 13 to 15 show what the decorated driver is.</b> The original is a <code>ChromeDriver</code>. The decorated driver is not a <code>ChromeDriver</code>, but it is a <code>JavascriptExecutor</code> and a <code>TakesScreenshot</code>, as Section 6 explained. Unwrapping it with <code>WrapsDriver</code> returned the very same original object, so <code>==</code> is <code>true</code>.</p>
+    <p><b>The listener lines before line 16 show one login.</b> Every action produced a pair of lines.</p>
+    <ul>
+      <li><code>find</code> and <code>found</code> for each <code>findElement</code>.</li>
+      <li><code>type</code> and <code>typed</code> for each <code>sendKeys</code>.</li>
+      <li><code>click</code> and <code>clicked</code> for the click.</li>
+    </ul>
+    <p>The password line shows <code>*****</code>, not the real password. The find lines come from <code>WaitUtils</code>, because <code>visibilityOfElementLocated</code> calls <code>findElement</code> on the decorated driver. The value check inside <code>type()</code> left no line. <code>WebDriverListener</code> 4.52 has no specific hook for <code>getDomProperty</code>. Only the generic <code>beforeAnyWebElementCall</code> would see it, and this listener does not override that hook.</p>
+    <p><b>Lines 16 and 17 show a wait seen from inside.</b> Line 16 is the message the page added 1.2 seconds after the click. Line 17 explains the listener lines just above it. To get that one message, the wait called <code>findElement</code> 4 times. The first 3 failed with <code>NoSuchElementException</code>, and each failure ran <code>onError</code>. The wait ignored those failures and tried again 500 milliseconds later, until the fourth try succeeded. The exact count depends on timing. An earlier run of the same program printed 3 finds and 2 errors.</p>
+    <p>This is an important fact about listeners. <code>onError</code> does not mean "the test failed". It means "one Selenium call threw". Waits make calls that throw on purpose. That is why the listener skips screenshots for <code>NoSuchElementException</code>.</p>
+    <p><b>Lines 18 and 19 show onError with a screenshot.</b> The listener lines show <code>click</code> and then <code>ERROR click -&gt; ElementNotInteractableException</code>. There is no <code>clicked</code> line, because after hooks do not run when the call fails. The listener saved <code>onError_click_..._main.png</code>, with the timestamp and the thread name <code>main</code>. Line 18 shows that the test still received the exception, so the listener did not hide the failure. Line 19 shows the saved file is a real PNG of 8977 bytes.</p>
+    <p><b>Line 20 shows the JavaScript click.</b> The listener logged the find and the script <code>arguments[0].click();</code>. The hidden button's own click code ran and changed its text to "clicked by JS". The normal click on the same button failed one step earlier. This is why a JavaScript click can hide a real problem. The second <code>script</code> line is the program's own <code>executeScript</code> that read the text.</p>
+    <p><b>Lines 21 to 24 show the screenshot utilities.</b> Line 21 shows a PNG whose name starts with <code>after_login_</code>. The space became an underscore, and the timestamp and thread name follow. No listener line appears for it, because the listener does not override <code>beforeGetScreenshotAs</code>. Line 22 shows the element screenshot. It is also a PNG and is smaller than the page screenshot. The listener lines above it are the <code>findElement</code> for the user field. Line 23 shows Base64 text starting with <code>iVBORw0K</code>, the Base64 form of the PNG header. Line 24 shows that the newest PNG in the folder is the user field screenshot, the last file written.</p>
+    <p><b>Lines 25 and 26 show the two ways to handle a missing element.</b> In line 25, <code>isPresent</code> returned <code>false</code> without an exception. No listener line appears, because <code>findElements</code> is not overridden and does not throw. In line 26, a bare <code>findElement</code> logged <code>ERROR findElement</code> and the test received <code>NoSuchElementException</code>.</p>
+    <p><b>Lines 27 and 28 show that a timeout never reaches onError.</b> Before line 27, the listener logged three <code>find</code> and <code>ERROR</code> pairs. Those are the checks of the 1 second wait, each failing with <code>NoSuchElementException</code>. Then the test received <code>TimeoutException</code>, with the message shown. Line 28 counts 3 <code>onError</code> calls. The last one saw <code>NoSuchElementException</code>, not <code>TimeoutException</code>, and no new screenshot was saved. This is the most common failure in CI, an element that never appears, and the <code>onError</code> listener left no picture of it. The picture has to come from a test-level listener (Section 10.7).</p>
+    <p><b>Line 29 shows a listener bug with the default setting.</b> <code>BrokenListener</code> threw inside <code>beforeGetTitle</code>, but <code>getTitle()</code> still returned the page title. Selenium only logged a warning on the error stream (Section 12).</p>
+    <p><b>Line 30 shows a listener bug with throwsExceptions() true.</b> This time the test received <code>WebDriverListenerException</code>. Its cause is <code>InvocationTargetException</code>, the reflection wrapper, and inside that is the listener's own <code>IllegalStateException</code>. The two levels prove that Selenium calls a specific hook such as <code>beforeGetTitle</code> by reflection.</p>
+  </section>
+
+  <section><h2>9. Comparisons</h2>
+    <h3>9.1 Static utility vs instance utility</h3>
+    <table>
+      <tr><th>Point</th><th>Static utility</th><th>Instance utility</th></tr>
+      <tr><td>Examples</td><td><code>DateUtils</code>, <code>RandomUtils</code>, <code>JsonUtils</code>, <code>FileUtils</code></td><td><code>WaitUtils</code>, <code>ElementUtils</code></td></tr>
+      <tr><td>How you call it</td><td><code>DateUtils.format(date, "dd-MM-yyyy")</code></td><td><code>new WaitUtils(driver, timeout).visible(by)</code></td></tr>
+      <tr><td>Holds a driver</td><td>Never. It may receive one as a parameter</td><td>Yes, in a field</td></tr>
+      <tr><td>Parallel runs</td><td>Safe, because it keeps no state</td><td>Safe when each thread creates its own object</td></tr>
+      <tr><td>Can be replaced in a unit test</td><td>Hard, because static calls are fixed in the code</td><td>Easy, because you can pass in a different object</td></tr>
+    </table>
+    <p><b>Examples.</b> The split follows one question. Does the job need a browser? Dates, random values, JSON and files do not.</p>
+    <p><b>How you call it.</b> A static utility is called through the class name. An instance utility needs <code>new</code> first, usually once per page object or once per test.</p>
+    <p><b>Holds a driver.</b> This is the real difference. A static method that receives the driver on each call, like <code>ScreenshotUtils.page(driver, ...)</code>, is fine. A static field that stores a driver is the bug from Section 2.1.</p>
+    <p><b>Parallel runs.</b> Static methods without fields share nothing, so threads cannot disturb each other. Instance utilities are safe as long as no two threads share one object.</p>
+    <p><b>Can be replaced in a unit test.</b> If you want to test a page object without a browser, you can hand it a fake <code>ElementUtils</code>. A static call cannot be swapped this way without special tools. Most UI frameworks do not unit-test page objects, so this row matters less than the others.</p>
+
+    <h3>9.2 Selenium 3 EventFiringWebDriver vs Selenium 4 EventFiringDecorator</h3>
+    <table>
+      <tr><th>Point</th><th><code>EventFiringWebDriver</code> (Selenium 3)</th><th><code>EventFiringDecorator</code> (Selenium 4)</th></tr>
+      <tr><td>Listener interface</td><td><code>WebDriverEventListener</code>, every method abstract</td><td><code>WebDriverListener</code>, every method default</td></tr>
+      <tr><td>Methods you must write</td><td>All of them, or extend <code>AbstractWebDriverEventListener</code></td><td>Only the ones you need</td></tr>
+      <tr><td>How you attach a listener</td><td><code>new EventFiringWebDriver(driver).register(listener)</code></td><td><code>new EventFiringDecorator&lt;&gt;(listener).decorate(driver)</code></td></tr>
+      <tr><td>Events covered</td><td>A fixed list of about a dozen events, such as navigation, find, click, change value, script and exception</td><td>Almost every method of the driver, elements, navigation, alerts, options, timeouts, windows and frames</td></tr>
+      <tr><td>Error hook</td><td><code>onException(Throwable, WebDriver)</code></td><td><code>onError(target, method, args, exception)</code></td></tr>
+      <tr><td>In Selenium 4.52</td><td>Removed</td><td>The only option</td></tr>
+    </table>
+    <p><b>Listener interface.</b> The old interface had abstract methods, so every listener had to implement all of them. Default methods, added in Java 8, made the new design possible.</p>
+    <p><b>Methods you must write.</b> Old code often extended <code>AbstractWebDriverEventListener</code>, an empty class that implemented everything. The new interface needs no such helper.</p>
+    <p><b>How you attach a listener.</b> The old class was a driver you created around the real one, and you registered listeners on it. The new decorator receives the listeners first and then builds the wrapper.</p>
+    <p><b>Events covered.</b> The old interface had about a dozen pairs of events. Calls such as <code>getTitle</code>, <code>isDisplayed</code>, cookies and window size had no event at all. The new interface follows the method names of every Selenium interface.</p>
+    <p><b>Error hook.</b> The new hook says which object and which method failed, with the arguments. The old one only gave the exception.</p>
+    <p><b>In Selenium 4.52.</b> Old tutorials still show <code>EventFiringWebDriver</code>. That code does not compile against Selenium 4.52, because the class is not in the jar any more.</p>
+
+    <h3>9.3 Three places to log every action</h3>
+    <p>The third column needs two TestNG names first. <code>ITestListener</code> is a TestNG interface whose methods TestNG calls when a test starts, passes, fails or is skipped. <code>ITestResult</code> is the object TestNG passes to those methods. It holds the test's name, its status and the exception that failed it. Section 10.7 shows one in code.</p>
+    <table>
+      <tr><th>Point</th><th>Logging inside <code>ElementUtils</code></th><th><code>WebDriverListener</code></th><th>TestNG <code>ITestListener</code></th></tr>
+      <tr><td>What it sees</td><td>Only calls made through the utility</td><td>Every call through the decorated driver, including waits and page objects that bypass the utility</td><td>Test start, pass, fail and skip. No Selenium calls</td></tr>
+      <tr><td>Knows the test name</td><td>Only if you pass it in</td><td>No</td><td>Yes</td></tr>
+      <tr><td>Knows the step's meaning</td><td>Yes, for example "type user name"</td><td>No, only "sendKeys on input#user"</td><td>No</td></tr>
+      <tr><td>Best for</td><td>Readable business steps</td><td>A complete, low-level action trail</td><td>Screenshots and report entries per test</td></tr>
+    </table>
+    <p><b>What it sees.</b> The utility only logs what passes through it. A page object that calls <code>driver.findElement</code> directly is invisible to it. The listener sees every call on the decorated driver, from any code. A TestNG listener sees tests, not Selenium calls.</p>
+    <p><b>Knows the test name.</b> A WebDriver listener has no idea which test is running. A TestNG listener receives an <code>ITestResult</code> with the test name. Frameworks often join the two. The TestNG listener stores the test name, and the driver log lines include it (Chapter 12.7).</p>
+    <p><b>Knows the step's meaning.</b> Only the utility or page object knows that a <code>sendKeys</code> is "the user name". The listener only knows the element.</p>
+    <p><b>Best for.</b> Most frameworks use all three. Page objects log steps, the WebDriver listener logs actions at debug level, and the TestNG listener attaches a screenshot when a test fails (Chapter 12.8). A <b>log level</b> marks how important a log line is. The usual levels, from least to most important, are debug, info, warn and error. The logging configuration chooses which levels are written, so debug lines can be switched off without changing code.</p>
+
+    <h3>9.4 OutputType.BYTES vs FILE vs BASE64</h3>
+    <p>The table names two report tools. <b>Allure</b> and <b>Extent Reports</b> are libraries that turn a test run into an HTML report with steps and screenshots (Chapter 12.8).</p>
+    <table>
+      <tr><th>Point</th><th><code>BYTES</code></th><th><code>FILE</code></th><th><code>BASE64</code></th></tr>
+      <tr><td>Java type returned</td><td><code>byte[]</code></td><td><code>java.io.File</code></td><td><code>String</code></td></tr>
+      <tr><td>Where the image is</td><td>In memory</td><td>In a temporary file</td><td>In memory, as text</td></tr>
+      <tr><td>Typical use</td><td>Write to your own file, attach to Allure</td><td>Quick scripts</td><td>Embed in HTML reports such as Extent</td></tr>
+      <tr><td>Extra step</td><td>Write the bytes</td><td>Copy the file before the run ends</td><td>None for embedding</td></tr>
+    </table>
+    <p><b>Java type returned.</b> The same PNG comes back in three shapes. Pick the shape the next step needs.</p>
+    <p><b>Where the image is.</b> <code>FILE</code> writes to the system's temporary folder, with a random name. That folder is not your report folder.</p>
+    <p><b>Typical use.</b> <code>BYTES</code> fits most frameworks, because Allure attachments and <code>Files.write</code> both take bytes. <code>BASE64</code> fits HTML reports that embed the image.</p>
+    <p><b>Extra step.</b> <code>FILE</code> needs a copy, or the image is lost or hard to find. Base64 text is about one third larger than the bytes, which makes big reports heavier.</p>
+  </section>
+
+  <section><h2>10. All the ways to hook into driver actions</h2>
+    <p>There are seven ways to run your own code around Selenium actions.</p>
+    <ol>
+      <li>Log inside your utility methods.</li>
+      <li>Override specific listener hooks, such as <code>beforeClick</code>.</li>
+      <li>Override the generic hook of one object type, such as <code>beforeAnyWebElementCall</code>.</li>
+      <li>Override <code>beforeAnyCall</code> and <code>afterAnyCall</code>.</li>
+      <li>Override <code>onError</code>.</li>
+      <li>Combine several listeners, or several decorators.</li>
+      <li>Use a test-level listener, such as TestNG's <code>ITestListener</code>.</li>
+    </ol>
+
+    <h3>10.1 Log inside your utility methods</h3>
+<pre><code>public void click(By by) {
+    LOG.info("click {}", by);          // LOG is an SLF4J logger (Chapter 12.7)
+    waits.clickable(by).click();
+}</code></pre>
+    <p><b>How it works.</b> The utility writes a log line before it acts. No Selenium feature is involved. <b>SLF4J</b> is the standard logging API for Java. Your code writes to its <code>Logger</code>, and a logging library behind it, such as Logback or Log4j 2, decides where the lines go and which levels are kept. <code>{}</code> is SLF4J's placeholder, replaced by the value after the text.</p>
+    <p><b>Use it when</b> you want readable steps in business words, such as "click Login".</p>
+    <p><b>Do not use it</b> as your only trail. Calls that bypass the utility are not logged.</p>
+    <p><b>Watch out.</b> Do not log the text typed into password fields here either.</p>
+
+    <h3>10.2 Specific listener hooks</h3>
+<pre><code>public class ActionLogListener implements WebDriverListener {
+    @Override
+    public void beforeClick(WebElement element) {
+        log("click   " + describe(element));
+    }
+}</code></pre>
+    <p><b>How it works.</b> Selenium finds the hook by name, <code>before</code> plus the method name, and calls it with the original object and the arguments.</p>
+    <p><b>Use it when</b> you care about a few actions and want typed parameters, such as the <code>By</code> in <code>beforeFindElement</code>.</p>
+    <p><b>Do not use it</b> when you want every call. You would need dozens of methods.</p>
+    <p><b>Watch out.</b> Always write <code>@Override</code>. A hook with a misspelled name, or with the wrong parameter types, compiles without it and is never called.</p>
+
+    <h3>10.3 The generic hook of one object type</h3>
+<pre><code>@Override
+public void beforeAnyWebElementCall(WebElement element, Method method, Object[] args) {
+    log("element." + method.getName());     // click, sendKeys, getText, isDisplayed ...
+}</code></pre>
+    <p><b>How it works.</b> It fires for every method called on an element, before the specific hook. The <code>Method</code> parameter tells you which one.</p>
+    <p><b>Use it when</b> you want everything on one kind of object, for example to count element calls per test.</p>
+    <p><b>Do not use it</b> for formatting specific actions. A long <code>if</code> chain on <code>method.getName()</code> is harder to read than specific hooks.</p>
+    <p><b>Watch out.</b> It also fires for reads such as <code>getText</code> and <code>isDisplayed</code>, so the log grows fast.</p>
+
+    <h3>10.4 beforeAnyCall and afterAnyCall</h3>
+<pre><code>private final ThreadLocal&lt;Long&gt; start = new ThreadLocal&lt;&gt;();
+
+@Override
+public void beforeAnyCall(Object target, Method method, Object[] args) {
+    start.set(System.nanoTime());
+}
+
+@Override
+public void afterAnyCall(Object target, Method method, Object[] args, Object result) {
+    long ms = (System.nanoTime() - start.get()) / 1_000_000;
+    if (ms &gt; 2000) {
+        log("SLOW " + method.getName() + " took " + ms + " ms");
+    }
+}</code></pre>
+    <p><b>How it works.</b> These two hooks fire for every call on every decorated object. <code>System.nanoTime()</code> returns a time counter in nanoseconds, good for measuring durations. <code>1_000_000</code> is one million. The underscores only make the number easier to read.</p>
+    <p><b>Why ThreadLocal.</b> A <code>ThreadLocal</code> gives each thread its own value. If one listener object is shared by parallel threads, a plain field would mix up the start times of different tests.</p>
+    <p><b>Use it when</b> you want timing, counting or tracing across everything.</p>
+    <p><b>Do not use it</b> for work that should run once per test, such as a screenshot.</p>
+    <p><b>Watch out.</b> <code>beforeAnyCall</code> runs before the specific hooks, and <code>afterAnyCall</code> runs after them (Section 5.2). A failed call runs <code>onError</code> instead of <code>afterAnyCall</code>, so a start time can be left behind. Overwriting it on the next call, as here, is harmless.</p>
+
+    <h3>10.5 onError</h3>
+<pre><code>@Override
+public void onError(Object target, Method method, Object[] args, InvocationTargetException e) {
+    Throwable cause = e.getTargetException();
+    if (cause instanceof NoSuchElementException) {
+        return;                                   // waits cause this on purpose
+    }
+    ScreenshotUtils.page(original, folder, "onError_" + method.getName());
+}</code></pre>
+    <p><b>How it works.</b> It runs when the real call throws, before the exception reaches your code.</p>
+    <p><b>Use it when</b> you want evidence at the exact moment of a failed action, not later when the test ends.</p>
+    <p><b>Do not use it</b> as your "test failed" hook. Two kinds of failure never reach it. An assertion failure in the test is not a Selenium call. A <code>TimeoutException</code> from an explicit wait is thrown by the wait's own Java code, and the <code>NoSuchElementException</code>s before it are the ones you filter. Lines 27 and 28 of the program show this. Use a test-level listener for test failures (Section 10.7).</p>
+    <p><b>Watch out.</b> Filter <code>NoSuchElementException</code>, as Section 8.6 showed. Use the original driver for the screenshot. If the browser itself has crashed, the screenshot call inside <code>onError</code> fails too. Selenium 4.52 always catches an exception thrown inside <code>onError</code>, logs it as a warning and still throws the original error to the test, whatever <code>throwsExceptions()</code> returns. So the test report shows the first error, not the second. Catch it yourself only if you want a clearer log line.</p>
+
+    <h3>10.6 Several listeners, or several decorators</h3>
+<pre><code>WebDriver driver = new EventFiringDecorator&lt;&gt;(new ActionLogListener(original, shots),
+                                             new TimingListener()).decorate(original);</code></pre>
+    <p><b>How it works.</b> One decorator calls each listener in turn, in the order given (Section 6). A decorator around a decorated driver also works. Its hooks run outside the inner ones.</p>
+    <p><b>Use it when</b> each listener has one job, such as logging, timing or highlighting. Small listeners are easier to switch on and off.</p>
+    <p><b>Do not use it</b> to build a deep stack of decorators. One decorator with several listeners does the same with one proxy.</p>
+    <p><b>Watch out.</b> If two listeners both take screenshots in <code>onError</code>, you get two files for one error.</p>
+
+    <h3>10.7 A test-level listener</h3>
+<pre><code>public class FailureListener implements ITestListener {
+    @Override
+    public void onTestStart(ITestResult result) {
+        CurrentTest.set(result.getName());      // remember the test name for this thread
+    }
+
+    @Override
+    public void onTestFailure(ITestResult result) {
+        String png = ScreenshotUtils.base64(DriverManager.get());
+        // attach png to the report under result.getName() (Chapter 12.8)
+    }
+}</code></pre>
+    <p><b>How it works.</b> TestNG calls <code>onTestStart</code> before each test and <code>onTestFailure</code> once when a test fails, for any reason. That includes a failed assertion and a wait timeout. <code>ITestResult</code> holds the test name and the exception. <code>DriverManager.get()</code> returns the driver of the current thread. <code>DriverManager</code> is a small framework class that starts one driver per test thread, shown in full in Section 13. <code>CurrentTest</code> is another small class of the same kind. It keeps the test name in a <code>ThreadLocal</code>, so the action listener can put the test name into its screenshot names (Section 13).</p>
+    <p><b>How TestNG finds it.</b> TestNG does not search for listeners. You register it in one of two ways.</p>
+    <ul>
+      <li>Put <code>@Listeners(FailureListener.class)</code> on a test class or a base test class.</li>
+      <li>Add <code>&lt;listeners&gt;&lt;listener class-name="com.shop.listeners.FailureListener"/&gt;&lt;/listeners&gt;</code> to <code>testng.xml</code>, the file that lists which tests TestNG runs. This applies it to the whole suite.</li>
+    </ul>
+    <p><b>Use it when</b> you want one screenshot per failed test and a report entry.</p>
+    <p><b>Do not use it</b> to see individual Selenium actions. It knows nothing about them.</p>
+    <p><b>Watch out.</b> It runs after the test method has ended, so the page may have moved on since the failing step. That is the reason some teams use both this and <code>onError</code>.</p>
+  </section>
+
+  <section><h2>11. Real situations at work</h2>
+    <h3>11.1 "What did the test do before it failed in CI?"</h3>
+    <p>The build server runs headless, and nobody watched. Decorate the driver in the driver factory, log every action at debug level, and attach the log to the report. The trail shows the last successful action and the failing one. Add a timestamp to each line, so you can match the log with the application's server logs.</p>
+
+    <h3>11.2 Passwords and tokens in the log</h3>
+    <p>A listener that logs every <code>sendKeys</code> writes passwords into build logs that many people can read. Mask the text when the field is a password field, as the program does. Also mask fields whose name or id contains words such as "token", "secret" or "card". Never log the full JSON of a login request in <code>JsonUtils</code> either.</p>
+
+    <h3>11.3 A folder full of screenshots</h3>
+    <p>A team took a screenshot in every <code>onError</code>. Each explicit wait produced several <code>NoSuchElementException</code> errors, and one suite run created thousands of images. Filter the exceptions that waits expect. Take the "test failed" screenshot once, in a test-level listener. That listener is needed anyway, because a wait that times out never reaches <code>onError</code> at all (Section 5.2).</p>
+
+    <h3>11.4 Highlighting elements for demo videos</h3>
+    <p>For a recorded demo, a listener can draw a red border around each element before it is clicked.</p>
+<pre><code>@Override
+public void beforeClick(WebElement element) {
+    ((JavascriptExecutor) original).executeScript(
+            "arguments[0].style.outline = '3px solid red';", element);
+}</code></pre>
+    <p><code>style.outline</code> is a CSS property that draws a line around an element without moving the layout. The script runs through the original driver, so it does not fire the listener again. Keep this listener switched off in normal runs. It changes the page and costs one extra command per click.</p>
+
+    <h3>11.5 Duplicate users in parallel runs</h3>
+    <p>Two tests created users with <code>"user" + System.currentTimeMillis()</code>. In parallel runs, both got the same millisecond and the same name, and one failed. A random <code>UUID</code> part, as in <code>RandomUtils.uniqueEmail</code>, fixes this. Keep at least 12 hex characters of it, as Section 4.5 explains. An earlier version kept only 8, and after some months of runs in a shared database a repeat became likely.</p>
+
+    <h3>11.6 A date test that fails only in the nightly run</h3>
+    <p>A test compared the "order date" on the page with <code>LocalDate.now()</code>. The application shows dates in India time, and the build server runs in UTC. India is 5 hours 30 minutes ahead of UTC. So from midnight until 5:30 in the morning, India time, the server still had yesterday's date. The nightly run started at 1 AM and failed every night, while daytime runs passed. The fix is <code>LocalDate.now(ZoneId.of("Asia/Kolkata"))</code> in <code>DateUtils</code>.</p>
+
+    <h3>11.7 A method that only ChromeDriver has</h3>
+    <p>After decorating, <code>(ChromeDriver) driver</code> throws <code>ClassCastException</code>. Code that needs a method that exists only on the <code>ChromeDriver</code> class must use the original object. Keep it next to the decorated one in the driver factory, or unwrap it with <code>((WrapsDriver) driver).getWrappedDriver()</code>. Calls made on the original are not seen by the listener.</p>
+    <p>The same happens with a line many CI setups use to link a Grid video, <code>((RemoteWebDriver) driver).getSessionId()</code>. On the decorated driver it throws <code>ClassCastException</code>, because the proxy class does not extend <code>RemoteWebDriver</code> either. A probe printed <code>class net.bytebuddy.renamed.java.lang.Object$ByteBuddy$iNAyNMhx cannot be cast to class org.openqa.selenium.remote.RemoteWebDriver</code>. Call <code>getSessionId()</code> on the original driver. When you only need the browser name or version, cast to <code>HasCapabilities</code> instead. The decorated driver implements it, so <code>((HasCapabilities) driver).getCapabilities().getBrowserName()</code> works and returned <code>chrome</code> in the probe.</p>
+
+    <h3>11.8 Waiting for a download to finish</h3>
+    <p>While Chrome downloads <code>report.pdf</code>, the file on disk is called <code>report.pdf.crdownload</code>. It gets its final name only when the download is complete. So waiting until <code>newestFile(folder, ".pdf")</code> finds something also waits for the download to finish. In the code below, <code>downloads</code> is the <code>Path</code> of the folder Chrome saves files into, and <code>clickedAt</code> is the time just before the test clicked Download.</p>
+<pre><code>long clickedAt = System.currentTimeMillis();
+ui.click(EXPORT_BUTTON);
+Path pdf = new FluentWait&lt;&gt;(downloads)
+        .withTimeout(Duration.ofSeconds(30))
+        .pollingEvery(Duration.ofMillis(500))
+        .until(dir -&gt; FileUtils.newestFile(dir, ".pdf")
+                .filter(p -&gt; p.toFile().lastModified() &gt;= clickedAt)
+                .orElse(null));</code></pre>
+    <p><code>FluentWait</code> is Selenium's general wait (Chapter 7.4). It can wait on any object, here a folder <code>Path</code>, not only on a driver. <code>until</code> repeats the lambda until it returns something that is not <code>null</code>. <code>filter</code> on an <code>Optional</code> keeps the value only if the test is true, otherwise the <code>Optional</code> becomes empty. <code>orElse(null)</code> turns an empty <code>Optional</code> into <code>null</code>, which means "not yet".</p>
+    <p><b>Why the filter.</b> Without it, an old <code>report.pdf</code> left from an earlier run passes the wait at once. The test then passes even when the Download button is broken. The safest fix is a fresh, empty download folder for each test, set in the <code>ChromeOptions</code> download preference (Chapter 5.7). The <code>lastModified</code> filter is a second guard. Some file systems store the time only to the second, so allow a small margin if a fresh file is not accepted.</p>
+    <p><b>On Selenium Grid.</b> With a remote browser, the file lands on the Grid node, another machine. <code>Files</code> on your test machine cannot see it. Use Grid managed downloads instead. Start the node with <code>--enable-managed-downloads true</code> and call <code>options.setEnableDownloads(true)</code> on the <code>ChromeOptions</code>. Then cast the driver to <code>HasDownloads</code>. <code>getDownloadableFiles()</code> lists the file names, and <code>downloadFile(name, folder)</code> copies one file to your machine. The decorated driver implements <code>HasDownloads</code> too. Chapter 5.7 covers downloads in full.</p>
+
+    <h3>11.9 "ui.click passes locally but fails in CI"</h3>
+    <p>The CI log shows <code>ElementClickInterceptedException</code> with "Other element would receive the click". The usual causes are a loading overlay that is still on top, a cookie banner, or a headless window that is smaller than your laptop screen, so a header covers the button. Set the window size in the driver options, as the program does with <code>--window-size=1280,800</code>. Wait for the overlay to disappear with <code>ui.clickAfter(spinner, button)</code>. Do not switch to <code>jsClick</code>. It would hide a page that a real user cannot use.</p>
+
+    <h3>11.10 StaleElementReferenceException after a UI release</h3>
+    <p>A new app version re-draws a list after every filter. Page objects that kept a <code>WebElement</code> in a field now fail with <code>StaleElementReferenceException</code>. Keep <code>By</code> locators in page objects instead, and let the utilities find the element at the moment of use. <code>ElementUtils.click</code> also retries once after a stale element (Section 4.2).</p>
+
+    <h3>11.11 The suite became slower after adding the listener</h3>
+    <p>A suite on a cloud grid became much slower after the action listener was added. Each click and each typing step now sent two or three extra commands over the network, for <code>describe()</code> and the password check. The fix has two parts. Read element details only when debug logging is on, with <code>LOG.isDebugEnabled()</code> (Section 13). Switch the listener off by configuration on runs that do not need the trail.</p>
+
+    <h3>11.12 Screenshots overwrite each other, or match the wrong test</h3>
+    <p>In a parallel run, two threads failed in the same millisecond and wrote the same file name, so one picture was lost. Another time the files existed, but nobody could tell which test made which picture. The thread name in <code>ScreenshotUtils</code> fixes the first problem. The test name fixes the second. Store it in a <code>ThreadLocal</code> in <code>onTestStart</code> and put it into the file name (Section 13).</p>
+
+    <h3>11.13 Test users pile up in the shared QA environment</h3>
+    <p>Unique data on every run means thousands of new users after a few months. Searches in the app get slower, and other teams complain. Delete what each test created, usually through the app's API in an <code>@AfterMethod</code> method. Keep the created ids in a list during the test, so the cleanup knows what to delete.</p>
+  </section>
+
+  <section><h2>12. Exceptions and failures</h2>
+    <h3>12.1 Listener and decorator failures</h3>
+    <table>
+      <tr><th>Failure</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>WebDriverListenerException</code></td><td>A hook throws, and the listener's <code>throwsExceptions()</code> returns <code>true</code></td><td>A bug in your listener code</td><td>Read the cause chain to find the hook. Fix the hook</td></tr>
+      <tr><td><code>WARNING: null</code> with <code>InvocationTargetException</code> in the log</td><td>A specific hook, such as <code>beforeGetTitle</code>, throws, with the default <code>throwsExceptions()</code></td><td>The same bug, logged and ignored</td><td>Search build logs for <code>EventFiringDecorator callListenerMethod</code>. Fix the hook</td></tr>
+      <tr><td><code>IllegalAccessException</code> warning, and specific hooks never run</td><td>The listener class is anonymous or not <code>public</code></td><td>Selenium calls specific hooks by reflection from another package</td><td>Make the listener a named <code>public</code> class</td></tr>
+      <tr><td>A hook never runs, with no message at all</td><td>The hook name or parameter types are wrong</td><td>Without <code>@Override</code>, the method is just a new method</td><td>Add <code>@Override</code>. The compiler then reports "method does not override or implement a method from a supertype"</td></tr>
+      <tr><td><code>ClassCastException</code></td><td><code>(ChromeDriver) driver</code> or <code>(RemoteWebDriver) driver</code> on the decorated driver</td><td>The proxy class implements the interfaces but extends neither class</td><td>Cast to an interface such as <code>HasCapabilities</code>, or use the original</td></tr>
+      <tr><td><code>AssertionError: Failed to get instance to call</code></td><td><code>new EventFiringDecorator&lt;&gt;(ChromeDriver.class, listener).decorate(original)</code> on Selenium 4.52</td><td>This constructor builds a subclass of <code>ChromeDriver</code>, and creating it tried to start a second browser session</td><td>Use the constructor without a class and work with interfaces</td></tr>
+      <tr><td>The listener fires inside itself, without end</td><td>A hook calls the same method on the decorated driver</td><td>Every call on the decorated driver fires the hooks again</td><td>Use the hook's parameter or the original driver inside hooks</td></tr>
+      <tr><td><code>StaleElementReferenceException</code> inside <code>afterClick</code></td><td>The click opened a new page, and the hook reads the element</td><td>The element is gone from the new page</td><td>Read element details in <code>beforeClick</code> only</td></tr>
+      <tr><td>No <code>onError</code> call and no screenshot for a failed wait</td><td>An explicit wait times out</td><td><code>TimeoutException</code> is thrown by the wait's Java code, not by a browser call</td><td>Take the failure screenshot in <code>onTestFailure</code> (Section 10.7)</td></tr>
+    </table>
+    <p><b>The real log of a listener bug.</b> With the default setting, line 29 of the program came with this warning on the error stream. Some stack lines in between are left out here.</p>
+<pre><code class="bash">Dec 09, 2026 6:41:04 AM org.openqa.selenium.support.events.EventFiringDecorator callListenerMethod
+WARNING: null
+java.lang.reflect.InvocationTargetException
+	at java.base/java.lang.reflect.Method.invoke(Method.java:583)
+	at org.openqa.selenium.support.events.EventFiringDecorator.callListenerMethod(EventFiringDecorator.java:373)
+	at org.openqa.selenium.support.events.EventFiringDecorator.fireBeforeEvents(EventFiringDecorator.java:262)
+	at net.bytebuddy.renamed.java.lang.Object$ByteBuddy$2cnRR0Sy.getTitle(Unknown Source)
+	at demo.UtilitiesDemo.main(UtilitiesDemo.java:179)
+Caused by: java.lang.IllegalStateException: bug in listener
+	at demo.UtilitiesDemo$BrokenListener.beforeGetTitle(UtilitiesDemo.java:200)</code></pre>
+    <p>Read it from the bottom. The <code>Caused by</code> line names your bug and the hook. The <code>ByteBuddy</code> line is the proxy class from Section 6. <code>callListenerMethod</code> is the Selenium method that calls a specific hook by reflection. <code>WARNING: null</code> means the warning has no text of its own, because <code>InvocationTargetException</code> has no message. The same warning also appeared for line 30, followed by the exception thrown to the test. A generic hook such as <code>beforeAnyCall</code> is called without reflection. The bytecode of <code>EventFiringDecorator</code> 4.52 shows that its warning carries your exception directly, with your own message instead of <code>null</code>.</p>
+    <p><b>The real ClassCastException.</b> Casting a decorated driver to <code>ChromeDriver</code> gave this message, shortened here.</p>
+<pre><code class="bash">class net.bytebuddy.renamed.java.lang.Object$ByteBuddy$lbMaoIQY cannot be cast to class org.openqa.selenium.chrome.ChromeDriver</code></pre>
+
+    <h3>12.2 Utility failures</h3>
+    <table>
+      <tr><th>Exception</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>DateTimeParseException</code></td><td><code>DateUtils.parse</code></td><td>The text does not match the pattern</td><td>Use the pattern the page really shows. Check <code>MM</code> and <code>mm</code></td></tr>
+      <tr><td><code>IllegalArgumentException</code></td><td><code>RandomUtils.between(6, 2)</code></td><td><code>nextInt(origin, bound)</code> needs <code>origin</code> below <code>bound</code></td><td>Pass the smaller number first</td></tr>
+      <tr><td><code>UnrecognizedPropertyException</code></td><td>A plain <code>new ObjectMapper()</code> reads JSON with an extra field</td><td>Jackson fails on unknown fields by default</td><td>Use the shared mapper with <code>FAIL_ON_UNKNOWN_PROPERTIES</code> off</td></tr>
+      <tr><td><code>UncheckedIOException</code> wrapping a Jackson exception</td><td><code>JsonUtils.fromJson</code> on broken JSON</td><td>A missing bracket or quote</td><td>Read the cause's message. It gives the problem and the position</td></tr>
+      <tr><td><code>UncheckedIOException</code> wrapping <code>NoSuchFileException</code></td><td><code>FileUtils.readText</code> on a missing file</td><td>Wrong path, or the file was never written</td><td>The cause's message is the path. Check the working folder</td></tr>
+      <tr><td><code>java.util.NoSuchElementException</code></td><td><code>newestFile(...).orElseThrow()</code></td><td>No file with that ending exists yet</td><td>Wait for the file first (Section 11.8)</td></tr>
+      <tr><td><code>ClassCastException</code></td><td><code>(TakesScreenshot) driver</code></td><td>The object does not implement the interface. Rare with real drivers</td><td>Check what object you passed in</td></tr>
+      <tr><td><code>TimeoutException</code></td><td>Any <code>WaitUtils</code> method</td><td>The condition never became true in time</td><td>Check the locator and the condition. Do not just raise the timeout</td></tr>
+      <tr><td><code>ElementClickInterceptedException</code></td><td><code>ui.click</code> while an overlay, banner or spinner covers the element</td><td><code>elementToBeClickable</code> does not check what lies on top</td><td><code>ui.clickAfter(overlay, by)</code>, and a fixed window size in CI</td></tr>
+      <tr><td><code>StaleElementReferenceException</code></td><td>A stored <code>WebElement</code> is used after the page re-drew it</td><td>The element object points to a node that is gone</td><td>Keep <code>By</code> locators and find again. <code>ui.click</code> retries once</td></tr>
+      <tr><td><code>IllegalStateException</code>: "Field ... did not keep the typed text"</td><td><code>ui.type</code></td><td>The app changed the value after typing twice, or the field formats its text</td><td>Check how the field behaves. Use a method without the check for formatted fields</td></tr>
+      <tr><td><code>UnsupportedOperationException</code></td><td><code>ThreadLocalRandom.current().setSeed(42)</code></td><td><code>ThreadLocalRandom</code> cannot be seeded</td><td>Pass a <code>new Random(seed)</code> into the utility</td></tr>
+      <tr><td><code>ClassCastException</code>: "LinkedHashMap cannot be cast to ...User"</td><td>Reading a JSON list without the real type</td><td>Type erasure. Jackson built maps, not <code>User</code> objects</td><td>Pass <code>new TypeReference&lt;List&lt;User&gt;&gt;() {}</code> from the caller (Section 4.6)</td></tr>
+    </table>
+    <p>These are the real messages. The <code>TimeoutException</code> line comes from line 27 of the program. The others come from probes, small separate check programs run on this machine (Section 5.2). One probe's record class was called <code>Probe.User</code>, which is why the third message names <code>probe.Probe$User</code>. The long messages are shortened with <code>...</code>.</p>
+<pre><code class="bash">java.time.format.DateTimeParseException: Text '2026-02-05' could not be parsed at index 2
+java.lang.IllegalArgumentException: bound must be greater than origin
+com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException: Unrecognized field "extra" (class probe.Probe$User), not marked as ignorable (one known property: "username"])
+com.fasterxml.jackson.core.io.JsonEOFException: Unexpected end-of-input: expected close marker for Object
+org.openqa.selenium.TimeoutException: Expected condition failed: waiting for visibility of element found by By.id: coupon, but... org.openqa.selenium.NoSuchElementException: no such element: Unable to locate element: {"method":"css selector","selector":"#coupon"}.
+org.openqa.selenium.ElementClickInterceptedException: element click intercepted: Element &lt;button id="buy" ...&gt;...&lt;/button&gt; is not clickable at point (29, 20). Other element would receive the click: &lt;div id="spinner" ...&gt;&lt;/div&gt;
+java.lang.UnsupportedOperationException
+java.lang.ClassCastException: class java.util.LinkedHashMap cannot be cast to class probe.Probe2$User</code></pre>
+    <p>The first line comes from parsing <code>2026-02-05</code> with <code>dd/MM/yyyy</code>. "Index 2" is the position of the first character that did not fit, counted from 0. The pattern expected a <code>/</code> after two digits, but the text had a third digit. The third line names the unknown field and the fields the class does know. The fourth line comes from JSON with a missing closing bracket. The <code>TimeoutException</code> line names the condition and the locator, and after "but..." it repeats the last exception the wait ignored. The <code>ElementClickInterceptedException</code> line names both the element you wanted and the element that would get the click. That second element is the one to wait for. <code>UnsupportedOperationException</code> from <code>setSeed</code> has no message at all.</p>
+  </section>
+
+  <section><h2>13. Utilities and listeners in a framework</h2>
+    <p><b>Decorate once, in one place.</b> The class that starts browsers decorates the driver right away. Tests and page objects only ever receive the decorated driver, so every action is logged without anyone thinking about it.</p>
+<pre><code>public final class DriverManager {
+    private static final ThreadLocal&lt;WebDriver&gt; DRIVER = new ThreadLocal&lt;&gt;();
+
+    private DriverManager() {
+    }
+
+    public static void start(Path screenshots, boolean actionLog) {
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1920,1080");
+        WebDriver original = new ChromeDriver(options);
+        WebDriver driver = actionLog
+                ? new EventFiringDecorator&lt;&gt;(new ActionLogListener(original, screenshots)).decorate(original)
+                : original;
+        DRIVER.set(driver);
+    }
+
+    public static WebDriver get() {
+        return DRIVER.get();
+    }
+
+    public static void stop() {
+        WebDriver driver = DRIVER.get();
+        if (driver != null) {
+            driver.quit();
+            DRIVER.remove();
+        }
+    }
+}</code></pre>
+    <ul>
+      <li>The <code>ThreadLocal</code> gives each test thread its own driver. That is how a static field can be safe here. It holds one value per thread, not one value for the program.</li>
+      <li><code>actionLog</code> comes from the framework configuration (Chapter 12.4). Teams switch the action log on in CI and off on a laptop, or the other way round.</li>
+      <li>A new listener object is created for each driver. The program's listener has plain counter fields, so it must not be shared between threads.</li>
+      <li><code>quit()</code> on the decorated driver ends the same browser session as <code>quit()</code> on the original. It also fires <code>beforeQuit</code>.</li>
+      <li><code>DRIVER.remove()</code> clears the thread's value, so a reused thread does not see an old, closed driver.</li>
+    </ul>
+    <p><b>Log with a logger, not System.out.</b> A real listener writes through SLF4J, so lines get a time, a level and the thread name (Chapter 12.7).</p>
+<pre><code>private static final Logger LOG = LoggerFactory.getLogger(ActionLogListener.class);
+
+@Override
+public void beforeClick(WebElement element) {
+    if (LOG.isDebugEnabled()) {               // read the element only when the line is written
+        LOG.debug("click {}", describe(element));
+    }
+}</code></pre>
+    <p>Action lines go to <code>debug</code> level, so they can be switched off in the logging configuration without touching code.</p>
+    <p><b>Why the isDebugEnabled check.</b> Java works out every argument before it calls a method. Without the check, <code>describe(element)</code> runs on every click, even when debug lines are switched off. That means two browser commands per click for a line nobody sees. <code>LOG.isDebugEnabled()</code> returns <code>true</code> only when debug lines are really written, so the element is read only then. This matters most on a remote Grid (Section 11.11).</p>
+    <p><b>Screenshot names with the test name.</b> A small class keeps the current test name for each thread. The TestNG listener fills it in <code>onTestStart</code> (Section 10.7), and the action listener reads it in <code>onError</code>.</p>
+<pre><code>public final class CurrentTest {
+    private static final ThreadLocal&lt;String&gt; NAME = ThreadLocal.withInitial(() -&gt; "no-test");
+
+    private CurrentTest() {
+    }
+
+    public static void set(String name) {
+        NAME.set(name);
+    }
+
+    public static String get() {
+        return NAME.get();
+    }
+}
+
+// inside ActionLogListener.onError
+ScreenshotUtils.page(original, screenshotFolder, CurrentTest.get() + "_onError_" + method.getName());</code></pre>
+    <p><code>ThreadLocal.withInitial(() -&gt; "no-test")</code> gives every thread the value <code>"no-test"</code> until <code>set</code> is called. A file name such as <code>loginWithValidUser_onError_click_&lt;timestamp&gt;_&lt;thread&gt;.png</code> then says which test, which action, when and on which thread.</p>
+    <p><b>Page objects get the utilities from the base page.</b> The base page creates <code>WaitUtils</code> and <code>ElementUtils</code> once, with the driver it receives (Chapter 12.3).</p>
+<pre><code>public abstract class BasePage {
+    protected final WebDriver driver;
+    protected final WaitUtils waits;
+    protected final ElementUtils ui;
+
+    protected BasePage(WebDriver driver) {
+        this.driver = driver;
+        this.waits = new WaitUtils(driver, Duration.ofSeconds(10));
+        this.ui = new ElementUtils(driver, waits);
+    }
+}
+
+public class LoginPage extends BasePage {
+    private static final By USER = By.id("user-name");
+    private static final By PASS = By.id("password");
+    private static final By LOGIN = By.id("login-button");
+
+    public LoginPage(WebDriver driver) {
+        super(driver);
+    }
+
+    public void loginAs(String user, String password) {
+        ui.type(USER, user);
+        ui.type(PASS, password);
+        ui.click(LOGIN);
+    }
+}</code></pre>
+    <p><b>Static utilities are used anywhere.</b> Test data classes call <code>JsonUtils.readFile</code> and <code>RandomUtils.uniqueEmail</code>. The report listener calls <code>ScreenshotUtils.base64</code>. None of them needs the driver stored anywhere.</p>
+    <p><b>Package layout.</b> A typical framework keeps the pieces apart, so each folder has one kind of class.</p>
+<pre><code>src/test/java/com/shop/
+  driver/      DriverManager, CurrentTest
+  listeners/   ActionLogListener, FailureListener (TestNG)
+  utils/       WaitUtils, ElementUtils, FileUtils, DateUtils, RandomUtils, JsonUtils, ScreenshotUtils
+  pages/       BasePage, LoginPage, ...
+  tests/       LoginTest, ...</code></pre>
+  </section>
+
+  <section><h2>14. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>A <code>static WebDriver driver</code> field in a utility</td><td>Parallel tests share one browser and break each other</td><td>Pass the driver in, or create a utility object per driver</td></tr>
+      <tr><td>One <code>CommonUtils</code> class for everything</td><td>Nobody finds anything, and methods are written twice</td><td>One small class per job</td></tr>
+      <tr><td>A new <code>ObjectMapper</code> in every call</td><td>Slow, and settings differ between calls</td><td>One shared, configured mapper</td></tr>
+      <tr><td><code>YYYY</code>, <code>mm</code> or <code>hh</code> in a date pattern by mistake</td><td>Wrong year in late December, minutes instead of months, or the 12-hour clock</td><td>Use <code>yyyy</code>, <code>MM</code> and <code>HH</code></td></tr>
+      <tr><td>No <code>Locale</code> when formatting month names</td><td>Tests fail on machines set to another language</td><td>Pass the application's locale</td></tr>
+      <tr><td>Using <code>EventFiringWebDriver</code> from an old tutorial</td><td>It does not compile against Selenium 4.52</td><td>Use <code>EventFiringDecorator</code> and <code>WebDriverListener</code></td></tr>
+      <tr><td>An anonymous listener class</td><td>Specific hooks never run, only a warning appears</td><td>A named <code>public</code> class</td></tr>
+      <tr><td>Hooks without <code>@Override</code></td><td>A misspelled hook is silently never called</td><td>Always write <code>@Override</code></td></tr>
+      <tr><td>Casting the decorated driver to <code>ChromeDriver</code></td><td><code>ClassCastException</code></td><td>Cast to interfaces, or use the original</td></tr>
+      <tr><td>Calling the decorated driver inside a hook</td><td>Hooks fire again, possibly without end</td><td>Use the hook's parameters or the original driver</td></tr>
+      <tr><td>A screenshot for every <code>onError</code></td><td>Thousands of images from waits</td><td>Skip <code>NoSuchElementException</code>. Take the failure screenshot per test</td></tr>
+      <tr><td>Logging every <code>sendKeys</code> as plain text</td><td>Passwords end up in build logs</td><td>Mask password and secret fields</td></tr>
+      <tr><td>Expecting <code>onError</code> to catch assertion failures</td><td>No screenshot for a failed assertion</td><td>Use a TestNG listener for test failures</td></tr>
+      <tr><td>Using <code>jsClick</code> as the normal click</td><td>Tests pass although users cannot click the button</td><td>Use it only as a documented last resort</td></tr>
+      <tr><td>Expecting <code>onError</code> to catch wait timeouts</td><td>The most common CI failure has no screenshot</td><td>Take the failure screenshot in <code>onTestFailure</code></td></tr>
+      <tr><td>Waiting for <code>newestFile</code> in a shared download folder</td><td>An old file passes the wait, and a broken Download button goes unnoticed</td><td>A fresh folder per test, or accept only files changed after the click</td></tr>
+      <tr><td>Screenshot names with only a timestamp</td><td>Parallel threads overwrite each other's pictures</td><td>Add the thread name and the test name</td></tr>
+      <tr><td>Keeping <code>WebElement</code> objects in page object fields</td><td><code>StaleElementReferenceException</code> after the page re-draws</td><td>Keep <code>By</code> locators and find at the moment of use</td></tr>
+      <tr><td>Reading elements in every hook on a remote Grid</td><td>Each click and type sends extra commands, and the suite slows down</td><td>Guard the reads with <code>LOG.isDebugEnabled()</code>, and allow switching the listener off</td></tr>
+      <tr><td>Building <code>new TypeReference&lt;List&lt;T&gt;&gt;() {}</code> inside a generic method</td><td>The list holds <code>LinkedHashMap</code> objects, and the first use throws <code>ClassCastException</code></td><td>Let the caller pass <code>new TypeReference&lt;List&lt;User&gt;&gt;() {}</code></td></tr>
+    </table>
+  </section>
+
+  <section><h2>15. Rules to remember</h2>
+    <ol>
+      <li>Write one small utility class per job, and do not wrap Java calls that are already clear.</li>
+      <li>Write utilities that need no browser as static methods in a <code>final</code> class with a <code>private</code> constructor.</li>
+      <li>Never store a driver in a plain static field. Pass it in, or create a utility object for each driver. A <code>static ThreadLocal</code>, as in <code>DriverManager</code>, is safe, because it holds one driver per thread.</li>
+      <li>Fix the character set, the locale and the time zone in your utilities, so results are the same on every machine.</li>
+      <li>Make test data unique with at least 12 hex characters of a UUID, log every random value a test uses, and delete what the test created.</li>
+      <li>In Selenium 4, write a listener as a named <code>public</code> class that implements <code>WebDriverListener</code>, with <code>@Override</code> on every hook.</li>
+      <li>Attach the listener once, in the driver factory, with <code>new EventFiringDecorator&lt;&gt;(listener).decorate(original)</code>.</li>
+      <li>The decorated driver implements the same interfaces as the original but is not a <code>ChromeDriver</code>. Cast it only to interfaces.</li>
+      <li>Hooks receive the original objects. Inside a hook, never call the decorated driver.</li>
+      <li><code>onError</code> runs for every failed Selenium call, including the ones waits expect. It cannot hide the failure. It does not see failed assertions or wait timeouts, so the failure screenshot belongs in <code>onTestFailure</code>.</li>
+      <li>Utilities take a <code>By</code>, not a <code>WebElement</code>, so they can find a fresh element after the page re-draws.</li>
+      <li>Never log passwords or secrets, in a listener or anywhere else.</li>
+    </ol>
+  </section>
+
+  <section><h2>16. Interview questions</h2>
+    <p><b>Q1. What utility classes does your framework have?</b><br>Waits, element actions, files, dates, random data, JSON and screenshots. Waits and element actions are objects created with the driver. The others are static, because they need no browser. Each class does one job, and page objects call them instead of repeating code.</p>
+    <p><b>Q2. Why are some utilities static and others not?</b><br>A utility that needs no driver keeps no state, so static methods are simple and safe in parallel runs. A utility that needs a driver must not keep it in a static field, because parallel threads would share it. So it is an object, created once per driver.</p>
+    <p><b>Q3. Why does a utility class have a private constructor?</b><br>It only holds static methods, so creating an object makes no sense. The private constructor stops anyone from writing <code>new DateUtils()</code>, and <code>final</code> stops anyone from extending it.</p>
+    <p><b>Q4. What is WebDriverListener?</b><br>It is a Selenium 4 interface with a before and an after hook for almost every Selenium method, plus <code>beforeAnyCall</code>, <code>afterAnyCall</code> and <code>onError</code>. Every hook is a default method with an empty body, so I override only what I need. The only other default method, <code>throwsExceptions()</code>, returns <code>false</code>.</p>
+    <p><b>Q5. How do you attach a listener to a driver?</b><br><code>WebDriver driver = new EventFiringDecorator&lt;&gt;(listener).decorate(original);</code> Then I use only the returned driver. Calls made on the original are not seen by the listener.</p>
+    <p><b>Q6. What is the difference between EventFiringWebDriver and EventFiringDecorator?</b><br><code>EventFiringWebDriver</code> with <code>WebDriverEventListener</code> was the Selenium 3 way. It had a fixed set of events and abstract methods. Selenium 4 replaced it with <code>EventFiringDecorator</code> and <code>WebDriverListener</code>, which cover almost every method with default hooks. The old classes are not in Selenium 4.52.</p>
+    <p><b>Q7. Is the decorated driver still a ChromeDriver?</b><br>No. It is a proxy class built at run time that implements the same interfaces, such as <code>JavascriptExecutor</code> and <code>TakesScreenshot</code>, plus <code>WrapsDriver</code>. <code>instanceof ChromeDriver</code> is false, and a cast to <code>ChromeDriver</code> throws <code>ClassCastException</code>. <code>getWrappedDriver()</code> returns the original.</p>
+    <p><b>Q8. When is onError called, and can it stop the test from failing?</b><br>It is called whenever a Selenium call on the decorated driver throws. After it runs, Selenium throws the original exception to the test, so it cannot hide the failure. It does not see assertion failures or wait timeouts, because neither is a Selenium call. A <code>TimeoutException</code> is thrown by the wait's own Java code.</p>
+    <p><b>Q9. Your onError takes a screenshot, and the folder fills with hundreds of images. Why?</b><br>Explicit waits call <code>findElement</code> repeatedly and expect <code>NoSuchElementException</code> while the element is missing. Each of those failures runs <code>onError</code>. I skip that exception in <code>onError</code>, and I take the "test failed" screenshot once in a TestNG listener.</p>
+    <p><b>Q10. What happens if your listener itself throws an exception?</b><br>By default Selenium logs a warning and the driver call goes on. If the listener overrides <code>throwsExceptions()</code> to return true, the test receives <code>WebDriverListenerException</code>. For a specific hook such as <code>beforeGetTitle</code>, the listener's exception sits inside an <code>InvocationTargetException</code>, because Selenium called the hook by reflection. An exception inside <code>onError</code> is always only logged.</p>
+    <p><b>Q11. You wrote a listener as an anonymous class, and beforeClick never runs. Why?</b><br>Selenium calls the specific hooks by reflection from its own package, and Java does not allow that for a class that is not public. The log shows an <code>IllegalAccessException</code> warning. I make the listener a named public class.</p>
+    <p><b>Q12. Your listener logs sendKeys, and a security review finds passwords in the CI logs. What do you change?</b><br>In <code>beforeSendKeys</code> I check the field's <code>type</code> attribute and mask the text for password fields. I also mask fields whose name or id suggests a secret, such as token or card. I check other places that log request bodies too.</p>
+    <p><b>Q13. Why does a listener keep the original driver?</b><br>Calls on the decorated driver fire the hooks again. If a hook takes a screenshot or runs a script through the decorated driver, it triggers itself. Hooks already receive the original objects as parameters, and the original driver is needed when the target is an element.</p>
+    <p><b>Q14. How do you make test data unique in parallel runs?</b><br>I add 12 hex characters of a random <code>UUID</code>, as in <code>buyer+250c98eb5bd3@test.example</code>. A timestamp alone can repeat when two threads run in the same millisecond, and 8 characters repeat too soon in a big shared database. I log the generated values, so a failure can be reproduced, and I delete the created users after the test.</p>
+    <p><b>Q15. A date test passes during the day and fails in the nightly run on the build server. Why?</b><br>The server runs in UTC and the application shows Indian dates. Between midnight and 5:30 AM India time, <code>LocalDate.now()</code> on the server still returns yesterday. I ask for the application's zone with <code>LocalDate.now(ZoneId.of(...))</code>.</p>
+    <p><b>Q16. Why share one ObjectMapper?</b><br>Creating one is slow, and once configured it is safe to use from many threads. Sharing also keeps settings the same everywhere, such as ignoring unknown fields.</p>
+    <p><b>Q17. When would you use a JavaScript click utility?</b><br>Only as a last resort, for controls that the page hides on purpose, and with a comment that says why. A JavaScript click skips the visibility and overlay checks a user faces, so it can make a test pass on a broken page.</p>
+    <p><b>Q18. How do you find out which steps are slow in a long suite?</b><br>I add a timing listener. <code>beforeAnyCall</code> stores <code>System.nanoTime()</code> in a <code>ThreadLocal</code>, and <code>afterAnyCall</code> logs calls that took longer than a limit, with the method name. It needs no change to tests or page objects.</p>
+    <p><b>Q19. How do you test that a file download finished?</b><br>Chrome keeps a <code>.crdownload</code> name until the download is complete. I give each test an empty download folder, then wait with a <code>FluentWait</code> on that folder until a file with the final extension appears, and I accept only a file changed after the click. Then I check its name and size. On Selenium Grid I use managed downloads through <code>HasDownloads</code>, because the file is on the node.</p>
+    <p><b>Q20. Your onError screenshots work, but a "visibility timeout" failure has none. Why?</b><br>The <code>TimeoutException</code> comes from the wait's Java code, not from a browser call, so <code>onError</code> never sees it. The <code>NoSuchElementException</code>s before it were filtered on purpose. I take the failure screenshot in the TestNG listener's <code>onTestFailure</code>.</p>
+    <p><b>Q21. ui.click passes locally but fails in CI with ElementClickInterceptedException. What do you do?</b><br>I read the message to see which element would receive the click. Usually it is an overlay, a cookie banner, or a header in a small headless window. I set a fixed window size and wait for the overlay to disappear before the click. I do not switch to a JavaScript click, because it would hide a real problem.</p>
+    <p><b>Q22. The export test passes even when the Export button is broken. Why?</b><br><code>newestFile</code> found an old file left in the download folder, so the wait passed at once. I use a fresh folder per test, or accept only files changed after the click.</p>
+    <p><b>Q23. In parallel runs, screenshots overwrite each other or cannot be matched to tests. What do you change?</b><br>A timestamp alone can be the same in two threads. I add the thread name to the file name, and the test name, which a TestNG listener stores in a <code>ThreadLocal</code> in <code>onTestStart</code>.</p>
+    <p><b>Q24. The suite got much slower on a cloud grid after adding the action listener. Why?</b><br>The hooks read elements, such as the tag name and the id, and each read is one more command over the network. I guard those reads with <code>LOG.isDebugEnabled()</code> and let the configuration switch the listener off.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>
