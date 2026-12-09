@@ -1137,10 +1137,11 @@ const TOPICS = [
     section: "S10. BiDi, CDP & Network",
     order: 4,
     title: "10.4 Emulation: Geolocation, Device/Mobile, Network Throttling, Timezone, Performance Metrics, Download Behaviour",
-    file: "",
+    file: "selenium-cdp-emulation.html",
     summary: "CDP commands used in real suites for location, devices, slow networks, timezone and performance numbers.",
     keywords: "geolocation, device emulation, mobile emulation, network throttling, timezone, performance metrics, setDownloadBehavior",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
