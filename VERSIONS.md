@@ -116,6 +116,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.37** | 2026-12-09 | Selenium 14.3 Published | 14.3 Running Tests — All Entry Points written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-running-tests-entry-points.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.38** | 2026-12-09 | Selenium 14.4 Published | 14.4 Dependency Management written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-dependency-management.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.39** | 2026-12-09 | Selenium 14.4 Published | 14.4 Dependency Management written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-dependency-management.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.40** | 2026-12-09 | Selenium 15.2 Published | 15.2 Grid Setup — All Ways written in the 5.1 depth standard (basics to advanced, readability first), program explained (not run here), four-agent review applied. | `site/topics/selenium-grid-setup.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

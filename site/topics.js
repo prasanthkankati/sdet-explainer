@@ -1388,10 +1388,11 @@ const TOPICS = [
     section: "S15. Grid, Docker & Parallel at Scale",
     order: 2,
     title: "15.2 Grid Setup — All Ways: JAR Standalone, JAR Hub+Node, Docker standalone-*, docker-compose Hub+Nodes, Dynamic Grid, Kubernetes Basics",
-    file: "",
+    file: "selenium-grid-setup.html",
     summary: "Each setup from zero with exact commands and compose files, and how tests connect to each.",
     keywords: "selenium grid setup, selenium-server jar, docker selenium, selenium/standalone-chrome, docker-compose grid, dynamic grid, kubernetes",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",

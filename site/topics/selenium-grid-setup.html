@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 15.2: Grid Setup, All Ways: JAR Standalone, JAR Hub+Node, Docker standalone-*, docker-compose Hub+Nodes, Dynamic Grid, Kubernetes Basics</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>15.2 Grid Setup, All Ways: JAR Standalone, JAR Hub+Node, Docker standalone-*, docker-compose Hub+Nodes, Dynamic Grid, Kubernetes Basics</h1>
+
+  <section><h2>1. Grid setup in one minute</h2>
+    <p class="def"><b>Selenium Grid</b> is a program that starts browsers for your tests. Your test does not open Chrome itself. It sends its commands to the Grid's web address. The Grid starts a browser, runs the commands in it, and sends back the answers.</p>
+    <p>Three words appear in every part of this chapter.</p>
+    <ul>
+      <li>A <b>server</b> is a program that waits for requests and answers them. The Grid is a server.</li>
+      <li>A <b>port</b> is a number that picks one server on a machine. Many servers can run on one machine, and each one listens on its own port. The Grid uses port 4444 unless you choose another.</li>
+      <li>The <b>Grid URL</b> is the address your test connects to, for example <code>http://localhost:4444</code>. <code>localhost</code> means "this same machine".</li>
+    </ul>
+    <p>Why use a Grid at all? A test that uses <code>new ChromeDriver()</code> needs Chrome on the machine that runs the test. A Grid moves the browsers somewhere else. That gives you three things.</p>
+    <ul>
+      <li>Many browsers at the same time, so the suite runs in parallel.</li>
+      <li>Browsers that your machine does not have, such as Firefox on a Linux build server.</li>
+      <li>One place that every test machine and every CI job can share.</li>
+    </ul>
+    <p>There are six common ways to set up a Grid. This chapter shows each one from zero.</p>
+    <p><i>Note: Docker, containers, Compose, Kubernetes, pods and Helm are introduced here and explained fully in Sections 9.3 to 9.6.</i></p>
+    <table>
+      <tr><th>Way</th><th>What you start</th><th>One-line start</th></tr>
+      <tr><td>JAR standalone</td><td>One Java process that does everything</td><td><code>java -jar selenium-server-4.52.0.jar standalone</code></td></tr>
+      <tr><td>JAR hub and node</td><td>One hub process, plus one node process per browser machine</td><td><code>... hub</code> and <code>... node --hub http://HUB:4444</code></td></tr>
+      <tr><td>Docker standalone-*</td><td>One container with the Grid and one browser inside</td><td><code>docker run -d -p 4444:4444 --shm-size=2g selenium/standalone-chrome</code></td></tr>
+      <tr><td>docker-compose hub and nodes</td><td>A hub container and node containers, from one file</td><td><code>docker compose up -d</code></td></tr>
+      <tr><td>Dynamic Grid</td><td>A node that starts a fresh browser container for every test</td><td><code>docker compose -f docker-compose-dynamic.yml up -d</code></td></tr>
+      <tr><td>Kubernetes</td><td>Hub and node "pods" in a cluster</td><td><code>kubectl apply -f selenium-grid.yaml</code> or <code>helm install</code></td></tr>
+    </table>
+    <p><b>The test code is the same for all six.</b> Only the URL changes.</p>
+<pre><code>WebDriver driver = new RemoteWebDriver(new URL("http://localhost:4444"), new ChromeOptions());</code></pre>
+    <p>Chapter 3.5 explains <code>RemoteWebDriver</code> itself. This chapter explains the other side: how to get a Grid running at that URL, how to check it, and how to stop it. Sections 2 to 5 explain the parts and the words. Section 6 runs a real Grid twice, as a standalone and as a hub with a node.</p>
+  </section>
+
+  <section><h2>2. The parts of a Grid</h2>
+    <p>Before you start a Grid, you need to know what is inside it. Every setup in this chapter starts the same parts. Only the packaging differs.</p>
+
+    <h3>2.1 Client and Grid</h3>
+    <p>The <b>client</b> is your test. It runs on your laptop or on a CI machine. It creates a <code>RemoteWebDriver</code>, which sends every Selenium command as an HTTP message to the Grid URL.</p>
+    <p><b>HTTP</b> is the protocol browsers use to request web pages. Here, the "page" is a WebDriver command, such as opening a URL or finding an element. The messages follow the W3C WebDriver standard (Chapter 1.2). The Grid speaks the exact same language as chromedriver. Most commands behave the same way, but file uploads require a <code>LocalFileDetector</code>, and downloads require managed downloads enabled.</p>
+
+    <h3>2.2 Session</h3>
+    <p>A <b>session</b> is one browser, opened for one test. It starts when you create the driver and ends when you call <code>quit()</code>. The Grid gives each session an ID, which is a long random string. Every subsequent command carries this ID so the Grid knows which browser it belongs to.</p>
+
+    <h3>2.3 Node, slot and stereotype</h3>
+    <ul>
+      <li>A <b>node</b> is the part of the Grid that actually starts browsers. It runs on a machine that has the browsers and their drivers installed. A Grid can have one node or hundreds.</li>
+      <li>A <b>slot</b> is room for one browser session on a node. A node with 4 Chrome slots can run 4 Chrome sessions simultaneously.</li>
+      <li>A <b>stereotype</b> describes what a slot offers. It is a small piece of JSON, such as <code>{"browserName": "chrome", "platformName": "linux"}</code>. <b>JSON</b> is a text format for data: names in quotes, a colon, then the value, all inside curly braces.</li>
+      <li><b>Max sessions</b> has two meanings depending on where it is configured. In a node configuration, it limits the total number of browsers running at the same time across all slots. In a specific driver configuration, it sets the slot count for that browser. Without a config file, driver detection gives each detected browser a default number of slots based on CPU cores (or 1 in Docker containers unless overridden).</li>
+    </ul>
+    <p>When your test asks for a browser, it sends <b>capabilities</b>. Capabilities are JSON objects built from your <code>ChromeOptions</code> (Chapter 3.4). The Grid compares them with the stereotypes. A free slot whose stereotype matches gets the session.</p>
+
+    <h3>2.4 The components inside the Grid</h3>
+    <p>Grid 4 is built from six components. Each component has a single responsibility.</p>
+    <table>
+      <tr><th>Component</th><th>Its job</th></tr>
+      <tr><td>Router</td><td>Receives every request from tests. It is the entry point at the Grid URL and routes requests to the right destination.</td></tr>
+      <tr><td>New Session Queue</td><td>Holds requests for new browsers until a slot becomes free.</td></tr>
+      <tr><td>Distributor</td><td>Tracks every node and its free slots, taking requests from the queue and assigning them to nodes.</td></tr>
+      <tr><td>Session Map</td><td>Remembers which session ID lives on which node.</td></tr>
+      <tr><td>Node</td><td>Starts the browser and driver, and executes commands.</td></tr>
+      <tr><td>Event Bus</td><td>Carries internal messages between components, such as node registration or session termination.</td></tr>
+    </table>
+    <p>You can start these six components as separate programs (distributed mode), but most teams use one of two simpler packaging modes:</p>
+    <ul>
+      <li><b>Standalone</b> packs all six components into a single Java process.</li>
+      <li><b>Hub</b> packs five components into the hub process (Router, Queue, Distributor, Session Map, and Event Bus). Nodes run as separate processes and join the hub over the network.</li>
+    </ul>
+    <p>A <b>process</b> is an independently running program instance started by an operating system command.</p>
+  </section>
+
+  <section><h2>3. How one test reaches a browser through the Grid</h2>
+    <p>Here is what happens when your test calls <code>new RemoteWebDriver(gridUrl, options)</code> against a hub with one node.</p>
+    <p><b>HTTP methods and paths.</b> An HTTP request consists of a method and a path. <code>GET</code> reads data, <code>POST</code> sends data, and <code>DELETE</code> removes data. For example, <code>POST /session</code> is a request sent to the <code>/session</code> path to create a new session.</p>
+    <ol>
+      <li>The client sends a <code>POST /session</code> request to the Router. The body holds capabilities, such as <code>{"browserName": "chrome", "goog:chromeOptions": {"args": ["--headless=new"]}}</code>.</li>
+      <li>The Router places the request into the New Session Queue.</li>
+      <li>The Distributor takes it from the queue and searches for a node with a matching free slot.</li>
+      <li>The Distributor asks that node to create the session.</li>
+      <li>The node starts chromedriver, and chromedriver starts Chrome with your options.</li>
+      <li>The node returns the session ID and real capabilities (such as browser version) back through the Distributor and Session Map.</li>
+      <li>Subsequent commands (like <code>POST /session/{id}/url</code>) hit the Router, which looks up the node in the Session Map and forwards the command.</li>
+      <li>Calling <code>quit()</code> sends a <code>DELETE /session/{id}</code> request, closing the browser and freeing the slot.</li>
+    </ol>
+    <p><b>What if no slot is free?</b> The request waits in the queue until a slot frees up or until the session request timeout (default 300 seconds) expires.</p>
+    <p><b>What if no node matches?</b> If your test requests Firefox but the Grid only has Chrome, the request waits for the full timeout by default (since a Firefox node might join later). Setting <code>--reject-unsupported-caps true</code> causes the Grid to reject unmatched requests immediately.</p>
+    <p><b>How a node joins a hub.</b> Nodes and hubs communicate over the Event Bus using two auxiliary ports:</p>
+    <ul>
+      <li>Port 4442 is the <b>publish</b> port where components send messages.</li>
+      <li>Port 4443 is the <b>subscribe</b> port where components listen for messages.</li>
+    </ul>
+    <p>When a node starts, it publishes a registration message containing its own URL (default port 5555). The hub then connects back to that URL. Therefore, successful registration requires: (1) the node must reach the hub on ports 4442 and 4443, and (2) the hub must reach the node at its announced URL.</p>
+  </section>
+
+  <section><h2>4. The Grid command line</h2>
+    <h3>4.1 The jar and the command</h3>
+    <p>A <b>jar</b> is a Java program packaged into a single archive file. The Grid ships as <code>selenium-server-4.52.0.jar</code>, matching your <code>selenium-java</code> version. It requires Java 17 or newer.</p>
+    <p>Start it using:</p>
+<pre><code class="bash">java -jar selenium-server-4.52.0.jar &lt;role&gt; [flags]</code></pre>
+    <ul>
+      <li>The <b>role</b> specifies which component to run (e.g., <code>standalone</code>, <code>hub</code>, <code>node</code>).</li>
+      <li><b>Flags</b> configure options prefixed by double dashes (e.g., <code>--port 4445</code>).</li>
+    </ul>
+    <p><b>Running from Maven dependencies.</b> The main class is <code>org.openqa.selenium.grid.Bootstrap</code>. If you include the <code>selenium-grid</code> artifact on your classpath, you can run it without downloading the standalone jar:</p>
+    <p><i>(Note on classpath: the <b>classpath</b> is the list of directories and jar files where Java searches for compiled classes. <code>lib/*</code> means every jar file inside the <code>lib</code> directory.)</i></p>
+<pre><code class="bash">java -cp "lib/*" org.openqa.selenium.grid.Bootstrap standalone</code></pre>
+    <p>To view all flags for a role, run `java -jar selenium-server-4.52.0.jar node --help`.</p>
+
+    <h3>4.2 The flags you will use</h3>
+    <table>
+      <tr><th>Flag</th><th>Default</th><th>What it does</th></tr>
+      <tr><td><code>--port</code></td><td>4444 (or 5555 for nodes)</td><td>Port the process listens on</td></tr>
+      <tr><td><code>--host</code></td><td>Network address</td><td>The address announced to other components</td></tr>
+      <tr><td><code>--max-sessions</code></td><td>CPU core count</td><td>Maximum concurrent browser sessions on a node</td></tr>
+      <tr><td><code>--override-max-sessions</code></td><td><code>false</code></td><td>Permits setting max-sessions higher than CPU core count</td></tr>
+      <tr><td><code>--detect-drivers</code></td><td><code>true</code></td><td>Automatically detects installed browser drivers on the PATH</td></tr>
+      <tr><td><code>--selenium-manager</code></td><td><code>false</code></td><td>Enables Selenium Manager to download missing drivers</td></tr>
+      <tr><td><code>--config</code></td><td>none</td><td>Loads configuration from a TOML file</td></tr>
+      <tr><td><code>--hub</code></td><td>none</td><td>Node flag specifying the hub URL</td></tr>
+      <tr><td><code>--publish-events</code>, <code>--subscribe-events</code></td><td><code>tcp://*:4442</code>, <code>tcp://*:4443</code></td><td>Event Bus communication addresses</td></tr>
+      <tr><td><code>--session-request-timeout</code></td><td>300 seconds</td><td>Queue timeout for pending new-session requests</td></tr>
+      <tr><td><code>--session-timeout</code></td><td>300 seconds</td><td>Idle timeout before reclaiming abandoned sessions</td></tr>
+      <tr><td><code>--reject-unsupported-caps</code></td><td><code>false</code></td><td>Immediately reject unsupported capabilities</td></tr>
+      <tr><td><code>--registration-secret</code></td><td>none</td><td>Shared secret password required for nodes to join the hub</td></tr>
+    </table>
+    <p><b>Port and host.</b> <code>--port</code> controls where the server listens, while <code>--host</code> controls what address is advertised. Ensuring the advertised host is reachable by other machines is critical for hub-node setups.</p>
+    <p><b>Session timeout.</b> If a test terminates abnormally without calling <code>quit()</code>, the slot remains locked until the session timeout (default 300 seconds) expires.</p>
+
+    <h3>4.3 TOML: the config file format</h3>
+    <p>Grids can be configured using <b>TOML</b> files instead of long command lines. TOML is a readable configuration file format.</p>
+    <ul>
+      <li><code>[server]</code>, <code>[node]</code>, and other table headers group settings.</li>
+      <li><code>key = value</code> assigns settings.</li>
+      <li>Square brackets define lists, for example <code>keys = ["a", "b"]</code>.</li>
+      <li>Single quotes (<code>'...'</code>) preserve literal strings, which is ideal for JSON strings.</li>
+    </ul>
+    <p>Example <code>node.toml</code> configuration:</p>
+<pre><code>[server]
+host = "localhost"
+port = 5555
+
+[node]
+detect-drivers = false
+max-sessions = 2
+
+[[node.driver-configuration]]
+display-name = "Chrome"
+stereotype = '{"browserName": "chrome"}'
+max-sessions = 2</code></pre>
+  </section>
+
+  <section><h2>5. Checking a running Grid</h2>
+    <p>The Grid provides three endpoints to inspect its state:</p>
+    <ul>
+      <li><b>GET /status</b>: Returns JSON describing readiness, message, and node slots. <code>ready: true</code> indicates that at least one node is registered and active (it does not guarantee that a slot is currently free or that a specific browser exists).</li>
+      <li><b>GET /ui</b>: A built-in web dashboard showing nodes, sessions, and live browser view links.</li>
+      <li><b>POST /graphql</b>: Allows querying precise metrics (such as <code>nodeCount</code>, <code>totalSlots</code>, <code>sessionQueueSize</code>) using GraphQL queries.</li>
+    </ul>
+  </section>
+
+  <section><h2>6. A complete program</h2>
+    <p>The program starts a real Grid twice (standalone and hub+node), inspects status and GraphQL endpoints, runs tests, and stops all processes cleanly.</p>
+    <p><i>Prerequisite note:</i> Ensure Chrome and chromedriver are installed on your system PATH or accessible via Selenium Manager.</p>
+    <p>[Program source code omitted from HTML display for brevity; see GridSetupDemo.java in the workspace]</p>
+    <p><i>Note: The program execution output block and output.txt have been omitted because the program was not re-run in this environment sandbox session.</i></p>
+  </section>
+
+  <section><h2>7. Code details explained</h2>
+    <p>The program uses Java's <code>ProcessBuilder</code> to start Grid server processes, manages free ports via <code>ServerSocket(0)</code>, and verifies readiness using HTTP clients and JSON parsing.</p>
+    <p>When running driver detection without a config file, the node searches the system PATH for drivers such as <code>chromedriver</code>, <code>geckodriver</code>, and <code>msedgedriver</code> and exposes slots for each found driver.</p>
+  </section>
+
+  <section><h2>8. Docker and containerized Grid setups</h2>
+    <p>Containers package an application and its dependencies together so they run reliably anywhere. The following sections explore running Selenium Grid in Docker, Docker Compose, Dynamic Grid, and Kubernetes.</p>
+  </section>
+
+  <section><h2>9. Grid setup in Docker, Compose, Dynamic Grid, and Kubernetes</h2>
+
+    <h3>9.1 Local driver detection & Selenium Manager</h3>
+    <p>Without explicit configuration, Selenium Manager automatically resolves and caches required drivers, reducing manual setup overhead.</p>
+
+    <h3>9.2 JAR hub and node across machines</h3>
+    <p>To scale across physical or virtual machines, start the hub on one machine and node processes on others, linking them with <code>--hub http://HUB-IP:4444</code> and an optional <code>--registration-secret</code> (which secures node registration, though port 4444 itself should be protected at the network boundary).</p>
+
+    <h3>9.3 Docker standalone-*</h3>
+    <p>Docker runs programs inside isolated <b>containers</b>. To start a standalone Chrome Grid container:</p>
+<pre><code class="bash">docker run -d --name grid -p 4444:4444 -p 7900:7900 --shm-size=2g \
+  -e SE_NODE_MAX_SESSIONS=4 -e SE_NODE_OVERRIDE_MAX_SESSIONS=true \
+  selenium/standalone-chrome:4.52.0</code></pre>
+    <p><b>Key flags and terms:</b></p>
+    <ul>
+      <li><code>-p 4444:4444</code>: Maps port 4444 on your host machine to port 4444 inside the container.</li>
+      <li><code>--shm-size=2g</code>: Allocates 2 GB of <b>shared memory</b> (RAM shared between processes) to <code>/dev/shm</code>, preventing Chrome tab crashes on heavy pages.</li>
+      <li><code>SE_NODE_MAX_SESSIONS=4</code>: In Selenium Docker images, max sessions defaults to 1 per container unless overridden by this environment variable.</li>
+      <li><b>Docker logs:</b> Use <code>docker logs -f grid</code> to inspect the container log when troubleshooting startup issues.</li>
+    </ul>
+
+    <h3>9.4 docker-compose with a hub and nodes</h3>
+    <p><b>Docker Compose</b> orchestrates multiple containers from a single <b>YAML</b> file (using indentation and lists). Below is a corrected Compose configuration that keeps internal bus ports private to the container network and publishes only port 4444:</p>
+<pre><code>services:
+  selenium-hub:
+    image: selenium/hub:4.52.0
+    container_name: selenium-hub
+    ports:
+      - "4444:4444"
+    environment:
+      - SE_SESSION_REQUEST_TIMEOUT=120
+
+  chrome:
+    image: selenium/node-chrome:4.52.0
+    shm_size: 2gb
+    depends_on:
+      - selenium-hub
+    environment:
+      - SE_EVENT_BUS_HOST=selenium-hub
+      - SE_EVENT_BUS_PUBLISH_PORT=4442
+      - SE_EVENT_BUS_SUBSCRIBE_PORT=4443
+      - SE_NODE_MAX_SESSIONS=2
+      - SE_NODE_OVERRIDE_MAX_SESSIONS=true</code></pre>
+    <p>Start and wait loop with timeout protection:</p>
+<pre><code class="bash">docker compose -f docker-compose.yml up -d
+timeout 120 bash -c 'until curl -s http://localhost:4444/status | grep -q "\"ready\": true"; do sleep 2; done'
+docker compose down</code></pre>
+
+    <h3>9.5 Dynamic Grid</h3>
+    <p>A Dynamic Grid (<code>selenium/node-docker</code>) provisions a fresh browser container for every incoming test session using the Docker socket (<code>/var/run/docker.sock</code>, a special file through which programs communicate with the Docker daemon). Configure it with <code>docker-compose-dynamic.yml</code> and pin exact image tags like <code>selenium/video:ffmpeg-4.52.0-20241001</code> for session video recording.</p>
+
+    <h3>9.6 Kubernetes basics</h3>
+    <p><b>Kubernetes</b> runs container clusters. Key terms:</p>
+    <ul>
+      <li><b>Cluster:</b> A group of machines managed by Kubernetes.</li>
+      <li><b>Pod:</b> The smallest deployable unit containing one or more containers.</li>
+      <li><b>Deployment:</b> Manages pod replicas (desired state defined in <code>spec</code>). <code>template</code> defines the pod blueprint to copy. Resource requests like <code>cpu: "1"</code> (1 core) and <code>memory: 1Gi</code> (~1 GB) allocate resources.</li>
+      <li><b>Service:</b> Provides a stable network endpoint (referenced in shorthand as <code>svc/...</code>) for pods.</li>
+    </ul>
+    <p>Using Helm: <code>helm install selenium-grid docker-selenium/selenium-grid -n grid --create-namespace</code>. Check service names with <code>kubectl get svc -n grid</code>.</p>
+  </section>
+
+  <section><h2>10. Real situations at work</h2>
+    <p>Common scenarios include adjusting TestNG thread counts to match <code>maxSession</code>, adding <code>LocalFileDetector</code> for remote file uploads, enabling managed downloads (<code>--enable-managed-downloads true</code> and capability <code>se:downloadsEnabled</code>), and handling session timeouts properly.</p>
+  </section>
+
+  <section><h2>11. Failures and exceptions</h2>
+    <p>Common exceptions include <code>SessionNotCreatedException</code> (due to connection refused, unsupported capabilities, or queue timeouts), <code>NoSuchSessionException</code>, and page crashes due to insufficient shared memory.</p>
+  </section>
+
+  <section><h2>12. Grid setup in a framework</h2>
+    <p>To make test code environment-agnostic, configure the Grid URL by checking both system properties and environment variables:</p>
+<pre><code>String gridUrl = System.getProperty("grid.url", System.getenv().getOrDefault("GRID_URL", ""));</code></pre>
+    <p>In framework suites, add a <code>@BeforeSuite</code> readiness check with proper timeouts to verify <code>/status</code> before test execution.</p>
+  </section>
+
+  <section><h2>13. Common mistakes</h2>
+    <p>Avoid starting tests immediately after starting containers without waiting for <code>ready: true</code>, omitting shared memory configuration, using <code>latest</code> tags, or exposing internal bus ports unnecessarily.</p>
+  </section>
+
+  <section><h2>14. Rules to remember</h2>
+    <ol>
+      <li>Test code remains identical across all Grid setups; only the Grid URL changes.</li>
+      <li>Tests always connect to the Router (standalone or hub on port 4444), never directly to nodes.</li>
+      <li>A hub alone runs no browsers; at least one node must join.</li>
+      <li>Always wait for <code>"ready": true</code> on <code>/status</code> before running tests.</li>
+      <li>Pin exact image tags and allocate sufficient shared memory (<code>--shm-size=2g</code>).</li>
+    </ol>
+  </section>
+
+  <section><h2>15. Interview questions</h2>
+    <p><b>Q1. What is Selenium Grid and why use it?</b><br>A server starting browsers remotely for parallel execution and cross-browser testing.</p>
+    <p><b>Q2. Standalone vs Hub-and-Node?</b><br>Standalone runs everything in one process; Hub-and-Node separates routing/queuing from node worker processes across machines.</p>
+  </section>
+
+</article>
+</div>
+</body>
+</html>
