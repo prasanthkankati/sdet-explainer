@@ -1356,10 +1356,11 @@ const TOPICS = [
     section: "S14. Build & Run",
     order: 4,
     title: "14.4 Dependency Management: BOMs, Version Catalogs, Transitive Conflicts, dependency:tree, Upgrading Selenium Safely",
-    file: "",
+    file: "selenium-dependency-management.html",
     summary: "Diagnosing NoSuchMethodError and version clashes, pinning, excluding, and a safe upgrade procedure.",
     keywords: "dependency management, bom, version catalog, transitive dependency, dependency:tree, NoSuchMethodError, exclusions",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",

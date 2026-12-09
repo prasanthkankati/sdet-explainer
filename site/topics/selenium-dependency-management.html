@@ -1,0 +1,1497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 14.4: Dependency Management: BOMs, Version Catalogs, Transitive Conflicts, dependency:tree, Upgrading Selenium Safely</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>14.4 Dependency Management: BOMs, Version Catalogs, Transitive Conflicts, dependency:tree, Upgrading Selenium Safely</h1>
+
+  <section><h2>1. Dependency management in one minute</h2>
+    <p class="def">Your test project uses code that other people wrote, such as Selenium. That outside code is called a <b>dependency</b>. <b>Dependency management</b> means deciding which version of each dependency your project uses, and making sure those versions work together.</p>
+    <p>Three words appear in every part of this chapter.</p>
+    <ul>
+      <li>A <b>library</b> is a package of ready-made Java code. Selenium, TestNG and Guava are libraries. Guava is a set of general helper classes from Google, and Selenium uses it inside.</li>
+      <li>A <b>jar</b> is the file that holds a library. It is a zip file full of compiled Java classes. <code>selenium-api-4.52.0.jar</code> is one.</li>
+      <li>A <b>build tool</b> is the program that downloads the jars and compiles your code. This chapter uses Maven (Chapter 14.1) and shows the same ideas in Gradle (Chapter 14.2).</li>
+    </ul>
+    <p>The problem this chapter solves comes from one fact. Libraries need other libraries. You write one line for <code>selenium-java</code>, and Maven brings about 40 jars. Two of your libraries can ask for two different versions of the same jar. Maven must then pick one version, because a Java program can use only one.</p>
+    <p>If Maven picks a version that one library was not built for, the build still passes. The test fails later, while it runs, with an error such as <code>NoSuchMethodError</code>. This chapter shows that failure for real, and every way to prevent it.</p>
+    <table>
+      <tr><th>Question</th><th>Tool that answers it</th></tr>
+      <tr><td>Which jars and versions does my project really use?</td><td><code>mvn dependency:tree</code></td></tr>
+      <tr><td>Why was this version chosen over another?</td><td><code>mvn dependency:tree -Dverbose</code></td></tr>
+      <tr><td>How do I force one version everywhere?</td><td><code>&lt;dependencyManagement&gt;</code>, often filled by a BOM</td></tr>
+      <tr><td>How do I stop a library from bringing a jar?</td><td><code>&lt;exclusions&gt;</code></td></tr>
+      <tr><td>Where do I keep all versions in one file in Gradle?</td><td>A version catalog, <code>gradle/libs.versions.toml</code></td></tr>
+      <tr><td>How do I move to a new Selenium version without surprises?</td><td>The procedure in Section 13</td></tr>
+    </table>
+    <p>The sections below explain each of these. They start with what a jar is and how Java finds a class.</p>
+  </section>
+
+  <section><h2>2. The basics: jars, coordinates, repositories and the classpath</h2>
+    <h3>2.1 A jar and the classes inside it</h3>
+    <p>When you compile Java, each class becomes a <code>.class</code> file. A library ships many such files, packed into one jar. Open <code>guava-33.7.2-jre.jar</code> with any zip tool and you see folders such as <code>com/google/common/base/</code>, full of <code>.class</code> files.</p>
+    <h3>2.2 Coordinates: the name of a library</h3>
+    <p>Maven names every library with three parts. Together they are called the <b>coordinates</b>.</p>
+    <ul>
+      <li>The <b>groupId</b> says who made it. For Selenium it is <code>org.seleniumhq.selenium</code>.</li>
+      <li>The <b>artifactId</b> says which library of that group. For example <code>selenium-java</code> or <code>selenium-support</code>. "Artifact" is Maven's word for one published file.</li>
+      <li>The <b>version</b> says which release. For example <code>4.52.0</code>.</li>
+    </ul>
+    <p>People write the three parts with colons between them, like <code>org.seleniumhq.selenium:selenium-java:4.52.0</code>. In <code>pom.xml</code>, the file that describes a Maven project, they are three XML elements.</p>
+<pre><code>&lt;dependency&gt;
+  &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+  &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+  &lt;version&gt;4.52.0&lt;/version&gt;
+&lt;/dependency&gt;</code></pre>
+    <p>Maven treats <code>groupId:artifactId</code> as "the same library". Two entries with the same groupId and artifactId but different versions are a <b>version conflict</b>. Maven must keep one of them.</p>
+    <h3>2.3 Repositories: where jars come from</h3>
+    <p>A <b>repository</b> is a server that stores jars and their descriptions. The public one is <b>Maven Central</b>. Many companies run their own repository as well, for example with a product called Nexus or Artifactory, to hold in-house libraries.</p>
+    <p>Maven downloads each jar once and keeps a copy in the <b>local repository</b>, the folder <code>~/.m2/repository</code> on your machine. Chapter 14.1, Section 9, covers it. Every published library also has its own small <code>pom.xml</code> next to the jar. That file lists the libraries <i>it</i> needs. Maven reads it to find the next level of jars.</p>
+    <h3>2.4 The classpath: how Java finds a class</h3>
+    <p>The <b>classpath</b> is the list of jars and folders that Java searches for classes. Maven builds this list from your dependencies and passes it to the compiler and to the test run.</p>
+    <p>When your code first uses a class, such as <code>com.google.common.base.Strings</code>, this happens.</p>
+    <ol>
+      <li>Java goes through the classpath list in order.</li>
+      <li>It loads the class from the first jar that contains it.</li>
+      <li>It keeps that class for the rest of the run. It never loads a second copy.</li>
+    </ol>
+    <p>So a running program has exactly one version of each class. If the classpath held two Guava jars, only the first would count, and nobody could tell which one that was. That is why Maven puts exactly one version of each library on the classpath. Choosing which one is the subject of Section 4.</p>
+    <h3>2.5 Compile time and run time</h3>
+    <p><b>Compile time</b> is when <code>javac</code>, the Java compiler, turns your <code>.java</code> files into <code>.class</code> files. It checks your code against the jars on the classpath at that moment. If you call a method that does not exist, you get an error, and no class file is written.</p>
+    <p><b>Run time</b> is when the program, or the test, actually runs. Java then loads classes from the classpath of that run.</p>
+    <p>A library that you download was compiled long ago, on someone else's machine, against the jars <i>they</i> had. Your compiler never checks the inside of that library again. Keep this in mind. Section 5 shows why it matters.</p>
+  </section>
+
+  <section><h2>3. Direct and transitive dependencies: the dependency tree</h2>
+    <p>A <b>direct dependency</b> is one you write in your own <code>pom.xml</code>. A <b>transitive dependency</b> is one that comes along because a direct dependency needs it. You never wrote it, but it is on your classpath anyway.</p>
+    <p>Take one line, <code>selenium-java</code> 4.52.0. Its own pom lists these modules.</p>
+    <ul>
+      <li><code>selenium-api</code>, which holds the interfaces such as <code>WebDriver</code> and <code>WebElement</code>.</li>
+      <li><code>selenium-chrome-driver</code>, <code>selenium-firefox-driver</code>, <code>selenium-edge-driver</code>, <code>selenium-safari-driver</code> and <code>selenium-ie-driver</code>, one per browser.</li>
+      <li><code>selenium-remote-driver</code>, which sends the W3C WebDriver commands over HTTP (Chapter 1.2).</li>
+      <li><code>selenium-support</code>, which holds helpers such as <code>Select</code> and <code>WebDriverWait</code>.</li>
+      <li><code>selenium-devtools-v154</code>, <code>v155</code>, <code>v156</code> and <code>latest</code>, which speak the Chrome DevTools Protocol for recent Chrome versions (Chapter 10.4).</li>
+    </ul>
+    <p>Each of those has its own dependencies. <code>selenium-remote-driver</code>, for example, needs Guava, OpenTelemetry (a library for tracing) and Byte Buddy (a library that creates classes while the program runs). The result is a tree.</p>
+    <ul>
+      <li>Your project is the root, at the top.</li>
+      <li>Your direct dependencies are level 1.</li>
+      <li>What they need is level 2, and so on down.</li>
+    </ul>
+    <p>The <b>depth</b> of a dependency is its level in this tree. Depth decides which version wins a conflict, as the next section explains.</p>
+    <p><b>Scope.</b> Every dependency also has a <b>scope</b>. The scope says when the jar is on the classpath, and whether it is passed on to projects that use yours.</p>
+    <ul>
+      <li><code>compile</code> is the default. The jar is used to compile and to run. It is passed on.</li>
+      <li><code>runtime</code> means the jar is needed only to run, not to compile. It is passed on as runtime.</li>
+      <li><code>test</code> means the jar is used only for your test code. It is not passed on.</li>
+      <li><code>provided</code> means something else supplies the jar when the code runs. It is not passed on.</li>
+    </ul>
+    <p>The tree shows the scope at the end of each line. Section 7 explains how to read every part of a line.</p>
+  </section>
+
+  <section><h2>4. When two versions meet: how Maven chooses</h2>
+    <p>A conflict happens when the tree contains one library, by groupId and artifactId, at two different versions. Maven settles it with a rule called <b>nearest definition</b>. These are the steps.</p>
+    <ol>
+      <li>Maven builds the full tree from all the poms.</li>
+      <li>For each library that appears with different versions, it measures the depth of each appearance.</li>
+      <li>It keeps the version that is <b>closest to your project</b>, which means the smallest depth.</li>
+      <li>If two versions are at the same depth, it keeps the one whose path was <b>declared first</b> in your <code>pom.xml</code>. The order of your dependencies matters.</li>
+      <li>Every other version is dropped. The tree calls it "omitted for conflict".</li>
+    </ol>
+    <p><b>Maven does not choose the highest version.</b> This is the key logic point of the chapter. If an old library asks for Guava 30.1 at depth 2, and Selenium asks for Guava 33.7.2 at depth 3, Maven picks 30.1. Selenium then runs on a Guava that is older than the one it was built and tested with. Section 8 shows this exact case in a real run.</p>
+    <p>Two things override the depth rule.</p>
+    <ul>
+      <li>A version you write in your own <code>&lt;dependency&gt;</code> is at depth 1, so it beats every transitive version.</li>
+      <li>A version in <code>&lt;dependencyManagement&gt;</code> beats the depth rule everywhere in the tree. Section 6 explains this section of the pom.</li>
+    </ul>
+    <p>Gradle uses a different rule. By default it picks the <b>highest</b> requested version. Section 12 shows why that is not a full fix either.</p>
+  </section>
+
+  <section><h2>5. Why the wrong choice breaks only at run time</h2>
+    <p>A compiled class does not call a method by name only. The class file stores the full <b>method signature</b> of every call. The signature is the class name, the method name, the types of its parameters and its return type. For example, "the static method <code>slug</code> in class <code>com.acme.qa.strings.Names</code>, which takes one <code>String</code> and returns a <code>String</code>".</p>
+    <p>Now follow one realistic story. It is the story of the program in Section 8.</p>
+    <ol>
+      <li>Years ago, a team built a library called <code>acme-report</code> 1.0. They compiled it against <code>acme-strings</code> 1.0, which has <code>slug(String)</code>. The call to <code>slug(String)</code> is now stored inside <code>ReportNames.class</code>.</li>
+      <li>Later, <code>acme-strings</code> 2.0 came out. It replaced <code>slug(String)</code> with <code>slug(String, char)</code>. The old method is gone.</li>
+      <li>Your project needs <code>slug(String, char)</code>, so you add <code>acme-strings</code> 2.0. You also use <code>acme-report</code> 1.0.</li>
+      <li>Maven sees <code>acme-strings</code> 1.0 at depth 2 and 2.0 at depth 1. It keeps 2.0.</li>
+      <li><code>javac</code> compiles <i>your</i> code against 2.0. Your code is fine, so the build passes. Nobody recompiles <code>acme-report</code>.</li>
+      <li>The test runs. <code>acme-report</code> calls <code>slug(String)</code>. Java looks for that exact signature in the <code>Names</code> class from 2.0 and does not find it.</li>
+      <li>Java throws <code>java.lang.NoSuchMethodError</code>.</li>
+    </ol>
+    <p>The error appears only when that line of code runs. It might be one report step in one test, at night, in CI. The build gave no warning.</p>
+    <p><b>The family of these errors.</b> Java has a few errors of this kind. All of them mean "the jar at run time is not the jar this code was compiled against".</p>
+    <ul>
+      <li><code>NoSuchMethodError</code> means a method with that exact signature is missing. It was removed, renamed, or its parameters or return type changed.</li>
+      <li><code>NoClassDefFoundError</code> means a whole class that existed at compile time is missing at run time. Usually its jar is not on the classpath, or the class was moved to another package.</li>
+      <li><code>ClassNotFoundException</code> means code asked for a class by its name, as a string, and no jar has it. Libraries do this when they load plug-ins. It also appears as the "caused by" part of a <code>NoClassDefFoundError</code>.</li>
+      <li><code>AbstractMethodError</code> means an interface gained a new method, and an old class that implements the interface does not have it.</li>
+      <li><code>NoSuchFieldError</code> means a field (a variable inside a class) is missing.</li>
+    </ul>
+    <p><b>These are errors, not exceptions.</b> In Java, <code>Error</code> and <code>Exception</code> are two separate branches under <code>Throwable</code>. A <code>catch (Exception e)</code> block does not catch them. TestNG still catches them and marks the test as failed. Section 15 gives the real message of each one and the fix.</p>
+    <p><b>Version numbers give a hint, not a promise.</b> Most libraries number versions as MAJOR.MINOR.PATCH. This scheme is called <b>semantic versioning</b>.</p>
+    <ul>
+      <li>A new PATCH number, such as 4.52.0 to 4.52.1, should only fix bugs.</li>
+      <li>A new MINOR number, such as 4.51 to 4.52, should only add things.</li>
+      <li>A new MAJOR number, such as 1.0 to 2.0, may remove or change things. <code>acme-strings</code> 2.0 did.</li>
+    </ul>
+    <p>Selenium does not follow this scheme strictly. It marks a method as <b>deprecated</b> first, which means "still works, will be removed". A few minor releases later, it removes the method. Guava does the same across its major versions. So a minor Selenium upgrade can remove a method that your code or one of your libraries still calls.</p>
+  </section>
+
+  <section><h2>6. The words of this chapter</h2>
+    <h3>6.1 dependencyManagement</h3>
+    <p><code>&lt;dependencyManagement&gt;</code> is a section of <code>pom.xml</code> that sets versions but adds no jar by itself. It does two jobs.</p>
+    <ul>
+      <li>A direct dependency written <i>without</i> a <code>&lt;version&gt;</code> takes its version from here.</li>
+      <li>The same library deep in the tree, as a transitive dependency, is also forced to this version. Maven calls this "version managed".</li>
+    </ul>
+<pre><code>&lt;dependencyManagement&gt;
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.google.guava&lt;/groupId&gt;
+      &lt;artifactId&gt;guava&lt;/artifactId&gt;
+      &lt;version&gt;33.7.2-jre&lt;/version&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+&lt;/dependencyManagement&gt;</code></pre>
+    <p>Notice the double wrapping. The <code>&lt;dependencies&gt;</code> inside <code>&lt;dependencyManagement&gt;</code> is a list of rules. The normal <code>&lt;dependencies&gt;</code> outside it is the list of jars you use. Putting a dependency in the wrong one is a common mistake.</p>
+    <h3>6.2 Pinning</h3>
+    <p><b>Pinning</b> means fixing a library at one version that you chose, no matter who asks for what. In Maven you pin with a <code>&lt;dependencyManagement&gt;</code> entry, as above. A pin is a decision you must review later. When the libraries move on, an old pin can hold them back.</p>
+    <h3>6.3 BOM</h3>
+    <p>A <b>BOM</b>, short for "bill of materials", is a special pom file. It contains no code. It holds only a <code>&lt;dependencyManagement&gt;</code> list of versions that are known to work together. Its <code>&lt;packaging&gt;</code> is <code>pom</code>, so no jar is published, only the pom file.</p>
+    <p>You use a BOM by <b>importing</b> it inside your own <code>&lt;dependencyManagement&gt;</code>.</p>
+<pre><code>&lt;dependencyManagement&gt;
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+      &lt;artifactId&gt;selenium-bom&lt;/artifactId&gt;
+      &lt;version&gt;4.52.0&lt;/version&gt;
+      &lt;type&gt;pom&lt;/type&gt;
+      &lt;scope&gt;import&lt;/scope&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+&lt;/dependencyManagement&gt;
+
+&lt;dependencies&gt;
+  &lt;dependency&gt;
+    &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+    &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+    &lt;!-- no version: the BOM supplies 4.52.0 --&gt;
+  &lt;/dependency&gt;
+  &lt;dependency&gt;
+    &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+    &lt;artifactId&gt;selenium-support&lt;/artifactId&gt;
+    &lt;!-- no version: the BOM supplies 4.52.0 --&gt;
+  &lt;/dependency&gt;
+&lt;/dependencies&gt;</code></pre>
+    <ul>
+      <li><code>&lt;type&gt;pom&lt;/type&gt;</code> says "this artifact is a pom file, not a jar".</li>
+      <li><code>&lt;scope&gt;import&lt;/scope&gt;</code> says "copy every entry of that pom's <code>&lt;dependencyManagement&gt;</code> into mine". This scope works only here, inside <code>&lt;dependencyManagement&gt;</code>.</li>
+    </ul>
+    <p><code>org.seleniumhq.selenium:selenium-bom</code> is Selenium's own BOM. It lists every Selenium module at one version. With it, all Selenium modules move together when you change one number. Many libraries publish a BOM, for example JUnit (<code>junit-bom</code>), Jackson (<code>jackson-bom</code>) and OpenTelemetry (<code>opentelemetry-bom</code>). Companies often write their own BOM too. The program in Section 8 does that.</p>
+    <p><b>When two sources disagree.</b> Your own <code>&lt;dependencyManagement&gt;</code> entries win over imported ones. If two imported BOMs list the same library, the BOM imported first wins. A version written directly in a <code>&lt;dependency&gt;</code> in your <code>&lt;dependencies&gt;</code> wins over all of them, for that dependency.</p>
+    <h3>6.4 Parent POM</h3>
+    <p>A pom can name a <b>parent</b> pom and inherit its settings, including its <code>&lt;dependencyManagement&gt;</code>. A project has only one parent. It can import many BOMs. So companies use a parent for shared build settings, and BOMs for versions.</p>
+    <h3>6.5 Exclusion</h3>
+    <p>An <b>exclusion</b> tells Maven "do not bring this transitive jar through this one dependency". You write it under the dependency that brings the unwanted jar.</p>
+<pre><code>&lt;dependency&gt;
+  &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+  &lt;artifactId&gt;acme-report&lt;/artifactId&gt;
+  &lt;version&gt;1.0&lt;/version&gt;
+  &lt;exclusions&gt;
+    &lt;exclusion&gt;
+      &lt;groupId&gt;com.google.guava&lt;/groupId&gt;
+      &lt;artifactId&gt;guava&lt;/artifactId&gt;
+    &lt;/exclusion&gt;
+  &lt;/exclusions&gt;
+&lt;/dependency&gt;</code></pre>
+    <p>An exclusion has no version. It cuts the jar out of that branch of the tree only. If another branch also brings the jar, that copy stays.</p>
+    <h3>6.6 Convergence and upper bounds</h3>
+    <p>A tree <b>converges</b> when every path to a library asks for the same version. Then there is no conflict at all.</p>
+    <p>The <b>upper bound</b> of a library is the highest version that any path asks for. A tree "respects upper bounds" when the version Maven chose is at least that high. Guava 30.1 chosen while Selenium asks for 33.7.2 breaks the upper bound. Section 11.6 shows a build plugin that checks both.</p>
+    <h3>6.7 SNAPSHOT and version ranges</h3>
+    <p>A version ending in <code>-SNAPSHOT</code>, such as <code>1.0-SNAPSHOT</code>, means "work in progress". Its content can change every day under the same number. Never let a release depend on someone else's snapshot.</p>
+    <p>A <b>version range</b> such as <code>[4.0,5.0)</code> means "any version from 4.0 up to, but not including, 5.0". Maven then picks a different jar whenever a new release appears. The same commit can build differently tomorrow. Write exact versions instead.</p>
+    <h3>6.8 Version catalog</h3>
+    <p>A <b>version catalog</b> is Gradle's file for keeping all versions and library names in one place. It is called <code>gradle/libs.versions.toml</code>. Section 12 explains it line by line.</p>
+  </section>
+
+  <section><h2>7. Reading mvn dependency:tree</h2>
+    <p><code>dependency:tree</code> is a goal of the <b>maven-dependency-plugin</b>. A goal is one task that a plugin can do (Chapter 14.1, Section 4). This goal prints the tree that Maven built for your project, after all conflicts were settled.</p>
+<pre><code class="bash">mvn dependency:tree</code></pre>
+    <h3>7.1 The symbols</h3>
+    <p>Here is a small example tree. Section 8 prints the full trees of a real project.</p>
+<pre><code class="bash">com.acme.qa:ui-tests:jar:1.0-SNAPSHOT
++- com.acme.qa:acme-report:jar:1.0:compile
+|  \- com.google.guava:guava:jar:30.1-jre:compile
+\- com.acme.qa:acme-strings:jar:2.0:compile</code></pre>
+    <ul>
+      <li>The first line is your own project, the root.</li>
+      <li><code>+-</code> marks an entry that has more entries below it on the same level.</li>
+      <li><code>\-</code> marks the last entry on its level.</li>
+      <li><code>|</code> is a line that continues an upper level downward, so you can see which parent an entry belongs to.</li>
+      <li>Each step of indentation, three characters, is one level deeper.</li>
+    </ul>
+    <p>So this piece says: <code>ui-tests</code> uses <code>acme-report</code> and <code>acme-strings</code> directly, and <code>acme-report</code> brings Guava.</p>
+    <h3>7.2 One line, five parts</h3>
+    <p>Each line has the form <code>groupId:artifactId:type:version:scope</code>. In <code>com.google.guava:guava:jar:30.1-jre:compile</code> the parts are these.</p>
+    <ul>
+      <li><code>com.google.guava</code> is the groupId.</li>
+      <li><code>guava</code> is the artifactId.</li>
+      <li><code>jar</code> is the type, the kind of file.</li>
+      <li><code>30.1-jre</code> is the version. Guava adds <code>-jre</code> for the build meant for normal Java, and <code>-android</code> for the Android build.</li>
+      <li><code>compile</code> is the scope (Section 3).</li>
+    </ul>
+    <h3>7.3 Options that make the tree useful</h3>
+    <p>The full tree of a Selenium project has hundreds of lines. These options, written as <code>-Dname=value</code> after the goal, cut it down and explain it. <code>-D</code> sets a property for this one run (Chapter 14.1, Section 7).</p>
+    <ul>
+      <li><code>-Dincludes=PATTERN</code> keeps only the paths that lead to matching libraries. A pattern is <code>groupId:artifactId:type:version</code>, and you may stop after any part. <code>org.seleniumhq.selenium</code> matches the whole group. <code>com.google.guava:guava</code> matches one library. Separate several patterns with commas. <code>*</code> matches anything, as in <code>*:guava</code>.</li>
+      <li><code>-Dexcludes=PATTERN</code> does the opposite. It hides matching libraries.</li>
+      <li><code>-Dverbose</code> also prints the versions that lost, in parentheses, with the reason. Without it, you see only the winners.</li>
+      <li><code>-DoutputFile=tree.txt</code> writes the tree to a file instead of the console. That is handy for comparing two trees with <code>diff</code>, a command that prints the lines that differ between two files.</li>
+    </ul>
+    <h3>7.4 The messages of -Dverbose</h3>
+    <p>With <code>-Dverbose</code>, a line in parentheses is a version that was <i>not</i> used. The text after the dash says why.</p>
+    <table>
+      <tr><th>Message</th><th>Meaning</th><th>Should you act?</th></tr>
+      <tr><td><code>omitted for duplicate</code></td><td>The same version is already in the tree on a nearer path. Maven keeps one copy.</td><td>No. This is normal.</td></tr>
+      <tr><td><code>omitted for conflict with X</code></td><td>This path asked for a different version, and version X won.</td><td>Yes, look at it. Check whether X is older than what this path asked for.</td></tr>
+      <tr><td><code>version managed from X</code></td><td><code>&lt;dependencyManagement&gt;</code> replaced the requested version X with the version shown.</td><td>Only to confirm the pin is still right.</td></tr>
+      <tr><td><code>omitted for cycle</code></td><td>Two libraries depend on each other. Maven stops the loop.</td><td>Rarely.</td></tr>
+    </table>
+    <p><b>"omitted for duplicate".</b> Selenium modules all depend on <code>selenium-api</code>, so it appears many times at one version. Only the nearest appearance is printed normally. The rest are duplicates, and they cost nothing.</p>
+    <p><b>"omitted for conflict with X".</b> This is the line that finds real problems. If X is <i>higher</i> than the losing version, the library on that path gets something newer than it asked for. That usually works, unless the newer version removed something. If X is <i>lower</i>, the library gets something older than it was built for. That is the more dangerous case.</p>
+    <p><b>"version managed from X".</b> When the requested version and the managed version are the same, the message still appears, as "version managed from 4.52.0" on a 4.52.0 line. It then means "the BOM agreed with what was asked".</p>
+    <h3>7.5 Other goals of the same plugin</h3>
+    <ul>
+      <li><code>mvn dependency:build-classpath</code> prints the final classpath, every jar path joined with <code>:</code> on Linux and macOS or <code>;</code> on Windows. Add <code>-Dmdep.outputFile=cp.txt</code> to write it to a file. Section 8 uses this to run the program with exactly Maven's choice of jars.</li>
+      <li><code>mvn dependency:list</code> prints the chosen libraries as a flat list without the tree.</li>
+      <li><code>mvn dependency:analyze</code> compiles and then reports two lists. "Used undeclared dependencies" are jars your code uses but gets only transitively. "Unused declared dependencies" are jars you declared but your code never uses.</li>
+    </ul>
+  </section>
+
+  <section><h2>8. A complete program</h2>
+    <p>The program is a small Maven project with five versions of one test project's pom. Each pom shows one problem or one fix. A Java class, <code>DependencyDemo</code>, prints which jar each important class was loaded from, so you can see Maven's choice at run time.</p>
+    <p>Two small in-house libraries make the conflict easy to see. They stand for any pair of real libraries, such as a reporting library and a text library.</p>
+    <ul>
+      <li><code>acme-strings</code> 1.0 has <code>Names.slug(String)</code>. Version 2.0 replaced it with <code>Names.slug(String, char)</code>.</li>
+      <li><code>acme-report</code> 1.0 calls <code>slug(String)</code> and asks for Guava 30.1-jre. Version 1.1 calls <code>slug(String, char)</code> and asks for Guava 33.7.2-jre.</li>
+      <li><code>acme-platform-bom</code> is the company BOM. It fixes Selenium at 4.52.0, Guava at 33.7.2-jre and the two acme libraries at versions that work together.</li>
+    </ul>
+    <p>The project looks like this.</p>
+<pre><code class="bash">dep-demo/
+  libs/
+    acme-strings-1.0/      Names.slug(String)
+    acme-strings-2.0/      Names.slug(String, char)        (slug(String) removed)
+    acme-report-1.0/       calls slug(String), asks for Guava 30.1-jre
+    acme-report-1.1/       calls slug(String, char), asks for Guava 33.7.2-jre
+    acme-platform-bom/     the company BOM
+  ui-tests/
+    pom.xml                the project with the problems
+    pom-mixed.xml          selenium-support 4.13.0 next to selenium-java 4.52.0
+    pom-pinned.xml         pom.xml plus Guava pinned in dependencyManagement
+    pom-exclude.xml        pom.xml plus Guava excluded from acme-report
+    pom-fixed.xml          imports the BOM and writes no versions
+    src/main/java/demo/DependencyDemo.java
+  gradle-version-catalog/  the same project for Gradle (Section 12)
+  run.sh                   runs all eight steps</code></pre>
+    <p>It needs Java 17 or newer, Maven 3.9 and Chrome.</p>
+
+    <h3>8.1 The two versions of acme-strings</h3>
+<pre data-file="acme-strings-1.0/Names.java" data-run="dependency-management"><code>package com.acme.qa.strings;
+
+/*
+ * acme-strings version 1.0.
+ * slug(String) turns any text into a safe piece of a file name:
+ * "Checkout Page!" becomes "checkout-page".
+ */
+public final class Names {
+
+    private Names() {
+    }
+
+    public static String slug(String text) {
+        return text.trim().toLowerCase()
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("(^-|-$)", "");
+    }
+}</code></pre>
+<pre data-file="acme-strings-2.0/Names.java" data-run="dependency-management"><code>package com.acme.qa.strings;
+
+/*
+ * acme-strings version 2.0.
+ * BREAKING CHANGE: slug(String) is gone. The caller now chooses the separator.
+ * slug("Checkout Page!", '_') returns "checkout_page".
+ */
+public final class Names {
+
+    private Names() {
+    }
+
+    public static String slug(String text, char separator) {
+        String sep = String.valueOf(separator);
+        return text.trim().toLowerCase()
+                .replaceAll("[^a-z0-9]+", sep)
+                .replaceAll("(^" + sep + "|" + sep + "$)", "");
+    }
+}</code></pre>
+
+    <h3>8.2 acme-report 1.0 and its pom</h3>
+<pre data-file="acme-report-1.0/pom.xml" data-run="dependency-management"><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!--
+  acme-report 1.0: an older in-house report helper.
+  It was compiled against acme-strings 1.0 and Guava 30.1-jre.
+--&gt;
+&lt;project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+  &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+  &lt;artifactId&gt;acme-report&lt;/artifactId&gt;
+  &lt;version&gt;1.0&lt;/version&gt;
+  &lt;properties&gt;
+    &lt;maven.compiler.release&gt;17&lt;/maven.compiler.release&gt;
+    &lt;project.build.sourceEncoding&gt;UTF-8&lt;/project.build.sourceEncoding&gt;
+  &lt;/properties&gt;
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+      &lt;artifactId&gt;acme-strings&lt;/artifactId&gt;
+      &lt;version&gt;1.0&lt;/version&gt;
+    &lt;/dependency&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.google.guava&lt;/groupId&gt;
+      &lt;artifactId&gt;guava&lt;/artifactId&gt;
+      &lt;version&gt;30.1-jre&lt;/version&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+&lt;/project&gt;</code></pre>
+<pre data-file="acme-report-1.0/ReportNames.java" data-run="dependency-management"><code>package com.acme.qa.report;
+
+import com.acme.qa.strings.Names;
+import com.google.common.base.Strings;
+
+/*
+ * acme-report version 1.0. Built against acme-strings 1.0.
+ * fileNameFor("Checkout Page", 7) returns "007-checkout-page.html".
+ * The compiled class file contains a call to Names.slug(String).
+ */
+public final class ReportNames {
+
+    private ReportNames() {
+    }
+
+    public static String fileNameFor(String testName, int runNumber) {
+        return Strings.padStart(String.valueOf(runNumber), 3, '0')
+                + "-" + Names.slug(testName) + ".html";
+    }
+}</code></pre>
+    <p><code>acme-report</code> 1.1 is the same, with two changes. Its pom asks for <code>acme-strings</code> 2.0 and Guava 33.7.2-jre. Its <code>return</code> statement calls <code>Names.slug(testName, '-')</code>.</p>
+
+    <h3>8.3 The test project with the problems: ui-tests/pom.xml</h3>
+<pre data-file="ui-tests/pom.xml" data-run="dependency-management"><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!--
+  ui-tests, step 1: the project WITH the problems.
+  - acme-report 1.0 brings acme-strings 1.0 and Guava 30.1-jre.
+  - selenium-java 4.52.0 brings Guava 33.7.2-jre (two levels deeper).
+  - Our own code needs acme-strings 2.0, so we declare it directly.
+--&gt;
+&lt;project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+  &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+  &lt;artifactId&gt;ui-tests&lt;/artifactId&gt;
+  &lt;version&gt;1.0-SNAPSHOT&lt;/version&gt;
+
+  &lt;properties&gt;
+    &lt;maven.compiler.release&gt;17&lt;/maven.compiler.release&gt;
+    &lt;project.build.sourceEncoding&gt;UTF-8&lt;/project.build.sourceEncoding&gt;
+    &lt;selenium.version&gt;4.52.0&lt;/selenium.version&gt;
+  &lt;/properties&gt;
+
+  &lt;dependencies&gt;
+    &lt;!-- Block A: an old in-house helper --&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+      &lt;artifactId&gt;acme-report&lt;/artifactId&gt;
+      &lt;version&gt;1.0&lt;/version&gt;
+    &lt;/dependency&gt;
+    &lt;!-- Block B: Selenium itself --&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+      &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+      &lt;version&gt;${selenium.version}&lt;/version&gt;
+    &lt;/dependency&gt;
+    &lt;!-- Block C: our own code uses slug(String, char), which exists only in 2.0 --&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+      &lt;artifactId&gt;acme-strings&lt;/artifactId&gt;
+      &lt;version&gt;2.0&lt;/version&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+
+  &lt;build&gt;
+    &lt;pluginManagement&gt;
+      &lt;plugins&gt;
+        &lt;!-- Pin the plugin that gives us dependency:tree and build-classpath --&gt;
+        &lt;plugin&gt;
+          &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+          &lt;artifactId&gt;maven-dependency-plugin&lt;/artifactId&gt;
+          &lt;version&gt;3.7.0&lt;/version&gt;
+        &lt;/plugin&gt;
+      &lt;/plugins&gt;
+    &lt;/pluginManagement&gt;
+  &lt;/build&gt;
+&lt;/project&gt;</code></pre>
+
+    <h3>8.4 The program: DependencyDemo.java</h3>
+<pre data-file="DependencyDemo.java" data-run="dependency-management"><code>package demo;
+
+import com.acme.qa.report.ReportNames;
+import com.acme.qa.strings.Names;
+import com.google.common.base.Strings;
+import org.openqa.selenium.BuildInfo;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+
+import java.nio.file.Path;
+
+/*
+ * DependencyDemo shows, at run time, which jar versions Maven really chose,
+ * and what happens when two libraries were built against different versions.
+ */
+public class DependencyDemo {
+
+    public static void main(String[] args) throws Exception {
+        // Block 1: which jar file did each class come from?
+        System.out.println("1. selenium-api jar : " + jarOf(WebDriver.class));
+        System.out.println("2. selenium version : " + new BuildInfo().getReleaseLabel());
+        System.out.println("3. guava jar        : " + jarOf(Strings.class));
+        System.out.println("4. acme-strings jar : " + jarOf(Names.class));
+        System.out.println("5. acme-report jar  : " + jarOf(ReportNames.class));
+
+        // Block 2: Selenium starts and works with the jars that were chosen.
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new");
+        WebDriver driver = new ChromeDriver(options);
+        String title;
+        try {
+            driver.get("data:text/html,&lt;title&gt;Checkout%20Page&lt;/title&gt;&lt;h1&gt;Pay&lt;/h1&gt;");
+            title = driver.getTitle();
+        } finally {
+            driver.quit();
+        }
+        System.out.println("6. page title       : " + title);
+
+        // Block 3: our own code calls acme-strings 2.0 directly. It was compiled against 2.0.
+        System.out.println("7. screenshot name  : " + Names.slug(title, '_') + ".png");
+
+        // Block 4: acme-report calls acme-strings in the way it was compiled.
+        try {
+            System.out.println("8. report file name : " + ReportNames.fileNameFor(title, 7));
+        } catch (NoSuchMethodError e) {
+            System.out.println("8. report file name : FAILED");
+            System.out.println("   " + e);
+            System.out.println("   at " + e.getStackTrace()[0]);
+        }
+    }
+
+    // Returns the file name of the jar a class was loaded from, for example "guava-30.1-jre.jar".
+    private static String jarOf(Class&lt;?&gt; type) throws Exception {
+        return Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI())
+                .getFileName().toString();
+    }
+}</code></pre>
+
+    <h3>8.5 The three experiment poms</h3>
+    <p>These three files are copies of <code>pom.xml</code> with one change each. Only the changed part is shown here. The full files are in the project folder.</p>
+    <p><code>pom-mixed.xml</code> has only Selenium, and one old module.</p>
+<pre><code>&lt;dependency&gt;
+  &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+  &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+  &lt;version&gt;4.52.0&lt;/version&gt;
+&lt;/dependency&gt;
+&lt;!-- The mistake: an old version on one Selenium module --&gt;
+&lt;dependency&gt;
+  &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+  &lt;artifactId&gt;selenium-support&lt;/artifactId&gt;
+  &lt;version&gt;4.13.0&lt;/version&gt;
+&lt;/dependency&gt;</code></pre>
+    <p><code>pom-pinned.xml</code> adds this block before <code>&lt;dependencies&gt;</code>.</p>
+<pre><code>&lt;dependencyManagement&gt;
+  &lt;dependencies&gt;
+    &lt;!-- Wherever Guava appears in the tree, use this version --&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.google.guava&lt;/groupId&gt;
+      &lt;artifactId&gt;guava&lt;/artifactId&gt;
+      &lt;version&gt;33.7.2-jre&lt;/version&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+&lt;/dependencyManagement&gt;</code></pre>
+    <p><code>pom-exclude.xml</code> changes the <code>acme-report</code> entry to this.</p>
+<pre><code>&lt;dependency&gt;
+  &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+  &lt;artifactId&gt;acme-report&lt;/artifactId&gt;
+  &lt;version&gt;1.0&lt;/version&gt;
+  &lt;exclusions&gt;
+    &lt;!-- Cut Guava out of acme-report's branch of the tree --&gt;
+    &lt;exclusion&gt;
+      &lt;groupId&gt;com.google.guava&lt;/groupId&gt;
+      &lt;artifactId&gt;guava&lt;/artifactId&gt;
+    &lt;/exclusion&gt;
+  &lt;/exclusions&gt;
+&lt;/dependency&gt;</code></pre>
+
+    <h3>8.6 The company BOM and the fixed project</h3>
+<pre data-file="acme-platform-bom/pom.xml" data-run="dependency-management"><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!--
+  acme-platform-bom 1.0: the company BOM (bill of materials).
+  It contains no code. It only lists versions that are known to work together.
+  A project imports it in &lt;dependencyManagement&gt; and then writes no versions.
+
+  The real org.seleniumhq.selenium:selenium-bom works exactly like the
+  Selenium part below: one version for every Selenium module.
+--&gt;
+&lt;project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+  &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+  &lt;artifactId&gt;acme-platform-bom&lt;/artifactId&gt;
+  &lt;version&gt;1.0&lt;/version&gt;
+  &lt;packaging&gt;pom&lt;/packaging&gt;
+
+  &lt;properties&gt;
+    &lt;selenium.version&gt;4.52.0&lt;/selenium.version&gt;
+    &lt;guava.version&gt;33.7.2-jre&lt;/guava.version&gt;
+  &lt;/properties&gt;
+
+  &lt;dependencyManagement&gt;
+    &lt;dependencies&gt;
+      &lt;!-- ===== Selenium: every module at one version ===== --&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+        &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+        &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;/dependency&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+        &lt;artifactId&gt;selenium-api&lt;/artifactId&gt;
+        &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;/dependency&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+        &lt;artifactId&gt;selenium-remote-driver&lt;/artifactId&gt;
+        &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;/dependency&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+        &lt;artifactId&gt;selenium-support&lt;/artifactId&gt;
+        &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;/dependency&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+        &lt;artifactId&gt;selenium-chrome-driver&lt;/artifactId&gt;
+        &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;/dependency&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+        &lt;artifactId&gt;selenium-chromium-driver&lt;/artifactId&gt;
+        &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;/dependency&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+        &lt;artifactId&gt;selenium-firefox-driver&lt;/artifactId&gt;
+        &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;/dependency&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+        &lt;artifactId&gt;selenium-edge-driver&lt;/artifactId&gt;
+        &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;/dependency&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+        &lt;artifactId&gt;selenium-http&lt;/artifactId&gt;
+        &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;/dependency&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+        &lt;artifactId&gt;selenium-json&lt;/artifactId&gt;
+        &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;/dependency&gt;
+
+      &lt;!-- ===== Shared libraries: one version wins, chosen by us ===== --&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;com.google.guava&lt;/groupId&gt;
+        &lt;artifactId&gt;guava&lt;/artifactId&gt;
+        &lt;version&gt;${guava.version}&lt;/version&gt;
+      &lt;/dependency&gt;
+
+      &lt;!-- ===== In-house libraries that are tested together ===== --&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+        &lt;artifactId&gt;acme-strings&lt;/artifactId&gt;
+        &lt;version&gt;2.0&lt;/version&gt;
+      &lt;/dependency&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+        &lt;artifactId&gt;acme-report&lt;/artifactId&gt;
+        &lt;version&gt;1.1&lt;/version&gt;
+      &lt;/dependency&gt;
+    &lt;/dependencies&gt;
+  &lt;/dependencyManagement&gt;
+&lt;/project&gt;</code></pre>
+<pre data-file="ui-tests/pom-fixed.xml" data-run="dependency-management"><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!--
+  ui-tests, step 3: the fixed project.
+  - The company BOM is imported in &lt;dependencyManagement&gt;.
+  - The dependencies below carry NO version. The BOM supplies every version.
+  - The BOM moves acme-report to 1.1, which was built against acme-strings 2.0.
+--&gt;
+&lt;project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+  &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+  &lt;artifactId&gt;ui-tests&lt;/artifactId&gt;
+  &lt;version&gt;1.0-SNAPSHOT&lt;/version&gt;
+
+  &lt;properties&gt;
+    &lt;maven.compiler.release&gt;17&lt;/maven.compiler.release&gt;
+    &lt;project.build.sourceEncoding&gt;UTF-8&lt;/project.build.sourceEncoding&gt;
+  &lt;/properties&gt;
+
+  &lt;dependencyManagement&gt;
+    &lt;dependencies&gt;
+      &lt;!-- Import every version from the BOM --&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+        &lt;artifactId&gt;acme-platform-bom&lt;/artifactId&gt;
+        &lt;version&gt;1.0&lt;/version&gt;
+        &lt;type&gt;pom&lt;/type&gt;
+        &lt;scope&gt;import&lt;/scope&gt;
+      &lt;/dependency&gt;
+    &lt;/dependencies&gt;
+  &lt;/dependencyManagement&gt;
+
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+      &lt;artifactId&gt;acme-report&lt;/artifactId&gt;
+    &lt;/dependency&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+      &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+    &lt;/dependency&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+      &lt;artifactId&gt;acme-strings&lt;/artifactId&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+
+  &lt;build&gt;
+    &lt;pluginManagement&gt;
+      &lt;plugins&gt;
+        &lt;plugin&gt;
+          &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+          &lt;artifactId&gt;maven-dependency-plugin&lt;/artifactId&gt;
+          &lt;version&gt;3.7.0&lt;/version&gt;
+        &lt;/plugin&gt;
+      &lt;/plugins&gt;
+    &lt;/pluginManagement&gt;
+  &lt;/build&gt;
+&lt;/project&gt;</code></pre>
+
+    <h3>8.7 How to run it</h3>
+    <p>First put the acme libraries into your local repository. Run <code>mvn install</code> in each folder under <code>libs/</code>, in this order: <code>acme-strings-1.0</code>, <code>acme-strings-2.0</code>, <code>acme-report-1.0</code>, <code>acme-report-1.1</code>, <code>acme-platform-bom</code>. Each report library needs its <code>acme-strings</code> version installed first. Then run these commands in <code>ui-tests/</code>.</p>
+<pre><code class="bash"># Runs 1 to 3: the project with the problems
+mvn dependency:tree -Dincludes=org.seleniumhq.selenium
+mvn dependency:tree -Dverbose -Dincludes=com.google.guava:guava,com.acme.qa
+mvn compile dependency:build-classpath -Dmdep.outputFile=cp.txt
+java -cp "target/classes:$(cat cp.txt)" demo.DependencyDemo
+
+# Runs 4 to 7: one experiment pom each
+mvn -f pom-mixed.xml   dependency:tree -Dverbose -Dincludes=org.seleniumhq.selenium:selenium-support,com.google.guava:guava
+mvn -f pom-pinned.xml  dependency:tree -Dverbose -Dincludes=com.google.guava:guava
+mvn -f pom-exclude.xml dependency:tree -Dincludes=com.google.guava:guava
+mvn -f pom-fixed.xml   dependency:tree -Dverbose -Dincludes=com.google.guava:guava,com.acme.qa
+
+# Run 8: the fixed project
+rm -rf target
+mvn -f pom-fixed.xml compile dependency:build-classpath -Dmdep.outputFile=cp.txt
+java -cp "target/classes:$(cat cp.txt)" demo.DependencyDemo</code></pre>
+    <p>The output below came from <code>run.sh</code>, which runs exactly these eight steps. It runs Maven offline with <code>-o</code>, and quietly with <code>-q</code>. The machine it ran on has no internet. That machine also lacks the install plugin's own jars, so <code>run.sh</code> compiles the five acme folders with <code>javac</code> and copies each jar and pom into the local repository folder by hand. That is the same file layout <code>mvn install</code> creates. Each tree was written with <code>-DoutputFile</code> and then printed. Chrome's own log messages go to a separate file, so the program's lines stay readable.</p>
+    <p>What it prints:</p>
+<pre data-output="dependency-management" data-main="run.sh"><code class="bash">=== Run 1: pom.xml, dependency:tree -Dincludes=org.seleniumhq.selenium
+
+com.acme.qa:ui-tests:jar:1.0-SNAPSHOT
+\- org.seleniumhq.selenium:selenium-java:jar:4.52.0:compile
+   +- org.seleniumhq.selenium:selenium-api:jar:4.52.0:compile
+   +- org.seleniumhq.selenium:selenium-chrome-driver:jar:4.52.0:compile
+   |  +- org.seleniumhq.selenium:selenium-chromium-driver:jar:4.52.0:compile
+   |  +- org.seleniumhq.selenium:selenium-json:jar:4.52.0:compile
+   |  \- org.seleniumhq.selenium:selenium-manager:jar:4.52.0:compile
+   +- org.seleniumhq.selenium:selenium-devtools-latest:jar:4.52.0:compile
+   +- org.seleniumhq.selenium:selenium-devtools-v154:jar:4.52.0:compile
+   +- org.seleniumhq.selenium:selenium-devtools-v155:jar:4.52.0:compile
+   +- org.seleniumhq.selenium:selenium-devtools-v156:jar:4.52.0:compile
+   +- org.seleniumhq.selenium:selenium-edge-driver:jar:4.52.0:compile
+   +- org.seleniumhq.selenium:selenium-firefox-driver:jar:4.52.0:compile
+   +- org.seleniumhq.selenium:selenium-ie-driver:jar:4.52.0:compile
+   +- org.seleniumhq.selenium:selenium-remote-driver:jar:4.52.0:compile
+   |  +- org.seleniumhq.selenium:selenium-http:jar:4.52.0:compile
+   |  \- org.seleniumhq.selenium:selenium-os:jar:4.52.0:compile
+   +- org.seleniumhq.selenium:selenium-safari-driver:jar:4.52.0:compile
+   \- org.seleniumhq.selenium:selenium-support:jar:4.52.0:compile
+
+=== Run 2: pom.xml, dependency:tree -Dverbose -Dincludes=com.google.guava:guava,com.acme.qa
+
+com.acme.qa:ui-tests:jar:1.0-SNAPSHOT
++- com.acme.qa:acme-report:jar:1.0:compile
+|  +- (com.acme.qa:acme-strings:jar:1.0:compile - omitted for conflict with 2.0)
+|  \- com.google.guava:guava:jar:30.1-jre:compile
++- org.seleniumhq.selenium:selenium-java:jar:4.52.0:compile
+|  \- org.seleniumhq.selenium:selenium-remote-driver:jar:4.52.0:compile
+|     +- (com.google.guava:guava:jar:33.7.2-jre:compile - omitted for conflict with 30.1-jre)
+|     \- org.seleniumhq.selenium:selenium-http:jar:4.52.0:compile
+|        \- (com.google.guava:guava:jar:33.7.2-jre:runtime - omitted for conflict with 30.1-jre)
+\- com.acme.qa:acme-strings:jar:2.0:compile
+
+=== Run 3: pom.xml, compile, then run DependencyDemo on the resolved classpath
+
+1. selenium-api jar : selenium-api-4.52.0.jar
+2. selenium version : 4.52.0
+3. guava jar        : guava-30.1-jre.jar
+4. acme-strings jar : acme-strings-2.0.jar
+5. acme-report jar  : acme-report-1.0.jar
+6. page title       : Checkout Page
+7. screenshot name  : checkout_page.png
+8. report file name : FAILED
+   java.lang.NoSuchMethodError: 'java.lang.String com.acme.qa.strings.Names.slug(java.lang.String)'
+   at com.acme.qa.report.ReportNames.fileNameFor(ReportNames.java:18)
+
+=== Run 4: pom-mixed.xml, dependency:tree -Dverbose -Dincludes=org.seleniumhq.selenium:selenium-support,com.google.guava:guava
+
+com.acme.qa:ui-tests:jar:1.0-SNAPSHOT
++- org.seleniumhq.selenium:selenium-java:jar:4.52.0:compile
+|  +- org.seleniumhq.selenium:selenium-remote-driver:jar:4.52.0:compile
+|  |  +- (com.google.guava:guava:jar:33.7.2-jre:compile - omitted for conflict with 32.1.2-jre)
+|  |  \- org.seleniumhq.selenium:selenium-http:jar:4.52.0:compile
+|  |     \- (com.google.guava:guava:jar:33.7.2-jre:runtime - omitted for conflict with 32.1.2-jre)
+|  \- (org.seleniumhq.selenium:selenium-support:jar:4.52.0:compile - omitted for conflict with 4.13.0)
+\- org.seleniumhq.selenium:selenium-support:jar:4.13.0:compile
+   \- com.google.guava:guava:jar:32.1.2-jre:compile
+
+=== Run 5: pom-pinned.xml, dependency:tree -Dverbose -Dincludes=com.google.guava:guava
+
+com.acme.qa:ui-tests:jar:1.0-SNAPSHOT
++- com.acme.qa:acme-report:jar:1.0:compile
+|  \- com.google.guava:guava:jar:33.7.2-jre:compile (version managed from 30.1-jre)
+\- org.seleniumhq.selenium:selenium-java:jar:4.52.0:compile
+   \- org.seleniumhq.selenium:selenium-remote-driver:jar:4.52.0:compile
+      +- (com.google.guava:guava:jar:33.7.2-jre:compile - version managed from 33.7.2-jre; omitted for duplicate)
+      \- org.seleniumhq.selenium:selenium-http:jar:4.52.0:compile
+         \- (com.google.guava:guava:jar:33.7.2-jre:runtime - version managed from 33.7.2-jre; omitted for duplicate)
+
+=== Run 6: pom-exclude.xml, dependency:tree -Dincludes=com.google.guava:guava
+
+com.acme.qa:ui-tests:jar:1.0-SNAPSHOT
+\- org.seleniumhq.selenium:selenium-java:jar:4.52.0:compile
+   \- org.seleniumhq.selenium:selenium-remote-driver:jar:4.52.0:compile
+      \- com.google.guava:guava:jar:33.7.2-jre:compile
+
+=== Run 7: pom-fixed.xml, dependency:tree -Dverbose -Dincludes=com.google.guava:guava,com.acme.qa
+
+com.acme.qa:ui-tests:jar:1.0-SNAPSHOT
++- com.acme.qa:acme-report:jar:1.1:compile
+|  +- (com.acme.qa:acme-strings:jar:2.0:compile - version managed from 2.0; omitted for duplicate)
+|  \- com.google.guava:guava:jar:33.7.2-jre:compile (version managed from 33.7.2-jre)
++- org.seleniumhq.selenium:selenium-java:jar:4.52.0:compile
+|  \- org.seleniumhq.selenium:selenium-remote-driver:jar:4.52.0:compile (version managed from 4.52.0)
+|     +- (com.google.guava:guava:jar:33.7.2-jre:compile - version managed from 33.7.2-jre; omitted for duplicate)
+|     \- org.seleniumhq.selenium:selenium-http:jar:4.52.0:compile (version managed from 4.52.0)
+|        \- (com.google.guava:guava:jar:33.7.2-jre:runtime - version managed from 33.7.2-jre; omitted for duplicate)
+\- com.acme.qa:acme-strings:jar:2.0:compile
+
+=== Run 8: pom-fixed.xml, compile, then run DependencyDemo
+
+1. selenium-api jar : selenium-api-4.52.0.jar
+2. selenium version : 4.52.0
+3. guava jar        : guava-33.7.2-jre.jar
+4. acme-strings jar : acme-strings-2.0.jar
+5. acme-report jar  : acme-report-1.1.jar
+6. page title       : Checkout Page
+7. screenshot name  : checkout_page.png
+8. report file name : 007-checkout-page.html</code></pre>
+  </section>
+
+  <section><h2>9. Code details explained</h2>
+    <h3>9.1 The syntax first</h3>
+    <p><b>XML in the poms.</b> A pom is XML. An element is an opening tag, content and a closing tag, as in <code>&lt;version&gt;1.0&lt;/version&gt;</code>. <code>&lt;!-- ... --&gt;</code> is a comment, ignored by Maven. Chapter 14.1, Section 2, covers XML in full. The first lines, <code>&lt;?xml ...?&gt;</code> and the <code>xmlns</code> attributes on <code>&lt;project&gt;</code>, are standard headers. They tell editors which pom format this is. You copy them unchanged.</p>
+    <p><b>Properties.</b> <code>&lt;selenium.version&gt;4.52.0&lt;/selenium.version&gt;</code> inside <code>&lt;properties&gt;</code> defines a property. <code>${selenium.version}</code> anywhere else in the pom is replaced by its value. One property for one family of versions means an upgrade is a one-line change.</p>
+    <p><b>Two compiler properties.</b> <code>maven.compiler.release</code> set to 17 tells the compiler to produce Java 17 class files and to allow only Java 17 library methods. <code>project.build.sourceEncoding</code> set to UTF-8 tells Maven how the source files are encoded.</p>
+    <p><b>pluginManagement.</b> <code>&lt;build&gt;&lt;pluginManagement&gt;</code> pins the version of a plugin without running it. <code>maven-dependency-plugin</code> 3.7.0 is the plugin behind <code>dependency:tree</code> and <code>dependency:build-classpath</code>. Pinning plugin versions is the same idea as pinning library versions. The build does not change when a new plugin release appears.</p>
+    <p><b>Class&lt;?&gt; and the class literal.</b> <code>WebDriver.class</code> is a <b>class literal</b>. It gives the <code>Class</code> object that describes the type <code>WebDriver</code>. <code>Class&lt;?&gt;</code> means "a <code>Class</code> object for any type". The <code>?</code> is a wildcard.</p>
+    <p><b>Where a class came from.</b> <code>jarOf</code> chains four calls.</p>
+    <ol>
+      <li><code>type.getProtectionDomain()</code> returns the security information that Java attaches to every loaded class.</li>
+      <li><code>.getCodeSource()</code> returns, from that information, the place the class's code was loaded from.</li>
+      <li><code>.getLocation()</code> returns that place as a URL, such as <code>file:/home/me/.m2/repository/.../guava-30.1-jre.jar</code>.</li>
+      <li><code>.toURI()</code> turns the URL into a URI, which <code>Path.of(...)</code> accepts. <code>getFileName()</code> keeps only the last part, the jar's file name.</li>
+    </ol>
+    <p>This is the most direct way to answer "which jar did Java really use?". It works on any class, in any test, without a build tool.</p>
+    <p><b>BuildInfo.</b> <code>org.openqa.selenium.BuildInfo</code> is a Selenium class in <code>selenium-api</code>. <code>getReleaseLabel()</code> returns the version that was stamped into the Selenium jar when it was built.</p>
+    <p><b>The data: URL.</b> <code>data:text/html,...</code> is a URL that carries the page itself, so no file or server is needed. <code>%20</code> is how a URL writes a space.</p>
+    <p><b>Catching an Error.</b> <code>catch (NoSuchMethodError e)</code> catches the error so the program can print it and finish. Section 5 explained that this is an <code>Error</code>, not an <code>Exception</code>. A real test should not catch it. It should fail and show the error.</p>
+    <p><b>The stack trace.</b> <code>e.getStackTrace()</code> returns the list of method calls that were running when the error happened. Element <code>[0]</code> is the top one, the exact line where it happened. Printing an error with <code>"" + e</code> calls its <code>toString()</code>, which gives the class name and the message.</p>
+    <p><b>The commands.</b></p>
+    <ul>
+      <li><code>mvn -f pom-mixed.xml ...</code> tells Maven to read that pom file instead of <code>pom.xml</code>.</li>
+      <li><code>mvn compile dependency:build-classpath</code> runs two things in one call. First the <code>compile</code> phase, then the <code>build-classpath</code> goal.</li>
+      <li><code>java -cp "target/classes:$(cat cp.txt)" demo.DependencyDemo</code> starts Java with a classpath of your compiled classes plus every jar Maven chose. <code>$(cat cp.txt)</code> is shell syntax that inserts the text of the file. <code>demo.DependencyDemo</code> is the class whose <code>main</code> runs.</li>
+    </ul>
+    <p><b>run.sh.</b> You do not need this file to learn the chapter. For readers who open it, these are the parts that are not plain commands.</p>
+    <ul>
+      <li><code>set -euo pipefail</code> makes the script stop at the first failing command, and at any unset variable.</li>
+      <li><code>mktemp -d</code> creates a fresh temporary folder. The script copies the project there, so the source folder stays clean.</li>
+      <li><code>MVN=(...)</code> stores the Maven command and its flags as a list. <code>"${MVN[@]}"</code> uses that list.</li>
+      <li><code>-Dmaven.repo.local=...</code> chooses the local repository folder. <code>-Dmaven.repo.local.tail=...</code>, available since Maven 3.9, adds a second, read-only local repository that Maven also searches.</li>
+      <li><code>2&gt;file</code> sends error output to a file instead of the screen.</li>
+    </ul>
+
+    <h3>9.2 Each file</h3>
+    <p><b>The two Names classes.</b> Both have the same class name in the same package, <code>com.acme.qa.strings.Names</code>. Only the method differs. That is what makes them "two versions of one library". Each class has a private constructor, so nobody can create a <code>Names</code> object. The class is only a holder for static methods.</p>
+    <p><b>acme-report 1.0.</b> Its pom lists two dependencies, <code>acme-strings</code> 1.0 and Guava 30.1-jre. These become transitive dependencies of any project that uses <code>acme-report</code>. Its <code>ReportNames.fileNameFor</code> uses Guava's <code>Strings.padStart</code>, which pads <code>"7"</code> to <code>"007"</code>, and <code>Names.slug(String)</code>. The compiled class file now holds a call to exactly <code>slug(String)</code>.</p>
+    <p><b>ui-tests/pom.xml.</b> It has three direct dependencies, in this order.</p>
+    <ul>
+      <li>Block A, <code>acme-report</code> 1.0, the old helper.</li>
+      <li>Block B, <code>selenium-java</code>, with its version from the property.</li>
+      <li>Block C, <code>acme-strings</code> 2.0, because our own code calls <code>slug(String, char)</code>.</li>
+    </ul>
+    <p>Two conflicts are hidden in these lines. <code>acme-strings</code> is wanted at 1.0, at depth 2, and at 2.0, at depth 1. Guava is wanted at 30.1-jre, at depth 2, and at 33.7.2-jre, at depth 3.</p>
+    <p><b>DependencyDemo.</b> It has four blocks.</p>
+    <ul>
+      <li>Block 1 prints the jar of one class from each library, and Selenium's own version label.</li>
+      <li>Block 2 starts headless Chrome, which is Chrome without a window, opens a one-line page and reads its title. This proves that Selenium works with the jars that were chosen.</li>
+      <li>Block 3 calls <code>Names.slug(title, '_')</code>. This is our own code, compiled against <code>acme-strings</code> 2.0.</li>
+      <li>Block 4 calls <code>acme-report</code>, which in turn calls <code>acme-strings</code> the way it was compiled.</li>
+    </ul>
+    <p><b>acme-platform-bom.</b> It has <code>&lt;packaging&gt;pom&lt;/packaging&gt;</code> and only a <code>&lt;dependencyManagement&gt;</code> section. It uses two properties, one for Selenium and one for Guava. The Selenium part lists ten Selenium modules at <code>${selenium.version}</code>. That is what <code>selenium-bom</code> does for every module. This machine has no internet, and the real <code>selenium-bom</code> file is not in its local repository. So the program uses this company BOM, which works the same way.</p>
+    <p><b>pom-fixed.xml.</b> It imports the BOM with <code>&lt;type&gt;pom&lt;/type&gt;</code> and <code>&lt;scope&gt;import&lt;/scope&gt;</code>. Its three dependencies have no <code>&lt;version&gt;</code> at all. The BOM gives <code>acme-report</code> 1.1, <code>selenium-java</code> 4.52.0 and <code>acme-strings</code> 2.0. It also forces Guava to 33.7.2-jre wherever Guava appears.</p>
+
+    <h3>9.3 Each run of the output</h3>
+    <p><b>Run 1 is the Selenium part of the tree.</b> One direct line, <code>selenium-java</code>, brought 17 more Selenium modules. All are at 4.52.0, because they all come from one <code>selenium-java</code> pom. <code>-Dincludes=org.seleniumhq.selenium</code> hid everything outside that group, such as Guava and OpenTelemetry.</p>
+    <p><b>Run 2 shows both conflicts.</b> Read it line by line.</p>
+    <ul>
+      <li><code>(com.acme.qa:acme-strings:jar:1.0:compile - omitted for conflict with 2.0)</code>. <code>acme-report</code> asked for 1.0. It lost to the 2.0 that we declared directly at depth 1. The library now gets a <i>newer</i> version than it was built for.</li>
+      <li><code>com.google.guava:guava:jar:30.1-jre:compile</code> under <code>acme-report</code> has no parentheses. So 30.1-jre is the winner.</li>
+      <li><code>(com.google.guava:guava:jar:33.7.2-jre:compile - omitted for conflict with 30.1-jre)</code> under <code>selenium-remote-driver</code>. Selenium asked for 33.7.2-jre at depth 3 and lost to 30.1-jre at depth 2. Selenium now gets an <i>older</i> Guava than it was built for. This is "nearest wins, not highest wins".</li>
+      <li>The last Guava line is the same request from <code>selenium-http</code>, with scope <code>runtime</code>.</li>
+    </ul>
+    <p><b>Run 3 shows the result at run time.</b></p>
+    <ul>
+      <li>Lines 1 to 5 confirm Run 2 from inside Java. Guava was loaded from <code>guava-30.1-jre.jar</code>, <code>Names</code> from <code>acme-strings-2.0.jar</code>, and <code>ReportNames</code> from <code>acme-report-1.0.jar</code>.</li>
+      <li>Line 6 shows that Selenium started Chrome and read the title, even on the old Guava. Selenium happened not to call any Guava method that is missing in 30.1. That is luck, not safety. A different Selenium feature, or the next Selenium release, could hit a missing method.</li>
+      <li>Line 7 shows our own call to <code>slug(String, char)</code> working. That code was compiled against 2.0, and 2.0 is what runs.</li>
+      <li>Line 8 shows the failure. <code>acme-report</code> asked for <code>'java.lang.String com.acme.qa.strings.Names.slug(java.lang.String)'</code>. That text is the signature from Section 5. It reads "a method <code>slug</code> in <code>Names</code>, taking a <code>String</code>, returning a <code>String</code>". The method is not in version 2.0. The <code>at</code> line names the caller, <code>ReportNames.java</code> line 18. It does not name the jar that is wrong. You find that with the tree.</li>
+    </ul>
+    <p>Notice that <code>mvn compile</code> succeeded in Run 3. Maven reported no problem. The error appeared only when the code ran.</p>
+    <p><b>Run 4 shows mixed Selenium versions.</b> We wrote <code>selenium-support</code> 4.13.0 directly, at depth 1.</p>
+    <ul>
+      <li><code>(org.seleniumhq.selenium:selenium-support:jar:4.52.0:compile - omitted for conflict with 4.13.0)</code>. The 4.52.0 copy that <code>selenium-java</code> wanted lost. Our direct line won, so <code>selenium-support</code> is now 39 minor releases older than the rest of Selenium.</li>
+      <li><code>selenium-support</code> 4.13.0 brings its own Guava, 32.1.2-jre, at depth 2. That beats Selenium 4.52.0's Guava 33.7.2-jre at depth 3. One old line downgraded a library that the whole of Selenium uses.</li>
+    </ul>
+    <p>A project in this state compiles. It may fail at any Selenium call that crosses between the old and new modules.</p>
+    <p><b>Run 5 shows pinning.</b> The only change is a Guava entry in <code>&lt;dependencyManagement&gt;</code>.</p>
+    <ul>
+      <li><code>com.google.guava:guava:jar:33.7.2-jre:compile (version managed from 30.1-jre)</code>. <code>acme-report</code> still asks for 30.1-jre, but the pin replaced it with 33.7.2-jre.</li>
+      <li>The Selenium lines now say "omitted for duplicate", not "omitted for conflict". Everyone gets the same Guava.</li>
+    </ul>
+    <p>The pin fixed Guava. It did nothing for <code>acme-strings</code>, so Run 3's <code>NoSuchMethodError</code> would still happen.</p>
+    <p><b>Run 6 shows the exclusion.</b> Guava no longer appears under <code>acme-report</code> at all. The only Guava left is Selenium's, 33.7.2-jre. The same result as Run 5, by a different route. Section 11 compares the two.</p>
+    <p><b>Run 7 shows the fixed project.</b></p>
+    <ul>
+      <li><code>acme-report</code> is now 1.1, chosen by the BOM.</li>
+      <li><code>acme-strings</code> under it says "version managed from 2.0; omitted for duplicate". <code>acme-report</code> 1.1 asks for 2.0, the BOM agrees, and our direct line already has it.</li>
+      <li>Every Guava line is 33.7.2-jre. Nothing says "omitted for conflict". The tree converges.</li>
+      <li>"version managed from 4.52.0" on the Selenium lines means the BOM confirmed the version Selenium asked for.</li>
+    </ul>
+    <p><b>Run 8 shows the fixed program.</b> Guava is 33.7.2-jre, <code>acme-report</code> is 1.1, and line 8 prints <code>007-checkout-page.html</code>. The same Java source, with a different set of jars, now works. The fix was not to pin <code>acme-strings</code>. The fix was to upgrade the library that was behind, <code>acme-report</code>, to a version built against <code>acme-strings</code> 2.0.</p>
+  </section>
+
+  <section><h2>10. Comparisons</h2>
+    <h3>10.1 The ways to control which version is used</h3>
+    <table>
+      <tr><th>Way</th><th>What it changes</th><th>Reaches copies deep in the tree?</th><th>Adds a jar?</th><th>Seen in</th></tr>
+      <tr><td>Direct declaration</td><td>The version of that one library</td><td>Yes, because depth 1 beats every deeper copy</td><td>Yes</td><td>Run 2, <code>acme-strings</code> 2.0</td></tr>
+      <tr><td><code>&lt;dependencyManagement&gt;</code> pin</td><td>The version of that library wherever it appears</td><td>Yes</td><td>No</td><td>Run 5</td></tr>
+      <tr><td>BOM import</td><td>The versions of a whole family of libraries</td><td>Yes</td><td>No</td><td>Run 7</td></tr>
+      <tr><td>Exclusion</td><td>Removes the library from one branch</td><td>Only in that branch</td><td>No, it removes one</td><td>Run 6</td></tr>
+      <tr><td>Upgrade the library that is behind</td><td>What that library asks for</td><td>Not applicable</td><td>No</td><td>Run 8</td></tr>
+      <tr><td>Enforcer rule</td><td>Nothing. It fails the build when a conflict exists</td><td>It checks the whole tree</td><td>No</td><td>Section 11.6</td></tr>
+    </table>
+    <p><b>Direct declaration.</b> Writing a library in your own <code>&lt;dependencies&gt;</code> puts it at depth 1. So it wins against every transitive copy. It is the right tool when your own code uses that library. It is the wrong tool only to steer a version, because it claims "my code uses this" when it does not.</p>
+    <p><b>dependencyManagement pin.</b> A pin sets the version for every appearance of the library, at any depth, and adds nothing to the classpath by itself. It is the standard tool to force a transitive version. Run 5 showed "version managed from 30.1-jre".</p>
+    <p><b>BOM import.</b> A BOM is many pins at once, written and tested by someone else. Use it for families of modules that must move together, such as Selenium. Run 7 showed a tree with no conflicts left.</p>
+    <p><b>Exclusion.</b> An exclusion removes a jar from one branch. It does not choose a version. It only leaves the choice to the other branches. Run 6 got the right Guava because Selenium's branch still brought one.</p>
+    <p><b>Upgrade the library that is behind.</b> This is the only fix that removes the cause. A library built against the new version calls the new methods. Run 8 needed it, because no pin can give <code>acme-report</code> 1.0 a method that <code>acme-strings</code> 2.0 does not have.</p>
+    <p><b>Enforcer rule.</b> A rule does not fix anything. It turns a silent choice into a failed build, so a person has to decide.</p>
+
+    <h3>10.2 Maven and Gradle side by side</h3>
+    <table>
+      <tr><th>Point</th><th>Maven</th><th>Gradle</th></tr>
+      <tr><td>Default conflict rule</td><td>Nearest wins</td><td>Highest wins</td></tr>
+      <tr><td>Does declaration order matter?</td><td>Yes, when two versions are at the same depth</td><td>No</td></tr>
+      <tr><td>Where versions live</td><td><code>&lt;properties&gt;</code>, <code>&lt;dependencyManagement&gt;</code> and BOMs</td><td><code>gradle/libs.versions.toml</code></td></tr>
+      <tr><td>Use a BOM</td><td><code>&lt;scope&gt;import&lt;/scope&gt;</code> in <code>&lt;dependencyManagement&gt;</code></td><td><code>platform(...)</code></td></tr>
+      <tr><td>Force a version</td><td>A <code>&lt;dependencyManagement&gt;</code> entry</td><td><code>strictly(...)</code> or <code>enforcedPlatform(...)</code></td></tr>
+      <tr><td>Fail the build on a conflict</td><td>maven-enforcer-plugin</td><td><code>failOnVersionConflict()</code></td></tr>
+      <tr><td>Show the tree</td><td><code>mvn dependency:tree</code></td><td><code>./gradlew dependencies</code></td></tr>
+      <tr><td>Explain one library</td><td><code>mvn dependency:tree -Dverbose -Dincludes=...</code></td><td><code>./gradlew dependencyInsight --dependency guava</code></td></tr>
+    </table>
+    <p><b>Default conflict rule.</b> Maven keeps the nearest version, Gradle the highest. In Run 2, Gradle would have chosen Guava 33.7.2-jre, which is better for Selenium. It would also have chosen <code>acme-strings</code> 2.0, exactly as Maven did. So Gradle would have failed with the same <code>NoSuchMethodError</code>. "Highest" prevents downgrades. It does not prevent breaking changes.</p>
+    <p><b>Declaration order.</b> In Maven, two versions at the same depth are settled by the order of your <code>&lt;dependency&gt;</code> entries. Moving one line up can change the classpath. Gradle ignores order.</p>
+    <p><b>Where versions live.</b> Maven spreads versions over properties, managed entries and BOMs. Gradle's version catalog gathers versions and library names in one file, shared by all subprojects.</p>
+    <p><b>Use a BOM.</b> Both tools read the same BOM files from the same repositories. Maven imports one. Gradle wraps it in <code>platform(...)</code>.</p>
+    <p><b>Force a version.</b> A Maven pin always wins. In Gradle, a platform only <i>recommends</i> versions, and a higher transitive request still wins. <code>enforcedPlatform(...)</code> or <code>strictly(...)</code> makes it a hard rule.</p>
+    <p><b>Fail on a conflict.</b> Both tools choose silently by default. Both can be told to stop instead.</p>
+    <p><b>Show and explain.</b> Both tools print a tree. Gradle's <code>dependencyInsight</code> answers "why this version?" for one library, with every path that asked for it.</p>
+
+    <h3>10.3 Which error tells you what</h3>
+    <table>
+      <tr><th>What you see</th><th>When</th><th>What it means</th><th>First step</th></tr>
+      <tr><td><code>error: cannot find symbol</code>, or <code>error: method ... cannot be applied to given types</code></td><td><code>mvn compile</code></td><td>Your own code calls something that the jar on the compile classpath does not have</td><td>Change your code, or the version you compile against</td></tr>
+      <tr><td><code>NoSuchMethodError</code></td><td>Run time</td><td>Compiled code calls a method signature that the loaded class does not have</td><td>Find the jar of the named class, then run the tree with <code>-Dverbose</code></td></tr>
+      <tr><td><code>NoClassDefFoundError</code></td><td>Run time</td><td>A class that existed at compile time is missing at run time</td><td>Check whether its jar was excluded, or moved to another artifact</td></tr>
+      <tr><td><code>ClassNotFoundException</code></td><td>Run time</td><td>A class requested by name, as a string, is in no jar</td><td>Find which artifact holds that class, and add it</td></tr>
+      <tr><td><code>AbstractMethodError</code></td><td>Run time</td><td>An old class does not implement a method that a newer interface added</td><td>Align the versions of the interface's library and the implementing library</td></tr>
+    </table>
+    <p><b>Compile errors.</b> This is the friendly case. It happens before any test runs, in your own code, and it points at the exact line. <code>cannot find symbol</code> means no method or class of that name exists. <code>cannot be applied to given types</code> means the name exists, but with other parameters. Section 15 shows a real one.</p>
+    <p><b>NoSuchMethodError.</b> The method is in someone else's compiled code. Your build passed. Run 3 showed it.</p>
+    <p><b>NoClassDefFoundError.</b> A whole class is missing. A typical cause is an exclusion that removed a jar that was still needed.</p>
+    <p><b>ClassNotFoundException.</b> It happens when a library looks up a class by its name at run time, for example a plug-in or a driver class. It is also the "Caused by" line under a <code>NoClassDefFoundError</code>.</p>
+    <p><b>AbstractMethodError.</b> It shows up when two halves of one family, such as two modules of the same framework, are at different versions. One defines an interface, and the other implements an older form of it.</p>
+  </section>
+
+  <section><h2>11. Fixing a conflict: every way</h2>
+    <p><b>First find the cause.</b> Before you change any version, find out which jar is wrong. These steps work for every error in Section 10.3.</p>
+    <ol>
+      <li>Read the class name in the error. In Run 3 it is <code>com.acme.qa.strings.Names</code>.</li>
+      <li>Find the jar that this class was loaded from. Use a helper like <code>jarOf</code> from Section 8, or start Java with <code>-verbose:class</code>, which prints every class with the jar it came from. In an IDE, open the class and look at the jar name shown for it.</li>
+      <li>Run <code>mvn dependency:tree -Dverbose -Dincludes=groupId:artifactId</code> for that jar's library.</li>
+      <li>Read who asked for which version, and which version won.</li>
+      <li>Pick one of the ways below.</li>
+    </ol>
+    <p>There are seven ways to change what ends up on the classpath.</p>
+    <ol>
+      <li>Upgrade the library that is behind.</li>
+      <li>Declare the library directly, with the version you want.</li>
+      <li>Pin the version in <code>&lt;dependencyManagement&gt;</code>.</li>
+      <li>Import a BOM.</li>
+      <li>Exclude the library from one branch.</li>
+      <li>Make the build fail on conflicts, with the Maven Enforcer plugin.</li>
+      <li>Shade the library, which means renaming its packages inside another jar.</li>
+    </ol>
+
+    <h3>11.1 Upgrade the library that is behind</h3>
+<pre><code>&lt;dependency&gt;
+  &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+  &lt;artifactId&gt;acme-report&lt;/artifactId&gt;
+  &lt;version&gt;1.1&lt;/version&gt;   &lt;!-- was 1.0, which was built against acme-strings 1.0 --&gt;
+&lt;/dependency&gt;</code></pre>
+    <p><b>How it works.</b> The new release of the old library was compiled against the new version of its dependency. Its class files call methods that exist.</p>
+    <p><b>Use it when</b> such a release exists. Check the library's release notes for "requires X 2.0" or "built with X 2.0".</p>
+    <p><b>Do not use it when</b> no compatible release exists yet. Then keep the older dependency, or ask the library's owners for a release.</p>
+    <p><b>Watch out.</b> The upgraded library may bring new transitive versions of its own. Run the tree again after every upgrade.</p>
+
+    <h3>11.2 Declare the library directly</h3>
+<pre><code>&lt;dependency&gt;
+  &lt;groupId&gt;com.google.guava&lt;/groupId&gt;
+  &lt;artifactId&gt;guava&lt;/artifactId&gt;
+  &lt;version&gt;33.7.2-jre&lt;/version&gt;
+&lt;/dependency&gt;</code></pre>
+    <p><b>How it works.</b> The library is now at depth 1, so this version beats every transitive one.</p>
+    <p><b>Use it when</b> your own code imports classes from that library. Then it should be declared anyway. Relying on a transitive copy of a library your code uses is fragile, because it vanishes when the other library stops bringing it.</p>
+    <p><b>Do not use it when</b> you only want to steer a transitive version. A pin does that without claiming that your code uses the library.</p>
+    <p><b>Watch out.</b> <code>mvn dependency:analyze</code> lists such lines under "Unused declared dependencies". Nobody remembers later why the line is there. Add a comment.</p>
+
+    <h3>11.3 Pin the version in dependencyManagement</h3>
+<pre><code>&lt;dependencyManagement&gt;
+  &lt;dependencies&gt;
+    &lt;!-- Pinned: acme-report 1.0 asks for Guava 30.1-jre, Selenium 4.52.0 needs 33.x.
+         Remove this pin when acme-report is upgraded. --&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.google.guava&lt;/groupId&gt;
+      &lt;artifactId&gt;guava&lt;/artifactId&gt;
+      &lt;version&gt;33.7.2-jre&lt;/version&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+&lt;/dependencyManagement&gt;</code></pre>
+    <p><b>How it works.</b> Maven replaces every requested Guava version with this one, at any depth. Run 5 showed it.</p>
+    <p><b>Use it when</b> a transitive version must be forced. Typical reasons are a downgrade caused by the depth rule, and a security fix in a library that you get only transitively.</p>
+    <p><b>Do not use it when</b> the forced version is a major jump that the other library was not built for. A pin cannot add missing methods. It only moves the <code>NoSuchMethodError</code> to the other library.</p>
+    <p><b>Watch out.</b> Pins are forgotten. A pin that once forced a newer version can hold a library back years later. Write why it exists and when to remove it, as in the comment above.</p>
+
+    <h3>11.4 Import a BOM</h3>
+<pre><code>&lt;properties&gt;
+  &lt;selenium.version&gt;4.52.0&lt;/selenium.version&gt;
+&lt;/properties&gt;
+
+&lt;dependencyManagement&gt;
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+      &lt;artifactId&gt;selenium-bom&lt;/artifactId&gt;
+      &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;type&gt;pom&lt;/type&gt;
+      &lt;scope&gt;import&lt;/scope&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+&lt;/dependencyManagement&gt;</code></pre>
+    <p><b>How it works.</b> Maven copies every managed entry of the BOM into your <code>&lt;dependencyManagement&gt;</code>. Every Selenium module you use, directly or transitively, gets <code>${selenium.version}</code>.</p>
+    <p><b>Use it when</b> a library is split into modules that must match. Selenium, Jackson, Netty and OpenTelemetry are examples. Also use it for a company-wide list of tested versions, like the <code>acme-platform-bom</code> of Section 8.</p>
+    <p><b>Do not use it when</b> the library is a single jar. A property and a direct version are enough.</p>
+    <p><b>Watch out.</b> A version written on a dependency still beats the BOM. With a BOM, remove every <code>&lt;version&gt;</code> from the modules it covers. Otherwise you can still end up in the state of Run 4. Also remember that the BOM's own version is a version you must upgrade.</p>
+
+    <h3>11.5 Exclude the library from one branch</h3>
+<pre><code>&lt;dependency&gt;
+  &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+  &lt;artifactId&gt;acme-report&lt;/artifactId&gt;
+  &lt;version&gt;1.0&lt;/version&gt;
+  &lt;exclusions&gt;
+    &lt;exclusion&gt;
+      &lt;groupId&gt;com.google.guava&lt;/groupId&gt;
+      &lt;artifactId&gt;guava&lt;/artifactId&gt;
+    &lt;/exclusion&gt;
+  &lt;/exclusions&gt;
+&lt;/dependency&gt;</code></pre>
+    <p><b>How it works.</b> Maven drops Guava from the <code>acme-report</code> branch. Any other branch that brings Guava still decides the version. Run 6 showed it.</p>
+    <p><b>Use it when</b> a library brings a jar you must not have at all. The classic case is logging. If one library brings Logback and another brings the Log4j 2 binding for SLF4J, you exclude one of them. SLF4J is the logging front end that most Java libraries write to (Chapter 12.7).</p>
+    <p><b>Do not use it when</b> you only want a different version. A pin says that directly. An exclusion only works while another branch still brings the jar. If that branch disappears in a later upgrade, the jar is gone, and you get <code>NoClassDefFoundError</code>.</p>
+    <p><b>Watch out.</b> An exclusion acts on one dependency only. If three libraries bring the jar, you need three exclusions. Since Maven 3.2.1 you can write <code>*</code> for groupId and artifactId to exclude everything a dependency brings. That is rarely what you want.</p>
+
+    <h3>11.6 Make the build fail on conflicts: the Maven Enforcer plugin</h3>
+<pre><code>&lt;build&gt;
+  &lt;plugins&gt;
+    &lt;plugin&gt;
+      &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+      &lt;artifactId&gt;maven-enforcer-plugin&lt;/artifactId&gt;
+      &lt;version&gt;3.5.0&lt;/version&gt;
+      &lt;executions&gt;
+        &lt;execution&gt;
+          &lt;id&gt;check-dependency-versions&lt;/id&gt;
+          &lt;goals&gt;
+            &lt;goal&gt;enforce&lt;/goal&gt;
+          &lt;/goals&gt;
+          &lt;configuration&gt;
+            &lt;rules&gt;
+              &lt;dependencyConvergence/&gt;
+              &lt;requireUpperBoundDeps/&gt;
+            &lt;/rules&gt;
+          &lt;/configuration&gt;
+        &lt;/execution&gt;
+      &lt;/executions&gt;
+    &lt;/plugin&gt;
+  &lt;/plugins&gt;
+&lt;/build&gt;</code></pre>
+    <p><b>How it works.</b> The <code>enforce</code> goal runs in the <code>validate</code> phase, the first phase of every build (Chapter 14.1, Section 3). It checks the rules before anything is compiled. If a rule is broken, the build stops with BUILD FAILURE.</p>
+    <ul>
+      <li><code>&lt;dependencyConvergence/&gt;</code> fails when any library is requested at two different versions anywhere in the tree. On <code>ui-tests/pom.xml</code> it would fail for both Guava and <code>acme-strings</code>.</li>
+      <li><code>&lt;requireUpperBoundDeps/&gt;</code> fails when the chosen version is lower than a version some path asked for. On <code>ui-tests/pom.xml</code> it would fail for Guava, because 30.1-jre is lower than Selenium's 33.7.2-jre. It would <i>not</i> fail for <code>acme-strings</code>, because the chosen 2.0 is higher than the requested 1.0.</li>
+    </ul>
+    <p>This enforcer setup was not run for this chapter. The offline machine that produced the output does not have the jars that hold these rules. When you add it to <code>ui-tests/pom.xml</code> and run <code>mvn validate</code>, expect BUILD FAILURE. The message names each library that broke a rule, and prints every path in the tree that leads to it. With <code>pom-fixed.xml</code>, expect the build to pass.</p>
+    <p><b>Use it when</b> the project is shared by a team and runs in CI. It catches the next conflict on the day it appears, not weeks later as a strange test failure.</p>
+    <p><b>Do not use it when</b> you have no time to settle the conflicts it reports. A rule that everyone skips with <code>-Denforcer.skip=true</code> gives false comfort.</p>
+    <p><b>Watch out.</b> <code>dependencyConvergence</code> is strict. A large tree such as Selenium's, plus a few reporting libraries, can give many reports at first. Settle each with a pin or a BOM. And no rule proves that two versions are compatible. <code>requireUpperBoundDeps</code> passed <code>acme-strings</code> 2.0, and that was the version that broke. Only running the tests proves compatibility.</p>
+
+    <h3>11.7 Shade the library</h3>
+<pre><code>&lt;plugin&gt;
+  &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+  &lt;artifactId&gt;maven-shade-plugin&lt;/artifactId&gt;
+  &lt;version&gt;3.6.0&lt;/version&gt;
+  &lt;executions&gt;
+    &lt;execution&gt;
+      &lt;phase&gt;package&lt;/phase&gt;
+      &lt;goals&gt;&lt;goal&gt;shade&lt;/goal&gt;&lt;/goals&gt;
+      &lt;configuration&gt;
+        &lt;relocations&gt;
+          &lt;relocation&gt;
+            &lt;pattern&gt;com.google.common&lt;/pattern&gt;
+            &lt;shadedPattern&gt;com.acme.shaded.guava&lt;/shadedPattern&gt;
+          &lt;/relocation&gt;
+        &lt;/relocations&gt;
+      &lt;/configuration&gt;
+    &lt;/execution&gt;
+  &lt;/executions&gt;
+&lt;/plugin&gt;</code></pre>
+    <p><b>How it works.</b> When the library is packaged, the shade plugin copies Guava's classes into the library's own jar. It renames their package from <code>com.google.common</code> to <code>com.acme.shaded.guava</code>, and rewrites the library's calls to match. The library then carries its own private Guava. It no longer conflicts with the Guava that Selenium uses.</p>
+    <p><b>Use it when</b> you publish a library, such as a company test framework (Chapter 13.4), and it must work next to any version of a common dependency.</p>
+    <p><b>Do not use it when</b> you only have a test project. Fix the versions instead. Shading makes jars larger and stack traces harder to read.</p>
+    <p><b>Watch out.</b> Never shade Selenium into a framework jar. Users then cannot upgrade Selenium without a new framework release, and Selenium Manager and the browser modules may not work from inside a renamed package.</p>
+  </section>
+
+  <section><h2>12. Gradle: version catalogs, platforms and constraints</h2>
+    <p>Gradle solves the same problems with different files. This section shows the <code>ui-tests</code> project as a Gradle build. These files were not run here, because Gradle is not installed on the machine that produced this chapter's output. What you should see when you run them is described in words at the end of the section.</p>
+    <h3>12.1 The version catalog: gradle/libs.versions.toml</h3>
+<pre data-file="gradle/libs.versions.toml"><code># gradle/libs.versions.toml: the Gradle version catalog for ui-tests.
+# Gradle reads this file by itself. Every version lives here, once.
+
+[versions]
+selenium = "4.52.0"
+guava = "33.7.2-jre"
+testng = "7.10.2"
+acme-report = "1.1"
+acme-strings = "2.0"
+
+[libraries]
+# The BOM: gives one version to every Selenium module.
+selenium-bom = { module = "org.seleniumhq.selenium:selenium-bom", version.ref = "selenium" }
+# Selenium modules carry no version: the BOM supplies it.
+selenium-java = { module = "org.seleniumhq.selenium:selenium-java" }
+selenium-support = { module = "org.seleniumhq.selenium:selenium-support" }
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
+testng = { module = "org.testng:testng", version.ref = "testng" }
+acme-report = { module = "com.acme.qa:acme-report", version.ref = "acme-report" }
+acme-strings = { module = "com.acme.qa:acme-strings", version.ref = "acme-strings" }
+
+[bundles]
+# A bundle is a named group of libraries you add with one line.
+ui-testing = ["selenium-java", "selenium-support", "acme-report", "acme-strings"]</code></pre>
+    <p>The file is written in <b>TOML</b>, a simple format for settings files. Five rules cover all of it.</p>
+    <ul>
+      <li>A line starting with <code>#</code> is a comment.</li>
+      <li><code>[versions]</code> in square brackets starts a section. Every line until the next section belongs to it.</li>
+      <li><code>selenium = "4.52.0"</code> sets a key to a text value.</li>
+      <li><code>{ module = "...", version.ref = "selenium" }</code> in curly braces is an inline table, a small group of keys on one line.</li>
+      <li><code>["a", "b"]</code> in square brackets after <code>=</code> is a list.</li>
+    </ul>
+    <p>Gradle reads <code>gradle/libs.versions.toml</code> by itself, with no setting. It has three sections here.</p>
+    <ul>
+      <li><code>[versions]</code> gives each version a name. <code>selenium = "4.52.0"</code> names the Selenium version once.</li>
+      <li><code>[libraries]</code> gives each library a short name, called an <b>alias</b>. <code>module</code> holds <code>groupId:artifactId</code>. <code>version.ref = "selenium"</code> means "use the version named <code>selenium</code> from <code>[versions]</code>". A library with no version, like <code>selenium-java</code> here, gets its version from a platform.</li>
+      <li><code>[bundles]</code> names a group of aliases that you add with one line.</li>
+    </ul>
+    <h3>12.2 The build file: build.gradle.kts</h3>
+<pre data-file="build.gradle.kts"><code>// build.gradle.kts for ui-tests: uses the version catalog in gradle/libs.versions.toml.
+// "libs" is generated by Gradle from that file. Dashes become dots: selenium-java -&gt; libs.selenium.java
+
+plugins {
+    java
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Block A: the Selenium BOM. platform(...) means "use its versions, add no jar".
+    testImplementation(platform(libs.selenium.bom))
+
+    // Block B: everything for UI tests in one line (selenium-java, selenium-support, acme-report, acme-strings).
+    testImplementation(libs.bundles.ui.testing)
+    testImplementation(libs.testng)
+
+    // Block C: a constraint. If any library asks for an older Guava, Gradle uses at least this one.
+    constraints {
+        testImplementation(libs.guava) {
+            because("old in-house libraries asked for 30.1-jre; Selenium needs 33.x")
+        }
+    }
+}
+
+tasks.test {
+    useTestNG()
+}</code></pre>
+    <p>The file is written in Kotlin, a programming language that Gradle uses for build files. Chapter 2.3 explains its basic blocks, such as <code>plugins</code>, <code>repositories</code> and <code>tasks.test</code>. These are the parts that belong to this chapter.</p>
+    <ul>
+      <li><code>libs</code> is an object that Gradle generates from the catalog. A dash in an alias becomes a dot. So <code>selenium-bom</code> is <code>libs.selenium.bom</code>, and the bundle <code>ui-testing</code> is <code>libs.bundles.ui.testing</code>. Your editor can complete these names, and a typo fails the build at once.</li>
+      <li><code>testImplementation(...)</code> adds a dependency for test code only. It is Gradle's form of Maven's <code>test</code> scope.</li>
+      <li>Block A, <code>platform(libs.selenium.bom)</code>, reads the Selenium BOM and uses its versions as recommendations. It adds no jar. It is Gradle's form of Maven's <code>&lt;scope&gt;import&lt;/scope&gt;</code>.</li>
+      <li>Block B adds the whole bundle. <code>selenium-java</code> and <code>selenium-support</code> have no version in the catalog, so the platform supplies 4.52.0.</li>
+      <li>Block C is a <b>constraint</b>. It adds no jar. It says "if Guava is in the graph, use at least 33.7.2-jre". <code>because(...)</code> stores the reason, and Gradle prints it in <code>dependencyInsight</code>.</li>
+    </ul>
+    <h3>12.3 How Gradle chooses, and how to force it</h3>
+    <p>Gradle collects every request for a library, including constraints and platform recommendations, and picks the highest version. Three tools make it stricter.</p>
+<pre><code>// A hard platform: its versions win even over higher transitive requests.
+testImplementation(enforcedPlatform(libs.selenium.bom))
+
+// A strict version for one library: exactly this, nothing higher, nothing lower.
+testImplementation(libs.guava) {
+    version { strictly("33.7.2-jre") }
+}
+
+// Stop the build when two versions of one library meet, instead of choosing.
+configurations.all {
+    resolutionStrategy { failOnVersionConflict() }
+}</code></pre>
+    <p><code>enforcedPlatform</code> is the closest to a Maven BOM, because Maven's managed versions always win. <code>strictly</code> is the closest to a Maven pin. <code>failOnVersionConflict()</code> is Gradle's form of the <code>dependencyConvergence</code> rule.</p>
+    <h3>12.4 Looking at the result</h3>
+<pre><code class="bash">./gradlew dependencies --configuration testRuntimeClasspath
+./gradlew dependencyInsight --dependency guava --configuration testRuntimeClasspath</code></pre>
+    <ul>
+      <li><code>./gradlew</code> is the Gradle wrapper script in the project folder (Chapter 2.3).</li>
+      <li><code>testRuntimeClasspath</code> is the name of the classpath that runs your tests. Each classpath in Gradle is called a <b>configuration</b>.</li>
+      <li><code>dependencies</code> prints the tree, like <code>mvn dependency:tree</code>.</li>
+      <li><code>dependencyInsight</code> explains one library. It lists the chosen version, the reason, and every path that asked for it.</li>
+    </ul>
+    <p>When you run <code>dependencies</code>, expect a tree drawn like Maven's. Three marks are different. An arrow, as in <code>com.google.guava:guava:30.1-jre -&gt; 33.7.2-jre</code>, means 30.1-jre was requested and 33.7.2-jre was chosen. <code>(*)</code> means the subtree was already printed above. <code>(c)</code> marks a constraint, not a real dependency. With this catalog, every Selenium module should show 4.52.0 and Guava should show 33.7.2-jre.</p>
+  </section>
+
+  <section><h2>13. Upgrading Selenium safely</h2>
+    <p><b>Why upgrade at all.</b> Selenium releases several times a year. Each release brings bug fixes and a newer Selenium Manager (Chapter 1.4). Each release also brings DevTools support for the newest Chrome versions. Run 1 shows <code>selenium-devtools-v154</code> to <code>v156</code>. The Chrome on the test machine was version 158. So Selenium logged a warning from its class <code>CdpVersionFinder</code>. The warning said that it found no exact match for CDP version 158 and used the closest one, 156. Basic WebDriver commands still worked. DevTools features such as network capture (Chapter 10.4) depend on that support. Staying many versions behind makes each later upgrade bigger and riskier.</p>
+    <p><b>The procedure.</b> Do one upgrade at a time, on a branch, in this order.</p>
+    <ol>
+      <li><b>Read the release notes.</b> Read the Selenium changelog for every version between yours and the target. Look for "removed", "deprecated" and a change in the minimum Java version.</li>
+      <li><b>Remove deprecated calls first, on the old version.</b> Compile with deprecation warnings switched on. In Maven, add <code>&lt;compilerArgs&gt;&lt;arg&gt;-Xlint:deprecation&lt;/arg&gt;&lt;/compilerArgs&gt;</code> to the compiler plugin. Every warning is a method that a later release may remove. Fix them while the old version still works.</li>
+      <li><b>Save the current tree.</b> <code>mvn dependency:tree -DoutputFile=tree-before.txt</code></li>
+      <li><b>Change one number.</b> With a BOM and a property, that is <code>&lt;selenium.version&gt;</code>. Change nothing else in the same commit.</li>
+      <li><b>Save the new tree and compare.</b> <code>mvn dependency:tree -DoutputFile=tree-after.txt</code>, then <code>diff tree-before.txt tree-after.txt</code>. Section 13.1 lists what to look for.</li>
+      <li><b>Check libraries that are built on Selenium.</b> Appium's <code>java-client</code>, axe-core's Selenium integration and your company framework all call Selenium. Each release of them supports a certain Selenium range. Check their notes too.</li>
+      <li><b>Compile everything.</b> <code>mvn test-compile</code> compiles main and test code. Fix every <code>cannot find symbol</code>.</li>
+      <li><b>Run a smoke suite locally, on every browser you support.</b> A smoke suite is a small set of tests that touch the main features.</li>
+      <li><b>Upgrade the Grid with the client.</b> If you run Selenium Grid (Chapter 15.2), use the same version on the Grid as in the tests.</li>
+      <li><b>Run the full suite in CI on the branch.</b> Compare the pass rate with the main branch. A new failure that appears only on the branch belongs to the upgrade.</li>
+      <li><b>Merge, and keep the way back short.</b> Because only one number changed, undoing it is one revert.</li>
+    </ol>
+    <h3>13.1 What to look for in the tree diff</h3>
+    <table>
+      <tr><th>Change in the diff</th><th>Why it matters</th><th>What to do</th></tr>
+      <tr><td>Selenium modules at two versions</td><td>Mixed modules, as in Run 4</td><td>Remove direct versions on Selenium modules. Use the BOM</td></tr>
+      <tr><td>Guava jumped by a major version</td><td>Other libraries that use Guava may call removed methods</td><td>Run their tests. Check their release notes</td></tr>
+      <tr><td>A library now "omitted for conflict" with a lower version</td><td>Selenium gets less than it asked for, as in Run 2</td><td>Pin the version Selenium asks for, or upgrade the library that asks for less</td></tr>
+      <tr><td>New libraries appeared</td><td>New transitive jars, for example for tracing</td><td>Usually fine. Check that logging still has one backend</td></tr>
+      <tr><td>A library disappeared</td><td>Your code may have used it transitively</td><td>Declare it directly if your code imports it</td></tr>
+    </table>
+    <p><b>Selenium modules at two versions.</b> This happens when someone wrote a version on one module. The BOM cannot override it. Remove the version.</p>
+    <p><b>Guava jumped.</b> Guava is used by many libraries. A major jump can remove methods that an older library calls. That is the <code>NoSuchMethodError</code> of Section 5, but with Guava.</p>
+    <p><b>A lower version now wins.</b> The new Selenium asks for more than some nearer library. Maven picks the nearer, older one. That is the silent downgrade of Run 2.</p>
+    <p><b>New libraries.</b> New releases sometimes add a dependency. Check that it does not bring a second logging backend.</p>
+    <p><b>A library disappeared.</b> If your code imported a class from a jar that only came transitively, the compile now fails. Declare that library yourself.</p>
+    <h3>13.2 Tools that tell you an upgrade exists</h3>
+    <ul>
+      <li><code>mvn versions:display-dependency-updates</code>, from the <code>versions-maven-plugin</code>, lists every dependency that has a newer release. It needs network access, so it was not run here.</li>
+      <li>Dependabot, built into GitHub, and Renovate, a separate tool, read your build files on a schedule. They open a pull request for each new version, and your CI runs the tests on it. Chapter 16.2 shows CI on GitHub.</li>
+    </ul>
+  </section>
+
+  <section><h2>14. Real situations at work</h2>
+    <h3>14.1 A new library breaks one test with NoSuchMethodError</h3>
+    <p>Someone adds a reporting or data library. The build passes. A day later one test fails with <code>NoSuchMethodError</code> in a class that nobody on the team wrote. This is Run 3. Work through it in this order.</p>
+    <ol>
+      <li>Take the class name from the error.</li>
+      <li>Find its jar. Run the test once with <code>-verbose:class</code>. Each loaded class prints one line, such as <code>[0.054s][info][class,load] com.acme.qa.strings.Names source: file:/.../acme-strings-2.0.jar</code>. In Maven, pass the flag with <code>-DargLine=-verbose:class</code>, which Surefire adds to the test JVM.</li>
+      <li>Run <code>mvn dependency:tree -Dverbose -Dincludes=</code> with that library's groupId and artifactId.</li>
+      <li>Find the line "omitted for conflict". It shows which library asked for the other version.</li>
+      <li>Upgrade the library that is behind. If there is no such release, keep the older version of the shared library, if your own code allows it.</li>
+    </ol>
+    <h3>14.2 Green in the IDE, red in CI</h3>
+    <p>IntelliJ IDEA and Eclipse read <code>pom.xml</code> and build their own classpath. If the IDE has not reloaded the pom after a change, it runs with old jars. CI runs plain Maven. So the two can differ.</p>
+    <ul>
+      <li>Reload the Maven project in the IDE after every pom change.</li>
+      <li>Before you push, run the same command CI runs, such as <code>mvn -q test</code>, in a terminal.</li>
+      <li>When in doubt, compare <code>mvn dependency:build-classpath</code> on both machines.</li>
+    </ul>
+    <h3>14.3 Appium and Selenium in one project</h3>
+    <p>Appium's Java client, <code>io.appium:java-client</code>, is built on Selenium. Each java-client release depends on specific Selenium modules. A project that also declares its own <code>selenium-java</code> version often ends up with mixed Selenium modules. The symptoms are <code>NoSuchMethodError</code> or <code>NoClassDefFoundError</code> inside <code>org.openqa.selenium</code> classes.</p>
+    <ul>
+      <li>Run <code>mvn dependency:tree -Dverbose -Dincludes=org.seleniumhq.selenium</code> and look for two versions.</li>
+      <li>Use the Selenium version that your java-client release was built with. Its release notes state it.</li>
+      <li>Upgrade java-client and Selenium together, never one alone.</li>
+    </ul>
+    <h3>14.4 A security scanner flags a library you never declared</h3>
+    <p>A scan reports a known security hole in a transitive jar. Fix it like this.</p>
+    <ol>
+      <li>Find who brings it, with <code>dependency:tree -Dincludes=</code>.</li>
+      <li>If a newer release of that parent library already uses the fixed version, upgrade the parent.</li>
+      <li>If not, pin the fixed version in <code>&lt;dependencyManagement&gt;</code>. Write a comment with the reason and the scan's ID.</li>
+      <li>Run the tests. A patch or minor jump is usually safe. A major jump needs the checks of Section 11.3.</li>
+      <li>Remove the pin when the parent library catches up.</li>
+    </ol>
+    <h3>14.5 Two logging backends</h3>
+    <p>SLF4J is a logging front end. It needs exactly one backend, such as Logback or Log4j 2 (Chapter 12.7). If two libraries bring two backends, SLF4J prints a warning at startup. The warning says the class path contains multiple SLF4J providers, lists them, and names the one it picked. Your log settings for the other backend are then ignored. Find the second backend in the tree and exclude it, as in Section 11.5.</p>
+    <h3>14.6 "It built yesterday and fails today, with no code change"</h3>
+    <p>Three things make a build change on its own.</p>
+    <ul>
+      <li>A version range, such as <code>[4.0,5.0)</code>, picked up a new release.</li>
+      <li>A <code>-SNAPSHOT</code> dependency was republished.</li>
+      <li>A plugin without a pinned version moved to a new release.</li>
+    </ul>
+    <p>Use exact versions, pin plugins in <code>&lt;pluginManagement&gt;</code>, and let CI save the output of <code>dependency:tree</code> with every build. Then "what changed?" is one <code>diff</code>.</p>
+    <h3>14.7 One machine resolves a different version</h3>
+    <p>A colleague's build picks a different jar, or fails to find one. Common causes are a different <code>settings.xml</code> that points to another company repository, and a broken file in <code>~/.m2/repository</code>.</p>
+    <ul>
+      <li>Compare <code>mvn dependency:tree</code> on both machines.</li>
+      <li>Delete the folder of that one library in <code>~/.m2/repository</code> and build again. Maven downloads it fresh.</li>
+      <li><code>mvn -U</code> forces Maven to check the repositories again for snapshots and for downloads that failed earlier.</li>
+    </ul>
+  </section>
+
+  <section><h2>15. Failures and error messages</h2>
+    <p>The first five messages below are real. They come from this chapter's program and from small runs on the same machine. Long repository details are shortened with <code>...</code>.</p>
+    <table>
+      <tr><th>Message</th><th>When</th><th>Cause</th><th>Fix</th></tr>
+      <tr><td><code>java.lang.NoSuchMethodError: 'java.lang.String com.acme.qa.strings.Names.slug(java.lang.String)'</code></td><td>Run time, when the call runs</td><td>A library was compiled against a version that had this method. The version on the classpath does not</td><td>Find the jar of the class, read the verbose tree, upgrade the library that is behind</td></tr>
+      <tr><td><code>java.lang.NoClassDefFoundError: com/acme/qa/strings/Names</code>, then <code>Caused by: java.lang.ClassNotFoundException: com.acme.qa.strings.Names</code></td><td>Run time, when the class is first used</td><td>The jar that holds the class is not on the classpath. Here <code>acme-report</code> ran without <code>acme-strings</code></td><td>Find the library that holds the class. Check for an exclusion that removed it. Add it back</td></tr>
+      <tr><td><code>error: method slug in class Names cannot be applied to given types;</code> with <code>required: String</code> and <code>found: String,char</code></td><td><code>mvn compile</code></td><td>Your own code was compiled against <code>acme-strings</code> 1.0 but calls the 2.0 method</td><td>Use the version your code was written for</td></tr>
+      <tr><td><code>'dependencies.dependency.version' for org.seleniumhq.selenium:selenium-java:jar is missing. @ line 26, column 17</code></td><td>Before the build starts, while Maven reads the pom</td><td>A dependency has no version, and no <code>&lt;dependencyManagement&gt;</code> or BOM supplies one</td><td>Import the BOM, or add the version</td></tr>
+      <tr><td><code>Non-resolvable import POM: The following artifacts could not be resolved: com.acme.qa:no-such-bom:pom:1.0 (absent): ...</code></td><td>While Maven reads the pom</td><td>The BOM in the import does not exist at that version, or the repository that holds it is not configured</td><td>Check the BOM's coordinates and version. Check <code>settings.xml</code> for the company repository</td></tr>
+      <tr><td><code>Could not resolve dependencies for project com.acme.qa:ui-tests:jar:1.0-SNAPSHOT</code></td><td>The first phase that needs the jars</td><td>A jar is in no configured repository. Typical causes are a typo in the coordinates, a version that was never published, a missing company repository, or offline mode</td><td>Check the coordinates on the repository's website. Check <code>settings.xml</code>. Remove <code>-o</code></td></tr>
+      <tr><td>Enforcer BUILD FAILURE naming a library and listing its paths</td><td><code>validate</code> phase</td><td>A rule from Section 11.6 is broken</td><td>Settle the conflict with an upgrade, a pin or a BOM</td></tr>
+      <tr><td>SLF4J warning about multiple providers</td><td>The first log call</td><td>Two logging backends on the classpath</td><td>Exclude one of them</td></tr>
+    </table>
+    <p><b>The missing-version message names the line.</b> <code>@ line 26, column 17</code> points at the <code>&lt;dependency&gt;</code> in your pom. When the import itself fails, Maven also prints one "version is missing" line for every dependency that relied on the BOM. The first line is the real cause. The others follow from it.</p>
+    <p><b>NoClassDefFoundError writes the class with slashes.</b> <code>com/acme/qa/strings/Names</code> is the same class as <code>com.acme.qa.strings.Names</code>. Java uses slashes inside class files.</p>
+    <p><b>The stack trace names the caller, not the jar.</b> Both run-time errors point at <code>ReportNames.java:18</code>, the line that made the call. The broken part is the <i>other</i> jar. That is why the steps in Section 11 start by finding the jar of the named class.</p>
+  </section>
+
+  <section><h2>16. Dependency management in a framework</h2>
+    <p>A company with many test projects usually keeps versions in one place. The common setup has three parts.</p>
+    <ol>
+      <li>A <b>company BOM</b> that imports the BOMs of the big families and pins the rest.</li>
+      <li>A <b>framework library</b>, the shared test code of Chapter 13.4. It imports the company BOM and depends on Selenium.</li>
+      <li><b>Test projects</b> that import the same company BOM and depend on the framework without versions.</li>
+    </ol>
+<pre><code>&lt;!-- company-test-bom/pom.xml --&gt;
+&lt;project&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+  &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+  &lt;artifactId&gt;company-test-bom&lt;/artifactId&gt;
+  &lt;version&gt;2026.12.0&lt;/version&gt;
+  &lt;packaging&gt;pom&lt;/packaging&gt;
+
+  &lt;properties&gt;
+    &lt;selenium.version&gt;4.52.0&lt;/selenium.version&gt;
+    &lt;jackson.version&gt;2.18.2&lt;/jackson.version&gt;
+  &lt;/properties&gt;
+
+  &lt;dependencyManagement&gt;
+    &lt;dependencies&gt;
+      &lt;!-- Families: import their BOMs --&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+        &lt;artifactId&gt;selenium-bom&lt;/artifactId&gt;
+        &lt;version&gt;${selenium.version}&lt;/version&gt;
+        &lt;type&gt;pom&lt;/type&gt;
+        &lt;scope&gt;import&lt;/scope&gt;
+      &lt;/dependency&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;com.fasterxml.jackson&lt;/groupId&gt;
+        &lt;artifactId&gt;jackson-bom&lt;/artifactId&gt;
+        &lt;version&gt;${jackson.version}&lt;/version&gt;
+        &lt;type&gt;pom&lt;/type&gt;
+        &lt;scope&gt;import&lt;/scope&gt;
+      &lt;/dependency&gt;
+
+      &lt;!-- Single libraries: pin them --&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;org.testng&lt;/groupId&gt;
+        &lt;artifactId&gt;testng&lt;/artifactId&gt;
+        &lt;version&gt;7.10.2&lt;/version&gt;
+      &lt;/dependency&gt;
+      &lt;!-- Pinned because selenium-bom does not manage Guava, and old libraries ask for less --&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;com.google.guava&lt;/groupId&gt;
+        &lt;artifactId&gt;guava&lt;/artifactId&gt;
+        &lt;version&gt;33.7.2-jre&lt;/version&gt;
+      &lt;/dependency&gt;
+
+      &lt;!-- Our own framework, released together with this BOM --&gt;
+      &lt;dependency&gt;
+        &lt;groupId&gt;com.acme.qa&lt;/groupId&gt;
+        &lt;artifactId&gt;acme-test-framework&lt;/artifactId&gt;
+        &lt;version&gt;5.3.0&lt;/version&gt;
+      &lt;/dependency&gt;
+    &lt;/dependencies&gt;
+  &lt;/dependencyManagement&gt;
+&lt;/project&gt;</code></pre>
+    <p><b>Selenium BOM and Guava.</b> <code>selenium-bom</code> manages only Selenium's own modules. It does not pin Guava or other libraries that Selenium uses. So a company BOM often pins Guava itself.</p>
+    <p><b>A date as the BOM version.</b> <code>2026.12.0</code> is a common style for a company BOM. It tells readers at once how old the list is.</p>
+    <p><b>Scope in the framework and in the tests.</b> The framework library declares Selenium with the default <code>compile</code> scope. Its classes take and return <code>WebDriver</code>, so every user needs Selenium too. A test project declares the framework and TestNG with <code>&lt;scope&gt;test&lt;/scope&gt;</code>, because only its test code uses them.</p>
+    <p><b>Checks that run on every build.</b></p>
+    <ul>
+      <li>The Enforcer rules of Section 11.6 run in the framework's build and in each test project.</li>
+      <li>CI saves the output of <code>mvn dependency:tree</code> as a build artifact, so any two builds can be compared.</li>
+      <li>Dependabot or Renovate opens a pull request for each new release. The company BOM moves first. The test projects follow by changing one BOM version.</li>
+    </ul>
+    <p><b>Keep pins visible.</b> Every pin in the company BOM has a comment that says why it exists and when to remove it. Someone reviews the list at every Selenium upgrade.</p>
+  </section>
+
+  <section><h2>17. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Assuming Maven picks the highest version</td><td>An older, nearer version wins, and Selenium runs on an older Guava than it needs</td><td>Read the tree with <code>-Dverbose</code>. Pin, or use a BOM</td></tr>
+      <tr><td>A version on one Selenium module, such as <code>selenium-support</code></td><td>Mixed Selenium modules, and often an older Guava as well</td><td>Import <code>selenium-bom</code> and remove versions from Selenium modules</td></tr>
+      <tr><td>Putting the BOM import in <code>&lt;dependencies&gt;</code> instead of <code>&lt;dependencyManagement&gt;</code></td><td>Maven warns <code>'dependencies.dependency.scope' for ... must be one of [provided, compile, runtime, test, system] but is 'import'</code>. No versions are managed, so every dependency without a version fails</td><td>Put it inside <code>&lt;dependencyManagement&gt;&lt;dependencies&gt;</code></td></tr>
+      <tr><td>Pinning a major version that another library was not built for</td><td>The <code>NoSuchMethodError</code> moves to the other library</td><td>Upgrade the library that is behind</td></tr>
+      <tr><td>Using an exclusion to "choose" a version</td><td>It works until the other branch stops bringing the jar. Then <code>NoClassDefFoundError</code></td><td>Pin the version instead</td></tr>
+      <tr><td>Using classes from a jar that comes only transitively</td><td>An upgrade removes the jar and your code stops compiling</td><td>Declare every library your code imports</td></tr>
+      <tr><td>Catching <code>Exception</code> and expecting to see <code>NoSuchMethodError</code></td><td>The error passes through the catch block</td><td>Let it fail the test, and read the class name</td></tr>
+      <tr><td>Upgrading Selenium and five other libraries in one commit</td><td>When something breaks, nobody knows which change did it</td><td>One upgrade per commit, with a tree diff</td></tr>
+      <tr><td>Version ranges or other people's snapshots</td><td>The same commit builds differently on different days</td><td>Exact versions only</td></tr>
+      <tr><td>Plugins without versions</td><td>A new plugin release changes the build without a code change</td><td>Pin plugins in <code>&lt;pluginManagement&gt;</code></td></tr>
+      <tr><td>Pins without comments</td><td>Nobody dares to remove them, and they hold back later upgrades</td><td>Write the reason and the removal condition next to every pin</td></tr>
+      <tr><td>Upgrading the Selenium client but not the Grid</td><td>Client and Grid at different versions, with confusing session errors</td><td>Upgrade both together</td></tr>
+      <tr><td>Trusting the IDE's classpath</td><td>Green in the IDE, red in CI</td><td>Reload the project and run the CI command in a terminal</td></tr>
+    </table>
+  </section>
+
+  <section><h2>18. Rules to remember</h2>
+    <ol>
+      <li>A running Java program has exactly one version of each class, so Maven keeps exactly one version of each library.</li>
+      <li>Maven keeps the nearest version, and the first declared one on a tie. It does not keep the highest. Gradle keeps the highest.</li>
+      <li>A version conflict usually shows up at run time, as <code>NoSuchMethodError</code> or <code>NoClassDefFoundError</code>, after a build that passed.</li>
+      <li><code>mvn dependency:tree -Dverbose -Dincludes=...</code> is the first tool for every version question. "omitted for conflict" is the line to read.</li>
+      <li>Import <code>selenium-bom</code> and write no versions on Selenium modules. One property then moves all of Selenium.</li>
+      <li>Use <code>&lt;dependencyManagement&gt;</code> to pin a transitive version, and write next to it why and until when.</li>
+      <li>Use exclusions to remove a jar you must not have, not to choose a version.</li>
+      <li>When two libraries need incompatible versions, upgrade the one that is behind. No pin can add a missing method.</li>
+      <li>Let the build fail on conflicts with the Enforcer rules, and still run the tests, because no rule proves compatibility.</li>
+      <li>Upgrade Selenium alone, one number at a time, with a tree diff, a smoke run on every browser and a full CI run on a branch.</li>
+    </ol>
+  </section>
+
+  <section><h2>19. Interview questions</h2>
+    <p><b>Q1. What is a transitive dependency?</b><br>It is a library that your project gets because one of your direct dependencies needs it. You never wrote it in your pom. <code>selenium-java</code> brings 17 more Selenium modules, plus Guava, OpenTelemetry and others.</p>
+    <p><b>Q2. Two libraries need different versions of Guava. Which one does Maven use?</b><br>The nearest one in the tree, the one with the fewest levels between it and my project. On a tie, the one whose path I declared first. Maven does not pick the highest version, so an old library at depth 2 can downgrade Selenium's Guava at depth 3.</p>
+    <p><b>Q3. How does Gradle choose instead?</b><br>It picks the highest requested version by default. That prevents silent downgrades, but it does not prevent a breaking change in the higher version.</p>
+    <p><b>Q4. What does NoSuchMethodError mean, and why does it not appear at compile time?</b><br>A compiled class calls a method signature that the class on the classpath does not have. The calling class is usually inside another library, which was compiled long ago against a different version. My compiler never rechecks it, so the build passes and the error appears when that line runs.</p>
+    <p><b>Q5. How do you find the cause of a NoSuchMethodError?</b><br>I take the class name from the message and find which jar it was loaded from, with <code>-verbose:class</code> or the IDE. Then I run <code>mvn dependency:tree -Dverbose -Dincludes=</code> for that library. The "omitted for conflict" lines show who asked for which version and which one won.</p>
+    <p><b>Q6. What is a BOM, and how do you use selenium-bom?</b><br>A BOM is a pom with only a <code>&lt;dependencyManagement&gt;</code> list of versions that work together. I import <code>selenium-bom</code> in my <code>&lt;dependencyManagement&gt;</code> with <code>&lt;type&gt;pom&lt;/type&gt;</code> and <code>&lt;scope&gt;import&lt;/scope&gt;</code>. Then I write Selenium dependencies without versions, and all modules share one version.</p>
+    <p><b>Q7. What is the difference between dependencies and dependencyManagement?</b><br><code>&lt;dependencies&gt;</code> adds jars to the project. <code>&lt;dependencyManagement&gt;</code> adds no jar. It only sets the version for direct dependencies written without one, and for the same library anywhere deeper in the tree.</p>
+    <p><b>Q8. When do you use an exclusion, and when a pin?</b><br>An exclusion removes a jar from one branch, for example a second logging backend. A pin chooses the version everywhere. If I want a different version, I pin. An exclusion that only "chooses" a version breaks when the other branch stops bringing the jar.</p>
+    <p><b>Q9. You added selenium-bom, but dependency:tree still shows selenium-support 4.13.0. Why?</b><br>The pom still has an explicit <code>&lt;version&gt;4.13.0&lt;/version&gt;</code> on <code>selenium-support</code>. A version on the dependency itself beats the BOM. I remove it.</p>
+    <p><b>Q10. What do "omitted for duplicate", "omitted for conflict" and "version managed from" mean in a verbose tree?</b><br>Duplicate means the same version was already included, which is harmless. Conflict means this path asked for a different version and lost to the one named. Version managed from means <code>&lt;dependencyManagement&gt;</code> replaced the requested version.</p>
+    <p><b>Q11. What do the Enforcer rules dependencyConvergence and requireUpperBoundDeps check?</b><br><code>dependencyConvergence</code> fails if any library is requested at two different versions. <code>requireUpperBoundDeps</code> fails if the chosen version is lower than some requested version. Neither proves that two versions are compatible, so the tests still have to run.</p>
+    <p><b>Q12. What is a Gradle version catalog?</b><br>It is the file <code>gradle/libs.versions.toml</code>. It names versions in <code>[versions]</code>, libraries in <code>[libraries]</code> and groups in <code>[bundles]</code>. The build file uses generated names such as <code>libs.selenium.java</code>, and a BOM is added with <code>platform(libs.selenium.bom)</code>.</p>
+    <p><b>Q13. How do you upgrade Selenium safely?</b><br>I read the release notes and fix deprecation warnings on the old version first. I save the dependency tree, change only the Selenium version property, and diff the new tree. Then I compile, run a smoke suite on every browser, upgrade the Grid to match, and run the full suite in CI on a branch. The change is one property, so a rollback is one revert.</p>
+    <p><b>Q14. After a Selenium upgrade, one test fails with NoSuchMethodError inside a reporting library. What do you do?</b><br>The new Selenium most likely brought a newer shared library, such as Guava, and the reporting library calls a method that was removed. I confirm it with the verbose tree. Then I upgrade the reporting library to a release built against that version. If none exists yet, I keep Selenium back, or pin the shared library to a version both can use, and I check that with the tests.</p>
+    <p><b>Q15. Tests pass in IntelliJ but fail in CI with NoClassDefFoundError. What could it be?</b><br>The IDE classpath and the Maven classpath differ. The IDE may not have reloaded the pom, or the code uses a class from a jar that comes only transitively and CI resolved a different tree. I reload the project, run the CI command locally, and compare <code>dependency:build-classpath</code>.</p>
+    <p><b>Q16. A security scan flags a transitive jar. How do you fix it?</b><br>I find who brings it with <code>dependency:tree -Dincludes=</code>. If a newer parent release uses a fixed version, I upgrade the parent. Otherwise I pin the fixed version in <code>&lt;dependencyManagement&gt;</code> with a comment, run the tests, and remove the pin when the parent catches up.</p>
+    <p><b>Q17. Your project uses Appium java-client and selenium-java. What can go wrong?</b><br>java-client depends on specific Selenium modules. My own <code>selenium-java</code> version can win for some modules and lose for others, which gives mixed Selenium modules and errors inside <code>org.openqa.selenium</code>. I use the Selenium version that the java-client release was built with, and upgrade both together.</p>
+    <p><b>Q18. Why should a test framework library not shade Selenium?</b><br>Users then cannot upgrade Selenium on their own, and every Selenium fix needs a new framework release. Shading also renames packages, which makes stack traces harder to read. A framework should depend on Selenium normally and publish a BOM that lists the versions it was tested with.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

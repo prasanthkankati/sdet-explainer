@@ -114,6 +114,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.35** | 2026-12-09 | Selenium 13.3 Published | 13.3 Git for Automation written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-git-for-automation.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.36** | 2026-12-09 | Selenium 13.4 Published | 13.4 Framework as a Library written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-framework-as-library.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.37** | 2026-12-09 | Selenium 14.3 Published | 14.3 Running Tests — All Entry Points written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-running-tests-entry-points.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.38** | 2026-12-09 | Selenium 14.4 Published | 14.4 Dependency Management written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-dependency-management.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
