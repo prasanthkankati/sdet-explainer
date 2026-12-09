@@ -109,6 +109,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.30** | 2026-12-09 | Selenium 12.6 Published | 12.6 Utilities Layer written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-utilities-listeners.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.31** | 2026-12-09 | Selenium 12.7 Published | 12.7 Logging written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-framework-logging.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.32** | 2026-12-09 | Selenium 12.8 Published | 12.8 Reporting — All Ways written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-reporting.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.33** | 2026-12-09 | Selenium 13.1 Published | 13.1 Clean Framework Code written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-clean-framework-code.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

@@ -1280,10 +1280,11 @@ const TOPICS = [
     section: "S13. Code Quality & Collaboration",
     order: 1,
     title: "13.1 Clean Framework Code: Naming, SOLID in Page Objects, DRY vs Readability, Lombok, Immutability, Exception Policy",
-    file: "",
+    file: "selenium-clean-framework-code.html",
     summary: "Writing automation code a developer would approve in review.",
     keywords: "clean code, solid, single responsibility, lombok, immutability, exception handling policy, naming conventions",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
