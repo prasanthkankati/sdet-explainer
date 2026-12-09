@@ -111,6 +111,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.32** | 2026-12-09 | Selenium 12.8 Published | 12.8 Reporting — All Ways written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-reporting.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.33** | 2026-12-09 | Selenium 13.1 Published | 13.1 Clean Framework Code written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-clean-framework-code.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.34** | 2026-12-09 | Selenium 13.2 Published | 13.2 Static Analysis & Formatting written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-static-analysis.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.35** | 2026-12-09 | Selenium 13.3 Published | 13.3 Git for Automation written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-git-for-automation.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

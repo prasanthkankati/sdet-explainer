@@ -1302,10 +1302,11 @@ const TOPICS = [
     section: "S13. Code Quality & Collaboration",
     order: 3,
     title: "13.3 Git for Automation: Repo Layout, .gitignore, Branching, PR Checklist, Conventional Commits, Tags",
-    file: "",
+    file: "selenium-git-for-automation.html",
     summary: "Daily Git workflow for a test framework team, trunk-based vs GitFlow, what never gets committed.",
     keywords: "git, gitignore, branching strategy, pull request, conventional commits, tags, trunk based",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
