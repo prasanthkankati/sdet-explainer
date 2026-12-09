@@ -1236,10 +1236,11 @@ const TOPICS = [
     section: "S12. Framework Design",
     order: 5,
     title: "12.5 Test Data — All Ways: @DataProvider, CSV, Excel (POI), JSON (Jackson/Gson), DB (JDBC), Faker, Builders, Data Lifecycle",
-    file: "",
+    file: "selenium-test-data.html",
     summary: "Reading data from each source with runnable code, builders and Object Mother, creating and cleaning data per test.",
     keywords: "test data, dataprovider, csv, apache poi, excel, jackson, gson, jdbc, faker, builder pattern, object mother",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",

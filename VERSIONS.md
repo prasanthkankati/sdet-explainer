@@ -104,6 +104,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.25** | 2026-12-09 | Selenium 11.3 Published | 11.3 Best & Worst Practices written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-best-worst-practices.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.26** | 2026-12-09 | Selenium 11.1 Published | 11.1 Selenium Exceptions Map written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-exceptions-map.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.27** | 2026-12-09 | Selenium 12.4 Published | 12.4 Configuration — All Ways written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-framework-configuration.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.28** | 2026-12-09 | Selenium 12.5 Published | 12.5 Test Data — All Ways written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-test-data.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
