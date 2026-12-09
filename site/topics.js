@@ -1269,10 +1269,11 @@ const TOPICS = [
     section: "S12. Framework Design",
     order: 8,
     title: "12.8 Reporting — All Ways: ExtentReports, Allure, TestNG Default, ReportPortal; Screenshot-on-Failure Wiring",
-    file: "",
+    file: "selenium-reporting.html",
     summary: "Setting up each reporter, steps and attachments, history trends, and the listener that attaches screenshots and logs on failure.",
     keywords: "extentreports, allure, allure annotations, testng reports, reportportal, screenshot on failure",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",

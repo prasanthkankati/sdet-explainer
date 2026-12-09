@@ -1,0 +1,1878 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 12.8: Reporting, All Ways: ExtentReports, Allure, TestNG Default, ReportPortal; Screenshot-on-Failure Wiring</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>12.8 Reporting, All Ways: ExtentReports, Allure, TestNG Default, ReportPortal; Screenshot-on-Failure Wiring</h1>
+
+  <section><h2>1. Reporting in one minute</h2>
+    <p class="def">A test run ends with a list of results. A <b>test report</b> is a file or a web page that shows those results to people. It says which tests passed, which failed, and why. For a failed test, it also shows proof of what the browser looked like at that moment.</p>
+    <p>Four words appear in every part of this chapter.</p>
+    <ul>
+      <li>A <b>status</b> is the ending of one test. The usual statuses are passed, failed and skipped.</li>
+      <li>A <b>step</b> is one line that says what the test did, such as "Click Login". Steps let a reader follow the test without reading its code.</li>
+      <li>An <b>attachment</b> is a file joined to one test in the report, such as a screenshot or the page's HTML.</li>
+      <li>A <b>reporter</b> is the library that writes the report. This chapter covers four of them.</li>
+    </ul>
+    <p>These are the four reporters.</p>
+    <ul>
+      <li><b>TestNG default reports.</b> TestNG writes them on its own after every run. You add nothing.</li>
+      <li><b>ExtentReports.</b> A Java library that writes one HTML file. Your own code tells it what to show.</li>
+      <li><b>Allure.</b> A listener writes small JSON files during the run. A separate command-line tool turns them into an HTML site.</li>
+      <li><b>ReportPortal.</b> A server with a database. Tests send their results to it while they run, and people open it in a browser.</li>
+    </ul>
+    <p>The most useful thing a report can show is a <b>screenshot on failure</b>. A small class called a <b>listener</b> does this. TestNG calls the listener when a test fails. The listener takes a screenshot and attaches it to that test in the report.</p>
+    <p>One timing rule decides whether this works. The screenshot must be taken while the browser is still open. Section 3 explains the order of events, and the program in Section 6 proves it.</p>
+  </section>
+
+  <section><h2>2. What a report is made of</h2>
+    <p>Every reporter is built from the same parts. Learn them once, and each tool becomes easy to read.</p>
+    <p><b>The run.</b> A run is one execution of a suite, for example one <code>mvn test</code>. A report usually describes one run. ReportPortal calls a run a <b>launch</b>.</p>
+    <p><b>The test result.</b> Each test method that TestNG runs produces one result. A result holds the test's name, its status, its start and end time, and the exception if it failed.</p>
+    <p><b>The status.</b> TestNG knows three main statuses.</p>
+    <ul>
+      <li><b>Passed</b> means the method finished without throwing.</li>
+      <li><b>Failed</b> means the method threw any exception. An assertion that does not hold throws <code>AssertionError</code>. A missing element throws <code>NoSuchElementException</code>. TestNG calls both of them "failed".</li>
+      <li><b>Skipped</b> means the method did not run. This happens when a test it depends on failed, when a setup method failed, or when the code throws <code>SkipException</code>.</li>
+    </ul>
+    <p>Allure splits "failed" into two statuses. This helps you sort failures quickly.</p>
+    <ul>
+      <li><b>Failed</b> in Allure means the test threw an <code>AssertionError</code>. The test ran to its check, and the check did not hold. Often this is a real bug in the application.</li>
+      <li><b>Broken</b> in Allure means the test threw any other exception. The test could not even reach its check. Often this is a problem in the test, the locator or the environment.</li>
+    </ul>
+    <p><b>The step.</b> A step is a line of text inside one test, in the order the test did things. A good step log can be read as a manual test case. For example: "Type user name", "Type a wrong password", "Click Login".</p>
+    <p><b>The attachment.</b> An attachment is any file joined to one test. For UI tests, three attachments explain most failures.</p>
+    <ul>
+      <li>A <b>screenshot</b> shows what the user would have seen.</li>
+      <li>The <b>page source</b> is the HTML of the page at that moment. You can search it for your locator.</li>
+      <li>A <b>log</b> is the text the test wrote while it ran, such as its steps.</li>
+    </ul>
+    <p>Together these files are called the <b>evidence</b> of a failure.</p>
+    <p><b>Metadata.</b> This is extra information about the run or the test. Examples are the browser name, the environment, the build number, the author, or the feature that the test covers. Reports use it for filters and charts.</p>
+    <p><b>History and trends.</b> A single report shows one run. A <b>history</b> joins the results of many runs. A <b>trend</b> is a chart drawn from the history, such as "pass rate over the last 20 builds". History also shows a <b>flaky</b> test, which is a test that passes and fails on the same code. Section 11 explains which reporters keep history and how.</p>
+  </section>
+
+  <section><h2>3. How reporters learn what happened: TestNG listeners</h2>
+    <p><b>What a listener is.</b> A listener is a class that TestNG calls when something happens in the run. TestNG defines the events as Java interfaces. You write a class that implements an interface, and TestNG calls its methods at the right moments.</p>
+    <p>A Java <b>interface</b> is a list of methods. A class that <b>implements</b> it provides the code for those methods. In TestNG 7, the listener methods are <b>default methods</b>. A default method already has empty code in the interface. So you only write the methods you need, and you can skip the rest. Chapter 5.1 of the TestNG track, Listeners Architecture, covers listeners in general.</p>
+    <p>Four listener interfaces matter for reports.</p>
+    <ul>
+      <li><code>ITestListener</code> has one method per test event. <code>onTestStart</code>, <code>onTestSuccess</code>, <code>onTestFailure</code> and <code>onTestSkipped</code> run once per test. They get an <code>ITestResult</code>. That is TestNG's object for one result. It holds the name, the status, the exception and the times. <code>ITestListener</code> also has <code>onStart</code> and <code>onFinish</code>. They run once per <code>&lt;test&gt;</code> block of the suite file, and they get an <code>ITestContext</code>, which describes that block.</li>
+      <li><code>ISuiteListener</code> has its own <code>onStart</code> and <code>onFinish</code>. They run once per suite, around all of its <code>&lt;test&gt;</code> blocks. They get an <code>ISuite</code>, TestNG's object for the whole suite. The program creates and writes the Extent report here, because a suite can hold several <code>&lt;test&gt;</code> blocks.</li>
+      <li><code>IInvokedMethodListener</code> has <code>beforeInvocation</code> and <code>afterInvocation</code>. TestNG calls them around <b>every</b> method it runs. That includes test methods and setup methods such as <code>@BeforeMethod</code>. <code>afterInvocation</code> runs right after the method returns or throws. At that moment the result already has its status.</li>
+      <li><code>IReporter</code> has one method, <code>generateReport</code>. TestNG calls it once, after all suites have finished. It receives every result of the run. TestNG's own default reports are written by classes that implement this interface.</li>
+    </ul>
+    <p><b>How TestNG finds a listener.</b> There are four ways.</p>
+    <ol>
+      <li>In the suite file, inside a <code>&lt;listeners&gt;</code> tag. The program does this.</li>
+      <li>On a test class, with the annotation <code>@Listeners(MyListener.class)</code>.</li>
+      <li>On the command line or in Maven, with the <code>listener</code> property.</li>
+      <li>Through Java's <b>ServiceLoader</b>. A library puts a small text file inside its jar, at <code>META-INF/services/org.testng.ITestNGListener</code>. The file holds the listener's class name. TestNG reads these files at start and registers each listener on its own. This is how Allure's listener, <code>AllureTestNg</code>, is switched on. You only add the dependency.</li>
+    </ol>
+    <p><b>The order of events for one failing test.</b> This order decides where you take the screenshot. These are the steps in TestNG 7.10.2.</p>
+    <ol>
+      <li><code>@BeforeMethod</code> runs. In the program it opens Chrome. TestNG also calls <code>beforeInvocation</code> before it and <code>afterInvocation</code> after it, because a setup method is a method too.</li>
+      <li><code>onTestStart</code> runs.</li>
+      <li>The test method runs and throws.</li>
+      <li><code>afterInvocation</code> runs for the test method. The browser is still open.</li>
+      <li><code>onTestFailure</code> runs. The browser is still open here too.</li>
+      <li><code>@AfterMethod</code> runs. In the program it closes Chrome.</li>
+    </ol>
+    <p>The program prints steps 1, 2, 4, 5 and 6 for each test. Step 3 is the test's own code. Section 7.12 walks through those lines.</p>
+    <p>Note the order of steps 1 and 2. Many tutorials say that <code>onTestStart</code> runs before <code>@BeforeMethod</code>. In TestNG 7.10.2 it runs after it, and the output proves it. This has one practical effect. While <code>@BeforeMethod</code> runs, your listener has not yet created a report entry for the test.</p>
+    <p>So a screenshot taken in step 4 or step 5 works. A screenshot taken after step 6 fails, because the browser is gone. The program takes it in step 4. Section 10.2 explains why step 4 is safer than step 5 when Allure is also in the project.</p>
+  </section>
+
+  <section><h2>4. The four reporters, and the words they use</h2>
+    <p>Each reporter uses a few file formats and tools. Here is what each word means.</p>
+    <ul>
+      <li><b>HTML</b> is the language of web pages. An HTML report opens in any browser.</li>
+      <li><b>XML</b> is a text format that stores data in tags, such as <code>&lt;test name="x"&gt;</code>. Programs read it easily. CI tools read XML results to draw their own pass and fail tables.</li>
+      <li><b>JSON</b> is a text format for data in curly braces, such as <code>{"name": "login", "status": "passed"}</code>.</li>
+      <li><b>CI</b> means continuous integration. It is a server, such as Jenkins or GitHub Actions, that runs your tests on every change (Chapter 16.1).</li>
+      <li>A <b>CLI</b> is a command-line interface. It is a program you run by typing a command in a terminal.</li>
+      <li>An <b>artifact</b> is a file that a CI job keeps after it finishes, such as a report folder, so that people can download it later.</li>
+    </ul>
+    <p><b>TestNG default reports.</b> TestNG writes them into its output folder after every run. They include an HTML page, a one-file HTML page made for email, an XML file with every result, and JUnit-style XML files. <b>JUnit XML</b> is a result format that started with the JUnit tool. Almost every CI server reads it. The default reports have no screenshots, unless you add HTML to them yourself.</p>
+    <p><b>ExtentReports.</b> It is a Java library, not a TestNG listener. It does nothing on its own. Your code creates the report, creates one entry per test, logs steps and statuses on it, and finally calls <code>flush()</code>. <code>flush()</code> writes the HTML file. Because your code does everything, you decide exactly what the report shows. The HTML writer in version 5 is called <b>Spark</b>.</p>
+    <p><b>Allure.</b> It has two parts that run at different times.</p>
+    <ol>
+      <li>During the run, the <code>allure-testng</code> listener writes one JSON file per test into a results folder. It also writes container files and attachment files.</li>
+      <li>After the run, the <b>Allure CLI</b> reads that folder and builds an HTML site. The command is <code>allure generate</code> or <code>allure serve</code>.</li>
+    </ol>
+    <p>The results folder is plain data. The HTML site is made from it later. This split lets a CI server keep the small results and build the site in a separate job.</p>
+    <p><b>ReportPortal.</b> It is a web application with its own server and database. An <b>agent</b> is a listener that sends each result to the server over the network, while the tests run. The server stores every launch, so it keeps history on its own. It can also group failures by cause and learn from earlier decisions, which its documentation calls auto-analysis. It needs a running server, so the program in this chapter does not run it.</p>
+  </section>
+
+  <section><h2>5. Screenshots: bytes, base64 and files</h2>
+    <p>Selenium takes a screenshot through the <code>TakesScreenshot</code> interface. <code>ChromeDriver</code> and every other driver implement it. Its one method is <code>getScreenshotAs(OutputType)</code>. Chapter 6.6 covers screenshots in full. Here is what reporting needs.</p>
+    <p>The screenshot can come back in three forms. You choose the form with <code>OutputType</code>.</p>
+    <ul>
+      <li><code>OutputType.BYTES</code> returns a <code>byte[]</code>. A <code>byte[]</code> is an array of raw bytes. Here those bytes are a PNG image file, kept in memory.</li>
+      <li><code>OutputType.BASE64</code> returns a <code>String</code>. <b>Base64</b> is a way to write any bytes using only letters, digits, <code>+</code> and <code>/</code>. The result is about one third larger than the bytes. Its purpose is to put binary data where only text is allowed, such as inside an HTML file.</li>
+      <li><code>OutputType.FILE</code> returns a <code>File</code> in a temporary folder. You must copy it to a folder of your own, because the temporary file can be deleted.</li>
+    </ul>
+    <p><b>On the wire.</b> Selenium sends <code>GET /session/{sessionId}/screenshot</code> to the driver. The driver answers with the image as a base64 string. Selenium turns it into the form you asked for. So every screenshot is one message to the browser, and it fails if the session has already ended.</p>
+    <p><b>Putting a screenshot into a report.</b> There are two ways.</p>
+    <ul>
+      <li><b>Embed it.</b> Write the base64 text into the HTML, as <code>&lt;img src="data:image/png;base64,iVBOR..."&gt;</code>. The text <code>data:image/png;base64,</code> tells the browser that the image data follows inline. The report is one file, and nothing can go missing. The cost is size. A report with 200 failed tests and their screenshots can be tens of megabytes.</li>
+      <li><b>Link it.</b> Save the PNG to a folder next to the report, and write only its path into the HTML. The HTML stays small. The cost is that the folder must travel with the report. A path that starts with your own disk, such as <code>C:\work\shots\a.png</code>, breaks on every other machine. Always use a path relative to the report file, such as <code>shots/a.png</code>.</li>
+    </ul>
+    <p>Allure does neither of these inside HTML. It writes each attachment as its own file in the results folder, and the generated site links to it.</p>
+  </section>
+
+  <section><h2>6. A complete program</h2>
+    <p>The program is a small Maven project. It runs five tests against a login page and writes every report this chapter talks about. Then it opens those reports and prints what is inside them.</p>
+    <p>What it needs to run.</p>
+    <ul>
+      <li>Java 17 or newer, and Chrome.</li>
+      <li>Internet on the first build only. Maven downloads the libraries into your local Maven folder. Selenium Manager, the tool inside Selenium 4 that finds a matching chromedriver, downloads chromedriver if it is not already on the machine. After that first run, the program runs with no internet and no server.</li>
+      <li>The tests open a page that the program writes to a local file. They need no website.</li>
+    </ul>
+    <p>One thing still needs internet. The Extent HTML page loads its styles from the internet when you open it, so offline it opens without styling. Section 8 shows the setting that fixes this.</p>
+    <p>The five tests are built so that each one ends differently.</p>
+    <ul>
+      <li><code>loginPageShowsHeading</code> passes.</li>
+      <li><code>wrongPasswordShowsError</code> fails on an assertion. The page shows a different error text from the one the test expects.</li>
+      <li><code>forgotPasswordLinkExists</code> fails with an exception. The link it looks for does not exist.</li>
+      <li><code>lockedUserSeesMessage</code> is skipped. It depends on <code>wrongPasswordShowsError</code>, which failed.</li>
+      <li><code>accountPageShowsUserName</code>, in a second class, is skipped too, for a different reason. Its own <code>@BeforeMethod</code> fails, so the test never runs. This is the "login in setup is broken" case that hides failures in real suites.</li>
+    </ul>
+    <p>These are the files of the project.</p>
+<pre><code>reporting-demo/
+ &#9500;&#9472; pom.xml                          the Maven build file
+ &#9492;&#9472; src/test/
+      &#9500;&#9472; resources/
+      &#9474;    &#9500;&#9472; testng.xml               the suite: which tests, which listener
+      &#9474;    &#9492;&#9472; allure.properties        where Allure writes its results
+      &#9492;&#9472; java/reporting/
+           &#9500;&#9472; DriverManager.java       one browser per thread
+           &#9500;&#9472; ExtentManager.java       the Extent report and the current Extent test
+           &#9500;&#9472; Report.java              Report.step(): one step, both reports
+           &#9500;&#9472; ReportListener.java      TestNG events to reports, evidence on failure
+           &#9500;&#9472; BaseTest.java            open and close the browser
+           &#9500;&#9472; LoginTest.java           four tests, four endings
+           &#9500;&#9472; AccountTest.java         a test whose setup method fails
+           &#9492;&#9472; ReportsDemo.java         runs the suite and reads the reports</code></pre>
+    <h3>pom.xml</h3>
+    <p>The build file declares Selenium, TestNG, ExtentReports, Allure for TestNG and Jackson. It tells Surefire, the Maven plugin that runs tests, to use <code>testng.xml</code>. It also sets up the Exec plugin, which runs a <code>main</code> method. Section 7.2 explains every part.</p>
+<pre data-file="pom.xml"><code class="xml">&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!--
+  Maven build file for the reporting demo (Chapter 12.8).
+  It declares the libraries the chapter uses and tells Surefire
+  (the Maven plugin that runs tests) which TestNG suite file to run.
+--&gt;
+&lt;project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+  &lt;groupId&gt;demo&lt;/groupId&gt;
+  &lt;artifactId&gt;reporting-demo&lt;/artifactId&gt;
+  &lt;version&gt;1.0&lt;/version&gt;
+
+  &lt;properties&gt;
+    &lt;maven.compiler.release&gt;17&lt;/maven.compiler.release&gt;
+    &lt;project.build.sourceEncoding&gt;UTF-8&lt;/project.build.sourceEncoding&gt;
+    &lt;aspectj.version&gt;1.9.22.1&lt;/aspectj.version&gt;
+  &lt;/properties&gt;
+
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+      &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+      &lt;version&gt;4.52.0&lt;/version&gt;
+    &lt;/dependency&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.testng&lt;/groupId&gt;
+      &lt;artifactId&gt;testng&lt;/artifactId&gt;
+      &lt;version&gt;7.10.2&lt;/version&gt;
+      &lt;scope&gt;test&lt;/scope&gt;
+    &lt;/dependency&gt;
+    &lt;!-- ExtentReports writes one HTML file --&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.aventstack&lt;/groupId&gt;
+      &lt;artifactId&gt;extentreports&lt;/artifactId&gt;
+      &lt;version&gt;5.1.2&lt;/version&gt;
+    &lt;/dependency&gt;
+    &lt;!-- Allure for TestNG writes JSON result files. The Allure CLI turns them into HTML. --&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;io.qameta.allure&lt;/groupId&gt;
+      &lt;artifactId&gt;allure-testng&lt;/artifactId&gt;
+      &lt;version&gt;2.29.0&lt;/version&gt;
+      &lt;scope&gt;test&lt;/scope&gt;
+    &lt;/dependency&gt;
+    &lt;!-- Jackson reads JSON. ReportsDemo uses it to read Allure's result files. --&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;com.fasterxml.jackson.core&lt;/groupId&gt;
+      &lt;artifactId&gt;jackson-databind&lt;/artifactId&gt;
+      &lt;version&gt;2.18.2&lt;/version&gt;
+      &lt;scope&gt;test&lt;/scope&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+
+  &lt;build&gt;
+    &lt;plugins&gt;
+      &lt;plugin&gt;
+        &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+        &lt;artifactId&gt;maven-surefire-plugin&lt;/artifactId&gt;
+        &lt;version&gt;3.2.5&lt;/version&gt;
+        &lt;configuration&gt;
+          &lt;suiteXmlFiles&gt;
+            &lt;suiteXmlFile&gt;src/test/resources/testng.xml&lt;/suiteXmlFile&gt;
+          &lt;/suiteXmlFiles&gt;
+          &lt;!-- Needed only for Allure's @Step and @Attachment annotations.
+               Allure.step(...) and Allure.addAttachment(...) work without it. --&gt;
+          &lt;argLine&gt;
+            -javaagent:"${settings.localRepository}/org/aspectj/aspectjweaver/${aspectj.version}/aspectjweaver-${aspectj.version}.jar"
+          &lt;/argLine&gt;
+        &lt;/configuration&gt;
+        &lt;dependencies&gt;
+          &lt;dependency&gt;
+            &lt;groupId&gt;org.aspectj&lt;/groupId&gt;
+            &lt;artifactId&gt;aspectjweaver&lt;/artifactId&gt;
+            &lt;version&gt;${aspectj.version}&lt;/version&gt;
+          &lt;/dependency&gt;
+        &lt;/dependencies&gt;
+      &lt;/plugin&gt;
+      &lt;!-- Exec plugin: "mvn test-compile exec:java" runs ReportsDemo.main --&gt;
+      &lt;plugin&gt;
+        &lt;groupId&gt;org.codehaus.mojo&lt;/groupId&gt;
+        &lt;artifactId&gt;exec-maven-plugin&lt;/artifactId&gt;
+        &lt;version&gt;3.5.0&lt;/version&gt;
+        &lt;configuration&gt;
+          &lt;mainClass&gt;reporting.ReportsDemo&lt;/mainClass&gt;
+          &lt;classpathScope&gt;test&lt;/classpathScope&gt;
+        &lt;/configuration&gt;
+      &lt;/plugin&gt;
+    &lt;/plugins&gt;
+  &lt;/build&gt;
+&lt;/project&gt;</code></pre>
+    <h3>testng.xml</h3>
+<pre data-file="testng.xml"><code class="xml">&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd"&gt;
+&lt;!--
+  The TestNG suite file. It names the suite, registers our listener
+  and lists the test classes to run. Allure's listener is not listed here.
+  allure-testng registers itself through Java's ServiceLoader.
+--&gt;
+&lt;suite name="Login suite"&gt;
+  &lt;listeners&gt;
+    &lt;listener class-name="reporting.ReportListener"/&gt;
+  &lt;/listeners&gt;
+  &lt;test name="Login tests"&gt;
+    &lt;classes&gt;
+      &lt;class name="reporting.LoginTest"/&gt;
+      &lt;class name="reporting.AccountTest"/&gt;
+    &lt;/classes&gt;
+  &lt;/test&gt;
+&lt;/suite&gt;</code></pre>
+    <h3>allure.properties</h3>
+<pre data-file="allure.properties"><code>allure.results.directory=target/allure-results</code></pre>
+    <h3>DriverManager.java</h3>
+<pre data-file="DriverManager.java"><code>package reporting;
+
+import org.openqa.selenium.WebDriver;
+
+/*
+ * DriverManager keeps one WebDriver per thread.
+ *
+ * A ThreadLocal is a Java box that holds a separate value for each thread.
+ * The test, the base class and the listener all call DriverManager.get(),
+ * and each of them sees the browser of the test that runs on its own thread.
+ * This is what lets the listener find the right browser for a screenshot,
+ * even when tests run in parallel.
+ */
+public final class DriverManager {
+
+    private static final ThreadLocal&lt;WebDriver&gt; DRIVER = new ThreadLocal&lt;&gt;();
+
+    private DriverManager() {
+    }
+
+    public static void set(WebDriver driver) {
+        DRIVER.set(driver);
+    }
+
+    /* Returns the browser of the current thread, or null if none is open. */
+    public static WebDriver get() {
+        return DRIVER.get();
+    }
+
+    /* Closes the browser and empties the box, so no stale driver is left behind. */
+    public static void quit() {
+        WebDriver driver = DRIVER.get();
+        if (driver != null) {
+            driver.quit();
+            DRIVER.remove();
+        }
+    }
+}</code></pre>
+    <h3>ExtentManager.java</h3>
+<pre data-file="ExtentManager.java"><code>package reporting;
+
+import com.aventstack.extentreports.ExtentReports;
+import com.aventstack.extentreports.ExtentTest;
+import com.aventstack.extentreports.reporter.ExtentSparkReporter;
+import com.aventstack.extentreports.reporter.configuration.Theme;
+
+/*
+ * ExtentManager owns the one ExtentReports object of the run.
+ * It also remembers the ExtentTest of the test that runs on the current thread.
+ *
+ * ExtentReports is the whole report. It is created once and flushed once.
+ * ExtentSparkReporter is the "Spark" writer that turns the report into HTML.
+ * ExtentTest is one entry in the report. Steps, statuses and screenshots
+ * are logged on it.
+ */
+public final class ExtentManager {
+
+    public static final String REPORT_FILE = "target/extent/extent-report.html";
+
+    private static ExtentReports extent;
+    private static final ThreadLocal&lt;ExtentTest&gt; CURRENT = new ThreadLocal&lt;&gt;();
+
+    private ExtentManager() {
+    }
+
+    /* Creates the report on first use. It is synchronized, so only one thread can create it. */
+    public static synchronized ExtentReports get() {
+        if (extent == null) {
+            ExtentSparkReporter spark = new ExtentSparkReporter(REPORT_FILE);
+            spark.config().setTheme(Theme.STANDARD);
+            spark.config().setDocumentTitle("Login suite");
+            spark.config().setReportName("Reporting demo, Chapter 12.8");
+
+            extent = new ExtentReports();
+            extent.attachReporter(spark);
+            extent.setSystemInfo("Browser", "Chrome headless");
+            extent.setSystemInfo("Environment", "local");
+        }
+        return extent;
+    }
+
+    /* Starts a new test entry and remembers it for this thread. */
+    public static ExtentTest start(String name, String description) {
+        ExtentTest test = get().createTest(name, description);
+        CURRENT.set(test);
+        return test;
+    }
+
+    /* The test entry of the test running on this thread. It is null before start(). */
+    public static ExtentTest test() {
+        return CURRENT.get();
+    }
+
+    public static void end() {
+        CURRENT.remove();
+    }
+
+    /* Writes the HTML file. Nothing is on disk until flush() runs. */
+    public static synchronized void flush() {
+        if (extent != null) {
+            extent.flush();
+        }
+    }
+}</code></pre>
+    <h3>Report.java</h3>
+<pre data-file="Report.java"><code>package reporting;
+
+import io.qameta.allure.Allure;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/*
+ * Report is the one step API that tests call.
+ *
+ * A test writes Report.step(...) once. The step then appears in both
+ * reports. Extent gets an info line, and Allure gets a step.
+ * The step text is also kept in a list for the current thread,
+ * so the listener can attach the whole step log to a failed test.
+ */
+public final class Report {
+
+    private static final ThreadLocal&lt;List&lt;String&gt;&gt; LOG = ThreadLocal.withInitial(ArrayList::new);
+
+    private Report() {
+    }
+
+    /* A note step. It only records text, so Allure always marks it passed. */
+    public static void step(String text) {
+        record(text);
+        Allure.step(text);
+    }
+
+    /* An action step. The action runs inside the Allure step.
+       If the action throws, Allure marks this step failed or broken,
+       and the exception continues to the test. */
+    public static void step(String text, Runnable action) {
+        record(text);
+        Allure.step(text, action::run);
+    }
+
+    private static void record(String text) {
+        LOG.get().add(text);
+        if (ExtentManager.test() != null) {      // null inside setup methods
+            ExtentManager.test().info(text);
+        }
+    }
+
+    /* The steps logged on this thread since the last clear(), one per line. */
+    public static String log() {
+        return String.join(System.lineSeparator(), LOG.get());
+    }
+
+    public static void clear() {
+        LOG.get().clear();
+    }
+}</code></pre>
+    <h3>ReportListener.java</h3>
+<pre data-file="ReportListener.java"><code>package reporting;
+
+import com.aventstack.extentreports.ExtentTest;
+import com.aventstack.extentreports.MediaEntityBuilder;
+import io.qameta.allure.Allure;
+import org.openqa.selenium.OutputType;
+import org.openqa.selenium.TakesScreenshot;
+import org.openqa.selenium.WebDriver;
+import org.testng.IInvokedMethod;
+import org.testng.IInvokedMethodListener;
+import org.testng.ISuite;
+import org.testng.ISuiteListener;
+import org.testng.ITestListener;
+import org.testng.ITestResult;
+
+import java.io.ByteArrayInputStream;
+import java.util.Arrays;
+import java.util.Base64;
+
+/*
+ * ReportListener connects TestNG events to the reports.
+ *
+ * ISuiteListener: TestNG calls onStart and onFinish once per suite.
+ * We create the Extent report there and write it to disk at the end.
+ *
+ * ITestListener: TestNG calls onTestStart, onTestSuccess, onTestFailure
+ * and onTestSkipped once per test. We use them for the Extent entries.
+ *
+ * IInvokedMethodListener: TestNG calls afterInvocation right after EVERY
+ * method it runs, both test methods and setup or teardown methods.
+ * We take the failure evidence there, because the browser is still open
+ * and Allure still has the test or setup method open.
+ */
+public class ReportListener implements ISuiteListener, ITestListener, IInvokedMethodListener {
+
+    /* Block 1: the suite starts. Create the Extent report once. */
+    @Override
+    public void onStart(ISuite suite) {
+        ExtentManager.get();
+    }
+
+    /* Block 2: a test starts. Open its Extent entry. */
+    @Override
+    public void onTestStart(ITestResult result) {
+        String name = displayName(result);
+        System.out.println("[listener] onTestStart " + name);
+        ExtentTest test = ExtentManager.start(name, result.getMethod().getDescription());
+        test.assignCategory(result.getTestClass().getRealClass().getSimpleName());
+    }
+
+    /* Block 3: evidence right after a failed method, while the browser is still open. */
+    @Override
+    public void afterInvocation(IInvokedMethod method, ITestResult result) {
+        if (result.getStatus() != ITestResult.FAILURE) {
+            return;                                   // only methods that failed
+        }
+        String name = result.getMethod().getMethodName();
+        WebDriver driver = DriverManager.get();
+        if (driver == null) {
+            System.out.println("[listener] afterInvocation " + name + ": no browser, no screenshot");
+            return;
+        }
+        ExtentTest entry;
+        if (method.isTestMethod()) {
+            entry = ExtentManager.test();             // the entry made in onTestStart
+        } else {
+            /* A setup or teardown method failed. onTestStart has not run yet,
+               so this failure gets an Extent entry of its own. */
+            entry = ExtentManager.get().createTest(name + " (setup failed)", "A configuration method threw");
+        }
+        System.out.println("[listener] afterInvocation " + name + ": browser open, taking evidence");
+        try {
+            byte[] png = ((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES);
+            String base64 = Base64.getEncoder().encodeToString(png);
+
+            /* Extent: the image is stored inside the HTML file as base64 text. */
+            entry.fail("Screenshot on failure",
+                    MediaEntityBuilder.createScreenCaptureFromBase64String(base64, name).build());
+            entry.info("URL at failure: " + driver.getCurrentUrl());
+
+            /* Allure: each attachment becomes its own file next to the result JSON. */
+            Allure.addAttachment("Screenshot on failure", "image/png", new ByteArrayInputStream(png), "png");
+            Allure.addAttachment("Page source", "text/html", driver.getPageSource(), "html");
+            Allure.addAttachment("Step log", "text/plain", Report.log(), "txt");
+        } catch (RuntimeException e) {
+            /* Evidence must never hide the real failure. Log it and carry on. */
+            System.out.println("[listener] could not take evidence: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /* Block 4: the final status of each test goes into Extent. */
+    @Override
+    public void onTestSuccess(ITestResult result) {
+        ExtentManager.test().pass("Test passed");
+        finish();
+    }
+
+    @Override
+    public void onTestFailure(ITestResult result) {
+        System.out.println("[listener] onTestFailure " + displayName(result)
+                + ": " + result.getThrowable().getClass().getSimpleName());
+        ExtentManager.test().fail(result.getThrowable());   // message and stack trace
+        finish();
+    }
+
+    @Override
+    public void onTestSkipped(ITestResult result) {
+        System.out.println("[listener] onTestSkipped " + displayName(result));
+        /* Guard: create the entry if this thread has none, so a skip can never throw NullPointerException. */
+        if (ExtentManager.test() == null) {
+            ExtentManager.start(displayName(result), result.getMethod().getDescription());
+        }
+        Throwable reason = result.getThrowable();
+        ExtentManager.test().skip(reason != null ? reason.getMessage() : "Skipped");
+        finish();
+    }
+
+    /* Block 5: the suite ends. Write the Extent HTML file. */
+    @Override
+    public void onFinish(ISuite suite) {
+        ExtentManager.flush();
+    }
+
+    /* The method name, plus the data row when the test uses a DataProvider. */
+    private static String displayName(ITestResult result) {
+        String name = result.getMethod().getMethodName();
+        Object[] params = result.getParameters();
+        return params.length == 0 ? name : name + " " + Arrays.toString(params);
+    }
+
+    /* The test is over. Forget its Extent entry and empty its step log. */
+    private static void finish() {
+        ExtentManager.end();
+        Report.clear();
+    }
+}</code></pre>
+    <h3>BaseTest.java</h3>
+<pre data-file="BaseTest.java"><code>package reporting;
+
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.WebDriver;
+import org.testng.ITestResult;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.BeforeSuite;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/*
+ * BaseTest opens a fresh browser before each test and closes it after.
+ * It also writes the small login page that the tests use, so the tests
+ * open a local file and need no website.
+ */
+public abstract class BaseTest {
+
+    protected static Path loginPage;
+
+    /* Block 1: the test page. Its script shows an error when the password is wrong. */
+    @BeforeSuite(alwaysRun = true)
+    public void writeLoginPage() throws IOException {
+        String html = """
+            &lt;html&gt;&lt;head&gt;&lt;title&gt;Sign in&lt;/title&gt;&lt;/head&gt;&lt;body&gt;
+              &lt;h1&gt;Sign in&lt;/h1&gt;
+              &lt;input id="user"&gt; &lt;input id="pass" type="password"&gt;
+              &lt;button id="login" onclick="check()"&gt;Login&lt;/button&gt;
+              &lt;div id="error"&gt;&lt;/div&gt;
+              &lt;script&gt;
+                function check() {
+                  if (document.getElementById('pass').value !== 'secret') {
+                    document.getElementById('error').textContent =
+                      'Epic sadface: Username and password do not match';
+                  }
+                }
+              &lt;/script&gt;
+            &lt;/body&gt;&lt;/html&gt;
+            """;
+        loginPage = Files.createTempFile("login", ".html");
+        Files.writeString(loginPage, html);
+    }
+
+    /* Block 2: one new headless Chrome per test, stored in DriverManager. */
+    @BeforeMethod(alwaysRun = true)
+    public void openBrowser() {
+        System.out.println("[base] @BeforeMethod openBrowser: start Chrome");
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new", "--window-size=1280,800");
+        DriverManager.set(new ChromeDriver(options));
+        driver().get(loginPage.toUri().toString());
+    }
+
+    /* Block 3: close the browser. ITestResult tells us which test just ended. */
+    @AfterMethod(alwaysRun = true)
+    public void closeBrowser(ITestResult result) {
+        System.out.println("[base] @AfterMethod " + result.getMethod().getMethodName() + ": quit browser");
+        DriverManager.quit();
+    }
+
+    protected WebDriver driver() {
+        return DriverManager.get();
+    }
+}</code></pre>
+    <h3>LoginTest.java</h3>
+<pre data-file="LoginTest.java"><code>package reporting;
+
+import org.openqa.selenium.By;
+import org.testng.Assert;
+import org.testng.annotations.Test;
+
+/*
+ * Four tests with four different endings, so every report shows
+ * every status: passed, failed (assertion), broken (exception), skipped.
+ */
+public class LoginTest extends BaseTest {
+
+    /* Passes. It uses a note step, then reads and checks. */
+    @Test(description = "Login page shows its heading")
+    public void loginPageShowsHeading() {
+        Report.step("Check the page heading");
+        String heading = driver().findElement(By.tagName("h1")).getText();
+        Assert.assertEquals(heading, "Sign in", "page heading");
+    }
+
+    /* Fails on an assertion. The page text differs from the agreed text. */
+    @Test(description = "Wrong password shows the agreed error text")
+    public void wrongPasswordShowsError() {
+        Report.step("Type user name standard_user",
+                () -&gt; driver().findElement(By.id("user")).sendKeys("standard_user"));
+        Report.step("Type a wrong password",
+                () -&gt; driver().findElement(By.id("pass")).sendKeys("wrong"));
+        Report.step("Click Login",
+                () -&gt; driver().findElement(By.id("login")).click());
+        String error = driver().findElement(By.id("error")).getText();
+        Assert.assertEquals(error, "Invalid username or password", "error banner text");
+    }
+
+    /* Fails with an exception before any assertion. The link does not exist. */
+    @Test(description = "Forgot-password link is on the page")
+    public void forgotPasswordLinkExists() {
+        Report.step("Click the forgot-password link",
+                () -&gt; driver().findElement(By.id("forgot-link")).click());
+    }
+
+    /* Skipped. It depends on a test that failed. */
+    @Test(description = "Locked user sees the locked message",
+          dependsOnMethods = "wrongPasswordShowsError")
+    public void lockedUserSeesMessage() {
+        Report.step("This step never runs");
+    }
+}</code></pre>
+    <h3>AccountTest.java</h3>
+<pre data-file="AccountTest.java"><code>package reporting;
+
+import org.openqa.selenium.By;
+import org.testng.annotations.BeforeMethod;
+import org.testng.annotations.Test;
+
+/*
+ * A test whose own setup method fails.
+ * TestNG then skips the test, and no test method fails.
+ * The listener still takes evidence, because afterInvocation
+ * also runs after setup methods.
+ */
+public class AccountTest extends BaseTest {
+
+    /* Runs after BaseTest.openBrowser, because TestNG runs the parent's @BeforeMethod first. */
+    @BeforeMethod
+    public void openAccountPage() {
+        Report.step("Click the account link",
+                () -&gt; driver().findElement(By.id("account-link")).click());
+    }
+
+    @Test(description = "Account page shows the user name")
+    public void accountPageShowsUserName() {
+        Report.step("This step never runs");
+    }
+}</code></pre>
+    <h3>ReportsDemo.java</h3>
+<pre data-file="ReportsDemo.java" data-run="reporting"><code>package reporting;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.testng.TestListenerAdapter;
+import org.testng.TestNG;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Stream;
+
+/*
+ * ReportsDemo runs the suite and then opens every report it produced.
+ *
+ * In a real project you run "mvn test" and open the reports by hand.
+ * This class runs the same testng.xml through the TestNG Java API,
+ * so the program can print what each reporter wrote to disk.
+ */
+public class ReportsDemo {
+
+    static final Path TESTNG_DIR = Path.of("target/testng-report");
+    static final Path EXTENT_FILE = Path.of(ExtentManager.REPORT_FILE);
+    static final Path ALLURE_DIR = Path.of("target/allure-results");
+
+    public static void main(String[] args) throws Exception {
+        /* Block 1: start clean, so old results cannot mix with this run. */
+        deleteDir(TESTNG_DIR);
+        deleteDir(EXTENT_FILE.getParent());
+        deleteDir(ALLURE_DIR);
+
+        /* Block 2: run testng.xml. The default reporters stay on. */
+        TestNG testng = new TestNG();
+        testng.setTestSuites(List.of("src/test/resources/testng.xml"));
+        testng.setOutputDirectory(TESTNG_DIR.toString());
+        TestListenerAdapter counter = new TestListenerAdapter();
+        testng.addListener(counter);
+        testng.run();
+
+        System.out.println("1. TestNG counts: passed " + counter.getPassedTests().size()
+                + ", failed " + counter.getFailedTests().size()
+                + ", skipped " + counter.getSkippedTests().size()
+                + ", setup failures " + counter.getConfigurationFailures().size()
+                + ", exit status " + testng.getStatus());
+
+        /* Block 3: the TestNG default reports. */
+        System.out.println("2. TestNG default report files in " + TESTNG_DIR + ":");
+        try (Stream&lt;Path&gt; files = Files.list(TESTNG_DIR)) {
+            files.map(p -&gt; p.getFileName() + (Files.isDirectory(p) ? "/" : ""))
+                 .sorted()
+                 .forEach(n -&gt; System.out.println("     " + n));
+        }
+        String results = Files.readString(TESTNG_DIR.resolve("testng-results.xml"));
+        System.out.println("3. testng-results.xml root line: "
+                + results.lines().filter(l -&gt; l.startsWith("&lt;testng-results")).findFirst().orElse("?"));
+
+        /* Block 4: the Extent HTML file. */
+        String extent = Files.readString(EXTENT_FILE);
+        System.out.println("4. Extent file: " + EXTENT_FILE + ", exists " + Files.exists(EXTENT_FILE));
+        for (String test : List.of("loginPageShowsHeading", "wrongPasswordShowsError",
+                "forgotPasswordLinkExists", "lockedUserSeesMessage",
+                "accountPageShowsUserName", "openAccountPage (setup failed)")) {
+            System.out.println("5. Extent contains " + test + ": " + extent.contains(test));
+        }
+        System.out.println("6. Extent base64 screenshots embedded: "
+                + countOf(extent, "data:image/png;base64,"));
+
+        /* Block 5: the Allure result files. */
+        List&lt;Path&gt; all;
+        try (Stream&lt;Path&gt; files = Files.list(ALLURE_DIR)) {
+            all = files.sorted().toList();
+        }
+        long resultFiles = all.stream().filter(p -&gt; p.toString().endsWith("-result.json")).count();
+        long containerFiles = all.stream().filter(p -&gt; p.toString().endsWith("-container.json")).count();
+        long attachmentFiles = all.stream().filter(p -&gt; p.getFileName().toString().contains("-attachment")).count();
+        System.out.println("7. Allure files: " + resultFiles + " result, " + containerFiles
+                + " container, " + attachmentFiles + " attachment");
+
+        ObjectMapper json = new ObjectMapper();
+        List&lt;JsonNode&gt; tests = new ArrayList&lt;&gt;();
+        List&lt;JsonNode&gt; fixtures = new ArrayList&lt;&gt;();
+        for (Path p : all) {
+            if (p.toString().endsWith("-result.json")) {
+                tests.add(json.readTree(p.toFile()));
+            } else if (p.toString().endsWith("-container.json")) {
+                JsonNode container = json.readTree(p.toFile());
+                container.path("befores").forEach(fixtures::add);   // setup methods
+                container.path("afters").forEach(fixtures::add);    // teardown methods
+            }
+        }
+        tests.sort(Comparator.comparing(n -&gt; n.path("name").asText()));
+        for (JsonNode t : tests) {
+            System.out.println("8. Allure " + t.path("name").asText() + " -&gt; " + t.path("status").asText()
+                    + ", steps " + steps(t) + ", attachments " + names(t.path("attachments")));
+            String message = t.path("statusDetails").path("message").asText();
+            if (!message.isEmpty()) {
+                /* Java's default toString() prints the class name, then @, then a number
+                   that differs for every object. The number is masked so the output is stable. */
+                String first = message.lines().findFirst().orElse("").replaceAll("@[0-9a-f]+", "@&lt;hash&gt;");
+                System.out.println("     message: " + first);
+            }
+        }
+        for (JsonNode f : fixtures) {
+            if (!f.path("status").asText().equals("passed")) {
+                System.out.println("9. Allure setup method " + f.path("name").asText() + " -&gt; "
+                        + f.path("status").asText() + ", steps " + steps(f)
+                        + ", attachments " + names(f.path("attachments")));
+            }
+        }
+
+        /* Block 6: the parts that need tools which are not part of this program. */
+        System.out.println("10. Allure HTML: run 'allure generate target/allure-results' (Allure CLI, not run here)");
+        System.out.println("11. ReportPortal: needs a ReportPortal server (not run here)");
+    }
+
+    /* Each step as "name: status". */
+    static List&lt;String&gt; steps(JsonNode node) {
+        List&lt;String&gt; list = new ArrayList&lt;&gt;();
+        node.path("steps").forEach(s -&gt; list.add(s.path("name").asText() + ": " + s.path("status").asText()));
+        return list;
+    }
+
+    /* The "name" field of every item in a JSON array. */
+    static List&lt;String&gt; names(JsonNode array) {
+        List&lt;String&gt; list = new ArrayList&lt;&gt;();
+        array.forEach(a -&gt; list.add(a.path("name").asText()));
+        return list;
+    }
+
+    static int countOf(String text, String part) {
+        int count = 0;
+        for (int i = text.indexOf(part); i &gt;= 0; i = text.indexOf(part, i + 1)) {
+            count++;
+        }
+        return count;
+    }
+
+    static void deleteDir(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (Stream&lt;Path&gt; paths = Files.walk(dir)) {
+            for (Path p : paths.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(p);
+            }
+        }
+    }
+}</code></pre>
+    <p><b>How to run it.</b> There are two ways, both from the project folder, the folder that holds <code>pom.xml</code>.</p>
+    <p>The normal way is <code>mvn test</code>. Maven compiles the code, and Surefire runs <code>testng.xml</code>. The reports are written, but nothing is printed about them. You open them by hand, as shown further below.</p>
+    <p>The second way runs <code>ReportsDemo</code>. It runs the same suite and then prints the report check you see below.</p>
+<pre><code class="bash">mvn test-compile exec:java</code></pre>
+    <ul>
+      <li><code>mvn</code> starts Maven.</li>
+      <li><code>test-compile</code> is a build phase. Maven runs every phase up to it. It compiles the main code and the test code, and it copies <code>src/test/resources</code> to <code>target/test-classes</code>. It does not run the tests.</li>
+      <li><code>exec:java</code> runs the goal <code>java</code> of the Exec plugin. A <b>goal</b> is one task that a plugin offers. This goal starts a <code>main</code> method inside the same Java process as Maven.</li>
+      <li>The pom tells the Exec plugin which class to run, with <code>&lt;mainClass&gt;</code>. It also sets <code>&lt;classpathScope&gt;test&lt;/classpathScope&gt;</code>. <code>ReportsDemo</code> lives in the test folder, and TestNG has scope <code>test</code>. The default scope of the plugin would not include either of them.</li>
+    </ul>
+    <p>Without that plugin block in the pom, you can pass the same settings on the command line as <b>system properties</b>. <code>-D</code> sets one, written as <code>-Dname=value</code>. The command is then <code>mvn test-compile exec:java -Dexec.mainClass=reporting.ReportsDemo -Dexec.classpathScope=test</code>. Add <code>-q</code>, for quiet, to hide Maven's own progress lines.</p>
+    <p class="note">How this chapter ran it. The machine used for this chapter has no access to the Maven download server, so <code>mvn</code> could not fetch the plugins. The same classes were compiled with <code>javac --release 17</code> and run with <code>java</code>, using the same library versions as the pom, with <code>src/test/resources</code> on the classpath. The output below comes from that real run.</p>
+    <p>What it prints:</p>
+<pre data-output="reporting" data-main="reporting.ReportsDemo"><code class="bash">[base] @BeforeMethod openBrowser: start Chrome
+[listener] onTestStart forgotPasswordLinkExists
+[listener] afterInvocation forgotPasswordLinkExists: browser open, taking evidence
+[listener] onTestFailure forgotPasswordLinkExists: NoSuchElementException
+[base] @AfterMethod forgotPasswordLinkExists: quit browser
+[base] @BeforeMethod openBrowser: start Chrome
+[listener] onTestStart loginPageShowsHeading
+[base] @AfterMethod loginPageShowsHeading: quit browser
+[base] @BeforeMethod openBrowser: start Chrome
+[listener] onTestStart wrongPasswordShowsError
+[listener] afterInvocation wrongPasswordShowsError: browser open, taking evidence
+[listener] onTestFailure wrongPasswordShowsError: AssertionError
+[base] @AfterMethod wrongPasswordShowsError: quit browser
+[listener] onTestStart lockedUserSeesMessage
+[listener] onTestSkipped lockedUserSeesMessage
+[base] @BeforeMethod openBrowser: start Chrome
+[listener] afterInvocation openAccountPage: browser open, taking evidence
+[listener] onTestStart accountPageShowsUserName
+[listener] onTestSkipped accountPageShowsUserName
+[base] @AfterMethod accountPageShowsUserName: quit browser
+
+===============================================
+Login suite
+Total tests run: 5, Passes: 1, Failures: 2, Skips: 2
+Configuration Failures: 1, Skips: 0
+===============================================
+
+1. TestNG counts: passed 1, failed 2, skipped 2, setup failures 1, exit status 3
+2. TestNG default report files in target/testng-report:
+     Login suite/
+     bullet_point.png
+     collapseall.gif
+     emailable-report.html
+     failed.png
+     index.html
+     jquery-3.6.0.min.js
+     junitreports/
+     navigator-bullet.png
+     passed.png
+     skipped.png
+     testng-failed.xml
+     testng-reports.css
+     testng-reports.js
+     testng-reports1.css
+     testng-reports2.js
+     testng-results.xml
+3. testng-results.xml root line: &lt;testng-results ignored="0" total="5" passed="1" failed="2" skipped="2"&gt;
+4. Extent file: target/extent/extent-report.html, exists true
+5. Extent contains loginPageShowsHeading: true
+5. Extent contains wrongPasswordShowsError: true
+5. Extent contains forgotPasswordLinkExists: true
+5. Extent contains lockedUserSeesMessage: true
+5. Extent contains accountPageShowsUserName: true
+5. Extent contains openAccountPage (setup failed): true
+6. Extent base64 screenshots embedded: 3
+7. Allure files: 6 result, 13 container, 9 attachment
+8. Allure Account page shows the user name -&gt; skipped, steps [], attachments []
+     message: no such element: Unable to locate element: {"method":"css selector","selector":"#account\-link"}
+8. Allure Forgot-password link is on the page -&gt; broken, steps [Click the forgot-password link: broken], attachments [Screenshot on failure, Page source, Step log]
+     message: no such element: Unable to locate element: {"method":"css selector","selector":"#forgot\-link"}
+8. Allure Locked user sees the locked message -&gt; skipped, steps [], attachments []
+     message: Method reporting.LoginTest.lockedUserSeesMessage() on instance reporting.LoginTest@&lt;hash&gt; depends on not successfully finished methods 
+8. Allure Login page shows its heading -&gt; passed, steps [Check the page heading: passed], attachments []
+8. Allure Wrong password shows the agreed error text -&gt; failed, steps [Type user name standard_user: passed, Type a wrong password: passed, Click Login: passed], attachments [Screenshot on failure, Page source, Step log]
+     message: error banner text expected [Invalid username or password] but found [Epic sadface: Username and password do not match]
+8. Allure openAccountPage -&gt; broken, steps [], attachments []
+     message: no such element: Unable to locate element: {"method":"css selector","selector":"#account\-link"}
+9. Allure setup method openAccountPage -&gt; broken, steps [Click the account link: broken], attachments [Screenshot on failure, Page source, Step log]
+10. Allure HTML: run 'allure generate target/allure-results' (Allure CLI, not run here)
+11. ReportPortal: needs a ReportPortal server (not run here)</code></pre>
+    <p>The lines that start with <code>[listener]</code> and <code>[base]</code> come from the listener and the base class while the tests run. The block between the <code>=====</code> lines is TestNG's own summary. The numbered lines come from <code>ReportsDemo</code> after the run.</p>
+    <p>Selenium and SLF4J also print a few warnings to the error stream, which is a second output channel next to normal output. They are not part of this output. <b>SLF4J</b> is a Java logging interface. Libraries such as Allure write their log messages through it. If no logging library is on the classpath, SLF4J warns once and drops the messages. Chapter 12.7 covers it.</p>
+    <p><b>How to open each report.</b> After <code>mvn test</code>, look in the <code>target</code> folder.</p>
+    <ul>
+      <li><b>Extent.</b> Open <code>target/extent/extent-report.html</code> in a browser, by double-clicking it. You see a list of tests on the left. Click a test to see its log lines, its status and the screenshot.</li>
+      <li><b>TestNG default.</b> Open <code>target/surefire-reports/index.html</code>. It shows the suite, each test with its time, and the exception of each failed test. <code>emailable-report.html</code> in the same folder is a one-page summary. <code>ReportsDemo</code> writes these files to <code>target/testng-report</code> instead, because it sets its own output folder.</li>
+      <li><b>Allure.</b> The folder <code>target/allure-results</code> holds only data. Run <code>allure serve target/allure-results</code>. It builds the HTML site and opens it in your browser. You see an overview page with counts and charts. The "Suites" view lists each test with its steps, its attachments and the error. Section 9.4 shows how to install the <code>allure</code> command.</li>
+    </ul>
+  </section>
+
+  <section><h2>7. Code details explained</h2>
+    <h3>7.1 The syntax first</h3>
+    <p>The project uses XML, a properties file, a little JavaScript, and some Java that earlier chapters have not shown. Each piece is explained here, before the files.</p>
+    <p><b>XML.</b> <code>pom.xml</code> and <code>testng.xml</code> are XML files.</p>
+    <ul>
+      <li>A tag such as <code>&lt;suite name="Login suite"&gt;</code> opens an element, and <code>&lt;/suite&gt;</code> closes it. Everything between them belongs to the suite.</li>
+      <li><code>name="Login suite"</code> is an attribute, a named value inside the opening tag.</li>
+      <li>A tag that ends with <code>/&gt;</code>, such as <code>&lt;class name="reporting.LoginTest"/&gt;</code>, opens and closes in one go.</li>
+      <li>Text between <code>&lt;!--</code> and <code>--&gt;</code> is a comment. Tools ignore it.</li>
+      <li>The first line, <code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;</code>, says that the file is XML and how its characters are stored.</li>
+      <li><code>&lt;!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd"&gt;</code> in <code>testng.xml</code> names the rules file that describes which tags a suite may contain. TestNG has a copy of it inside its jar, so it does not download it.</li>
+    </ul>
+    <p><b>The properties file.</b> <code>allure.properties</code> holds lines of the form <code>key=value</code>. Java reads such files with its <code>Properties</code> class. Allure looks for a file with exactly this name on the classpath when it starts. The <b>classpath</b> is the list of folders and jars where Java looks for classes and resources. Maven puts <code>src/test/resources</code> on it during tests.</p>
+    <p><b>The JavaScript in the page.</b> <code>BaseTest</code> writes a page with a small script. JavaScript is the language that runs inside the browser.</p>
+    <ul>
+      <li><code>onclick="check()"</code> on the button means "when this button is clicked, call the function <code>check</code>".</li>
+      <li><code>function check() { ... }</code> defines that function.</li>
+      <li><code>document.getElementById('pass')</code> returns the element whose id is <code>pass</code>. <code>document</code> is the browser's object for the whole page.</li>
+      <li><code>.value</code> is the text currently typed in an input box.</li>
+      <li><code>!==</code> means "is not equal to". So the <code>if</code> is true for any password other than <code>secret</code>.</li>
+      <li><code>.textContent = '...'</code> replaces the text inside the element. That is how the error appears in the <code>error</code> div.</li>
+    </ul>
+    <p><b>Java pieces.</b></p>
+    <ul>
+      <li><b>Package.</b> <code>package reporting;</code> puts every class in the package <code>reporting</code>. So the full name of the test class is <code>reporting.LoginTest</code>, and that is the name used in <code>testng.xml</code>.</li>
+      <li><b>final class with a private constructor.</b> <code>public final class DriverManager</code> with <code>private DriverManager() {}</code> means nobody can extend the class or create an object of it. All its methods are <code>static</code>, so you call them on the class name, as in <code>DriverManager.get()</code>.</li>
+      <li><b>ThreadLocal.</b> A <b>thread</b> is one line of execution inside a Java program. When TestNG runs tests in parallel, each test runs on its own thread. A <code>ThreadLocal&lt;WebDriver&gt;</code> is a box that holds a separate value for each thread. <code>set</code> stores the current thread's value, <code>get</code> reads it, and <code>remove</code> empties it. Two parallel tests calling <code>DriverManager.get()</code> each get their own browser.</li>
+      <li><b>ThreadLocal.withInitial(ArrayList::new).</b> This creates a <code>ThreadLocal</code> that gives each thread a new empty list the first time it calls <code>get()</code>. <code>ArrayList::new</code> is a <b>constructor reference</b>. It is short for "a function that calls <code>new ArrayList&lt;&gt;()</code>".</li>
+      <li><b>synchronized.</b> A <code>synchronized</code> method can be run by only one thread at a time. <code>ExtentManager.get()</code> is synchronized so that two parallel threads cannot both see <code>null</code> and create two reports.</li>
+      <li><b>Text block.</b> <code>"""</code> starts and ends a string that can span many lines. It was added in Java 15.</li>
+      <li><b>@Override.</b> This annotation says "this method replaces a method of the interface or the parent class". If the name or the parameters are wrong, the compiler reports an error. Without it, a typo such as <code>onTestFailed</code> would compile, and TestNG would simply never call it.</li>
+      <li><b>Cast.</b> <code>((TakesScreenshot) driver)</code> tells Java to treat the <code>WebDriver</code> as a <code>TakesScreenshot</code>. The variable's type is <code>WebDriver</code>, which has no screenshot method. The real object is a <code>ChromeDriver</code>, which implements both interfaces, so the cast succeeds.</li>
+      <li><b>The conditional operator.</b> <code>reason != null ? reason.getMessage() : "Skipped"</code> means "if <code>reason</code> is not null, use its message, otherwise use the word Skipped".</li>
+      <li><b>try-with-resources.</b> <code>try (Stream&lt;Path&gt; files = Files.list(dir)) { ... }</code> closes the stream at the end of the block, even if an exception is thrown. <code>Files.list</code> keeps the folder open until the stream is closed, so this matters.</li>
+      <li><b>Streams.</b> <code>files.map(...).sorted().forEach(...)</code> passes each path through steps. <code>map</code> turns a path into a name. <code>sorted</code> puts the names in alphabetical order. <code>forEach</code> prints each one. <code>filter</code> keeps only the items that match a condition. <code>count</code> returns how many are left. <code>toList()</code> collects the items into a list. Chapter 5.1, Section 13.6, introduces streams.</li>
+      <li><b>Lambda.</b> <code>p -&gt; p.toString().endsWith("-result.json")</code> is a small function written in place. It takes a path <code>p</code> and returns true or false. A lambda with no input starts with empty brackets. <code>() -&gt; driver().findElement(By.id("login")).click()</code> takes nothing, and its body is the click. Java does not run the body when it meets the lambda. It runs it later, when someone calls the function.</li>
+      <li><b>Runnable.</b> <code>Runnable</code> is a Java interface with one method, <code>run()</code>. It takes nothing and returns nothing. A lambda such as <code>() -&gt; ...click()</code> can be passed wherever a <code>Runnable</code> is expected. <code>Report.step(text, action)</code> takes the action as a <code>Runnable</code>, so it can decide when to run it.</li>
+      <li><b>Method reference.</b> <code>action::run</code> means "a function that calls <code>action.run()</code>". It is a short form of the lambda <code>() -&gt; action.run()</code>. In the same way, <code>fixtures::add</code> means "a function that calls <code>fixtures.add(item)</code> for the item it gets".</li>
+      <li><b>Arrays.toString.</b> <code>Arrays.toString(params)</code> turns an array into readable text, such as <code>[admin, secret]</code>. Printing an array directly would show only its type and a number.</li>
+      <li><b>Regular expression.</b> <code>replaceAll("@[0-9a-f]+", "@&lt;hash&gt;")</code> finds an <code>@</code> followed by one or more hex digits and replaces it. <code>[0-9a-f]</code> means one character that is a digit or a letter from a to f. <code>+</code> means "one or more of these".</li>
+    </ul>
+
+    <h3>7.2 pom.xml</h3>
+    <ul>
+      <li><code>&lt;maven.compiler.release&gt;17&lt;/maven.compiler.release&gt;</code> compiles the code for Java 17.</li>
+      <li>Each <code>&lt;dependency&gt;</code> names one library by its group, its artifact name and its version. Maven downloads it and puts it on the classpath (Chapter 14.4).</li>
+      <li><code>&lt;scope&gt;test&lt;/scope&gt;</code> means the library is used only by test code.</li>
+      <li><code>allure-testng</code> brings the Allure listener and, through its own dependencies, <code>allure-java-commons</code>. That second library holds the <code>Allure</code> class with <code>step</code> and <code>addAttachment</code>.</li>
+      <li><code>jackson-databind</code> is a JSON library. Only <code>ReportsDemo</code> uses it, to read Allure's result files. Allure also brings Jackson along through its own dependencies, so the code would compile without this entry. It is declared anyway, because code should declare every library it imports. If someone removes Allure later, the build still works.</li>
+      <li><code>&lt;suiteXmlFiles&gt;</code> tells Surefire to run <code>testng.xml</code> instead of searching for test classes by name.</li>
+      <li><code>&lt;argLine&gt;</code> adds options to the Java process that runs the tests. <code>-javaagent:...aspectjweaver...jar</code> loads <b>AspectJ</b>. AspectJ is a tool that adds extra code around chosen methods while classes load. Allure uses it to record methods marked <code>@Step</code> or <code>@Attachment</code>. The program uses <code>Allure.step(...)</code> and <code>Allure.addAttachment(...)</code> instead, which are plain method calls and do not need AspectJ. The agent is in the file because most real projects use the annotations.</li>
+      <li><code>${settings.localRepository}</code> is a Maven property. It is the path of your local Maven folder, usually <code>~/.m2/repository</code>. <code>${aspectj.version}</code> is the property defined at the top of the file.</li>
+      <li>The <code>exec-maven-plugin</code> block sets up the Exec plugin. <code>&lt;mainClass&gt;</code> names the class whose <code>main</code> method runs. <code>&lt;classpathScope&gt;test&lt;/classpathScope&gt;</code> puts the test classes and the test-scope libraries on the classpath. Section 6 shows the command that uses it.</li>
+    </ul>
+
+    <h3>7.3 testng.xml and allure.properties</h3>
+    <ul>
+      <li><code>&lt;suite name="Login suite"&gt;</code> names the whole run. The name appears in every report.</li>
+      <li><code>&lt;listeners&gt;</code> registers <code>reporting.ReportListener</code> for every test in the suite.</li>
+      <li><code>&lt;test name="Login tests"&gt;</code> is a group of classes inside the suite. It lists two classes, <code>LoginTest</code> and <code>AccountTest</code>. TestNG runs the classes in the order they are listed.</li>
+      <li>Allure's listener is not in the file. It registers itself through ServiceLoader, as Section 3 explained.</li>
+      <li><code>allure.results.directory=target/allure-results</code> tells Allure where to write. Without this file, Allure writes to a folder called <code>allure-results</code> in the folder where the run started. That is often the project root, where it is easy to commit by mistake.</li>
+    </ul>
+
+    <h3>7.4 DriverManager</h3>
+    <p>It stores the browser in a <code>ThreadLocal</code>. Three classes need the browser. They are the test, the base class and the listener. The listener is created by TestNG, not by the test. It has no field that points to the test's driver. <code>DriverManager.get()</code> gives it the driver of the thread it runs on. TestNG calls <code>afterInvocation</code> on the same thread as the test method, so this is the test's own browser.</p>
+    <p><code>quit()</code> closes the browser and then calls <code>remove()</code>. Without <code>remove()</code>, the thread would keep a closed driver. A later call to <code>get()</code> on that thread would return it, and using it would throw.</p>
+
+    <h3>7.5 ExtentManager</h3>
+    <p>Extent has three classes you need.</p>
+    <ul>
+      <li><code>ExtentReports</code> is the whole report. Create it once per run, and call <code>flush()</code> when the run ends.</li>
+      <li><code>ExtentSparkReporter</code> is the writer that turns the report into HTML. You give it the output path. <code>attachReporter</code> connects it to the report. You can attach several writers to one report.</li>
+      <li><code>ExtentTest</code> is one entry in the report. <code>createTest(name, description)</code> makes one. You then call <code>info</code>, <code>pass</code>, <code>warning</code>, <code>skip</code> or <code>fail</code> on it. Each call adds one log line with that status. The entry's final status is the worst status logged on it. From worst to mildest, the order is FAIL, SKIP, WARNING, PASS, INFO. So one <code>fail</code> line makes the whole entry fail, even if <code>pass</code> lines come after it.</li>
+    </ul>
+    <p><code>spark.config()</code> returns the settings of the HTML writer. <code>setTheme</code> chooses light (<code>STANDARD</code>) or dark (<code>DARK</code>). <code>setDocumentTitle</code> sets the browser tab title. <code>setReportName</code> sets the heading inside the page. <code>setSystemInfo</code> adds a key and value to the report's environment table.</p>
+    <p>The current <code>ExtentTest</code> is kept in a <code>ThreadLocal</code>, for the same reason as the driver. <code>Report.step</code> and the listener both log on "the test running on this thread".</p>
+    <p><b>Nothing is written until flush().</b> All entries live in memory. <code>flush()</code> writes the whole HTML file. If the run crashes before <code>flush()</code>, there is no file. If you call <code>flush()</code> several times, each call rewrites the file with everything so far.</p>
+
+    <h3>7.6 Report</h3>
+    <p>Tests call <code>Report.step(...)</code>. They never call Extent or Allure directly. This gives three benefits.</p>
+    <ul>
+      <li>The step reaches both reports from one line.</li>
+      <li>The step is stored in a per-thread list, so the listener can attach the full step log when the test fails.</li>
+      <li>If the team changes reporters, only this class changes. The tests stay the same.</li>
+    </ul>
+    <p><b>Two forms of step.</b> The class has two <code>step</code> methods with the same name and different parameters. Java picks the one that matches the arguments. This is called <b>overloading</b>.</p>
+    <ol>
+      <li><b>The note step, <code>step(String text)</code>.</b> It only records text. It calls <code>Allure.step(text)</code>, which adds a step with status "passed" to the Allure test that runs on this thread. The step is finished the moment it is written, so it is always passed, even if the next line of the test fails. Use it for a heading before a check, such as "Check the page heading".</li>
+      <li><b>The action step, <code>step(String text, Runnable action)</code>.</b> It records the text, then runs the action inside an Allure step, with <code>Allure.step(text, action::run)</code>. Allure opens the step, runs the action and closes the step. If the action throws, Allure marks the step failed or broken and lets the exception continue, so the test fails as usual. Use it for every action, such as a click or typing.</li>
+    </ol>
+    <p>Why the second form matters. With only note steps, a report says "Click Login: passed" even when the click threw. The reader then cannot see which action failed. With action steps, the failing step is the red one. Output line 8 proves this for <i>Forgot-password link is on the page</i>.</p>
+    <p><code>Allure.step(text, action::run)</code> needs a short explanation. Allure's two-argument <code>step</code> expects its own interface, <code>ThrowableRunnableVoid</code>. That interface has one method, <code>run()</code>, which may throw any exception. <code>action::run</code> turns our <code>Runnable</code> into that interface. Both are "a function that takes nothing and returns nothing", so the method reference fits.</p>
+    <p>The private method <code>record</code> holds the code that both forms share. It adds the text to the step log and writes an Extent info line. The <code>if (ExtentManager.test() != null)</code> check protects calls made from a setup method. Section 3 showed that <code>onTestStart</code> runs after <code>@BeforeMethod</code>. So while a setup method runs, there is no Extent entry yet, and the step goes only to Allure and to the step log.</p>
+    <p><code>log()</code> returns the step log as one text, with one step per line. <code>System.lineSeparator()</code> is the line break of the operating system. <code>clear()</code> empties the log. The listener calls it when a test is over, so the next test starts with an empty log.</p>
+
+    <h3>7.7 ReportListener</h3>
+    <p>It implements three interfaces, <code>ISuiteListener</code>, <code>ITestListener</code> and <code>IInvokedMethodListener</code>. One class can implement any number of interfaces. Both <code>ISuiteListener</code> and <code>ITestListener</code> have methods called <code>onStart</code> and <code>onFinish</code>. Their parameter types differ, <code>ISuite</code> and <code>ITestContext</code>, so Java treats them as different methods. The program writes only the <code>ISuite</code> ones.</p>
+    <p><b>Block 1, onStart(ISuite).</b> It creates the Extent report before any test starts. TestNG calls it once per suite.</p>
+    <p>Why not <code>onStart(ITestContext)</code>? That one runs once per <code>&lt;test&gt;</code> block. A suite file often has several blocks, for example one per browser. If the report were written at the end of each block, it would be written several times. With <code>parallel="tests"</code>, one block can finish and write the file while another block is still logging. The suite-level methods run once, around all blocks, so the file is written once, at the very end.</p>
+    <p><b>Block 2, onTestStart.</b> It creates the Extent entry and prints one line.</p>
+    <ul>
+      <li><code>result.getMethod()</code> returns TestNG's description of the test method.</li>
+      <li><code>getMethodName()</code> returns the Java name, such as <code>wrongPasswordShowsError</code>.</li>
+      <li><code>getDescription()</code> returns the text in <code>@Test(description = "...")</code>.</li>
+      <li><code>assignCategory</code> adds a tag to the entry. Here the tag is the class name, so the report can filter by class. <code>getRealClass()</code> returns the test's <code>Class</code> object, and <code>getSimpleName()</code> its short name.</li>
+    </ul>
+    <p>The entry's name comes from the helper <code>displayName</code>. It returns the method name, plus the test's parameters if it has any. A test that gets data from a <b>DataProvider</b>, a TestNG method that feeds rows of data to a test (Chapter 12.5), runs once per row. Without the parameters, 20 rows would give 20 entries with the same name, and nobody could tell which row failed. <code>result.getParameters()</code> returns the row as an array. It is empty for a test without parameters, so the program's names stay plain.</p>
+    <p><b>Block 3, afterInvocation.</b> This is the screenshot-on-failure wiring. TestNG calls it after every method, test or setup.</p>
+    <ol>
+      <li><code>result.getStatus() != ITestResult.FAILURE</code> returns early for every method that did not fail. <code>ITestResult.FAILURE</code> is a constant number that means "failed".</li>
+      <li><code>DriverManager.get()</code> gets this thread's browser. If it is <code>null</code>, the browser never opened, so there is nothing to photograph.</li>
+      <li><code>method.isTestMethod()</code> is true for a <code>@Test</code> method. Then the evidence goes on the entry that <code>onTestStart</code> created.</li>
+      <li>If it is false, a setup or teardown method failed. TestNG calls these <b>configuration methods</b>. <code>onTestStart</code> has not run yet, so there is no entry. The listener creates one of its own, named after the method plus "(setup failed)". Without this branch, a broken login in <code>@BeforeMethod</code> would leave only skipped tests and no picture.</li>
+      <li><code>getScreenshotAs(OutputType.BYTES)</code> takes the screenshot as PNG bytes.</li>
+      <li><code>Base64.getEncoder().encodeToString(png)</code> turns the bytes into base64 text for Extent. <code>Base64</code> is a class in <code>java.util</code>.</li>
+      <li><code>MediaEntityBuilder.createScreenCaptureFromBase64String(base64, name).build()</code> wraps the text in an Extent media object. Extent writes it into the HTML as an inline image. The second argument is the image's title.</li>
+      <li><code>entry.fail("Screenshot on failure", media)</code> adds a failed log line with the image.</li>
+      <li><code>Allure.addAttachment(name, type, stream, extension)</code> sends the same bytes to Allure. <code>new ByteArrayInputStream(png)</code> wraps the byte array in an <code>InputStream</code>, which is Java's type for "something you can read bytes from". <code>"image/png"</code> is the <b>MIME type</b>, a standard label for the kind of file. The report uses it to show the file as an image.</li>
+      <li>The page source and the step log are text, so they use the form of <code>addAttachment</code> that takes a <code>String</code>.</li>
+    </ol>
+    <p>Allure attaches each file to whatever it has open on this thread. After a test method, that is the test. After a setup method, it is that setup method, which Allure calls a <b>fixture</b>. Output lines 8 and 9 show both cases.</p>
+    <p>The evidence code sits inside <code>try</code> and <code>catch (RuntimeException e)</code>. If the screenshot itself fails, for example because the browser crashed, the listener prints one line and returns. The test's real failure is still reported. A listener that throws would hide it behind a second error.</p>
+    <p><b>Block 4, the statuses.</b></p>
+    <ul>
+      <li><code>onTestSuccess</code> logs "Test passed".</li>
+      <li><code>onTestFailure</code> calls <code>fail(result.getThrowable())</code>. <code>getThrowable()</code> returns the exception that the test threw. Extent shows its message and stack trace.</li>
+      <li><code>onTestSkipped</code> logs the skip reason. In this run, TestNG called <code>onTestStart</code> for both skipped tests first, as the output shows, so the entry already existed. The <code>if</code> guard creates the entry if it is missing anyway. It costs one line, and it means a skip can never throw <code>NullPointerException</code> inside the listener, whatever TestNG version or setup you use.</li>
+      <li>Each one ends with <code>finish()</code>. It calls <code>ExtentManager.end()</code>, which empties the <code>ThreadLocal</code>, and <code>Report.clear()</code>, which empties the step log. The log is cleared at the end of a test, not in <code>onTestStart</code>. If it were cleared in <code>onTestStart</code>, the steps of a setup method would be lost, because <code>onTestStart</code> runs after <code>@BeforeMethod</code>.</li>
+    </ul>
+    <p><b>Block 5, onFinish(ISuite).</b> It calls <code>flush()</code>, which writes the HTML file once, after the whole suite.</p>
+
+    <h3>7.8 BaseTest</h3>
+    <ul>
+      <li><b>Block 1.</b> <code>@BeforeSuite</code> runs once before all tests. It writes the login page to a temporary file. <code>alwaysRun = true</code> makes TestNG run it even when the run is filtered by groups.</li>
+      <li><b>Block 2.</b> <code>@BeforeMethod</code> runs before each test. It prints one line, starts a new headless Chrome and opens the page. <code>--window-size=1280,800</code> gives screenshots a fixed size.</li>
+      <li><b>Block 3.</b> <code>@AfterMethod</code> runs after each test. TestNG can pass it the <code>ITestResult</code> of the test that just ended. Here it is only used to print the test name. <code>@AfterMethod</code> runs after failed tests too. <code>alwaysRun = true</code> adds two more cases. It also runs when a setup method failed, and when the run is filtered by groups. So the browser is always closed.</li>
+    </ul>
+
+    <h3>7.9 LoginTest</h3>
+    <ul>
+      <li><code>@Test(description = "...")</code> gives a readable name. Allure uses the description as the test's display name. Extent shows it under the method name.</li>
+      <li>Every action is wrapped in an action step, such as <code>Report.step("Click Login", () -&gt; driver().findElement(By.id("login")).click())</code>. The text comes first, and the lambda holds the action.</li>
+      <li>Reads and checks stay outside the steps. <code>loginPageShowsHeading</code> writes a note step first, then reads the heading and checks it.</li>
+      <li><code>Assert.assertEquals(actual, expected, message)</code> is TestNG's check. If the two values differ, it throws <code>AssertionError</code> with the message and both values.</li>
+      <li><code>dependsOnMethods = "wrongPasswordShowsError"</code> tells TestNG to run this test only after that one has passed. If it fails, TestNG marks this test as skipped and does not run it, or its <code>@BeforeMethod</code> and <code>@AfterMethod</code>.</li>
+    </ul>
+
+    <h3>7.10 AccountTest</h3>
+    <ul>
+      <li>It extends <code>BaseTest</code>, so it inherits <code>openBrowser</code> and <code>closeBrowser</code>.</li>
+      <li>It adds its own <code>@BeforeMethod</code>, <code>openAccountPage</code>. When a parent class and a child class both have a <code>@BeforeMethod</code>, TestNG runs the parent's first. So Chrome is open when <code>openAccountPage</code> runs.</li>
+      <li><code>openAccountPage</code> clicks <code>#account-link</code>, which does not exist. It throws <code>NoSuchElementException</code>. That is a failed setup method.</li>
+      <li>TestNG then skips <code>accountPageShowsUserName</code>. No test method fails, so a listener that only reacts to test failures would take no screenshot.</li>
+    </ul>
+
+    <h3>7.11 ReportsDemo</h3>
+    <ul>
+      <li><b>Block 1</b> deletes the three output folders. Old files in a results folder would mix with the new ones. This matters most for Allure, which reads every file in the folder.</li>
+      <li><b>Block 2</b> runs the suite through the TestNG Java API. <code>new TestNG()</code> creates a runner. <code>setTestSuites</code> gives it the suite file. <code>setOutputDirectory</code> sets the folder for TestNG's default reports. <code>TestListenerAdapter</code> is a ready-made TestNG listener that collects the passed, failed and skipped results, and the failed setup methods, in lists. <code>run()</code> runs everything. <code>getStatus()</code> returns a number that sums up the run.</li>
+      <li><b>Block 3</b> lists the files in TestNG's output folder. It adds <code>/</code> after folder names. Then it reads the first line of <code>testng-results.xml</code> that starts with <code>&lt;testng-results</code>.</li>
+      <li><b>Block 4</b> reads the Extent HTML file as text. It checks that each entry name is in it, and counts how often the text <code>data:image/png;base64,</code> appears. Each embedded screenshot contains that text once.</li>
+      <li><b>Block 5</b> reads Allure's results folder. It counts the three kinds of file by their names. Then it reads each JSON file with Jackson. <code>ObjectMapper.readTree</code> reads a JSON file into a tree of <code>JsonNode</code> objects. <code>path("name")</code> returns the child called <code>name</code>, or an empty node if there is none, so it never returns <code>null</code>. <code>asText()</code> returns the value as a string. Result files describe tests. Container files hold the setup methods in <code>befores</code> and the teardown methods in <code>afters</code>. The program prints every test, and every setup or teardown method whose status is not "passed". The tests are sorted by name, so the output order is the same on every run.</li>
+      <li>The helper <code>steps</code> prints each step as "name: status". The helper <code>names</code> collects the <code>name</code> field of every item in a JSON array, such as the attachments.</li>
+      <li><b>Block 6</b> prints the two steps that this program does not run, and why.</li>
+    </ul>
+
+    <h3>7.12 Each output line</h3>
+    <p><b>The first 20 lines, the ones that start with [listener] and [base], show the order of events.</b> TestNG ran the test methods of <code>LoginTest</code> in alphabetical order of their names. The test with <code>dependsOnMethods</code> waited until the one it depends on had run. Then came <code>AccountTest</code>.</p>
+    <ul>
+      <li>For <code>forgotPasswordLinkExists</code>, the order was <code>@BeforeMethod</code>, <code>onTestStart</code>, <code>afterInvocation</code>, <code>onTestFailure</code>, <code>@AfterMethod</code>. This proves two things. <code>onTestStart</code> runs after <code>@BeforeMethod</code>. And the listener says "browser open" before <code>@AfterMethod</code> quits the browser, so the screenshot was taken in time.</li>
+      <li><code>loginPageShowsHeading</code> passed. It shows <code>@BeforeMethod</code>, <code>onTestStart</code> and <code>@AfterMethod</code> only, because the listener ignores methods that did not fail.</li>
+      <li><code>wrongPasswordShowsError</code> shows the same five lines as the first failure.</li>
+      <li><code>lockedUserSeesMessage</code> shows only <code>onTestStart</code> and <code>onTestSkipped</code>. Its <code>@BeforeMethod</code> and <code>@AfterMethod</code> never ran, so no browser was opened for it. That is why a test skipped by a dependency never has a screenshot.</li>
+      <li><code>accountPageShowsUserName</code> is the setup failure. Chrome started, then <code>afterInvocation</code> ran for <code>openAccountPage</code> and took evidence. Only after that did <code>onTestStart</code> and <code>onTestSkipped</code> run for the test. <code>@AfterMethod</code> still closed the browser, thanks to <code>alwaysRun = true</code>.</li>
+    </ul>
+    <p><b>The block between the = lines</b> is printed by TestNG itself at the end of every run. It counts 5 tests, with 1 pass, 2 failures and 2 skips. TestNG puts the assertion failure and the exception failure together under "Failures". The second line counts setup and teardown methods. "Configuration Failures: 1" is <code>openAccountPage</code>. "Skips: 0" there means no setup method was skipped.</p>
+    <p><b>Output line 1</b> shows the same counts from <code>TestListenerAdapter</code>, plus 1 setup failure. The exit status is 3. TestNG builds this number from flags. 1 means "at least one test failed", and 2 means "at least one test was skipped". 1 + 2 = 3. When you start TestNG from the command line, this number becomes the process exit code. <code>mvn test</code> is different. There, Surefire decides the build result, and it fails the build only for failures and errors, never for skips. Section 12.4 shows what to do about that.</p>
+    <p><b>Output line 2</b> lists TestNG's default reports. Section 9.1 explains each file. The important ones are these.</p>
+    <ul>
+      <li><code>index.html</code> is the main HTML report.</li>
+      <li><code>emailable-report.html</code> is a single file, made to be sent by email.</li>
+      <li><code>testng-results.xml</code> holds every result in XML.</li>
+      <li><code>junitreports/</code> holds one JUnit XML file per class.</li>
+      <li><code>testng-failed.xml</code> is a suite file for rerunning the tests that did not pass.</li>
+      <li>The <code>.png</code>, <code>.gif</code>, <code>.css</code> and <code>.js</code> files are the pictures, styles and scripts that <code>index.html</code> uses.</li>
+    </ul>
+    <p><b>Output line 3</b> is the root tag of <code>testng-results.xml</code>. Its attributes hold the counts as numbers. Tools such as the Jenkins TestNG plugin read this file. Section 12.4 reads the <code>skipped</code> value from it.</p>
+    <p><b>Output line 4</b> shows that the Extent file was written. It exists only because <code>onFinish</code> called <code>flush()</code>.</p>
+    <p><b>Output line 5</b> appears six times. All five test names are in the HTML, including both skipped tests. The sixth entry, <code>openAccountPage (setup failed)</code>, is the entry that <code>afterInvocation</code> created for the failed setup method.</p>
+    <p><b>Output line 6</b> counts 3 embedded screenshots. Two belong to the failed tests, and one to the failed setup method. The passed test and the two skipped tests got none. This proves that the listener attaches screenshots only to methods that failed.</p>
+    <p><b>Output line 7</b> counts Allure's files.</p>
+    <ul>
+      <li>There are 6 <b>result</b> files. Five are the five tests. The sixth is a result that <code>allure-testng</code> writes for a failed setup method, so that the setup failure shows as broken in the report even though no test failed. It appears as <code>openAccountPage</code> in line 8.</li>
+      <li>There are 13 <b>container</b> files. Two words first. A <b>setup</b> method prepares something before a test, such as <code>@BeforeMethod</code>. A <b>teardown</b> method cleans up after it, such as <code>@AfterMethod</code>. Allure calls both kinds <b>fixtures</b>. A container groups results and holds the fixtures that ran around them. The 13 containers are these.
+        <ul>
+          <li>1 for the suite. It holds the <code>@BeforeSuite</code> method <code>writeLoginPage</code>.</li>
+          <li>1 for the <code>&lt;test&gt;</code> block.</li>
+          <li>2 for the classes, <code>LoginTest</code> and <code>AccountTest</code>.</li>
+          <li>4 for <code>openBrowser</code>, one per test that opened a browser.</li>
+          <li>4 for <code>closeBrowser</code>, one per browser that was closed.</li>
+          <li>1 for <code>openAccountPage</code>.</li>
+        </ul>
+      </li>
+      <li>There are 9 <b>attachment</b> files. Each of the three failed methods got 3, a screenshot, the page source and the step log.</li>
+    </ul>
+    <p>Every file name starts with a random <b>UUID</b>, a long unique ID such as <code>514cdb56-5110-...</code>. That is why the program counts files instead of printing their names.</p>
+    <p><b>Output line 8</b> appears once per Allure result, sorted by name. Allure shows the description, not the method name. Names that start with a capital letter sort before <code>openAccountPage</code>.</p>
+    <ul>
+      <li><i>Account page shows the user name</i> is <b>skipped</b>. It has no steps, because its code never ran. Its message is the message of the setup failure, so the reader sees why it was skipped.</li>
+      <li><i>Forgot-password link is on the page</i> is <b>broken</b>. It threw <code>NoSuchElementException</code>, which is not an assertion. Its one step, "Click the forgot-password link", is also <b>broken</b>. That is the action step at work. The click ran inside the step, so the step that failed is marked. You wrote <code>By.id("forgot-link")</code>, and the message shows the CSS selector <code>#forgot\-link</code>. Selenium turns <code>By.id</code> into CSS (Chapter 5.1, Section 3), and it puts a backslash before the hyphen. In CSS, a backslash marks the next character as part of the name. Here it changes nothing, because a hyphen inside a name is already allowed.</li>
+      <li><i>Locked user sees the locked message</i> is <b>skipped</b>. It has no steps, because its code never ran. The message is TestNG's text, which says the test "depends on not successfully finished methods". The program masks the object's number as <code>@&lt;hash&gt;</code>, because it changes on every run.</li>
+      <li><i>Login page shows its heading</i> is <b>passed</b>. Its note step is passed, and it has no attachments.</li>
+      <li><i>Wrong password shows the agreed error text</i> is <b>failed</b>. It threw <code>AssertionError</code>. Its three action steps are all passed, because typing and clicking worked. The assertion came after the steps, and it failed. So the report says exactly this. The actions worked, and the check did not hold. The message shows your message text, then the expected value, then the actual value.</li>
+      <li><i>openAccountPage</i> is <b>broken</b>. This is the extra result for the failed setup method. Its evidence is not here. It sits on the fixture, in line 9.</li>
+    </ul>
+    <p>So the two failures that TestNG counted together are split by Allure. One is <b>failed</b>, which points to the application. The other is <b>broken</b>, which points to the test or the page.</p>
+    <p><b>Output line 9</b> lists the fixtures that did not pass. <code>openAccountPage</code> is <b>broken</b>. Its action step "Click the account link" is broken too, and it holds all 3 attachments. This proves that evidence taken in <code>afterInvocation</code> after a failed setup method reaches Allure. In the Allure site it appears in the "Set up" part of the skipped test.</p>
+    <p><b>Output lines 10 and 11</b> name the two steps that need other tools. The Allure CLI turns the results folder into HTML, and it is not part of this project. ReportPortal needs a running server. Sections 9.4 and 9.5 show both setups.</p>
+  </section>
+
+  <section><h2>8. The four reporters compared</h2>
+    <table>
+      <tr><th>Point</th><th>TestNG default</th><th>ExtentReports</th><th>Allure</th><th>ReportPortal</th></tr>
+      <tr><td>What it is</td><td>Reports built into TestNG</td><td>A Java library</td><td>A listener plus a CLI</td><td>A server with a database</td></tr>
+      <tr><td>Setup</td><td>Nothing</td><td>A dependency plus your own listener</td><td>A dependency, a properties file, the CLI</td><td>A running server, a dependency, a properties file</td></tr>
+      <tr><td>Who decides the content</td><td>TestNG</td><td>Your code, line by line</td><td>The listener, plus your steps and labels</td><td>The agent, plus your logs</td></tr>
+      <tr><td>Output</td><td>HTML, XML, JUnit XML</td><td>One HTML file</td><td>JSON results, then an HTML site</td><td>Web pages on the server</td></tr>
+      <tr><td>Steps</td><td>Only <code>Reporter.log</code> lines</td><td>Log lines and child nodes</td><td>Nested steps with their own status</td><td>Log lines and nested steps</td></tr>
+      <tr><td>Screenshots</td><td>Not built in</td><td>Embedded base64, or a linked file</td><td>Attachment files</td><td>Attachments uploaded to the server</td></tr>
+      <tr><td>Failed vs broken</td><td>No</td><td>No</td><td>Yes</td><td>Yes, through defect types</td></tr>
+      <tr><td>History and trends</td><td>No</td><td>No, in the Spark HTML</td><td>Yes, if you keep the history folder</td><td>Yes, built in</td></tr>
+      <tr><td>Read by CI tools</td><td>Yes, through JUnit XML</td><td>As an artifact to download</td><td>Through CI plugins, or as an artifact</td><td>Through its own web pages</td></tr>
+      <tr><td>Works offline</td><td>Yes</td><td>Yes, with offline mode</td><td>Yes, once the CLI is installed</td><td>Needs the server on the network</td></tr>
+      <tr><td>Best for</td><td>CI pass and fail counts, rerunning failures</td><td>A single file to send to people</td><td>Rich reports for the team, sorted failures</td><td>Many teams, many runs, failure analysis</td></tr>
+    </table>
+    <p><b>What it is.</b> TestNG's reports come with TestNG. Extent is a library that you call. Allure has a part inside the test run and a part after it. ReportPortal lives outside the test run, on a server.</p>
+    <p><b>Setup.</b> TestNG needs nothing. Extent needs the most code, because Extent has no TestNG listener of its own. You write one, as the program does, or you use a third-party adapter. Allure needs the least code, because its listener registers itself. ReportPortal needs someone to install and run the server first.</p>
+    <p><b>Who decides the content.</b> With Extent, nothing appears unless your code logs it. That gives you full control, and also full responsibility. If you forget <code>onTestSkipped</code>, skipped tests are missing. With Allure, every test appears on its own. Your code only adds steps, labels and attachments.</p>
+    <p><b>Output.</b> TestNG writes several files at once. Extent writes exactly one HTML file. Allure writes data first and HTML later, in a separate command. ReportPortal writes nothing locally. Results go to the server.</p>
+    <p><b>Steps.</b> TestNG has no steps. You can only write free text with <code>Reporter.log</code>. Extent has log lines, and <code>createNode</code> makes a child entry inside a test. Allure steps can be nested, and each step has its own status and time. When the action runs inside the step, as in <code>Report.step(text, action)</code>, the failed step shows exactly where the test stopped. A step that is only text is always passed.</p>
+    <p><b>Screenshots.</b> TestNG has no screenshot support. Extent can embed the image or link a file. Allure stores each attachment as a separate file. ReportPortal uploads each attachment to its server.</p>
+    <p><b>Failed vs broken.</b> Only Allure and ReportPortal separate assertion failures from other errors. Allure does it on its own, as output line 8 showed. ReportPortal asks people, or its auto-analysis, to mark each failure with a defect type, such as product bug, automation bug or system issue.</p>
+    <p><b>History and trends.</b> Section 11 covers this. In short, only Allure and ReportPortal show trends across runs.</p>
+    <p><b>Read by CI tools.</b> Most CI servers read JUnit XML and show the counts on the build page. Surefire writes JUnit XML too, so this works with any reporter. The other three reports are usually kept as artifacts or shown through a plugin.</p>
+    <p><b>Works offline.</b> The Extent Spark HTML loads its styles and scripts from a <b>CDN</b> by default. A CDN is a public server that hosts such files for many websites. Without internet, the page opens with no styling. <code>spark.config().setOfflineMode(true)</code> makes Extent copy those files next to the report instead. The program in this chapter does not turn it on, so its Extent page needs internet to look right. Allure's CLI and its site work offline. ReportPortal needs network access to its server.</p>
+    <p><b>Best for.</b> Many teams combine them. TestNG's JUnit XML feeds the CI counts. Allure or Extent is the report that people read. ReportPortal is chosen when many teams need one place for all their runs.</p>
+  </section>
+
+  <section><h2>9. All the ways to report</h2>
+    <p>There are five ways to produce a report from a TestNG suite.</p>
+    <ol>
+      <li>The TestNG default reports, with <code>Reporter.log</code> for extra text</li>
+      <li>Your own <code>IReporter</code></li>
+      <li>ExtentReports</li>
+      <li>Allure</li>
+      <li>ReportPortal</li>
+    </ol>
+    <p>Each one is explained below, in this order.</p>
+
+    <h3>9.1 TestNG default reports</h3>
+    <p><b>How to set it up.</b> There is nothing to set up. TestNG turns on its default reporters for every run. With <code>mvn test</code>, they go into <code>target/surefire-reports</code>. With the TestNG API or command line, they go into <code>test-output</code>, unless you set another folder, as the program does.</p>
+    <p><b>What each file is for.</b></p>
+    <ul>
+      <li><code>index.html</code> is the main page. It lists suites, tests, groups, the time each test took, exceptions, and any <code>Reporter.log</code> text.</li>
+      <li><code>emailable-report.html</code> is one file with simple tables. It has no separate style files, so it still looks right when it is attached to an email.</li>
+      <li><code>testng-results.xml</code> has every result in XML, including parameters and exceptions. The Jenkins TestNG plugin reads it.</li>
+      <li><code>junitreports/TEST-*.xml</code> are JUnit XML files, one per class. Almost every CI tool reads this format.</li>
+      <li><code>testng-failed.xml</code> is a suite file for a rerun. In this chapter's run it listed the failed tests, the skipped tests, and the setup and teardown methods they need. Running it reruns just those tests.</li>
+      <li>The folder named after the suite holds older per-<code>&lt;test&gt;</code> HTML and XML pages.</li>
+    </ul>
+    <p><b>Adding text with Reporter.log.</b> <code>org.testng.Reporter</code> is a TestNG class. <code>Reporter.log("text")</code> adds a line to the current test's output. The line shows up in <code>index.html</code> and in the emailable report.</p>
+<pre><code>Reporter.log("Logged in as standard_user");
+Reporter.log("Cart total: 42.00", true);    // true: also print the line to the console</code></pre>
+    <p><b>Turning them off.</b> In a big suite the default reports cost time and disk space. If you use another reporter, you can switch them off.</p>
+<pre><code class="xml">&lt;!-- in pom.xml, inside the Surefire &lt;configuration&gt; --&gt;
+&lt;properties&gt;
+  &lt;property&gt;
+    &lt;name&gt;usedefaultlisteners&lt;/name&gt;
+    &lt;value&gt;false&lt;/value&gt;
+  &lt;/property&gt;
+&lt;/properties&gt;</code></pre>
+    <p>With the API, the same switch is <code>testng.setUseDefaultListeners(false)</code>. Surefire still writes its own JUnit XML files, so CI counts keep working.</p>
+    <p><b>Use it when</b> you need CI counts, a quick look at a local run, or the rerun file.</p>
+    <p><b>Do not use it when</b> people outside the team must read the report, or when failures need screenshots. The pages were not designed for evidence.</p>
+    <p><b>Watch out.</b> TestNG writes <code>testng-failed.xml</code> only when something failed or was skipped. If everything passes, it writes no new file, and an old one from an earlier run may still be in the folder. Run <code>mvn clean test</code> so that <code>clean</code> deletes the <code>target</code> folder first. Then a <code>testng-failed.xml</code> you find always belongs to the last run.</p>
+
+    <h3>9.2 Your own IReporter</h3>
+    <p>An <code>IReporter</code> runs once, after the whole run. It receives every suite and every result. So it suits small summary files. Three common ones are these.</p>
+    <ul>
+      <li>A <b>Markdown</b> table for a chat message. Markdown is a plain-text format that chat tools and code sites show as formatted text. A line such as <code>| Test | Status |</code> is a table row, and the line <code>|---|---|</code> under the first row marks it as the header.</li>
+      <li>A <b>CSV</b> file for a spreadsheet. CSV means comma-separated values. Each line is a row, and commas separate the columns.</li>
+      <li>A JSON file for a dashboard.</li>
+    </ul>
+    <p>The example writes a Markdown table.</p>
+<pre><code>import org.testng.IReporter;
+import org.testng.IResultMap;
+import org.testng.ISuite;
+import org.testng.ISuiteResult;
+import org.testng.ITestContext;
+import org.testng.ITestResult;
+import org.testng.xml.XmlSuite;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+public class SummaryReporter implements IReporter {
+    @Override
+    public void generateReport(List&lt;XmlSuite&gt; xmlSuites, List&lt;ISuite&gt; suites, String outputDirectory) {
+        StringBuilder md = new StringBuilder("| Test | Status |\n|---|---|\n");
+        for (ISuite suite : suites) {
+            for (ISuiteResult suiteResult : suite.getResults().values()) {
+                ITestContext context = suiteResult.getTestContext();
+                add(md, context.getPassedTests(), "passed");
+                add(md, context.getFailedTests(), "failed");
+                add(md, context.getSkippedTests(), "skipped");
+            }
+        }
+        try {
+            Files.writeString(Path.of(outputDirectory, "summary.md"), md);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void add(StringBuilder md, IResultMap results, String status) {
+        for (ITestResult r : results.getAllResults()) {
+            md.append("| ").append(r.getName()).append(" | ").append(status).append(" |\n");
+        }
+    }
+}</code></pre>
+    <p><b>How it works.</b></p>
+    <ul>
+      <li><code>XmlSuite</code> is TestNG's object for one suite file as it was read from XML. <code>generateReport</code> receives a list of them. This example does not use it, but the method must declare the parameter.</li>
+      <li><code>outputDirectory</code> is TestNG's output folder, such as <code>target/surefire-reports</code>. The file is written there.</li>
+      <li><code>new StringBuilder("| Test | Status |\n|---|---|\n")</code> starts the text with the two header lines of the table. <code>\n</code> inside a Java string is a line break. A <code>StringBuilder</code> is a text that you can add to with <code>append</code>.</li>
+      <li><code>suite.getResults()</code> returns a map from each <code>&lt;test&gt;</code> name to its <code>ISuiteResult</code>. A <b>map</b> is a Java collection of key and value pairs. <code>values()</code> gives just the values.</li>
+      <li><code>getTestContext()</code> returns the <code>ITestContext</code> of that <code>&lt;test&gt;</code> block.</li>
+      <li><code>getPassedTests()</code>, <code>getFailedTests()</code> and <code>getSkippedTests()</code> each return an <code>IResultMap</code>. <code>getAllResults()</code> returns its results.</li>
+      <li><code>generateReport</code> is not allowed to throw a checked exception, such as <code>IOException</code>. So the code wraps it in <code>UncheckedIOException</code>, which is unchecked.</li>
+    </ul>
+    <p>Register it like any listener, in <code>&lt;listeners&gt;</code>.</p>
+    <p><b>Use it when</b> you need a small custom file that no reporter writes.</p>
+    <p><b>Do not use it when</b> you need live progress or per-step detail. It sees only final results, and only after everything has finished.</p>
+    <p><b>Watch out.</b> If the run is killed, <code>generateReport</code> never runs, and the file is not written.</p>
+
+    <h3>9.3 ExtentReports</h3>
+    <p><b>How to set it up.</b></p>
+    <ol>
+      <li>Add the <code>extentreports</code> dependency.</li>
+      <li>Create one <code>ExtentReports</code> with an <code>ExtentSparkReporter</code>, as <code>ExtentManager</code> does.</li>
+      <li>Write a listener that creates an <code>ExtentTest</code> in <code>onTestStart</code>, sets its status in <code>onTestSuccess</code>, <code>onTestFailure</code> and <code>onTestSkipped</code>, and calls <code>flush()</code> in <code>onFinish</code>.</li>
+      <li>Register the listener in <code>testng.xml</code>.</li>
+    </ol>
+    <p><b>Steps.</b> Log lines are the simple form. <code>createNode</code> makes a child entry inside a test. Each child has its own status. It is useful for data-driven tests, with one child per data row.</p>
+<pre><code>ExtentTest test = ExtentManager.test();
+test.info("Open the login page");
+ExtentTest row = test.createNode("User: locked_out_user");
+row.pass("Error message shown");
+test.assignAuthor("prasanth").assignDevice("Chrome").assignCategory("smoke");</code></pre>
+    <p><code>assignAuthor</code>, <code>assignDevice</code> and <code>assignCategory</code> add tags. The Spark page has a separate view for each kind of tag, with counts per tag.</p>
+    <p><b>Screenshots, linked instead of embedded.</b> Save the file next to the report, and give Extent a path relative to the report file.</p>
+<pre><code>// report: target/extent/extent-report.html
+// image:  target/extent/shots/wrongPasswordShowsError.png
+Path shot = Path.of("target/extent/shots", name + ".png");
+Files.createDirectories(shot.getParent());
+Files.write(shot, png);
+ExtentManager.test().fail("Screenshot on failure",
+        MediaEntityBuilder.createScreenCaptureFromPath("shots/" + name + ".png").build());</code></pre>
+    <p><code>Files.write(path, bytes)</code> writes a byte array to a file. The path given to Extent is <code>shots/...</code>, not <code>target/extent/shots/...</code>. The browser resolves it from the folder of the HTML file.</p>
+    <p><b>Settings worth knowing.</b></p>
+<pre><code>spark.config().setOfflineMode(true);                  // copy styles and scripts next to the report
+spark.config().setTimeStampFormat("yyyy-MM-dd HH:mm:ss");
+spark.loadXMLConfig("src/test/resources/extent-config.xml");   // the same settings from a file
+
+// A second file that holds only the failed tests:
+ExtentSparkReporter failedOnly = new ExtentSparkReporter("target/extent/failed.html")
+        .filter().statusFilter().as(new Status[] { Status.FAIL }).apply();
+extent.attachReporter(spark, failedOnly);</code></pre>
+    <p><code>filter().statusFilter().as(...).apply()</code> limits a writer to the statuses you list. <code>Status</code> is Extent's own enum, a fixed list of values. Its values are <code>PASS</code>, <code>FAIL</code>, <code>SKIP</code>, <code>WARNING</code> and <code>INFO</code>. One <code>ExtentReports</code> can feed both writers.</p>
+    <p><b>Use it when</b> you want one HTML file that you can attach to an email or a ticket, and you want to choose every line in it.</p>
+    <p><b>Do not use it when</b> you need history across runs, or you do not want to maintain listener code.</p>
+    <p><b>Watch out.</b></p>
+    <ul>
+      <li>Forgetting <code>flush()</code> means no file at all.</li>
+      <li>A <code>static ExtentTest</code> field, instead of a <code>ThreadLocal</code>, mixes the logs of parallel tests.</li>
+      <li>Embedded screenshots make the file large. Embed only on failure.</li>
+    </ul>
+
+    <h3>9.4 Allure</h3>
+    <p><b>How to set it up.</b></p>
+    <ol>
+      <li>Add the <code>allure-testng</code> dependency. Its listener registers itself.</li>
+      <li>Add <code>allure.properties</code> with <code>allure.results.directory=target/allure-results</code>.</li>
+      <li>If you use <code>@Step</code> or <code>@Attachment</code>, add the AspectJ agent to Surefire's <code>argLine</code>, as the <code>pom.xml</code> does.</li>
+      <li>Run the tests. The results folder fills with JSON files.</li>
+      <li>Install the Allure CLI and build the site from the results.</li>
+    </ol>
+<pre><code class="bash">allure generate target/allure-results -o target/allure-report --clean
+allure open target/allure-report
+# or both steps at once, into a temporary folder:
+allure serve target/allure-results</code></pre>
+    <ul>
+      <li><code>generate</code> reads the results folder and writes the HTML site to the folder after <code>-o</code>.</li>
+      <li><code>--clean</code> deletes the old site first.</li>
+      <li><code>open</code> starts a small local web server and opens the site in your browser.</li>
+      <li><code>serve</code> generates the site into a temporary folder and opens it.</li>
+    </ul>
+    <p><b>Installing the Allure CLI.</b> The Allure 2 CLI is itself a Java program, so it needs Java on the machine. The zip file works on every system.</p>
+    <ol>
+      <li>Download the zip file of the latest Allure 2 release from the Allure project's releases page on GitHub. Its name looks like <code>allure-2.x.y.zip</code>.</li>
+      <li>Unzip it into a folder of your own, for example <code>C:\tools\allure</code> or <code>~/tools/allure</code>.</li>
+      <li>Add its <code>bin</code> folder to <code>PATH</code>. <code>PATH</code> is the list of folders where the terminal looks for commands. On Windows, edit it in the environment variables dialog. On macOS or Linux, add a line such as <code>export PATH="$HOME/tools/allure/bin:$PATH"</code> to your shell's start file, such as <code>~/.bashrc</code> or <code>~/.zshrc</code>.</li>
+      <li>Open a new terminal and type <code>allure --version</code>. It prints the version number. If it says the command is not found, the <code>PATH</code> step did not work.</li>
+    </ol>
+    <p>A <b>package manager</b> is a tool that downloads and installs programs with one command. Three of them offer Allure.</p>
+    <ul>
+      <li>On macOS, <b>Homebrew</b> is the common one. The command is <code>brew install allure</code>.</li>
+      <li>On Windows, <b>Scoop</b> is a command-line installer. The command is <code>scoop install allure</code>.</li>
+      <li>On any system with Node.js, <b>npm</b> is the package manager of Node.js. The command is <code>npm install -g allure-commandline</code>. <code>-g</code> installs it for the whole machine. This package wraps the same Java program, so it still needs Java.</li>
+    </ul>
+    <p>The <code>allure-maven</code> plugin can also build the site, with <code>mvn allure:report</code> or <code>mvn allure:serve</code>. Then no separate install is needed. A newer tool, Allure 3, is written in JavaScript. It is run with <code>npx allure</code>. <b>npx</b> comes with npm, and it runs a package without installing it first. Allure 3 reads the same results folder, but its commands differ, so check its own documentation.</p>
+    <p><b>Steps, two forms.</b> The annotation form needs AspectJ. The lambda form does not.</p>
+<pre><code>// Annotation form: every call of this page method becomes a step.
+// {user} is replaced by the value of the parameter called user.
+@Step("Log in as {user}")
+public void login(String user, String password) { ... }
+
+// Lambda form: the code inside the braces is the step.
+// If it throws, the step is marked failed or broken, and the exception continues.
+Allure.step("Log in as standard_user", () -&gt; {
+    loginPage.login("standard_user", "secret");
+});</code></pre>
+    <p><b>Labels and links.</b> Labels sort tests into a tree in the report, and links point to your ticket system.</p>
+<pre><code>@Epic("Accounts")
+@Feature("Login")
+@Story("Wrong password")
+@Severity(SeverityLevel.CRITICAL)
+@Owner("prasanth")
+@Issue("BUG-1234")
+@TmsLink("TC-101")
+@Test(description = "Wrong password shows the agreed error text")
+public void wrongPasswordShowsError() { ... }</code></pre>
+    <ul>
+      <li><code>@Epic</code>, <code>@Feature</code> and <code>@Story</code> build the "Behaviors" tree, from large area down to one user story.</li>
+      <li><code>@Severity</code> marks how important the test is. The levels are <code>BLOCKER</code>, <code>CRITICAL</code>, <code>NORMAL</code>, <code>MINOR</code> or <code>TRIVIAL</code>.</li>
+      <li><code>@Issue</code> and <code>@TmsLink</code> become links. The link address comes from a pattern in <code>allure.properties</code>, such as <code>allure.link.issue.pattern=https://jira.example.com/browse/{}</code>. The <code>{}</code> is replaced by the value.</li>
+      <li>The same can be done at run time with <code>Allure.epic("Accounts")</code>, <code>Allure.feature("Login")</code>, <code>Allure.label(name, value)</code> and <code>Allure.link(name, url)</code>.</li>
+    </ul>
+    <p><b>Attachments, two forms.</b> The program uses <code>Allure.addAttachment</code>. The annotation form returns the content from a method.</p>
+<pre><code>@Attachment(value = "Screenshot on failure", type = "image/png")
+public byte[] screenshot(WebDriver driver) {
+    return ((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES);
+}</code></pre>
+    <p>Each call of this method adds its return value as an attachment to the running test. It needs AspectJ.</p>
+    <p><b>Three extra files for the results folder.</b> Write them into <code>target/allure-results</code> before you run <code>allure generate</code>.</p>
+    <ul>
+      <li><code>environment.properties</code> holds <code>key=value</code> lines, such as <code>Browser=Chrome</code>. They appear in the "Environment" box.</li>
+      <li><code>executor.json</code> describes who ran the tests, such as the CI build name and its link.</li>
+      <li><code>categories.json</code> sorts failures into your own groups by their message.</li>
+    </ul>
+<pre><code class="json">[
+  { "name": "Element not found", "matchedStatuses": ["broken"], "messageRegex": ".*no such element.*" },
+  { "name": "Assertion failures", "matchedStatuses": ["failed"] }
+]</code></pre>
+    <p>Each object is one category. <code>matchedStatuses</code> lists the statuses it applies to. <code>messageRegex</code> is a regular expression that the failure message must match. <code>.*</code> means "any text". So the first category collects every broken test whose message contains "no such element". In this chapter's run, that would be <i>Forgot-password link is on the page</i>.</p>
+    <p><b>Use it when</b> the team wants a rich, searchable report with steps, attachments, categories and trends, and little listener code.</p>
+    <p><b>Do not use it when</b> nobody can install the CLI or the CI plugin, and you need a single file to send.</p>
+    <p><b>Watch out.</b></p>
+    <ul>
+      <li>Old result files stay in the folder and appear in the next report. Clean the folder before each run, but keep <code>history/</code> (Section 11).</li>
+      <li>Opening <code>index.html</code> of the site by double-clicking it often shows an empty page that keeps loading. Browsers block scripts on a <code>file://</code> page from reading other local files. Use <code>allure open</code>. Allure 2 can also build one self-contained file with <code>allure generate --single-file</code>.</li>
+      <li>Without AspectJ, <code>@Step</code> methods run normally but no steps appear. There is no error.</li>
+    </ul>
+
+    <h3>9.5 ReportPortal</h3>
+    <p class="note">This part was not run here, because it needs a ReportPortal server. The configuration below shows the usual setup. Check the exact versions and keys in the ReportPortal documentation for the server version your company runs.</p>
+    <p><b>How it works.</b> The ReportPortal server is several programs that run together. They are a web interface, an API service, a database and a file store. Companies usually start them with Docker Compose or Kubernetes. <b>Docker</b> runs each program in a container, a packaged program with everything it needs. <b>Docker Compose</b> starts several containers together from one file. <b>Kubernetes</b> runs containers across many servers and restarts them when they fail. Your tests use an <b>agent</b>. For TestNG, the agent is a TestNG listener. It starts a launch when the run starts, sends each test and its logs while the run goes on, and closes the launch at the end.</p>
+    <p><b>How to set it up.</b></p>
+    <ol>
+      <li>Ask for the server address, a project name, and an API key from your ReportPortal profile page.</li>
+      <li>Add the agent dependency <code>com.epam.reportportal:agent-java-testng</code>, using the version that matches your server.</li>
+      <li>Add <code>reportportal.properties</code> to <code>src/test/resources</code>.</li>
+      <li>Register the agent's listener in <code>testng.xml</code>.</li>
+    </ol>
+<pre><code># reportportal.properties
+rp.endpoint=https://reportportal.example.com
+rp.api.key=YOUR_API_KEY
+rp.project=web_team
+rp.launch=login-suite
+rp.description=Nightly regression
+rp.attributes=build:1234;env:qa
+rp.enable=true</code></pre>
+    <ul>
+      <li><code>rp.endpoint</code> is the server address.</li>
+      <li><code>rp.api.key</code> proves who you are. Older agents call this key <code>rp.uuid</code>. Do not commit the real key to Git. Pass it from CI as a secret, for example as the system property <code>-Drp.api.key=...</code>.</li>
+      <li><code>rp.project</code> is the ReportPortal project that receives the launch.</li>
+      <li><code>rp.launch</code> is the launch name. Launches with the same name are compared with each other over time.</li>
+      <li><code>rp.attributes</code> are <code>key:value</code> tags, separated by <code>;</code>. They let you filter launches, for example by build or environment.</li>
+      <li><code>rp.enable=false</code> turns reporting off without removing the listener. That is useful on a laptop.</li>
+    </ul>
+<pre><code class="xml">&lt;listeners&gt;
+  &lt;listener class-name="com.epam.reportportal.testng.ReportPortalTestNGListener"/&gt;
+&lt;/listeners&gt;</code></pre>
+    <p><b>Screenshots and logs.</b> ReportPortal shows each test's log lines and the files attached to them. There are two common ways to send them.</p>
+    <ul>
+      <li>Add the ReportPortal appender for your logging library. A logging library is the code that writes a program's log lines, and <b>Logback</b> is one of them (Chapter 12.7). An <b>appender</b> is the part of a logging library that decides where log lines go, such as the console, a file, or a server. The <code>logger-java-logback</code> module is an appender that sends every log line of the test to ReportPortal.</li>
+      <li>Send a file directly from your listener with the client's <code>ReportPortal.emitLog</code> method.</li>
+    </ul>
+<pre><code>// In afterInvocation, next to the Extent and Allure calls:
+File shot = ((TakesScreenshot) driver).getScreenshotAs(OutputType.FILE);
+ReportPortal.emitLog("Screenshot on failure", "ERROR", new Date(), shot);</code></pre>
+    <p><code>emitLog</code> takes a message, a log level, a time and a file. A <b>log level</b> is a label for how serious a line is. The usual levels, from most to least serious, are ERROR, WARN, INFO, DEBUG and TRACE. The level <code>ERROR</code> makes the line stand out in the log view.</p>
+    <p><b>Use it when</b> many teams run many suites, and you need one place with history, defect types and failure analysis across all runs.</p>
+    <p><b>Do not use it when</b> nobody can run and maintain the server. For one team, Allure is usually enough.</p>
+    <p><b>Watch out.</b> If the server is down or the key is wrong, the agent cannot send anything. Decide what CI should do in that case. Keep a local reporter, such as Allure or the JUnit XML, so a broken ReportPortal never leaves you with no results.</p>
+  </section>
+
+  <section><h2>10. All the ways to wire screenshot-on-failure</h2>
+    <p>There are six places where a framework can take the failure screenshot.</p>
+    <ol>
+      <li><code>ITestListener.onTestFailure</code></li>
+      <li><code>IInvokedMethodListener.afterInvocation</code>, as the program does</li>
+      <li><code>@AfterMethod</code> in the base class, with <code>ITestResult</code></li>
+      <li><code>IConfigurationListener.onConfigurationFailure</code>, for failed setup methods</li>
+      <li>Selenium's <code>WebDriverListener.onError</code></li>
+      <li>An Allure <code>@Attachment</code> method, called from one of the places above</li>
+    </ol>
+    <p>All of them follow the same three rules. Take the screenshot before the browser closes. Find the right browser through a <code>ThreadLocal</code>. Never let a failed screenshot hide the test's own failure.</p>
+
+    <h3>10.1 ITestListener.onTestFailure</h3>
+<pre><code>@Override
+public void onTestFailure(ITestResult result) {
+    WebDriver driver = DriverManager.get();
+    if (driver != null) {
+        String base64 = ((TakesScreenshot) driver).getScreenshotAs(OutputType.BASE64);
+        ExtentManager.test().fail(result.getThrowable(),
+                MediaEntityBuilder.createScreenCaptureFromBase64String(base64).build());
+    }
+}</code></pre>
+    <p><b>How it works.</b> TestNG calls it once per failed test, after <code>afterInvocation</code> and before <code>@AfterMethod</code>, as the program's output showed.</p>
+    <p><b>Use it when</b> you use one reporter, such as Extent, and no other listener depends on the order. This is the most common form in tutorials.</p>
+    <p><b>Watch out.</b> When Allure's listener is also present, the order of the two <code>onTestFailure</code> methods is not under your control. If Allure's runs first, it closes the test, and an Allure attachment added after that can be lost. Section 10.2 explains this.</p>
+
+    <h3>10.2 IInvokedMethodListener.afterInvocation</h3>
+    <p>The program's Block 3 is the full example. It returns early unless the method failed, then takes the evidence. It handles test methods and setup methods.</p>
+    <p><b>How it works.</b> TestNG calls <code>afterInvocation</code> right after each method returns or throws. For a test method, that is before any <code>onTestFailure</code> and before <code>@AfterMethod</code>. The program's output shows this order for both failed tests.</p>
+    <p><b>Why it is safer than onTestFailure when Allure is present.</b> Allure keeps a test open from the moment it starts until its own listener finishes the test in <code>onTestFailure</code>, <code>onTestSuccess</code> or <code>onTestSkipped</code>. Then Allure writes the result file. Attachments can only be added while the test is open. An attachment added later, when no Allure test is open on the thread, is dropped. Allure only logs an error message through SLF4J, which you do not see without a logging library.</p>
+    <p>Your listener and Allure's listener both have an <code>onTestFailure</code>. TestNG calls them one after the other, and you do not control the order. So with <code>onTestFailure</code>, your attachment works when your listener happens to run first, and is lost when Allure's runs first. <code>afterInvocation</code> belongs to a different interface, and TestNG calls it before any <code>onTestFailure</code>. At that moment the Allure test is always still open. So evidence added there always lands on the right test, whatever the listener order is.</p>
+    <p><b>Setup failures.</b> <code>afterInvocation</code> also runs after setup methods. The program uses that. When <code>method.isTestMethod()</code> is false and the method failed, it takes the same evidence. Allure attaches it to the open setup method. Output line 9 shows the 3 attachments on <code>openAccountPage</code>.</p>
+    <p><b>Use it when</b> you report to Allure, or to more than one reporter.</p>
+    <p><b>Watch out.</b> It runs after every method. Decide on purpose what to do for setup methods. The program takes evidence for them too, in a separate Extent entry. If you remove the setup branch, a broken setup method leaves no picture.</p>
+
+    <h3>10.3 @AfterMethod in the base class</h3>
+<pre><code>@AfterMethod(alwaysRun = true)
+public void tearDown(ITestResult result) {
+    try {
+        if (result.getStatus() == ITestResult.FAILURE) {
+            byte[] png = ((TakesScreenshot) driver()).getScreenshotAs(OutputType.BYTES);
+            Allure.addAttachment("Screenshot on failure", "image/png", new ByteArrayInputStream(png), "png");
+        }
+    } catch (RuntimeException e) {
+        System.out.println("could not take evidence: " + e.getClass().getSimpleName());
+    } finally {
+        DriverManager.quit();
+    }
+}</code></pre>
+    <p><b>How it works.</b> TestNG passes the result of the test that just ended. The screenshot is taken first. <code>catch</code> keeps a failed screenshot from turning into a teardown failure. <code>finally</code> makes sure the browser is closed in every case.</p>
+    <p><b>Use it when</b> the team prefers to keep everything in the base class, with no listener.</p>
+    <p><b>Watch out.</b> Allure treats <code>@AfterMethod</code> as a teardown fixture. An attachment added here appears under "Tear down" in the Allure report, not under the test body. Extent has no such problem. Also, a test class that does not extend the base class gets no screenshots.</p>
+
+    <h3>10.4 IConfigurationListener.onConfigurationFailure</h3>
+    <p>Many frameworks log in inside <code>@BeforeMethod</code>. If the login page is broken, the setup method fails, and the tests are skipped. No test failed, so 10.1 and 10.3 take no screenshot. <code>IConfigurationListener</code> is the TestNG interface for setup and teardown events. Its <code>onConfigurationFailure</code> method runs when one of them fails.</p>
+<pre><code>public class ConfigFailureListener implements IConfigurationListener {
+    @Override
+    public void onConfigurationFailure(ITestResult result) {
+        WebDriver driver = DriverManager.get();
+        if (driver == null) {
+            return;                       // the browser never started
+        }
+        try {
+            String base64 = ((TakesScreenshot) driver).getScreenshotAs(OutputType.BASE64);
+            ExtentManager.get().createTest(result.getMethod().getMethodName() + " (setup failed)")
+                    .fail(result.getThrowable(),
+                          MediaEntityBuilder.createScreenCaptureFromBase64String(base64).build());
+        } catch (RuntimeException e) {
+            System.out.println("could not take setup evidence: " + e.getClass().getSimpleName());
+        }
+    }
+}</code></pre>
+    <p><b>How to register it.</b> Register it like any other listener. Add <code>&lt;listener class-name="reporting.ConfigFailureListener"/&gt;</code> inside <code>&lt;listeners&gt;</code> in <code>testng.xml</code>, or implement <code>IConfigurationListener</code> in the listener class you already have.</p>
+    <p><b>The Allure catch.</b> Allure's own listener also implements <code>onConfigurationFailure</code>, and it closes the setup method there. So this method has the same order problem as <code>onTestFailure</code> in 10.1. An Allure attachment added here can be lost. While writing this chapter, one extra run with TestNG 7.10.2 and Allure 2.29.0 tried both places side by side. The attachment from <code>afterInvocation</code> reached the setup method. The one from <code>onConfigurationFailure</code> did not. That run is not printed on this page, so treat it as one observation, not a rule. The example above therefore sends its picture to Extent only. For Allure, use the setup branch of <code>afterInvocation</code>, as the program does.</p>
+    <p><b>Use it when</b> setup methods open pages or log in, and you do not want to put setup handling into <code>afterInvocation</code>.</p>
+    <p><b>Watch out.</b> If the setup failed while starting the browser, there is no driver. Keep the <code>null</code> check.</p>
+
+    <h3>10.5 Selenium's WebDriverListener.onError</h3>
+    <p><code>WebDriverListener</code> is a Selenium interface, not a TestNG one. Selenium calls it around every driver and element call. Its <code>onError</code> method runs when a Selenium call throws. You switch it on by wrapping the driver with <code>EventFiringDecorator</code>.</p>
+<pre><code>public class ErrorShotListener implements WebDriverListener {
+    private final WebDriver driver;
+    public ErrorShotListener(WebDriver driver) { this.driver = driver; }
+
+    @Override
+    public void onError(Object target, Method method, Object[] args, InvocationTargetException e) {
+        byte[] png = ((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES);
+        Allure.addAttachment("Error in " + method.getName(), "image/png", new ByteArrayInputStream(png), "png");
+    }
+}
+
+WebDriver raw = new ChromeDriver(options);
+WebDriver driver = new EventFiringDecorator&lt;&gt;(new ErrorShotListener(raw)).decorate(raw);</code></pre>
+    <ul>
+      <li><code>target</code> is the object the call was made on, such as the driver or an element.</li>
+      <li><code>method</code> is the Selenium method that failed, such as <code>findElement</code>. Its type is <code>java.lang.reflect.Method</code>, Java's object for describing a method.</li>
+      <li><code>e</code> wraps the real exception. <code>e.getCause()</code> returns it.</li>
+      <li>The listener uses the raw driver for the screenshot, so the screenshot call does not go through the decorator again.</li>
+    </ul>
+    <p><b>Use it when</b> you want the picture at the exact moment of the failing Selenium call, not at the end of the test.</p>
+    <p><b>Watch out.</b> It fires for every exception, including the ones you expect. A <code>WebDriverWait</code> calls <code>findElement</code> again and again, and each miss throws <code>NoSuchElementException</code> inside the wait. That gives one screenshot per poll. It also does not fire for an <code>AssertionError</code>, because an assertion is not a Selenium call. Use it as an extra, not as the main wiring.</p>
+
+    <h3>10.6 An Allure @Attachment method</h3>
+    <p>The <code>screenshot(WebDriver)</code> method from Section 9.4 is not a place in the lifecycle. It is a way to attach. You call it from one of the places above, for example from <code>afterInvocation</code>. It needs AspectJ, and it has the same timing rules as the place you call it from.</p>
+
+    <h3>10.7 Which one to use</h3>
+    <table>
+      <tr><th>Place</th><th>Browser still open</th><th>Safe with Allure</th><th>Covers setup failures</th><th>Main risk</th></tr>
+      <tr><td><code>onTestFailure</code></td><td>Yes</td><td>Depends on listener order</td><td>No</td><td>Attachment lost if Allure closed the test first</td></tr>
+      <tr><td><code>afterInvocation</code></td><td>Yes</td><td>Yes, shown in the output</td><td>Yes, if you keep a branch for setup methods, as the program does</td><td>Forgetting what to do for setup methods</td></tr>
+      <tr><td><code>@AfterMethod</code></td><td>Yes, if taken before <code>quit()</code></td><td>Shows under "Tear down"</td><td>No</td><td>Classes that skip the base class get nothing</td></tr>
+      <tr><td><code>onConfigurationFailure</code></td><td>Yes, if the browser started</td><td>Depends on listener order</td><td>Yes</td><td>Allure attachment can be lost; no driver if the browser failed to start</td></tr>
+      <tr><td><code>WebDriverListener.onError</code></td><td>Yes</td><td>Yes, it runs inside the test</td><td>Yes, for Selenium calls</td><td>Too many screenshots inside waits; misses assertions</td></tr>
+    </table>
+    <p><b>onTestFailure.</b> It is simple and well known. Its weak point is sharing the event with other listeners.</p>
+    <p><b>afterInvocation.</b> It runs first and does not depend on listener order. With a setup branch, it also covers failed setup methods. That is why the program uses it.</p>
+    <p><b>@AfterMethod.</b> It works, as long as the screenshot comes before <code>quit()</code>. In Allure, the picture sits in the teardown section, which readers often miss.</p>
+    <p><b>onConfigurationFailure.</b> It sees a failed setup method. It is fine for Extent. For Allure, it has the same order risk as <code>onTestFailure</code>, so the setup branch of <code>afterInvocation</code> is the safer place.</p>
+    <p><b>WebDriverListener.onError.</b> It gives the most exact moment, but it is noisy. Filter it, for example by method name, if you use it. It runs in the middle of the test or setup method, so the Allure test is always open.</p>
+    <p>A common framework choice is one listener class with <code>afterInvocation</code> for both test failures and setup failures, as in the program.</p>
+  </section>
+
+  <section><h2>11. History and trends</h2>
+    <p>A report of one run answers "what failed today?". History answers "is this new?", "is this test flaky?" and "is quality getting better?".</p>
+    <p><b>TestNG default reports.</b> No history. Each run overwrites the folder. CI servers build their own history from the JUnit XML of each build. Jenkins, for example, draws a test trend chart on the job page.</p>
+    <p><b>ExtentReports.</b> The Spark HTML shows one run only. To keep old reports, give each run its own file name, and keep the files as CI artifacts.</p>
+<pre><code>String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+ExtentSparkReporter spark = new ExtentSparkReporter("target/extent/report-" + stamp + ".html");</code></pre>
+    <p><code>LocalDateTime.now()</code> is the current date and time. <code>DateTimeFormatter.ofPattern</code> turns it into text such as <code>20261209-063212</code>. Extent's makers also offer a separate server product, Klov, that stores runs in a database. It is a separate install, outside the scope of this chapter.</p>
+    <p><b>Allure.</b> Every generated site contains a <code>history</code> folder. It holds summaries of earlier runs. To get a trend, copy that folder into the next results folder before you generate again. The paths below match the <code>allure generate</code> command in Section 9.4.</p>
+    <ol>
+      <li>Run the tests. They write <code>target/allure-results</code>.</li>
+      <li>Copy <code>target/allure-report/history</code> from the previous site into <code>target/allure-results/history</code>.</li>
+      <li>Run <code>allure generate target/allure-results -o target/allure-report --clean</code>. The new site shows trend charts that include the earlier runs.</li>
+      <li>Keep the new <code>target/allure-report/history</code> for the next run. On CI, <code>mvn clean</code> deletes <code>target</code>, so save the folder as an artifact or somewhere outside <code>target</code>.</li>
+    </ol>
+    <p>The Allure plugins for Jenkins and other CI servers do these copies for you. Allure links the same test across runs through the <code>historyId</code> field in each result file. It is a hash of the test's full name and its parameters. So renaming a test method starts a new history for it.</p>
+    <p>Allure also uses <code>historyId</code> for retries. When TestNG retries a failed test, Allure shows the earlier attempts in a "Retries" tab of the final result. A test that failed first and then passed is marked as flaky.</p>
+    <p><b>ReportPortal.</b> History is built in. Every launch is stored. Each test has a history line that shows its status in earlier launches with the same name. Launches can be compared side by side, and failures can be matched against earlier failures that people have already analysed.</p>
+  </section>
+
+  <section><h2>12. Real situations at work</h2>
+    <h3>12.1 The screenshot is blank or shows the wrong page</h3>
+    <p>Three causes are common.</p>
+    <ul>
+      <li>The screenshot was taken after <code>quit()</code>. Then there is no picture at all, and the listener gets an exception. Take it in <code>afterInvocation</code> or before <code>quit()</code>.</li>
+      <li>Headless Chrome started with a small window. The site switched to its mobile layout, and the screenshot shows a page you do not recognise. Set <code>--window-size=1920,1080</code>.</li>
+      <li>The test failed on a page that had not finished loading. The screenshot is correct, and it shows a white page. The page source attachment then helps, because it shows what HTML was there.</li>
+    </ul>
+
+    <h3>12.2 Parallel runs mix up steps</h3>
+    <p>After switching on <code>parallel="methods"</code>, the steps of one test appear under another. The cause is almost always a <code>static</code> field that holds the current <code>ExtentTest</code> or the driver. All threads share a static field. Keep both in a <code>ThreadLocal</code>, as the program does, and call <code>remove()</code> at the end of each test.</p>
+
+    <h3>12.3 Retried tests appear twice</h3>
+    <p>A retry analyzer is a class that implements TestNG's <code>IRetryAnalyzer</code>. It tells TestNG to run a failed test again. TestNG marks each earlier attempt as skipped, with <code>result.wasRetried()</code> set to <code>true</code>. Extent then shows a skipped entry plus the final entry for the same test.</p>
+    <p>Do not delete the earlier attempt with <code>removeTest</code>. Its screenshot is the proof that the test is flaky. A flaky test is a problem to fix, and a report that hides it lets the problem grow. Mark the attempt instead.</p>
+<pre><code>@Override
+public void onTestSkipped(ITestResult result) {
+    if (result.wasRetried()) {
+        ExtentManager.test()
+                .assignCategory("retried")
+                .warning("This attempt failed and was retried: " + result.getThrowable());
+        finish();
+        return;
+    }
+    // normal skip handling ...
+}</code></pre>
+    <p>The category "retried" gets its own view in the Spark page, so the team can list every retried attempt in one place. A test with a retried attempt and a passed final entry is flaky. Retried attempts are also counted as skips by TestNG. Keep that in mind when you set the skip limit in 12.4.</p>
+    <p>Allure needs no code for this. It groups the attempts by <code>historyId</code>, shows them in a "Retries" tab, and marks the test as flaky, as Section 11 explained.</p>
+
+    <h3>12.4 Login in @BeforeMethod fails, and the build stays green</h3>
+    <p>The login page is broken, so every setup method fails, and 300 tests are skipped. The report has no failed test, so people think the run was fine. The program's <code>AccountTest</code> is this case in small. There are two fixes, and you need both.</p>
+    <ol>
+      <li><b>Take evidence for failed setup methods.</b> The program's <code>afterInvocation</code> does this (Section 10.2). Allure also shows the failed setup method as broken, as output line 8 showed.</li>
+      <li><b>Make the CI job fail when too many tests are skipped.</b> <code>mvn test</code> does not do this on its own. Surefire decides the Maven build result, and it fails the build only for failed tests and errors. Skips never fail it, so 300 skips still give a green build. The exit status 3 in output line 1 applies only when TestNG runs on its own, from the command line or the Java API.</li>
+    </ol>
+    <p>For the second fix, add a step to the CI job after the tests. This shell script reads the skip count from <code>testng-results.xml</code> and fails the step when the count is above a limit.</p>
+<pre><code class="bash">skipped=$(grep -o 'skipped="[0-9]*"' target/surefire-reports/testng-results.xml | head -1 | grep -o '[0-9][0-9]*')
+echo "Skipped tests: $skipped"
+if [ "$skipped" -gt 10 ]; then
+  echo "Too many skipped tests"
+  exit 1
+fi</code></pre>
+    <ul>
+      <li>The script is for <b>bash</b>, the usual command shell on Linux CI machines.</li>
+      <li><code>grep -o 'skipped="[0-9]*"' file</code> searches the file and prints only the matching text, such as <code>skipped="300"</code>. <code>[0-9]*</code> means any number of digits.</li>
+      <li>The <code>|</code> sign, called a pipe, sends the output of one command into the next one.</li>
+      <li><code>head -1</code> keeps the first match. The root tag <code>&lt;testng-results ...&gt;</code> is the first line with a <code>skipped</code> count, and it holds the total for the run, as output line 3 showed.</li>
+      <li>The second <code>grep -o '[0-9][0-9]*'</code> keeps only the digits, such as <code>300</code>.</li>
+      <li><code>skipped=$( ... )</code> runs the commands inside the brackets and stores their output in the variable <code>skipped</code>. <code>$skipped</code> reads it.</li>
+      <li><code>[ "$skipped" -gt 10 ]</code> is a test. <code>-gt</code> means "greater than" for numbers. The limit 10 is an example. Choose a limit that fits your suite.</li>
+      <li><code>exit 1</code> ends the script with exit code 1. Any exit code other than 0 means failure, so the CI server marks the step and the job as failed.</li>
+    </ul>
+    <p>Many CI servers can do the same check as a setting of their test-result plugin. Chapter 16.6 covers such quality gates.</p>
+
+    <h3>12.5 The report is too big for the CI artifact</h3>
+    <p>A nightly run with 400 failures and embedded full-page screenshots produced an Extent file of over 100 MB. The browser struggles to open it. Use linked files instead of base64, attach screenshots only on failure, and keep the window at a normal size. For Allure, the attachments are separate files, so the size is spread out, but the folder can still grow large. Delete old artifacts after a set number of days in the CI settings.</p>
+
+    <h3>12.6 Passwords in the step log</h3>
+    <p>A step such as <code>Report.step("Type password " + password)</code> writes the password into every report. The page source attachment can also contain tokens or personal data. Never log secret values. Write <code>Report.step("Type the password")</code> instead. On real customer data, decide as a team whether page source attachments are allowed at all.</p>
+
+    <h3>12.7 Sharing results with people outside the team</h3>
+    <p>Managers rarely open CI logs. Common choices are these.</p>
+    <ul>
+      <li>Attach the Extent file, or the TestNG emailable report, to an email or a chat message.</li>
+      <li>Publish the Allure site through the CI plugin, or as a static web page, and share the link.</li>
+      <li>Give people access to the ReportPortal dashboards.</li>
+    </ul>
+    <p>Whatever you choose, put the build number and the environment into the report, as <code>setSystemInfo</code> or <code>environment.properties</code> do. A report without them is hard to trust.</p>
+
+    <h3>12.8 The report opens blank or unstyled from Jenkins or GitHub Actions</h3>
+    <p>The Extent file looks fine on your laptop. Published through Jenkins, with the HTML Publisher plugin or as an archived artifact, it opens with no styling, or as an empty page. The Allure site does the same.</p>
+    <p>The cause is a security rule. Jenkins sends every file it serves with a <b>Content-Security-Policy</b>, or CSP. A CSP is a header that tells the browser which scripts and styles a page may run. The Jenkins default blocks scripts and styles from the page itself and from other servers. Both the Extent page and the Allure site are built from JavaScript, so they break. Offline mode does not help, because the files are not missing. They are blocked.</p>
+    <ul>
+      <li>For Allure, use the Allure Jenkins plugin. It builds the site and serves it in a way Jenkins allows.</li>
+      <li>For Extent, ask the Jenkins admin whether the CSP may be relaxed for report pages. This is a security decision, so it is theirs to make.</li>
+      <li>Or download the report and open it on your own machine.</li>
+    </ul>
+    <p>GitHub Actions has a different limit. An uploaded artifact downloads as a zip file. You cannot open the HTML in the browser from the run page. Download it, unzip it, then open it. For a link that people can click, publish the site to a static web host, such as GitHub Pages. Chapters 16.2 and 16.3 show both CI servers.</p>
+
+    <h3>12.9 Twenty data rows, twenty entries with the same name</h3>
+    <p>A test with a DataProvider runs once per row. If the listener names the Extent entry with the method name only, the report shows 20 entries called <code>loginWorks</code>, and nobody can tell which row failed. The program's <code>displayName</code> adds the row, so the name becomes <code>loginWorks [locked_out_user, secret]</code>. Another way is one parent entry per method with one <code>createNode</code> child per row. Allure shows the parameters on its own, and it includes them in the <code>historyId</code>, so each row has its own history. Never put a password into a test parameter that ends up in a report name. Pass a user name, and look the password up inside the test.</p>
+
+    <h3>12.10 The failure happened on Grid or a cloud grid</h3>
+    <p>On Selenium Grid, or on a cloud grid service, the browser runs on another machine. A screenshot is still possible, because it is one more command to the remote browser. Two more pieces of evidence help.</p>
+    <ul>
+      <li><b>The session ID.</b> Each browser session has an ID. Grid logs and cloud dashboards are searched by it. Put it in the report.</li>
+      <li><b>The video link.</b> Most cloud services record a video of each session. Add the link to the report. The address format comes from the provider's documentation.</li>
+    </ul>
+<pre><code>// Inside afterInvocation, next to the screenshot:
+if (driver instanceof RemoteWebDriver remote) {
+    String session = remote.getSessionId().toString();
+    entry.info("Session ID: " + session);
+    Allure.addAttachment("Session ID", session);
+    // Allure.link("Session video", videoUrl);   // videoUrl built as your provider documents
+}</code></pre>
+    <p><code>driver instanceof RemoteWebDriver remote</code> checks whether the driver is a <code>RemoteWebDriver</code>. If it is, Java also gives you a variable <code>remote</code> of that type. This form, called pattern matching, needs Java 16 or newer. <code>ChromeDriver</code> extends <code>RemoteWebDriver</code> too, so it works locally as well. <code>getSessionId()</code> returns the session's ID.</p>
+    <p>On a CI machine, also attach the browser console log, the list of JavaScript errors and messages the page wrote. Chapter 10.2 shows how to read it. A JavaScript error in the console often explains a button that did nothing.</p>
+
+    <h3>12.11 Allure says broken, but every step shows passed</h3>
+    <p>The steps were written as note steps, before their actions. A note step is closed the moment it is written, so it is always passed, even when the action on the next line throws. The reader cannot see which action failed. Use action steps, <code>Report.step(text, action)</code>, which call <code>Allure.step(text, lambda)</code>. The action then runs inside the step, and the failing step is marked, as output line 8 showed for the forgot-password test.</p>
+  </section>
+
+  <section><h2>13. Exceptions and failures</h2>
+    <p>Reporting code fails in two ways. Some problems throw an exception. Others throw nothing and simply leave the report empty or incomplete. Both kinds are listed here.</p>
+    <h3>Problems that throw</h3>
+    <table>
+      <tr><th>Exception</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>NoSuchSessionException</code></td><td>Taking the screenshot</td><td>The browser was already closed. The message is <code>Session ID is null. Using WebDriver after calling quit()?</code></td><td>Take the screenshot in <code>afterInvocation</code>, or before <code>quit()</code> in <code>@AfterMethod</code></td></tr>
+      <tr><td><code>NullPointerException</code></td><td>In <code>onTestFailure</code> or <code>onTestSkipped</code></td><td>No <code>ExtentTest</code> exists for this thread. The message looks like <code>Cannot invoke "com.aventstack.extentreports.ExtentTest.fail(java.lang.Throwable)" because the return value of "reporting.ExtentManager.test()" is null</code></td><td>Create the entry if it is missing, as the program's <code>onTestSkipped</code> does. Keep the entry in a <code>ThreadLocal</code></td></tr>
+      <tr><td><code>UnhandledAlertException</code></td><td>Taking the screenshot</td><td>A JavaScript alert was open when the command arrived. By default, Selenium 4 asks the browser to close the alert and report it, so the alert is already gone when the exception reaches you. The message starts with <code>unexpected alert open</code> and holds the alert text</td><td>Catch the exception in the listener. Log the alert text with <code>getAlertText()</code>, then take the screenshot again. The second try works, because the alert is closed (Chapter 6.4)</td></tr>
+      <tr><td><code>TestNGException</code></td><td>When the run starts</td><td>The listener class name in <code>testng.xml</code> is wrong. The message says the listener <code>was not found in project's classpath</code></td><td>Use the full name with the package, such as <code>reporting.ReportListener</code></td></tr>
+      <tr><td><code>ClassCastException</code></td><td>Casting to <code>TakesScreenshot</code></td><td>The object is not a real driver, for example a mock in a unit test</td><td>Check with <code>instanceof TakesScreenshot</code> before the cast</td></tr>
+      <tr><td><code>WebDriverException</code></td><td>Taking the screenshot</td><td>The browser crashed or hung. The original failure may have been the crash</td><td>Catch it, as the program does, so the real failure stays visible</td></tr>
+    </table>
+    <p><b>Why the try and catch in Block 3 matters.</b> Every exception in this table is thrown inside your listener. Without the catch, TestNG reports the listener's exception, and the reader of the report sees a screenshot error instead of the real reason the test failed.</p>
+    <h3>Problems that throw nothing</h3>
+    <table>
+      <tr><th>Symptom</th><th>Why</th><th>Fix</th></tr>
+      <tr><td>No Extent file after the run</td><td><code>flush()</code> was never called, or the run was killed first</td><td>Call <code>flush()</code> in <code>onFinish</code></td></tr>
+      <tr><td>The Extent page has no styling</td><td>The machine has no internet. The page loads its styles from a CDN, a public server for such files</td><td><code>spark.config().setOfflineMode(true)</code></td></tr>
+      <tr><td>Extent shows a broken image icon</td><td>The screenshot path is absolute, or relative to the wrong folder</td><td>Use a path relative to the HTML file, and copy the folder with it</td></tr>
+      <tr><td>Allure attachment missing from a test</td><td>It was added when no Allure test was open on the thread, for example from <code>onTestFailure</code> after Allure's own listener had already finished the test. Allure logs <code>Could not add attachment: no test is running</code> through SLF4J. With no SLF4J logger set up, you see nothing</td><td>Attach in <code>afterInvocation</code>. Add a logging library so Allure's messages appear (Chapter 12.7)</td></tr>
+      <tr><td>Allure steps missing</td><td><code>@Step</code> is used without the AspectJ agent</td><td>Add the <code>-javaagent</code> line, or use <code>Allure.step(...)</code></td></tr>
+      <tr><td>Allure report shows 0 tests</td><td><code>allure generate</code> read a different folder from the one the tests wrote to</td><td>Check <code>allure.results.directory</code> and the path given to the CLI</td></tr>
+      <tr><td>Allure report shows tests from last week</td><td>The results folder was never cleaned</td><td>Delete the result files before each run, but keep <code>history/</code></td></tr>
+      <tr><td>Allure site stays on "Loading"</td><td>It was opened as a <code>file://</code> page</td><td><code>allure open</code>, or <code>--single-file</code></td></tr>
+      <tr><td>Skipped tests missing from Extent</td><td>The listener has no <code>onTestSkipped</code></td><td>Handle all three statuses</td></tr>
+      <tr><td>Build is green, but hundreds of tests were skipped</td><td>Surefire fails the build only for failures and errors, never for skips</td><td>Add a skip-count check to the CI job (Section 12.4)</td></tr>
+      <tr><td>Allure step shows passed, but the test failed in that action</td><td>The step was a note step, logged before the action ran</td><td>Run the action inside the step with <code>Allure.step(text, lambda)</code></td></tr>
+      <tr><td>Report blank or unstyled when opened from Jenkins</td><td>Jenkins' Content-Security-Policy blocks the page's scripts and styles</td><td>Allure Jenkins plugin, an admin-approved CSP change, or open the file locally (Section 12.8)</td></tr>
+      <tr><td>Nothing reaches ReportPortal</td><td>Wrong endpoint, wrong key, <code>rp.enable=false</code>, or the server is down</td><td>Check the agent's log lines at the start of the run. Keep a local reporter as a backup</td></tr>
+    </table>
+  </section>
+
+  <section><h2>14. Reporting in a framework</h2>
+    <p>In a real framework, reporting lives in its own package. Tests and page objects never call Extent, Allure or ReportPortal directly.</p>
+<pre><code>src/test/java/
+ &#9500;&#9472; framework/driver/DriverManager.java       ThreadLocal driver
+ &#9500;&#9472; framework/report/Report.java              step(), the only API tests use
+ &#9500;&#9472; framework/report/ExtentManager.java       Extent setup, ThreadLocal ExtentTest
+ &#9500;&#9472; framework/report/Evidence.java            screenshot, page source, logs
+ &#9500;&#9472; framework/report/ReportListener.java      lifecycle plus evidence on failure
+ &#9492;&#9472; tests/...                                  tests call Report.step() only</code></pre>
+    <p><b>An evidence helper.</b> One class collects the evidence, and the listener decides where to send it. This keeps the listener short, and every reporter gets the same evidence.</p>
+<pre><code>public final class Evidence {
+    private Evidence() {
+    }
+
+    /* Screenshot as PNG bytes, or an empty array if the browser cannot answer. */
+    public static byte[] screenshot(WebDriver driver) {
+        try {
+            return ((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES);
+        } catch (WebDriverException e) {
+            return new byte[0];
+        }
+    }
+
+    /* A file name that is unique and safe on every operating system. */
+    public static String fileName(ITestResult result) {
+        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
+        return result.getMethod().getMethodName() + "_" + stamp + ".png";
+    }
+}</code></pre>
+    <ul>
+      <li>Catching <code>WebDriverException</code> covers the exceptions in Section 13 that come from the browser. <code>NoSuchSessionException</code> and <code>UnhandledAlertException</code> both extend it.</li>
+      <li>An empty array means "no picture". The caller checks <code>png.length &gt; 0</code> before it attaches anything, so the report never shows a broken image.</li>
+      <li><code>SSS</code> in the pattern adds milliseconds. Two failures of the same test in one second then still get different names.</li>
+      <li>The name uses the method name, not the description. Descriptions can contain spaces and characters such as <code>/</code>, which are not allowed in file names.</li>
+    </ul>
+    <p><b>Make the reporters switchable.</b> Read a setting such as <code>report.extent=true</code> from the framework's configuration (Chapter 12.4). The listener checks it before calling Extent. Allure is switched on by its dependency, so a project that does not want it simply leaves it out.</p>
+    <p><b>Register the listener once.</b> Put it in <code>testng.xml</code>, or in a base class with <code>@Listeners</code>, but not both. A listener registered twice runs twice, so every step and screenshot appears twice.</p>
+    <p><b>Give CI the folders.</b> Each CI job should keep these paths as artifacts.</p>
+    <ul>
+      <li><code>target/surefire-reports</code> for the JUnit XML and TestNG's reports</li>
+      <li><code>target/extent</code> for the Extent file and its screenshots</li>
+      <li><code>target/allure-results</code>, or the generated site, for Allure</li>
+    </ul>
+    <p>Chapters 16.2 and 16.3 show this for GitHub Actions and Jenkins. Keep the artifacts even when the build fails. That is when you need them most.</p>
+    <p><b>Parallel runs.</b> Everything that belongs to one test lives in a <code>ThreadLocal</code>: the driver, the <code>ExtentTest</code> and the step log. The <code>ExtentReports</code> object is shared and created once, in a <code>synchronized</code> method. It is written once, in the suite-level <code>onFinish</code>, after every thread has finished. Allure keeps its own per-thread state, so it needs nothing extra.</p>
+  </section>
+
+  <section><h2>15. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Taking the screenshot after <code>driver.quit()</code></td><td><code>NoSuchSessionException</code>, and no picture</td><td>Take it in <code>afterInvocation</code>, or before <code>quit()</code></td></tr>
+      <tr><td>Storing the driver or <code>ExtentTest</code> in a <code>static</code> field</td><td>Parallel tests mix steps and screenshots</td><td>Use a <code>ThreadLocal</code>, and call <code>remove()</code></td></tr>
+      <tr><td>Forgetting <code>extent.flush()</code></td><td>No HTML file at all</td><td>Call it in <code>onFinish</code></td></tr>
+      <tr><td>Letting the listener throw</td><td>The listener's error hides the real failure</td><td>Wrap evidence code in <code>try</code> and <code>catch</code></td></tr>
+      <tr><td>Absolute screenshot paths in Extent</td><td>Broken images on every other machine</td><td>Paths relative to the report file, or base64</td></tr>
+      <tr><td>Base64 screenshots for every step</td><td>A huge HTML file that opens slowly</td><td>Screenshots on failure only</td></tr>
+      <tr><td>Never cleaning <code>allure-results</code></td><td>Old results mixed into new reports</td><td>Clean before each run, keep <code>history/</code></td></tr>
+      <tr><td>Deleting <code>history/</code> with the results</td><td>Allure trend charts are always empty</td><td>Copy the history from the last site into the new results folder</td></tr>
+      <tr><td><code>@Step</code> without AspectJ</td><td>Steps silently missing</td><td>Add the agent, or use <code>Allure.step(...)</code></td></tr>
+      <tr><td>Registering the same listener twice</td><td>Every entry and screenshot appears twice</td><td>Register it in one place only</td></tr>
+      <tr><td>Logging passwords or tokens in steps</td><td>Secrets stored in every report and artifact</td><td>Log the action, never the secret value</td></tr>
+      <tr><td>Only handling <code>onTestFailure</code></td><td>Setup failures and skips have no evidence and no entry</td><td>Handle skips, and take evidence for failed setup methods in <code>afterInvocation</code></td></tr>
+      <tr><td>Deleting retried attempts from the report</td><td>Flaky tests look stable, and their evidence is gone</td><td>Keep the attempt, and tag it "retried"</td></tr>
+      <tr><td>Logging a step before its action</td><td>Every step shows passed, even the one that failed</td><td>Run the action inside the step</td></tr>
+      <tr><td>Writing the Extent file in <code>onFinish(ITestContext)</code> with several <code>&lt;test&gt;</code> blocks</td><td>The file is written several times, and in parallel runs it can miss tests that are still running</td><td>Create and flush in <code>ISuiteListener</code></td></tr>
+      <tr><td>Trusting a green Maven build</td><td>Hundreds of skipped tests pass unnoticed</td><td>Fail the CI job above a skip limit</td></tr>
+      <tr><td>Calling Extent or Allure directly from tests</td><td>Changing reporters means editing every test</td><td>One <code>Report.step()</code> facade</td></tr>
+    </table>
+  </section>
+
+  <section><h2>16. Rules to remember</h2>
+    <ol>
+      <li>A report is only useful if a failed test explains itself. It needs steps, a screenshot, the page source and the error message.</li>
+      <li>Take the failure screenshot while the browser is open. In TestNG 7.10.2 the order is <code>@BeforeMethod</code>, <code>onTestStart</code>, the test, <code>afterInvocation</code>, <code>onTestFailure</code>, then <code>@AfterMethod</code>.</li>
+      <li>Use <code>afterInvocation</code> when Allure is present, because it runs before every <code>onTestFailure</code> and does not depend on listener order. Let it handle failed setup methods too.</li>
+      <li>Keep the driver, the current report entry and the step log in a <code>ThreadLocal</code>, so parallel tests never mix.</li>
+      <li>Never let evidence code throw. Catch its exceptions so the real failure stays visible.</li>
+      <li>Extent writes nothing until <code>flush()</code>. Call it once, in the suite-level <code>onFinish</code>, and handle pass, fail and skip yourself.</li>
+      <li>Allure writes data during the run and HTML after it. Clean the results folder before each run, and keep its <code>history</code> folder for trends.</li>
+      <li>In Allure, an <code>AssertionError</code> is "failed" and any other exception is "broken". Use the split to decide whether to look at the application or the test.</li>
+      <li>Run every action inside its step, so the failing step is the one marked.</li>
+      <li>Tests call one step API. Only the reporting package knows which reporters exist.</li>
+      <li>Keep JUnit XML for CI counts, whichever reporter people read. Maven does not fail on skips, so add a skip limit to CI.</li>
+      <li>Keep retried attempts in the report. They are the evidence of flaky tests.</li>
+      <li>Never write passwords, tokens or personal data into steps, logs or attachments.</li>
+    </ol>
+  </section>
+
+  <section><h2>17. Interview questions</h2>
+    <p><b>Q1. Which reporting tools have you used with Selenium and TestNG?</b><br>TestNG's default reports, mostly for the JUnit XML that CI reads. ExtentReports when the team wanted one HTML file to share. Allure when we wanted steps, attachments, categories and trends. ReportPortal is a server for many teams and long history, and I know how its agent and properties are set up.</p>
+    <p><b>Q2. How do you attach a screenshot when a test fails?</b><br>A TestNG listener gets the test's driver from a <code>ThreadLocal</code>, takes the screenshot with <code>TakesScreenshot</code>, and attaches it to the current test. In Extent I use <code>MediaEntityBuilder</code> with base64. In Allure I use <code>Allure.addAttachment</code>. I do it in <code>afterInvocation</code>, before <code>@AfterMethod</code> closes the browser.</p>
+    <p><b>Q3. Your screenshot code throws NoSuchSessionException. Why?</b><br>The browser was already closed. <code>@AfterMethod</code> called <code>quit()</code> before the screenshot was taken. I move the screenshot to <code>afterInvocation</code> or <code>onTestFailure</code>, or I take it at the start of <code>@AfterMethod</code>, before <code>quit()</code>.</p>
+    <p><b>Q4. What is the order of onTestStart, @BeforeMethod, afterInvocation, onTestFailure and @AfterMethod?</b><br>In TestNG 7.10.2 it is <code>@BeforeMethod</code>, <code>onTestStart</code>, the test, <code>afterInvocation</code>, <code>onTestFailure</code>, then <code>@AfterMethod</code>. Many people expect <code>onTestStart</code> first, but it runs after the setup method. I have seen this in the output of my own listener.</p>
+    <p><b>Q5. Why use afterInvocation instead of onTestFailure?</b><br>Allure keeps a test open until its own listener finishes it in <code>onTestFailure</code>. Attachments only land while the test is open. I cannot control which <code>onTestFailure</code> runs first, mine or Allure's. <code>afterInvocation</code> runs before both, so my attachments always reach the open test. It also runs after setup methods, so the same code covers a failed login in <code>@BeforeMethod</code>.</p>
+    <p><b>Q6. What is the difference between failed and broken in Allure?</b><br>Failed means an <code>AssertionError</code>: the test reached its check, and the check did not hold. Broken means any other exception, such as <code>NoSuchElementException</code>: the test did not reach its check. Failed usually points to the application. Broken usually points to the test, the locator or the environment.</p>
+    <p><b>Q7. How do you make Extent work with parallel tests?</b><br>One shared <code>ExtentReports</code>, created in a synchronized method. The current <code>ExtentTest</code> and the driver in <code>ThreadLocal</code> variables. I call <code>remove()</code> after each test. <code>flush()</code> runs once, in the suite-level <code>onFinish</code> of an <code>ISuiteListener</code>, so it never runs while another <code>&lt;test&gt;</code> block is still logging.</p>
+    <p><b>Q8. Embedded base64 screenshots or linked files?</b><br>Base64 makes one self-contained file that never loses images, but it gets large. Linked files keep the HTML small, but the folder must travel with it, and the paths must be relative to the report. I embed on failure only, or link for very large suites.</p>
+    <p><b>Q9. How does Allure show trends across runs?</b><br>Each generated site has a <code>history</code> folder. Before the next generate, I copy it into the new results folder. The CI plugin can do this for me. Allure matches tests across runs by <code>historyId</code>, which is a hash of the full name and the parameters.</p>
+    <p><b>Q10. What files do TestNG's default reports produce, and which ones do you use?</b><br><code>index.html</code>, <code>emailable-report.html</code>, <code>testng-results.xml</code>, the JUnit XML in <code>junitreports</code>, and <code>testng-failed.xml</code>. I use the JUnit XML for CI counts and <code>testng-failed.xml</code> to rerun failures locally.</p>
+    <p><b>Q11. Login happens in @BeforeMethod and the login page is broken. What does your report show, and what does CI do?</b><br>Without extra work, the report shows only skipped tests and no screenshots, and the Maven build stays green, because Surefire never fails a build for skips. I take evidence for failed setup methods in <code>afterInvocation</code>, so the report shows the broken login with a screenshot. I also add a CI step that reads the <code>skipped</code> count from <code>testng-results.xml</code> and fails the job above a limit.</p>
+    <p><b>Q12. In parallel runs, the steps of one test appear under another. What is wrong?</b><br>A <code>static</code> field holds the current report entry or the driver, and all threads share it. I move them into <code>ThreadLocal</code> variables.</p>
+    <p><b>Q13. The Extent report has no styling on the CI machine. Why?</b><br>The Spark HTML loads its styles and scripts from a CDN, and the CI machine has no internet. I set <code>spark.config().setOfflineMode(true)</code>, so the files are copied next to the report.</p>
+    <p><b>Q14. Allure shows "Loading" forever when you double-click index.html. What do you do?</b><br>The browser blocks the site's scripts from reading local files. I open it with <code>allure open</code> or <code>allure serve</code>, which start a local web server. For a single file, I generate with <code>--single-file</code>.</p>
+    <p><b>Q15. A test is retried and passes. How does that look in the reports?</b><br>TestNG marks the first attempt as skipped and sets <code>wasRetried()</code>. In Extent I keep that entry and tag it "retried", so the failed attempt and its screenshot stay visible. I never delete it, because it is the evidence that the test is flaky. Allure groups the attempts under one test by <code>historyId</code> and marks it flaky.</p>
+    <p><b>Q16. How would you switch the team from Extent to Allure without touching the tests?</b><br>The tests only call <code>Report.step()</code>, and the listener handles evidence. I change those two classes to call Allure and add the Allure dependency. The test code stays the same.</p>
+    <p><b>Q17. When would you choose ReportPortal?</b><br>When many teams run many suites, and we need one place to compare launches, see each test's history, and mark failures as product bugs, automation bugs or system issues. It needs a server, so I keep a local reporter as a backup.</p>
+    <p><b>Q18. What evidence do you attach to a failed UI test, and what do you never attach?</b><br>A screenshot, the page source, the step log, the current URL, and for hard cases the browser console log (Chapter 10.2). On Grid or a cloud grid I add the session ID and the provider's video link. I never attach passwords, tokens or personal data, and I do not log secret values in steps.</p>
+    <p><b>Q19. Your listener's screenshot failed because an alert was open, and the report shows only that error. How do you fix it?</b><br>I wrap the evidence code in <code>try</code> and <code>catch</code>, so the real failure is still reported. For <code>UnhandledAlertException</code>, Selenium 4 has already dismissed the alert by default. I log the alert text from <code>getAlertText()</code> and take the screenshot again, which now works.</p>
+    <p><b>Q20. Jenkins is green, but 250 tests were skipped. What happened, and what do you change?</b><br>Most likely a setup method failed, such as a login in <code>@BeforeMethod</code>, and every test after it was skipped. Surefire does not fail the build on skips. I add setup-failure evidence to the listener and a CI gate on the skip count.</p>
+    <p><b>Q21. Allure says broken, but the last step shows passed. Which action failed?</b><br>The report cannot tell, because the steps were logged as text before their actions ran. I change the steps to <code>Allure.step(name, lambda)</code>, through our <code>Report.step(text, action)</code>. Then the action runs inside the step, and the failing step is marked broken.</p>
+    <p><b>Q22. The Extent report looks fine locally but blank in Jenkins. Why?</b><br>Jenkins serves files with a strict Content-Security-Policy that blocks the page's scripts and styles. Offline mode does not help. I use the Allure Jenkins plugin, ask the admin about the CSP, or download the file and open it locally.</p>
+    <p><b>Q23. A data-driven test with 20 rows failed once. How do you find the row?</b><br>The listener adds <code>Arrays.toString(result.getParameters())</code> to the entry name, so each row has its own name. In Extent I can also use one child node per row. Allure shows the parameters on its own.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>
