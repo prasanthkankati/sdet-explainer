@@ -1,0 +1,1566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 12.2: PageFactory: @FindBy, @CacheLookup, initElements, Lazy Proxies, AjaxElementLocatorFactory; With vs Without</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>12.2 PageFactory: @FindBy, @CacheLookup, initElements, Lazy Proxies, AjaxElementLocatorFactory; With vs Without</h1>
+
+  <section><h2>1. PageFactory in one minute</h2>
+    <p class="def"><b>PageFactory</b> is a Selenium class that fills the element fields of a page object for you. You put a note above each field that says how to find the element. Then you call one method, <code>PageFactory.initElements</code>. After that, every field can be used like a normal element.</p>
+    <p>Four words from that definition need a short explanation first.</p>
+    <ul>
+      <li>A <b>page object</b> is a Java class for one page of the application, such as <code>LoginPage</code>. It holds the locators of that page and methods such as <code>loginAs(user, password)</code>. Chapter 12.1 (<a href="selenium-test-practices-pom.html">Page Object Model</a>) covers the pattern.</li>
+      <li>A <b>field</b> is a variable that belongs to an object, declared inside the class but outside any method. <code>WebElement loginButton;</code> is a field.</li>
+      <li>The "note above the field" is a Java <b>annotation</b>. It starts with <code>@</code>. For PageFactory the main one is <code>@FindBy(id = "login-button")</code>. Section 3 explains annotations.</li>
+      <li>A <b>proxy</b> is a stand-in object. PageFactory does not put a real element into the field. It puts in a stand-in that finds the real element each time you use it. Section 3 explains how Java builds such an object.</li>
+    </ul>
+    <p>Here is the smallest page object that uses PageFactory.</p>
+<pre><code>public class LoginPage {
+    @FindBy(id = "login-button")
+    private WebElement loginButton;
+
+    public LoginPage(WebDriver driver) {
+        PageFactory.initElements(driver, this);
+    }
+
+    public void clickLogin() {
+        loginButton.click();      // the element is found now, not earlier
+    }
+}</code></pre>
+    <p>Five facts sum up how it behaves. The rest of the chapter explains and proves each one.</p>
+    <ol>
+      <li>With the default setup, <code>initElements</code> sends nothing to the browser. It only places a proxy into each field.</li>
+      <li>Every method call on a proxy finds the element again, then runs the method on it. So a normal PageFactory field does not go stale when the page redraws that element.</li>
+      <li>A missing element causes no error until you use the field. Then it throws <code>NoSuchElementException</code>.</li>
+      <li><code>@CacheLookup</code> keeps the first element found. It saves lookups, but the field goes stale when the page redraws that element.</li>
+      <li><code>AjaxElementLocatorFactory</code> makes every lookup retry until a timeout, so fields wait for elements that appear late.</li>
+    </ol>
+    <p>The other way to write a page object keeps <code>By</code> locators as fields and calls <code>driver.findElement</code> inside each method. Section 12 compares the two ways row by row. Section 14 gives a decision table.</p>
+  </section>
+
+  <section><h2>2. The problem PageFactory solves</h2>
+    <p>A page object needs elements. There are two ways to get them.</p>
+    <p><b>The first way stores locators.</b> A <code>By</code> object is only a description, such as "the element whose id is title". Each method finds the element when it needs it.</p>
+<pre><code>public class ShopPage {
+    private final WebDriver driver;
+    private final By title = By.id("title");
+
+    public ShopPage(WebDriver driver) {
+        this.driver = driver;
+    }
+
+    public String titleText() {
+        return driver.findElement(title).getText();   // find, then read
+    }
+}</code></pre>
+    <p><b>The second way stores elements.</b> It looks shorter, because the methods use the fields directly.</p>
+<pre><code>public class ShopPage {
+    @FindBy(id = "title")
+    private WebElement title;
+
+    public ShopPage(WebDriver driver) {
+        PageFactory.initElements(driver, this);
+    }
+
+    public String titleText() {
+        return title.getText();                        // no find call in sight
+    }
+}</code></pre>
+    <p><b>Why storing a real element would not work.</b> Chapter 5.1 (<a href="selenium-finding-elements.html">Finding Elements</a>) showed that a <code>WebElement</code> holds only a reference to one element in the browser. Two problems follow.</p>
+    <ul>
+      <li>When the page object is created, most of its elements may not exist yet. The page may still be loading. A real find at that moment would throw <code>NoSuchElementException</code>.</li>
+      <li>When the page reloads or redraws an element, the old reference breaks. Using it throws <code>StaleElementReferenceException</code>.</li>
+    </ul>
+    <p>So PageFactory never stores a real element in the field. It stores a proxy. The proxy remembers the locator from the annotation. When you call <code>title.getText()</code>, the proxy finds the element first and then calls <code>getText()</code> on it. The code looks like the second way, but it behaves much like the first way.</p>
+    <p><b>Where PageFactory lives.</b> It is in the package <code>org.openqa.selenium.support</code>, inside the <code>selenium-support</code> jar. The <code>selenium-java</code> dependency from Chapter 2.2 already includes that jar, so you add nothing. In Selenium 4.52 the class is not deprecated. "Deprecated" means "marked as old, to be removed later".</p>
+  </section>
+
+  <section><h2>3. The Java ideas PageFactory depends on</h2>
+    <p>PageFactory is built on four Java features. You do not need to write any of them yourself. You do need to know what they are, or the behaviour later in this chapter will look like magic.</p>
+
+    <h3>3.1 Annotations</h3>
+    <p>An annotation is a label that you attach to a class, a method or a field. It starts with <code>@</code>. It does nothing by itself. Some other code must read it and act on it.</p>
+    <ul>
+      <li><code>@Override</code> is an annotation that the compiler reads.</li>
+      <li><code>@Test</code> is an annotation that TestNG reads at run time.</li>
+      <li><code>@FindBy</code> is an annotation that PageFactory reads at run time.</li>
+    </ul>
+    <p>An annotation can carry values. In <code>@FindBy(id = "title")</code>, <code>id</code> is the name of a value and <code>"title"</code> is the value. An annotation can also hold a list of other annotations. The list is written in curly braces. For example, <code>@FindBys({@FindBy(id = "cart"), @FindBy(className = "item")})</code> holds two <code>@FindBy</code> notes.</p>
+    <p><b>The values must be constants.</b> Java only accepts values that are known when the code is compiled. So you cannot write <code>@FindBy(xpath = "//tr[td='" + name + "']")</code>, where <code>name</code> is a method parameter. This limit matters a lot, and Section 12 comes back to it.</p>
+
+    <h3>3.2 Reflection</h3>
+    <p><b>Reflection</b> is the Java feature that lets a program look at its own classes while it runs. With reflection, code can do these things.</p>
+    <ul>
+      <li>List the fields of any object, with their names and types. The class <code>java.lang.reflect.Field</code> describes one field.</li>
+      <li>Read the annotations on each field.</li>
+      <li>Put a value into a field, even a <code>private</code> one, after calling <code>field.setAccessible(true)</code>.</li>
+    </ul>
+    <p><code>initElements</code> uses exactly these three steps. That is how it fills your <code>private</code> fields without a setter method.</p>
+
+    <h3>3.3 Interfaces</h3>
+    <p>An interface is a list of methods without code. A class that implements the interface must provide those methods. <code>WebElement</code> is an interface. Chrome's real element class, <code>RemoteWebElement</code>, implements it.</p>
+    <p>Because <code>WebElement</code> is an interface, your field of type <code>WebElement</code> can hold any object that implements it. It does not have to be a <code>RemoteWebElement</code>. A proxy that implements <code>WebElement</code> fits too.</p>
+
+    <h3>3.4 Dynamic proxies</h3>
+    <p>A <b>dynamic proxy</b> is an object that Java creates while the program runs. You choose which interfaces it implements. Java creates a new class for it on the spot, with a generated name such as <code>jdk.proxy2.$Proxy6</code>.</p>
+    <p>The proxy has no code of its own. Every method call on it goes to one object that you supply, called the <b>invocation handler</b>. The handler is a class that implements <code>java.lang.reflect.InvocationHandler</code>. That interface has one method.</p>
+<pre><code>Object invoke(Object proxy, Method method, Object[] args) throws Throwable;</code></pre>
+    <ul>
+      <li><code>proxy</code> is the proxy object itself.</li>
+      <li><code>method</code> describes the method that was called, for example <code>getText</code>. The class <code>java.lang.reflect.Method</code> describes one method.</li>
+      <li><code>args</code> holds the arguments of the call. It is <code>null</code> when there are none.</li>
+      <li>Whatever <code>invoke</code> returns becomes the result of the call.</li>
+      <li><code>throws Throwable</code> means the method may throw anything. <code>Throwable</code> is the parent class of every exception and error in Java.</li>
+    </ul>
+    <p>Java creates a proxy with one static method.</p>
+<pre><code>Object proxy = java.lang.reflect.Proxy.newProxyInstance(
+        classLoader,                         // which loader defines the new class
+        new Class&lt;?&gt;[] { WebElement.class },  // which interfaces the proxy implements
+        handler);                            // where every call goes</code></pre>
+    <p>The three arguments need a word each.</p>
+    <ul>
+      <li>A <b>class loader</b> is the part of Java that loads classes into memory. PageFactory passes the loader of your page class, and you never deal with it.</li>
+      <li><code>new Class&lt;?&gt;[] { WebElement.class }</code> is an array of <code>Class</code> objects. A <code>Class</code> object describes one class or interface while the program runs. <code>WebElement.class</code> is the <code>Class</code> object of the <code>WebElement</code> interface. The <code>?</code> means "a class of any type".</li>
+      <li><code>handler</code> is the invocation handler described above.</li>
+    </ul>
+    <p>So when you call <code>title.getText()</code> on a PageFactory field, Java calls <code>handler.invoke(...)</code> instead. It passes three things.</p>
+    <ol>
+      <li>The proxy itself, the object in <code>title</code>.</li>
+      <li>The <code>Method</code> object that describes <code>getText</code>.</li>
+      <li><code>null</code>, because <code>getText()</code> takes no arguments.</li>
+    </ol>
+    <p>PageFactory's handler finds the element and then calls <code>getText()</code> on the real element. Section 6 walks through that handler line by line.</p>
+    <p><b>The limit of dynamic proxies.</b> A dynamic proxy can only implement interfaces. It cannot pretend to be a class. So a PageFactory field must have the type <code>WebElement</code> or <code>List&lt;WebElement&gt;</code>. A field of a class type, such as <code>Select</code> or <code>RemoteWebElement</code>, is not filled.</p>
+  </section>
+
+  <section><h2>4. The parts of PageFactory</h2>
+    <p>PageFactory is several small classes that work together. This section names each one and says what it does. Sections 5 to 9 show them in action.</p>
+
+    <h3>4.1 The annotations you write</h3>
+    <ul>
+      <li><code>@FindBy</code> says how to find one element, or one list of elements. Example: <code>@FindBy(css = "#list .row")</code>.</li>
+      <li><code>@FindBys</code> holds several <code>@FindBy</code> notes and chains them. The second one is searched inside the result of the first, and so on. It means "AND".</li>
+      <li><code>@FindAll</code> holds several <code>@FindBy</code> notes and joins their results. It means "OR".</li>
+      <li><code>@CacheLookup</code> tells PageFactory to find the element once and then keep it.</li>
+      <li><code>How</code> is an enum used in the older form <code>@FindBy(how = How.ID, using = "title")</code>. An <b>enum</b> is a Java type with a fixed list of named values. <code>How</code> has one value per locator kind, such as <code>ID</code>, <code>CSS</code> and <code>XPATH</code>.</li>
+    </ul>
+
+    <h3>4.2 The classes that do the work</h3>
+    <ul>
+      <li><code>PageFactory</code> has the static method <code>initElements</code>. You call it once per page object. It walks over the fields and fills them.</li>
+      <li><code>ElementLocator</code> is an interface with two methods, <code>findElement()</code> and <code>findElements()</code>. Unlike <code>driver.findElement(by)</code>, they take no argument. Each locator belongs to one field and already knows the field's <code>By</code>.</li>
+      <li><code>DefaultElementLocator</code> is the normal <code>ElementLocator</code>. Its <code>findElement()</code> calls <code>searchContext.findElement(by)</code>. <code>SearchContext</code> is the Selenium interface that declares <code>findElement</code> and <code>findElements</code>. <code>WebDriver</code> and <code>WebElement</code> both extend it, so the search context is either the whole page (the driver) or one element. If the field has <code>@CacheLookup</code>, the locator keeps the first result and returns it on every later call.</li>
+      <li><code>AjaxElementLocator</code> is an <code>ElementLocator</code> that retries the lookup until a timeout.</li>
+      <li><code>ElementLocatorFactory</code> is an interface with one method, <code>createLocator(Field field)</code>. It decides which kind of locator each field gets. <code>DefaultElementLocatorFactory</code> creates <code>DefaultElementLocator</code> objects. <code>AjaxElementLocatorFactory</code> creates <code>AjaxElementLocator</code> objects.</li>
+      <li><code>Annotations</code> is the name of a Selenium class. Do not confuse it with the Java idea of annotations from Section 3.1. This class reads the annotations on one field and builds a <code>By</code> from them. Its method is <code>buildBy()</code>. It does not contact the browser.</li>
+      <li><code>FieldDecorator</code> is an interface with one method, <code>decorate(ClassLoader loader, Field field)</code>. It returns the value to put into a field, or <code>null</code> to leave the field alone. "Decorate" here simply means "give the field its value". <code>DefaultFieldDecorator</code> is the normal one. It creates the proxies.</li>
+      <li><code>LocatingElementHandler</code> is the invocation handler behind a <code>WebElement</code> proxy. <code>LocatingElementListHandler</code> is the one behind a <code>List&lt;WebElement&gt;</code> proxy.</li>
+    </ul>
+
+    <h3>4.3 The two interfaces a proxy also implements</h3>
+    <ul>
+      <li><code>WrapsElement</code> is a Selenium interface with one method, <code>getWrappedElement()</code>. It returns the real element inside a wrapper. Selenium checks for this interface when you pass an element to JavaScript or to the <code>Actions</code> class, and unwraps it.</li>
+      <li><code>Locatable</code> is an old Selenium interface for things that have a position on the screen. It is kept so that old code still compiles. In Selenium 4 the <code>Actions</code> class (Chapter 8.1) does not need it. Actions work with a proxy because the proxy implements <code>WrapsElement</code>, and Selenium unwraps it before sending the element to the browser.</li>
+    </ul>
+    <p>The chain looks like this. You call <code>initElements</code>. It uses a <b>field decorator</b>. The decorator asks a <b>locator factory</b> for one <b>locator</b> per field. It wraps that locator in a <b>handler</b>, and puts a <b>proxy</b> that uses the handler into the field.</p>
+<pre><code>PageFactory.initElements(driver, page)
+  &#9492;&#9472; DefaultFieldDecorator.decorate(field)            for each field
+       &#9500;&#9472; DefaultElementLocatorFactory.createLocator(field)
+       &#9474;    &#9492;&#9472; new DefaultElementLocator(driver, field)
+       &#9474;         &#9492;&#9472; Annotations.buildBy()          reads @FindBy, builds a By
+       &#9492;&#9472; Proxy.newProxyInstance(..., new LocatingElementHandler(locator))
+            &#9492;&#9472; field.set(page, proxy)</code></pre>
+  </section>
+
+  <section><h2>5. What initElements does, step by step</h2>
+    <p><code>PageFactory.initElements(driver, this)</code> runs these steps.</p>
+    <ol>
+      <li>It creates a <code>DefaultElementLocatorFactory</code> around the driver. Every locator it creates will search the whole page.</li>
+      <li>It creates a <code>DefaultFieldDecorator</code> around that factory.</li>
+      <li>It takes the class of the page object and lists its fields with reflection.</li>
+      <li>For each field, it asks the decorator for a value. The rules for that are listed below.</li>
+      <li>If the decorator returns a value, it calls <code>setAccessible(true)</code> on the field and sets the value.</li>
+      <li>It moves to the parent class and repeats steps 3 to 5. It stops when it reaches <code>Object</code>, the class at the top of every Java class tree. So <code>@FindBy</code> fields in a base page are filled too.</li>
+    </ol>
+    <p><b>Which fields get a proxy.</b> The decorator follows three rules.</p>
+    <ul>
+      <li>A field of type <code>WebElement</code> always gets a proxy. If it has no annotation, PageFactory uses the field name as an id or name. A field called <code>search</code> finds the element whose <code>id</code> or <code>name</code> is <code>search</code>.</li>
+      <li>A field of type <code>List&lt;WebElement&gt;</code> gets a list proxy only if it has <code>@FindBy</code>, <code>@FindBys</code> or <code>@FindAll</code>. Without one, it stays <code>null</code>.</li>
+      <li>Any other field is left alone. That includes <code>By</code>, <code>String</code>, <code>WebDriver</code> and <code>Select</code> fields.</li>
+    </ul>
+    <p><b>Nothing is sent to the browser.</b> With the default decorator, no locator runs during <code>initElements</code>. That is why you can create a page object before its page has loaded. Section 10 proves it with a field whose element does not exist. A custom decorator can change this rule. Section 13.5 shows one that does a find while the page object is built.</p>
+    <p><b>Annotation mistakes fail here, not later.</b> Each <code>DefaultElementLocator</code> builds its <code>By</code> in its constructor. So a badly written annotation throws during <code>initElements</code>. Here are three examples. The messages are copied from the program run in Section 10, lines 25 to 27.</p>
+    <ul>
+      <li><code>@FindBy(id = "a", css = "b")</code> gives two strategies. It throws <code>IllegalArgumentException</code> with the message <code>You must specify at most one location strategy. Number found: 2 ([css:b, id: a])</code>.</li>
+      <li><code>@FindBy</code> and <code>@FindBys</code> on the same field throw <code>IllegalArgumentException</code> with the message <code>If you use a '@FindBys' annotation, you must not also use a '@FindBy' annotation</code>.</li>
+      <li><code>@FindAll</code> and <code>@FindBy</code> on the same field throw <code>IllegalArgumentException</code> with the message <code>If you use a '@FindAll' annotation, you must not also use a '@FindBy' annotation</code>.</li>
+    </ul>
+    <p>So the rule is short. A broken annotation fails when the page object is created. A missing element fails when the field is used.</p>
+    <p><b>The four versions of initElements.</b> In Selenium 4.52, PageFactory has four overloads. "Overloads" means methods with the same name but different parameters. Section 13 shows each one with code.</p>
+    <table>
+      <tr><th>Call</th><th>What it does</th></tr>
+      <tr><td><code>initElements(SearchContext context, Object page)</code></td><td>Fills the fields of an object you already created. You usually pass the driver, which is a <code>SearchContext</code>. The most common form</td></tr>
+      <tr><td><code>initElements(SearchContext context, Class&lt;T&gt; pageClass)</code></td><td>Creates the page object for you, fills it, and returns it</td></tr>
+      <tr><td><code>initElements(ElementLocatorFactory factory, Object page)</code></td><td>Uses your locator factory, for example <code>AjaxElementLocatorFactory</code></td></tr>
+      <tr><td><code>initElements(FieldDecorator decorator, Object page)</code></td><td>Uses your field decorator, for example one that also fills <code>Select</code> fields</td></tr>
+    </table>
+    <p>As Section 4.2 said, <code>WebDriver</code> extends <code>SearchContext</code>. So <code>initElements(driver, this)</code> calls the first form. You can also pass a <code>WebElement</code> as the context. Then every field searches only inside that element.</p>
+    <p>The first form is only a short way to write the third with <code>new DefaultElementLocatorFactory(context)</code>. The third form is only a short way to write the fourth with <code>new DefaultFieldDecorator(factory)</code>. So every call ends in the same loop over the fields.</p>
+  </section>
+
+  <section><h2>6. What happens when you use a field</h2>
+    <p>You call <code>title.getText()</code>. <code>title</code> holds a proxy, so Java calls <code>LocatingElementHandler.invoke</code>. In Selenium 4.52 that method does these steps.</p>
+    <ol>
+      <li>It calls <code>locator.findElement()</code>. For a <code>DefaultElementLocator</code> that means <code>driver.findElement(By.id("title"))</code>. One message goes to the browser.</li>
+      <li>If the find throws <code>NoSuchElementException</code> and the method called was <code>toString</code>, it returns the text <code>Proxy element for: </code> followed by the locator. For any other method, it throws the exception on to your code.</li>
+      <li>If the method called was <code>getWrappedElement</code>, it returns the real element it just found.</li>
+      <li>Otherwise it calls the same method on the real element, with the same arguments, and returns the result. Here that is <code>realElement.getText()</code>, a second message to the browser.</li>
+    </ol>
+    <p>Here is that handler, simplified from the Selenium source.</p>
+<pre><code>public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+    WebElement element;
+    try {
+        element = locator.findElement();                       // step 1: find it now
+    } catch (NoSuchElementException e) {
+        if ("toString".equals(method.getName())) {
+            return "Proxy element for: " + locator.toString(); // step 2: toString never throws
+        }
+        throw e;
+    }
+    if ("getWrappedElement".equals(method.getName())) {
+        return element;                                        // step 3: hand out the real element
+    }
+    try {
+        return method.invoke(element, args);                   // step 4: run the call on the real element
+    } catch (InvocationTargetException e) {
+        throw e.getCause();                                    // rethrow the real Selenium exception
+    }
+}</code></pre>
+    <p><code>method.invoke(element, args)</code> is reflection again. It calls the method described by <code>method</code> on the object <code>element</code>. If that call throws, Java wraps the exception in an <code>InvocationTargetException</code>. The handler takes the original exception out with <code>getCause()</code> and throws it, so your test sees the real Selenium exception.</p>
+
+    <h3>6.1 Four things follow from this code</h3>
+    <ul>
+      <li><b>Lookups are lazy.</b> "Lazy" means "done only when needed". The element is found at the moment of use, never earlier.</li>
+      <li><b>Every call is a fresh find.</b> Two calls to <code>title.getText()</code> mean two finds and two reads, so four messages. In return, if the page replaced the <code>h1</code> between the two calls, the second call simply finds the new one.</li>
+      <li><b>Even Java's own methods find the element.</b> <code>toString()</code>, <code>equals()</code> and <code>hashCode()</code> also go through <code>invoke</code>. So logging a proxy with <code>System.out.println(title)</code> sends a find. Putting proxies into a <code>HashSet</code> sends finds too, and a missing element then throws.</li>
+      <li><b><code>isDisplayed()</code> on a missing element throws.</b> It does not return <code>false</code>. The find in step 1 fails before <code>isDisplayed()</code> runs. This surprises many testers. Section 15.1 shows how to handle an optional element, and Section 15.5 shows how to wait until an element is gone.</li>
+    </ul>
+
+    <h3>6.2 The small race that remains</h3>
+    <p>A <b>race</b> is a bug that happens only when bad timing falls between two steps. A fresh find on every call removes most stale errors. It does not remove all of them. Steps 1 and 4 are two separate messages. If the page replaces the element in the few milliseconds between them, step 4 throws <code>StaleElementReferenceException</code>. On pages that redraw constantly, this can still happen now and then. The fix is a retry, as in Chapter 7.6 (<a href="selenium-stale-element-and-sleep.html">Stale Elements and Sleep</a>).</p>
+
+    <h3>6.3 How a List field behaves</h3>
+    <p>A <code>List&lt;WebElement&gt;</code> field holds a list proxy. Its handler, <code>LocatingElementListHandler</code>, does two steps on every call.</p>
+    <ol>
+      <li>It calls <code>locator.findElements()</code>, which runs <code>driver.findElements(by)</code> and gets a fresh <code>ArrayList</code>.</li>
+      <li>It calls the list method on that fresh list, for example <code>size()</code> or <code>get(0)</code>.</li>
+    </ol>
+    <p>The key point is what you get back. <code>rows.size()</code> is a fresh count every time. But <code>rows.get(0)</code> returns a <b>plain</b> element from that fresh list. It is a real <code>RemoteWebElement</code>, not a proxy. If you save it in a variable and the page redraws, the saved element goes stale. Section 10 proves this.</p>
+    <p>Two more consequences follow.</p>
+    <ul>
+      <li>A for-each loop such as <code>for (WebElement row : rows)</code> asks the list for an <b>iterator</b> once. An iterator is the object that walks through a list one item at a time. So the whole loop reads one list, found once, and the items in it are plain elements.</li>
+      <li>Each <code>rows.get(i)</code> inside an index loop sends a new <code>findElements</code>. A loop over 50 rows sends 50 list lookups. Read the list once into a local variable when the page does not change inside the loop.</li>
+    </ul>
+    <p>A list proxy never throws <code>NoSuchElementException</code>. When nothing matches, it behaves as an empty list, just like <code>findElements</code> in Chapter 5.1.</p>
+  </section>
+
+  <section><h2>7. @CacheLookup in detail</h2>
+    <p>This section and the next two explain <code>@CacheLookup</code>, the locator annotations and the Ajax factory. They come before the program because the program proves each of them, in lines 13, 14 and 16 to 22.</p>
+    <p><code>@CacheLookup</code> changes only one thing. The field's <code>DefaultElementLocator</code> keeps the first element it finds in a private variable. Every later call returns that same element without asking the browser again.</p>
+<pre><code>@FindBy(id = "title")
+@CacheLookup
+private WebElement title;</code></pre>
+    <p>Here is what happens on each call.</p>
+    <ol>
+      <li>The first use runs <code>driver.findElement(By.id("title"))</code> and stores the result.</li>
+      <li>Every later use skips the find. The proxy still runs, but it gets the stored element from the locator.</li>
+      <li>The method, for example <code>getText()</code>, runs on the stored element.</li>
+    </ol>
+    <p><b>What you gain.</b> One message less per call. On a slow remote grid (Chapter 15.1), a find can take tens of milliseconds, so a field used many times saves some time.</p>
+    <p><b>What you lose.</b> The stored reference breaks when the element is removed or replaced. After a reload, a navigation or a redraw, every call throws <code>StaleElementReferenceException</code>. The cache is never refreshed. The page object is now broken until you create a new one.</p>
+    <p><b>When it is safe.</b> Use it only for an element that stays in the DOM for the whole life of the page object. A static page header on a classic server-rendered page is one example. "Server-rendered" means the server sends finished HTML, and the page does not change after it has loaded. Single-page apps, built with frameworks such as React or Angular, redraw parts of the page often. There, avoid it.</p>
+    <p><b>On a List field.</b> <code>@CacheLookup</code> also works on a <code>List&lt;WebElement&gt;</code> field. The first <code>findElements</code> result is kept forever. Rows added later never appear, and rows that were redrawn go stale.</p>
+    <p><b>Do you call initElements again after a reload?</b> For normal fields, no. They find again on every use, so they keep working after a reload, or when you come back to the same page. Only <code>@CacheLookup</code> fields need a new page object, because their cache still holds the elements of the old page.</p>
+    <p><b>What it does not do.</b> It does not cache across page objects. Each new page object gets new locators with empty caches. It also does not make anything faster on the first use.</p>
+  </section>
+
+  <section><h2>8. Writing the locator: @FindBy, @FindBys, @FindAll</h2>
+    <h3>8.1 @FindBy and its attributes</h3>
+    <p><code>@FindBy</code> has one attribute per locator kind from Chapter 4.1 (<a href="selenium-webdriver-elements-locators.html">Locators</a>). You set exactly one of them.</p>
+    <table>
+      <tr><th>Annotation</th><th>Same as</th></tr>
+      <tr><td><code>@FindBy(id = "title")</code></td><td><code>By.id("title")</code></td></tr>
+      <tr><td><code>@FindBy(name = "q")</code></td><td><code>By.name("q")</code></td></tr>
+      <tr><td><code>@FindBy(className = "row")</code></td><td><code>By.className("row")</code></td></tr>
+      <tr><td><code>@FindBy(css = "#list .row")</code></td><td><code>By.cssSelector("#list .row")</code></td></tr>
+      <tr><td><code>@FindBy(tagName = "h1")</code></td><td><code>By.tagName("h1")</code></td></tr>
+      <tr><td><code>@FindBy(linkText = "Cart")</code></td><td><code>By.linkText("Cart")</code></td></tr>
+      <tr><td><code>@FindBy(partialLinkText = "Car")</code></td><td><code>By.partialLinkText("Car")</code></td></tr>
+      <tr><td><code>@FindBy(xpath = "//h1")</code></td><td><code>By.xpath("//h1")</code></td></tr>
+      <tr><td><code>@FindBy(how = How.ID, using = "title")</code></td><td><code>By.id("title")</code>, in the older form</td></tr>
+      <tr><td>No annotation on a <code>WebElement</code> field</td><td>Id or name equal to the field name</td></tr>
+    </table>
+    <p>The <code>how</code>/<code>using</code> form comes from older Selenium versions. It also has <code>How.ID_OR_NAME</code>, which matches either the id or the name. New code uses the short attributes, because they are easier to read.</p>
+    <p>The last row is a trap. Rename the field from <code>search</code> to <code>searchBox</code>, and the locator silently changes to "id or name <code>searchBox</code>". Always write an annotation.</p>
+
+    <h3>8.2 @FindBys: a chain, meaning AND</h3>
+<pre><code>@FindBys({@FindBy(id = "cart"), @FindBy(className = "item")})
+private List&lt;WebElement&gt; cartItems;</code></pre>
+    <p>PageFactory turns this into a <code>ByChained</code> locator. It finds the elements with id <code>cart</code>. Then, inside each of them, it finds the elements with class <code>item</code>. The result is "items inside the cart".</p>
+    <p>It is the same as the single CSS selector <code>#cart .item</code>. The CSS version sends one message. The chain sends one message per step, and one per parent found. So prefer one locator. One CSS selector or one XPath can almost always express the same chain. You will mostly meet <code>@FindBys</code> when you read old code.</p>
+
+    <h3>8.3 @FindAll: a union, meaning OR</h3>
+<pre><code>@FindAll({@FindBy(css = "#cart .item"), @FindBy(className = "item")})
+private List&lt;WebElement&gt; anyItems;</code></pre>
+    <p>PageFactory turns this into a <code>ByAll</code> locator. On a list field, it runs every <code>@FindBy</code> in order and adds all results to one list. It does <b>not</b> remove duplicates. An element that matches two of the locators appears twice. Section 10 shows a list with duplicates.</p>
+    <p>On a single <code>WebElement</code> field, <code>ByAll</code> tries the locators in order and returns the first match of the first locator that finds anything.</p>
+    <p>Teams use <code>@FindAll</code> as a fallback, for example "the new <code>data-test</code> id, or the old class name, during a redesign". Keep that temporary. A fallback hides which locator really matched, and a wrong fallback can match the wrong element without any error.</p>
+    <p><b>A CSS comma is often better.</b> In CSS, a comma means OR. For example, <code>#cart .item, #wishlist .item</code> matches the items in either box. Unlike <code>@FindAll</code>, it returns each element only once, in page order, and it needs only one message to the browser.</p>
+    <p>When nothing matches on a single <code>WebElement</code> field, the error names the whole locator. The message starts with <code>Cannot locate an element using By.all({</code> for <code>@FindAll</code>, or with <code>Cannot locate an element using By.chained({</code> for <code>@FindBys</code>.</p>
+  </section>
+
+  <section><h2>9. AjaxElementLocatorFactory in detail</h2>
+    <p>"Ajax" is the old name for a page that loads data in the background and adds elements after the page has loaded. Such elements appear late. <code>AjaxElementLocatorFactory</code> gives each field a locator that waits for them.</p>
+<pre><code>PageFactory.initElements(new AjaxElementLocatorFactory(driver, 10), this);</code></pre>
+    <p>The constructor takes a <code>SearchContext</code>, usually the driver, and a timeout in whole seconds. Each field then gets an <code>AjaxElementLocator</code>.</p>
+    <p><b>What findElement does.</b></p>
+    <ol>
+      <li>It tries a normal find.</li>
+      <li>If the find throws <code>NoSuchElementException</code>, it sleeps for 250 milliseconds and tries again.</li>
+      <li>When an element is found, it calls the method <code>isElementUsable(element)</code>. By default this method returns <code>true</code>, so presence is enough.</li>
+      <li>If the timeout passes with no usable element, it throws <code>NoSuchElementException</code> with the message <code>Timed out after N seconds. Unable to locate the element</code>.</li>
+    </ol>
+    <p><b>What findElements does.</b> It retries in the same way until the list has at least one element. It also calls <code>isElementUsable</code> on <b>every</b> item of the list. By default that check is always <code>true</code>. If you change the check (Section 13.6) and one item fails it, the whole list counts as "not found yet". When the timeout passes, it returns an empty list. It does not throw.</p>
+    <p><b>Every call waits, not only the first.</b> The wait belongs to the locator, and the locator runs on every use of the field. Three consequences matter at work.</p>
+    <ul>
+      <li>Each use of a missing element costs the full timeout. Three calls on it cost three timeouts.</li>
+      <li>An absence check such as <code>errors.isEmpty()</code> on an Ajax list waits the full timeout before it answers <code>true</code>. That is the same slow absence check as the implicit wait in Chapter 5.1.</li>
+      <li>It waits for <b>presence</b> only. A present but hidden element is returned at once, and a click on it then throws <code>ElementNotInteractableException</code>.</li>
+    </ul>
+    <p><b>Do not combine it with the implicit wait.</b> Each try inside the Ajax loop calls <code>driver.findElement</code>. With an implicit wait of 10 seconds, every single try already waits up to 10 seconds. The total wait is then hard to predict. Keep the implicit wait at zero, as Chapter 7.2 advises.</p>
+    <p><b>How it compares with WebDriverWait.</b> Chapter 7.3 (<a href="selenium-webdriver-waits-explicit.html">Explicit Waits</a>) uses <code>WebDriverWait</code> with a condition, such as "visible" or "clickable", at one place in the code. The Ajax factory applies one fixed rule, "present", to every use of every field. Most frameworks prefer <code>WebDriverWait</code>, because the condition is visible in the code and fits the step.</p>
+    <p><b>The program in Section 10 measures it.</b> It uses a 3 second timeout, an element that appears after 1.5 seconds, and an element that never appears.</p>
+  </section>
+
+  <section><h2>10. A complete program</h2>
+    <p>The program writes a small shop page to a temporary file and opens it in headless Chrome. It needs no internet. It needs Java 17 or newer and the <code>selenium-java</code> dependency from Chapter 2.2.</p>
+    <p>The page has these parts.</p>
+    <ul>
+      <li>A title <code>h1</code>, a search box, and a list of three product rows.</li>
+      <li>A cart with two items and a wishlist with one item. All three items have the class <code>item</code>.</li>
+      <li>A <b>Redraw</b> button. It replaces the title and the three rows with new elements. Each redraw adds a counter to the title, so the output shows which copy was read.</li>
+      <li>A <b>Load</b> button. It adds a paragraph with the text <i>Loaded</i> 1.5 seconds after the click.</li>
+      <li>A menu with two links. The second link is hidden with the CSS rule <code>display:none</code>, so it is in the DOM but not visible.</li>
+      <li>An empty <code>div</code> with the id <code>host</code>. The page script gives it a <b>shadow root</b> that holds one button. A shadow root is a separate piece of DOM attached to an element, called the <b>host</b>. Web components use it to keep their inner HTML apart from the page. A normal search from the page does not look inside it.</li>
+    </ul>
+    <p>The program has several small page objects. Each one shows one rule of PageFactory. One of them, <code>ShopPageWithoutFactory</code>, does not use PageFactory at all, so you can compare. Section 11 explains the Java, the JavaScript and every output line.</p>
+<pre data-file="PageFactoryDemo.java" data-run="pagefactory"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.NoSuchElementException;
+import org.openqa.selenium.SearchContext;
+import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebDriverException;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.WrapsElement;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.support.CacheLookup;
+import org.openqa.selenium.support.FindAll;
+import org.openqa.selenium.support.FindBy;
+import org.openqa.selenium.support.FindBys;
+import org.openqa.selenium.support.How;
+import org.openqa.selenium.support.PageFactory;
+import org.openqa.selenium.support.pagefactory.AjaxElementLocator;
+import org.openqa.selenium.support.pagefactory.AjaxElementLocatorFactory;
+import org.openqa.selenium.support.pagefactory.Annotations;
+import org.openqa.selenium.support.pagefactory.DefaultElementLocator;
+import org.openqa.selenium.support.pagefactory.DefaultElementLocatorFactory;
+import org.openqa.selenium.support.pagefactory.ElementLocator;
+import org.openqa.selenium.support.pagefactory.ElementLocatorFactory;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+
+public class PageFactoryDemo {
+
+    /* Block 1: the test page.
+       - "Redraw" replaces the h1 and the three rows with new elements.
+         Each redraw also adds a counter to the title, so we can see which copy we read.
+       - "Load" adds &lt;p id="late"&gt;Loaded&lt;/p&gt; to the page 1.5 seconds after the click.
+       - The menu has two links. The second one is hidden with display:none.
+       - The script puts a button inside a shadow root of &lt;div id="host"&gt;. */
+    static final String HTML = """
+        &lt;html&gt;&lt;body&gt;
+          &lt;h1 id="title"&gt;Shop&lt;/h1&gt;
+          &lt;input id="search" placeholder="Search products"&gt;
+          &lt;div id="list"&gt;&lt;p class="row"&gt;Backpack&lt;/p&gt;&lt;p class="row"&gt;Bike Light&lt;/p&gt;&lt;p class="row"&gt;Onesie&lt;/p&gt;&lt;/div&gt;
+          &lt;div id="cart"&gt;&lt;span class="item"&gt;Cap&lt;/span&gt;&lt;span class="item"&gt;Mug&lt;/span&gt;&lt;/div&gt;
+          &lt;div id="wishlist"&gt;&lt;span class="item"&gt;Socks&lt;/span&gt;&lt;/div&gt;
+          &lt;div id="menu"&gt;&lt;a class="opt"&gt;Home&lt;/a&gt;&lt;a class="opt" style="display:none"&gt;Admin&lt;/a&gt;&lt;/div&gt;
+          &lt;div id="host"&gt;&lt;/div&gt;
+          &lt;button id="redraw" onclick="redraw()"&gt;Redraw&lt;/button&gt;
+          &lt;button id="load" onclick="setTimeout(addLate, 1500)"&gt;Load&lt;/button&gt;
+          &lt;script&gt;
+            document.getElementById('host').attachShadow({mode: 'open'}).innerHTML =
+                '&lt;button class="inner"&gt;Inside shadow&lt;/button&gt;';
+            let count = 0;
+            function redraw() {
+              count++;
+              document.getElementById('title').outerHTML = '&lt;h1 id="title"&gt;Shop (redraw ' + count + ')&lt;/h1&gt;';
+              const list = document.getElementById('list');
+              list.innerHTML = list.innerHTML;
+            }
+            function addLate() {
+              const p = document.createElement('p');
+              p.id = 'late';
+              p.textContent = 'Loaded';
+              document.body.appendChild(p);
+            }
+          &lt;/script&gt;
+        &lt;/body&gt;&lt;/html&gt;
+        """;
+
+    /* Block 2: a page object written with PageFactory.
+       The fields have no "private" so that main() can inspect them.
+       A real page object keeps them private and offers methods instead. */
+    static class ShopPage {
+        @FindBy(id = "title")
+        WebElement title;
+
+        @FindBy(id = "coupon")                       // nothing on the page has this id
+        WebElement coupon;
+
+        WebElement search;                           // no annotation: found by id or name "search"
+
+        List&lt;WebElement&gt; unannotatedRows;            // no annotation on a List: left as null
+
+        @FindBy(css = "#list .row")
+        List&lt;WebElement&gt; rows;
+
+        @FindBys({@FindBy(id = "cart"), @FindBy(className = "item")})        // AND: .item inside #cart
+        List&lt;WebElement&gt; cartItems;
+
+        @FindAll({@FindBy(css = "#cart .item"), @FindBy(className = "item")}) // OR: both results joined
+        List&lt;WebElement&gt; anyItems;
+
+        @FindBy(how = How.ID, using = "redraw")      // the older how/using form of @FindBy(id = "redraw")
+        WebElement redrawButton;
+
+        @FindBy(id = "host")                         // the element that holds the shadow root
+        WebElement shadowHost;
+
+        @FindBy(css = ".inner")                      // this button is inside the shadow root
+        WebElement shadowButton;
+
+        ShopPage(WebDriver driver) {
+            PageFactory.initElements(driver, this);  // creates the proxies; sends nothing to the browser
+        }
+    }
+
+    /* Block 3: the same title, but cached with @CacheLookup. */
+    static class CachedShopPage {
+        @FindBy(id = "title")
+        @CacheLookup
+        WebElement title;
+
+        @FindBy(id = "redraw")
+        WebElement redrawButton;
+
+        CachedShopPage(WebDriver driver) {
+            PageFactory.initElements(driver, this);
+        }
+    }
+
+    /* Block 4: a custom ElementLocatorFactory.
+       It gives every field a normal DefaultElementLocator, but that locator searches through
+       a SearchContext that prints each real browser lookup. */
+    static class LoggingLocatorFactory implements ElementLocatorFactory {
+        private final SearchContext loggingContext;
+
+        LoggingLocatorFactory(SearchContext realContext) {
+            this.loggingContext = new SearchContext() {
+                @Override
+                public WebElement findElement(By by) {
+                    System.out.println("      browser lookup: " + by);
+                    return realContext.findElement(by);
+                }
+
+                @Override
+                public List&lt;WebElement&gt; findElements(By by) {
+                    System.out.println("      browser lookup (list): " + by);
+                    return realContext.findElements(by);
+                }
+            };
+        }
+
+        @Override
+        public ElementLocator createLocator(Field field) {
+            return new DefaultElementLocator(loggingContext, field);
+        }
+    }
+
+    static class CountedPage {
+        @FindBy(id = "title")
+        WebElement title;
+
+        @FindBy(id = "title")
+        @CacheLookup
+        WebElement cachedTitle;
+
+        CountedPage(SearchContext context) {
+            PageFactory.initElements(new LoggingLocatorFactory(context), this);
+        }
+    }
+
+    /* Block 5: fields that use AjaxElementLocatorFactory, which keeps retrying a lookup. */
+    static class LatePage {
+        @FindBy(id = "load")
+        WebElement loadButton;
+
+        @FindBy(id = "late")                         // appears 1.5 s after loadButton is clicked
+        WebElement late;
+
+        @FindBy(id = "never")                        // never appears
+        WebElement never;
+
+        @FindBy(className = "never")                 // never appears
+        List&lt;WebElement&gt; nevers;
+
+        LatePage(WebDriver driver, int timeoutSeconds) {
+            PageFactory.initElements(new AjaxElementLocatorFactory(driver, timeoutSeconds), this);
+        }
+    }
+
+    /* Block 6: the same page object without PageFactory: By fields and a find on every use. */
+    static class ShopPageWithoutFactory {
+        private final WebDriver driver;
+        private final By title = By.id("title");
+        private final By rows = By.cssSelector("#list .row");
+        private final By redrawButton = By.id("redraw");
+
+        ShopPageWithoutFactory(WebDriver driver) {
+            this.driver = driver;
+        }
+
+        String titleText() {
+            return driver.findElement(title).getText();
+        }
+
+        List&lt;String&gt; rowNames() {
+            return driver.findElements(rows).stream().map(WebElement::getText).toList();
+        }
+
+        void redraw() {
+            driver.findElement(redrawButton).click();
+        }
+    }
+
+    /* Block 7: page objects whose annotations are written wrongly, and one without a usable constructor. */
+    static class TwoStrategiesPage {
+        @FindBy(id = "a", css = "b")                 // two strategies in one @FindBy
+        WebElement field;
+    }
+
+    static class FindByAndFindBysPage {
+        @FindBy(id = "a")
+        @FindBys({@FindBy(id = "b")})                // @FindBy and @FindBys on one field
+        WebElement field;
+    }
+
+    static class FindAllAndFindByPage {
+        @FindAll({@FindBy(id = "a")})
+        @FindBy(id = "b")                            // @FindAll and @FindBy on one field
+        WebElement field;
+    }
+
+    static class NoDriverConstructorPage {
+        NoDriverConstructorPage(String name) {       // no constructor that takes a WebDriver, none without parameters
+        }
+    }
+
+    /* Block 8: a locator factory that waits until an element is visible, not just present. */
+    static class VisibleElementLocatorFactory implements ElementLocatorFactory {
+        private final SearchContext context;
+        private final int timeoutSeconds;
+
+        VisibleElementLocatorFactory(SearchContext context, int timeoutSeconds) {
+            this.context = context;
+            this.timeoutSeconds = timeoutSeconds;
+        }
+
+        @Override
+        public ElementLocator createLocator(Field field) {
+            return new AjaxElementLocator(context, field, timeoutSeconds) {
+                @Override
+                protected boolean isElementUsable(WebElement element) {
+                    try {
+                        return element.isDisplayed();        // hidden: "not found yet", so try again
+                    } catch (StaleElementReferenceException e) {
+                        return false;                        // replaced while checking: try again
+                    }
+                }
+            };
+        }
+    }
+
+    static class MenuPage {
+        @FindBy(css = "#menu .opt")                  // two links, the second one hidden
+        List&lt;WebElement&gt; options;
+
+        MenuPage(ElementLocatorFactory factory) {
+            PageFactory.initElements(factory, this);
+        }
+    }
+
+    /* Block 9: a component object whose fields search inside a shadow root. */
+    static class ShadowPart {
+        @FindBy(css = ".inner")
+        WebElement button;
+
+        @FindBy(xpath = ".//button")
+        WebElement buttonByXpath;
+
+        ShadowPart(SearchContext shadowRoot) {
+            PageFactory.initElements(new DefaultElementLocatorFactory(shadowRoot), this);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path file = Files.createTempFile("shop", ".html");
+        Files.writeString(file, HTML);
+
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new");
+        WebDriver driver = new ChromeDriver(options);
+        try {
+            driver.get(file.toUri().toString());
+
+            /* Block 10: what initElements put into the fields. */
+            ShopPage shop = new ShopPage(driver);
+            Class&lt;?&gt; proxyClass = shop.title.getClass();
+            System.out.println("1.  title field class             -&gt; " + proxyClass.getName()
+                    + ", is a Proxy " + Proxy.isProxyClass(proxyClass));
+            List&lt;String&gt; interfaces = Arrays.stream(proxyClass.getInterfaces()).map(Class::getSimpleName).toList();
+            System.out.println("2.  the proxy implements          -&gt; " + interfaces);
+            WebElement real = ((WrapsElement) shop.title).getWrappedElement();
+            System.out.println("3.  getWrappedElement() class     -&gt; " + real.getClass().getSimpleName());
+
+            /* Block 11: lazy lookup. The missing field caused no error until it was used. */
+            System.out.println("4.  coupon.toString()             -&gt; " + shop.coupon);
+            try {
+                shop.coupon.isDisplayed();
+            } catch (NoSuchElementException e) {
+                System.out.println("5.  coupon.isDisplayed()          -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + firstLine(e));
+            }
+
+            /* Block 12: fields without annotations. */
+            System.out.println("6.  search (no annotation)        -&gt; placeholder \""
+                    + shop.search.getDomAttribute("placeholder") + "\"");
+            System.out.println("7.  unannotatedRows               -&gt; " + shop.unannotatedRows);
+
+            /* Block 13: a normal proxy finds the element again on every call. */
+            String before = shop.title.getText();
+            shop.redrawButton.click();
+            System.out.println("8.  title before / after redraw   -&gt; " + before + " / " + shop.title.getText());
+
+            /* Block 14: a List proxy. The list is found again, but the items it hands out are plain elements. */
+            System.out.println("9.  rows is a Proxy               -&gt; " + Proxy.isProxyClass(shop.rows.getClass())
+                    + ", size " + shop.rows.size());
+            WebElement firstRow = shop.rows.get(0);
+            System.out.println("10. rows.get(0) class             -&gt; " + firstRow.getClass().getSimpleName());
+            shop.redrawButton.click();
+            System.out.println("11. rows.get(0) after redraw      -&gt; " + shop.rows.get(0).getText());
+            try {
+                firstRow.getText();
+            } catch (StaleElementReferenceException e) {
+                System.out.println("12. saved firstRow after redraw   -&gt; " + e.getClass().getSimpleName());
+            }
+
+            /* Block 15: @FindBys (AND) and @FindAll (OR). */
+            System.out.println("13. @FindBys cartItems            -&gt; " + texts(shop.cartItems));
+            System.out.println("14. @FindAll anyItems             -&gt; " + texts(shop.anyItems));
+
+            /* Block 16: a proxy can be passed to JavaScript, because it implements WrapsElement. */
+            Object tag = ((JavascriptExecutor) driver).executeScript("return arguments[0].tagName;", shop.title);
+            System.out.println("15. proxy given to executeScript  -&gt; " + tag);
+
+            /* Block 17: @CacheLookup keeps the first element it found. */
+            CachedShopPage cached = new CachedShopPage(driver);
+            System.out.println("16. cached title, first read      -&gt; " + cached.title.getText());
+            cached.redrawButton.click();
+            try {
+                cached.title.getText();
+            } catch (StaleElementReferenceException e) {
+                System.out.println("17. cached title after redraw     -&gt; " + e.getClass().getSimpleName());
+            }
+
+            /* Block 18: count the real lookups with the custom factory. */
+            CountedPage counted = new CountedPage(driver);
+            System.out.println("18. title.getText() twice:");
+            counted.title.getText();
+            counted.title.getText();
+            System.out.println("19. cachedTitle.getText() twice:");
+            counted.cachedTitle.getText();
+            counted.cachedTitle.getText();
+
+            /* Block 19: AjaxElementLocatorFactory with a 3 second timeout. */
+            LatePage late = new LatePage(driver, 3);
+            late.loadButton.click();
+            long start = System.nanoTime();
+            String lateText = late.late.getText();
+            System.out.println("20. Ajax, element after 1.5 s     -&gt; " + lateText
+                    + ", waited about " + roundedSeconds(start) + " s");
+            start = System.nanoTime();
+            try {
+                late.never.isDisplayed();
+            } catch (NoSuchElementException e) {
+                System.out.println("21. Ajax, missing element         -&gt; " + e.getClass().getSimpleName()
+                        + " after about " + roundedSeconds(start) + " s");
+                System.out.println("    message: " + firstLine(e));
+            }
+            start = System.nanoTime();
+            int size = late.nevers.size();
+            System.out.println("22. Ajax, missing list            -&gt; size " + size
+                    + " after about " + roundedSeconds(start) + " s");
+
+            /* Block 20: the same checks without PageFactory. */
+            ShopPageWithoutFactory plain = new ShopPageWithoutFactory(driver);
+            System.out.println("23. without PageFactory           -&gt; " + plain.titleText() + ", " + plain.rowNames());
+            plain.redraw();
+            System.out.println("24. without PageFactory, redrawn  -&gt; " + plain.titleText() + ", " + plain.rowNames());
+
+            /* Block 21: wrong annotations fail inside initElements, before any field is used. */
+            initAndReport("25. @FindBy with id and css       ", new TwoStrategiesPage(), driver);
+            initAndReport("26. @FindBy plus @FindBys         ", new FindByAndFindBysPage(), driver);
+            initAndReport("27. @FindAll plus @FindBy         ", new FindAllAndFindByPage(), driver);
+            try {
+                PageFactory.initElements(driver, NoDriverConstructorPage.class);
+            } catch (RuntimeException e) {
+                System.out.println("28. initElements(driver, Class)   -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    cause: " + e.getCause());
+            }
+
+            /* Block 22: build the By of a field without touching the browser. */
+            Field couponField = ShopPage.class.getDeclaredField("coupon");
+            System.out.println("29. Annotations(coupon).buildBy() -&gt; " + new Annotations(couponField).buildBy());
+
+            /* Block 23: the stack trace of a proxy failure, only the PageFactory lines and our own lines. */
+            try {
+                clickCoupon(shop);
+            } catch (NoSuchElementException e) {
+                System.out.println("30. stack trace lines of the failure:");
+                for (StackTraceElement frame : e.getStackTrace()) {
+                    String name = frame.getClassName();
+                    if (name.contains("$Proxy") || name.endsWith("LocatingElementHandler") || name.startsWith("PageFactoryDemo")) {
+                        System.out.println("      at " + frame);
+                    }
+                }
+            }
+
+            /* Block 24: ExpectedConditions on proxies, with a 1 second wait. */
+            WebDriverWait shortWait = new WebDriverWait(driver, Duration.ofSeconds(1));
+            start = System.nanoTime();
+            boolean gone = shortWait.until(ExpectedConditions.invisibilityOf(shop.coupon));
+            System.out.println("31. invisibilityOf(coupon proxy)  -&gt; " + gone + " after about " + roundedSeconds(start) + " s");
+            start = System.nanoTime();
+            try {
+                shortWait.until(ExpectedConditions.stalenessOf(shop.title));
+            } catch (TimeoutException e) {
+                System.out.println("32. stalenessOf(title proxy)      -&gt; TimeoutException after about " + roundedSeconds(start) + " s");
+            }
+            WebElement oldTitle = ((WrapsElement) shop.title).getWrappedElement();
+            shop.redrawButton.click();
+            System.out.println("33. stalenessOf(unwrapped title)  -&gt; " + shortWait.until(ExpectedConditions.stalenessOf(oldTitle)));
+
+            /* Block 25: a List field with the visible-only factory, when one item is hidden. */
+            MenuPage normalMenu = new MenuPage(new DefaultElementLocatorFactory(driver));
+            System.out.println("34. menu options, normal factory  -&gt; size " + normalMenu.options.size());
+            MenuPage visibleMenu = new MenuPage(new VisibleElementLocatorFactory(driver, 1));
+            start = System.nanoTime();
+            int visibleSize = visibleMenu.options.size();
+            System.out.println("35. menu options, visible factory -&gt; size " + visibleSize + " after about " + roundedSeconds(start) + " s");
+
+            /* Block 26: shadow DOM. A page field cannot reach inside; a factory scoped to the shadow root can. */
+            try {
+                shop.shadowButton.getText();
+            } catch (NoSuchElementException e) {
+                System.out.println("36. page field, button in shadow  -&gt; " + e.getClass().getSimpleName());
+            }
+            ShadowPart part = new ShadowPart(shop.shadowHost.getShadowRoot());
+            System.out.println("37. ShadowPart field, CSS         -&gt; " + part.button.getText());
+            try {
+                part.buttonByXpath.getText();
+            } catch (WebDriverException e) {
+                System.out.println("38. ShadowPart field, XPath       -&gt; " + e.getClass().getSimpleName());
+                System.out.println("    message: " + firstLine(e));
+            }
+        } finally {
+            driver.quit();
+        }
+    }
+
+    static void initAndReport(String label, Object page, WebDriver driver) {
+        try {
+            PageFactory.initElements(driver, page);
+            System.out.println(label + "-&gt; no error");
+        } catch (IllegalArgumentException e) {
+            System.out.println(label + "-&gt; " + e.getClass().getSimpleName());
+            System.out.println("    message: " + firstLine(e));
+        }
+    }
+
+    static void clickCoupon(ShopPage page) {
+        page.coupon.click();
+    }
+
+    static List&lt;String&gt; texts(List&lt;WebElement&gt; elements) {
+        return elements.stream().map(WebElement::getText).toList();
+    }
+
+    static String firstLine(Exception e) {
+        return e.getMessage().split("\n")[0];
+    }
+
+    static long roundedSeconds(long startNanos) {
+        return Math.round((System.nanoTime() - startNanos) / 1_000_000_000.0);
+    }
+}</code></pre>
+    <p>Run it from the Maven project of Chapter 2.2. Follow these steps.</p>
+    <ol>
+      <li>Save the file as <code>src/main/java/PageFactoryDemo.java</code>. It has no <code>package</code> line, so it goes straight into <code>src/main/java</code>.</li>
+      <li>Open a terminal in the project folder, the folder that holds <code>pom.xml</code>.</li>
+      <li>Run the command below.</li>
+    </ol>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=PageFactoryDemo</code></pre>
+    <p>Here is what each part of the command does.</p>
+    <ul>
+      <li><code>mvn</code> starts Maven.</li>
+      <li><code>-q</code> means "quiet". It hides Maven's own log lines, so you see only the program's output.</li>
+      <li><code>compile</code> compiles the code in <code>src/main/java</code>.</li>
+      <li><code>exec:java</code> runs a <code>main</code> method with the project's classpath. It comes from the <code>exec-maven-plugin</code>. Maven finds that plugin by the short name <code>exec</code>, so you do not need to add it to <code>pom.xml</code> (Chapter 2.5, Section 9.2).</li>
+      <li><code>-Dexec.mainClass=PageFactoryDemo</code> names the class whose <code>main</code> method runs.</li>
+    </ul>
+    <p>What it prints:</p>
+<pre data-output="pagefactory" data-main="PageFactoryDemo"><code class="bash">1.  title field class             -&gt; jdk.proxy2.$Proxy6, is a Proxy true
+2.  the proxy implements          -&gt; [WebElement, WrapsElement, Locatable]
+3.  getWrappedElement() class     -&gt; RemoteWebElement
+4.  coupon.toString()             -&gt; Proxy element for: DefaultElementLocator 'By.id: coupon'
+5.  coupon.isDisplayed()          -&gt; NoSuchElementException
+    message: no such element: Unable to locate element: {"method":"css selector","selector":"#coupon"}
+6.  search (no annotation)        -&gt; placeholder "Search products"
+7.  unannotatedRows               -&gt; null
+8.  title before / after redraw   -&gt; Shop / Shop (redraw 1)
+9.  rows is a Proxy               -&gt; true, size 3
+10. rows.get(0) class             -&gt; RemoteWebElement
+11. rows.get(0) after redraw      -&gt; Backpack
+12. saved firstRow after redraw   -&gt; StaleElementReferenceException
+13. @FindBys cartItems            -&gt; [Cap, Mug]
+14. @FindAll anyItems             -&gt; [Cap, Mug, Cap, Mug, Socks]
+15. proxy given to executeScript  -&gt; H1
+16. cached title, first read      -&gt; Shop (redraw 2)
+17. cached title after redraw     -&gt; StaleElementReferenceException
+18. title.getText() twice:
+      browser lookup: By.id: title
+      browser lookup: By.id: title
+19. cachedTitle.getText() twice:
+      browser lookup: By.id: title
+20. Ajax, element after 1.5 s     -&gt; Loaded, waited about 2 s
+21. Ajax, missing element         -&gt; NoSuchElementException after about 3 s
+    message: Timed out after 3 seconds. Unable to locate the element
+22. Ajax, missing list            -&gt; size 0 after about 3 s
+23. without PageFactory           -&gt; Shop (redraw 3), [Backpack, Bike Light, Onesie]
+24. without PageFactory, redrawn  -&gt; Shop (redraw 4), [Backpack, Bike Light, Onesie]
+25. @FindBy with id and css       -&gt; IllegalArgumentException
+    message: You must specify at most one location strategy. Number found: 2 ([css:b, id: a])
+26. @FindBy plus @FindBys         -&gt; IllegalArgumentException
+    message: If you use a '@FindBys' annotation, you must not also use a '@FindBy' annotation
+27. @FindAll plus @FindBy         -&gt; IllegalArgumentException
+    message: If you use a '@FindAll' annotation, you must not also use a '@FindBy' annotation
+28. initElements(driver, Class)   -&gt; RuntimeException
+    cause: java.lang.NoSuchMethodException: PageFactoryDemo$NoDriverConstructorPage.&lt;init&gt;()
+29. Annotations(coupon).buildBy() -&gt; By.id: coupon
+30. stack trace lines of the failure:
+      at org.openqa.selenium.support.pagefactory.internal.LocatingElementHandler.invoke(LocatingElementHandler.java:38)
+      at jdk.proxy2/jdk.proxy2.$Proxy6.click(Unknown Source)
+      at PageFactoryDemo.clickCoupon(PageFactoryDemo.java:467)
+      at PageFactoryDemo.main(PageFactoryDemo.java:403)
+31. invisibilityOf(coupon proxy)  -&gt; true after about 0 s
+32. stalenessOf(title proxy)      -&gt; TimeoutException after about 1 s
+33. stalenessOf(unwrapped title)  -&gt; true
+34. menu options, normal factory  -&gt; size 2
+35. menu options, visible factory -&gt; size 0 after about 1 s
+36. page field, button in shadow  -&gt; NoSuchElementException
+37. ShadowPart field, CSS         -&gt; Inside shadow
+38. ShadowPart field, XPath       -&gt; InvalidArgumentException
+    message: invalid argument: invalid locator</code></pre>
+    <p>Some details can differ on your machine.</p>
+    <ul>
+      <li>The proxy class name in lines 1 and 30 can differ. The number after <code>$Proxy</code> depends on how many proxies Java created before. On Java 11 to 15 the package was <code>com.sun.proxy</code> instead of <code>jdk.proxy2</code>.</li>
+      <li>The line numbers in line 30 match the file exactly as printed above. They change if you add or remove lines.</li>
+      <li>The timings are rounded to whole seconds. Line 32 can show 1 s or 2 s. <code>WebDriverWait</code> checks every half second, so its last check can end a little after the 1 second limit, and the rounding then gives 2.</li>
+      <li>Selenium may also print a <code>WARNING</code> about the CDP version on the error stream. CDP is the Chrome DevTools Protocol, a second way Selenium can talk to Chrome. The warning only says that Selenium has no exact match for this Chrome version. It is harmless and unrelated to PageFactory.</li>
+    </ul>
+  </section>
+
+  <section><h2>11. Code details explained</h2>
+    <h3>11.1 The Java syntax first</h3>
+    <ul>
+      <li><b>Nested classes.</b> <code>static class ShopPage { ... }</code> is a class written inside <code>PageFactoryDemo</code>. The word <code>static</code> means it does not need an outer object. It keeps the whole program in one file. In a real project each page object is its own file.</li>
+      <li><b>Fields without <code>private</code>.</b> The page objects leave out <code>private</code> so that <code>main</code> can look at the fields directly and print their classes. A real page object keeps fields <code>private</code> and offers methods, as in Section 17.</li>
+      <li><b>Annotations with a list.</b> <code>@FindBys({@FindBy(id = "cart"), @FindBy(className = "item")})</code> puts two <code>@FindBy</code> annotations into one array. The curly braces make the array.</li>
+      <li><b>The anonymous class.</b> <code>new SearchContext() { ... }</code> creates an object of a class that has no name. The class implements <code>SearchContext</code> on the spot, with the two methods written inside the braces. <code>@Override</code> asks the compiler to check that each method really comes from the interface.</li>
+      <li><b><code>Class&lt;?&gt;</code>.</b> <code>getClass()</code> returns the class of an object as a <code>Class</code> object. The <code>?</code> means "some class, we do not say which".</li>
+      <li><b><code>Proxy.isProxyClass(c)</code></b> returns <code>true</code> if Java created the class <code>c</code> as a dynamic proxy.</li>
+      <li><b><code>getInterfaces()</code></b> returns the interfaces that a class implements. <code>Arrays.stream(...)</code> turns that array into a stream. <code>.map(Class::getSimpleName)</code> turns each class into its short name. <code>.toList()</code> collects the names into a list. Chapter 5.1 explains streams and method references.</li>
+      <li><b>The cast <code>(WrapsElement) shop.title</code>.</b> A cast tells Java to treat an object as another type. It works here because the proxy implements <code>WrapsElement</code>.</li>
+      <li><b><code>System.nanoTime()</code></b> returns a time in nanoseconds, billionths of a second. The difference between two calls is the time that passed. <code>1_000_000_000.0</code> is one billion. The underscores only make the number easier to read.</li>
+      <li><b><code>Math.round</code></b> rounds to the nearest whole number. The program prints rounded seconds, because exact times change from run to run.</li>
+      <li><b>The anonymous subclass in Block 8.</b> <code>new AjaxElementLocator(context, field, timeoutSeconds) { ... }</code> creates an object of a nameless class that extends <code>AjaxElementLocator</code>. Inside the braces it overrides one method, <code>isElementUsable</code>. Everything else stays as in the parent class.</li>
+      <li><b><code>catch (RuntimeException e)</code> and <code>e.getCause()</code>.</b> Some exceptions wrap another exception. <code>getCause()</code> returns the wrapped one. Printing it shows its class and message.</li>
+      <li><b><code>ShopPage.class.getDeclaredField("coupon")</code></b> is reflection (Section 3.2). It returns the <code>Field</code> object for the field named <code>coupon</code>. The word <code>throws Exception</code> on <code>main</code> covers the <code>NoSuchFieldException</code> it can throw.</li>
+      <li><b><code>e.getStackTrace()</code></b> returns the stack trace as an array of <code>StackTraceElement</code> objects, one per line. <code>frame.getClassName()</code> is the class of that line. The program prints only the lines whose class is the proxy, the PageFactory handler, or the program itself.</li>
+      <li><b><code>new WebDriverWait(driver, Duration.ofSeconds(1))</code></b> creates an explicit wait of at most 1 second (Chapter 7.3). <code>Duration.ofSeconds(1)</code> is a length of time, from <code>java.time</code>. <code>shortWait.until(condition)</code> checks the condition again and again until it gives a result, or throws <code>TimeoutException</code> when the time is up.</li>
+      <li><b>The text block and <code>try</code>/<code>finally</code></b> work as in Chapter 5.1. <code>"""</code> starts and ends a string that spans many lines. <code>finally</code> makes sure <code>driver.quit()</code> always runs.</li>
+    </ul>
+
+    <h3>11.2 The JavaScript in the page</h3>
+    <p>The page uses a little JavaScript, the language that runs inside the browser. You do not need to write JavaScript for PageFactory. You only need to know what this page does.</p>
+    <ul>
+      <li><code>onclick="redraw()"</code> is an HTML attribute. It runs the function <code>redraw</code> when the button is clicked.</li>
+      <li><code>setTimeout(addLate, 1500)</code> runs the function <code>addLate</code> once, 1500 milliseconds later. The click itself returns at once.</li>
+      <li><code>let count = 0;</code> creates a variable that keeps its value between clicks. <code>count++</code> adds one to it.</li>
+      <li><code>document.getElementById('title')</code> returns the element whose id is <code>title</code>.</li>
+      <li>Setting <code>outerHTML</code> replaces the element itself with new HTML. The old <code>h1</code> is removed and a new <code>h1</code> takes its place. Any reference to the old one is now stale.</li>
+      <li><code>list.innerHTML = list.innerHTML</code> reads the HTML inside the list and writes the same text back. The browser throws away the old rows and builds new ones from the text. They look the same, but they are new elements, so old references to them are stale.</li>
+      <li><code>attachShadow({mode: 'open'})</code> gives the <code>host</code> element a shadow root and returns it. <code>open</code> means scripts and Selenium may look inside it. Setting its <code>innerHTML</code> puts the button inside the shadow root, not in the normal page.</li>
+      <li><code>style="display:none"</code> is a CSS rule written on the element. It hides the second menu link. The link stays in the DOM, so <code>findElements</code> still returns it, but <code>isDisplayed()</code> returns <code>false</code>.</li>
+      <li><code>document.createElement('p')</code> creates a new paragraph. <code>p.textContent = 'Loaded'</code> sets its text. <code>document.body.appendChild(p)</code> adds it to the end of the page.</li>
+    </ul>
+
+    <h3>11.3 Each block</h3>
+    <p><b>Block 1</b> is the page, described above.</p>
+    <p><b>Block 2</b> is <code>ShopPage</code>, the main PageFactory page object. Each field shows one rule.</p>
+    <ul>
+      <li><code>title</code> is a plain <code>@FindBy</code> field.</li>
+      <li><code>coupon</code> points at an id that does not exist on the page.</li>
+      <li><code>search</code> has no annotation, so PageFactory looks for id or name <code>search</code>.</li>
+      <li><code>unannotatedRows</code> is a <code>List</code> without an annotation, so PageFactory skips it.</li>
+      <li><code>rows</code> is a <code>List</code> field.</li>
+      <li><code>cartItems</code> uses <code>@FindBys</code> and <code>anyItems</code> uses <code>@FindAll</code>.</li>
+      <li><code>redrawButton</code> uses the older <code>how</code>/<code>using</code> form.</li>
+      <li><code>shadowHost</code> is the <code>div</code> that holds the shadow root. <code>shadowButton</code> looks for the button inside the shadow root, from the normal page.</li>
+    </ul>
+    <p>The constructor calls <code>PageFactory.initElements(driver, this)</code>. <code>this</code> is the page object being built.</p>
+    <p><b>Block 3</b> is <code>CachedShopPage</code>. Its <code>title</code> has <code>@CacheLookup</code>.</p>
+    <p><b>Block 4</b> is the custom <code>LoggingLocatorFactory</code>. It implements <code>ElementLocatorFactory</code>, so it must provide <code>createLocator(Field field)</code>.</p>
+    <ul>
+      <li>For each field, it returns a normal <code>DefaultElementLocator</code>. So <code>@FindBy</code> and <code>@CacheLookup</code> work as usual.</li>
+      <li>The trick is the first argument. The locator does not search the driver directly. It searches <code>loggingContext</code>, a <code>SearchContext</code> that prints a line and then passes the search on to the real driver.</li>
+      <li>So every line that starts with <code>browser lookup</code> is one real find sent to the browser. A cached element that is returned without a find prints nothing.</li>
+    </ul>
+    <p><code>CountedPage</code> uses that factory. It has the same title twice, once without and once with <code>@CacheLookup</code>.</p>
+    <p><b>Block 5</b> is <code>LatePage</code>. It uses <code>new AjaxElementLocatorFactory(driver, timeoutSeconds)</code>, so every field retries until the timeout. <code>late</code> appears after 1.5 seconds. <code>never</code> and <code>nevers</code> never appear.</p>
+    <p><b>Block 6</b> is <code>ShopPageWithoutFactory</code>. It keeps <code>By</code> fields and calls <code>driver.findElement</code> or <code>driver.findElements</code> inside each method. There are no annotations and no proxies.</p>
+    <p><b>Block 7</b> holds four broken page objects. Three have annotations written wrongly. <code>NoDriverConstructorPage</code> has only a constructor that takes a <code>String</code>. So PageFactory cannot create it.</p>
+    <p><b>Block 8</b> is <code>VisibleElementLocatorFactory</code>, the factory from Section 13.6. Each field gets an <code>AjaxElementLocator</code> whose <code>isElementUsable</code> returns <code>true</code> only for a visible element. If the element is replaced during the check, it returns <code>false</code>, so the locator simply tries again. <code>MenuPage</code> has one <code>List</code> field for the two menu links. Its constructor takes any locator factory, so the program can build it twice, once with each factory.</p>
+    <p><b>Block 9</b> is <code>ShadowPart</code>, a component object for the inside of the shadow root. Its constructor receives the shadow root as a <code>SearchContext</code>, so its fields search only inside it. It has one CSS field and one XPath field.</p>
+    <p><b>Blocks 10 to 26</b> are in <code>main</code>. Each one prints the output lines explained next. <code>initAndReport</code>, at the bottom, calls <code>initElements</code> on a page and prints either "no error" or the exception. <code>clickCoupon</code> clicks the missing field from inside a small method, so that the stack trace shows a method of our own.</p>
+
+    <h3>11.4 Each output line</h3>
+    <p><b>Line 1 shows that the field holds a proxy.</b> The class of <code>title</code> is <code>jdk.proxy2.$Proxy6</code>, a class that Java created while the program ran. <code>Proxy.isProxyClass</code> confirms it. There is no element in the field, only a stand-in.</p>
+    <p><b>Line 2 shows what the proxy can do.</b> It implements <code>WebElement</code>, <code>WrapsElement</code> and <code>Locatable</code>. That is why you can call every element method on the field, unwrap it, and use it with <code>Actions</code>.</p>
+    <p><b>Line 3 shows the real element inside.</b> <code>getWrappedElement()</code> made the proxy find the element and return it. The real element is a <code>RemoteWebElement</code>, the same class that <code>driver.findElement</code> returns.</p>
+    <p><b>Line 4 shows that toString never throws.</b> No element has the id <code>coupon</code>. <code>initElements</code> did not complain, because it does not search. Printing the field called <code>toString()</code>. The find failed, and the handler returned the text <code>Proxy element for: DefaultElementLocator 'By.id: coupon'</code> instead of throwing. So a log line can show a proxy field safely, but it still costs one find.</p>
+    <p><b>Line 5 shows lazy failure.</b> Calling <code>isDisplayed()</code> on the missing field threw <code>NoSuchElementException</code>, with the usual WebDriver message. It did not return <code>false</code>. The message shows <code>css selector</code> and <code>#coupon</code>, because Selenium sends <code>By.id</code> as CSS (Chapter 5.1, Section 3).</p>
+    <p><b>Line 6 shows the default locator.</b> The field <code>search</code> has no annotation. PageFactory used the field name as id or name and found the input. Its <code>placeholder</code> attribute is <i>Search products</i>.</p>
+    <p><b>Line 7 shows a skipped field.</b> <code>unannotatedRows</code> is a <code>List</code> without an annotation, so PageFactory left it as <code>null</code>. Calling <code>size()</code> on it would throw <code>NullPointerException</code>.</p>
+    <p><b>Line 8 shows the fresh find on every call.</b> The first read of <code>title</code> gave <i>Shop</i>. Then the Redraw button replaced the <code>h1</code> with a new element. The next read gave <i>Shop (redraw 1)</i> with no exception. The proxy found the new <code>h1</code>. A plain element saved before the redraw would have thrown <code>StaleElementReferenceException</code>.</p>
+    <p><b>Line 9 shows the list proxy.</b> The <code>rows</code> field is a proxy too, and <code>size()</code> ran a fresh <code>findElements</code> that found 3 rows.</p>
+    <p><b>Line 10 shows what the list hands out.</b> <code>rows.get(0)</code> returned a <code>RemoteWebElement</code>, a plain element. It is not a proxy.</p>
+    <p><b>Lines 11 and 12 show the list trap.</b> After the second redraw, <code>rows.get(0).getText()</code> worked and returned <i>Backpack</i>, because <code>get(0)</code> ran a new <code>findElements</code>. The element saved in <code>firstRow</code> before the redraw threw <code>StaleElementReferenceException</code>. So a list field protects you only while you go through the field each time.</p>
+    <p><b>Line 13 shows @FindBys.</b> The chain found <code>#cart</code>, then the <code>.item</code> elements inside it. The result is <i>Cap</i> and <i>Mug</i>. <i>Socks</i> is in the wishlist, so it is not included.</p>
+    <p><b>Line 14 shows @FindAll.</b> The first locator, <code>#cart .item</code>, found <i>Cap</i> and <i>Mug</i>. The second, <code>.item</code>, found <i>Cap</i>, <i>Mug</i> and <i>Socks</i>. <code>@FindAll</code> joined both lists without removing duplicates, so <i>Cap</i> and <i>Mug</i> appear twice.</p>
+    <p><b>Line 15 shows a proxy passed to JavaScript.</b> <code>executeScript</code> must send the element to the browser as a reference. Selenium saw that the argument implements <code>WrapsElement</code>, unwrapped it, and sent the real reference. The script returned the tag name, <code>H1</code>. Browsers report HTML tag names in capitals.</p>
+    <p><b>Lines 16 and 17 show the @CacheLookup risk.</b> A new <code>CachedShopPage</code> read the title once, <i>Shop (redraw 2)</i>, and stored the element. After the next redraw, the stored element was gone from the page. The cache was not refreshed, so the read threw <code>StaleElementReferenceException</code>. Compare this with line 8, where the same redraw did no harm.</p>
+    <p><b>Lines 18 and 19 count the real finds.</b> The custom factory printed one <code>browser lookup</code> line for every real find.</p>
+    <ul>
+      <li>Two reads of the normal <code>title</code> printed two lookup lines. Every use finds again.</li>
+      <li>Two reads of <code>cachedTitle</code> printed one lookup line. The second read used the stored element.</li>
+    </ul>
+    <p>The lookup lines show <code>By.id: title</code>, which is how a <code>By</code> prints itself. These lines also prove that a custom <code>ElementLocatorFactory</code> changes how every field is looked up, without touching the page object's methods.</p>
+    <p><b>Line 20 shows the Ajax factory waiting.</b> The click on Load started a 1.5 second timer. <code>late.getText()</code> did not fail at once. It retried every 250 milliseconds until the paragraph appeared, then returned <i>Loaded</i>. The wait took about 2 seconds. It is 1.5 seconds plus the time until the next retry, rounded.</p>
+    <p><b>Line 21 shows the Ajax timeout.</b> The <code>never</code> field kept retrying for the full 3 seconds. Then it threw <code>NoSuchElementException</code> with the Ajax message <code>Timed out after 3 seconds. Unable to locate the element</code>. Notice that this message does not name the locator, unlike line 5.</p>
+    <p><b>Line 22 shows the Ajax list.</b> <code>nevers.size()</code> also waited the full 3 seconds. Then it returned 0 instead of throwing. This is why absence checks on Ajax lists are slow.</p>
+    <p><b>Lines 23 and 24 show the version without PageFactory.</b> The plain page object found the title and the rows inside each method. After its own redraw, it read <i>Shop (redraw 4)</i> and the three new rows with no error. Finding on use gives the same safety as a normal PageFactory field. It does it with ordinary code that you can read and step through.</p>
+    <p><b>Lines 25 to 27 show annotation mistakes.</b> Each broken page threw <code>IllegalArgumentException</code> inside <code>initElements</code>, before any field was used. The browser was never asked anything. Section 5 lists the three messages.</p>
+    <p><b>Line 28 shows a page PageFactory cannot create.</b> <code>initElements(driver, NoDriverConstructorPage.class)</code> first looked for a <code>public</code> constructor that takes a <code>WebDriver</code>. Then it looked for a constructor with no parameters. Neither exists, so it threw a <code>RuntimeException</code> that wraps <code>NoSuchMethodException</code>. In the cause, <code>PageFactoryDemo$NoDriverConstructorPage</code> is how Java names a nested class, and <code>&lt;init&gt;()</code> is how Java names a constructor with no parameters.</p>
+    <p><b>Line 29 shows the locator of a field without a find.</b> <code>new Annotations(field).buildBy()</code> read the <code>@FindBy</code> of <code>coupon</code> and built <code>By.id: coupon</code>. No message went to the browser. A custom locator factory can use this to put the locator into its own error messages.</p>
+    <p><b>Line 30 shows how a proxy failure looks in a stack trace.</b> A stack trace lists the methods that were running when the exception was thrown, newest first. The real trace has more lines above these, from inside Selenium. The program printed only four.</p>
+    <ul>
+      <li><code>LocatingElementHandler.invoke</code> is the proxy's handler from Section 6. Its find failed.</li>
+      <li><code>jdk.proxy2.$Proxy6.click</code> is the proxy. <code>Unknown Source</code> means the class was generated while the program ran, so it has no source file.</li>
+      <li><code>PageFactoryDemo.clickCoupon</code> is our own method. Its line number points at <code>page.coupon.click()</code>, the line that used the field.</li>
+    </ul>
+    <p>So when you read a PageFactory failure in a CI log, read down past the Selenium and <code>$Proxy</code> lines to the first line of your own code. That line names the field. The locator is in the <code>@FindBy</code> above that field.</p>
+    <p><b>Line 31 shows <code>invisibilityOf</code> on a proxy.</b> The <code>coupon</code> element does not exist. <code>invisibilityOf</code> called <code>isDisplayed()</code> on the proxy. The find threw <code>NoSuchElementException</code>, and Selenium treated that as "invisible". So the wait returned <code>true</code> at once. This is the right way to wait for a spinner or banner to go away.</p>
+    <p><b>Lines 32 and 33 show the <code>stalenessOf</code> trap.</b> <code>stalenessOf(shop.title)</code> waited for the title to go stale. A proxy never goes stale, because it finds the element again on every check. So the wait ran out after 1 second with <code>TimeoutException</code>. Then the program took the real element out of the proxy with <code>getWrappedElement()</code>, clicked Redraw, and waited on that plain element. It went stale, and the wait returned <code>true</code>.</p>
+    <p><b>Lines 34 and 35 show the list trap of a visible-only factory.</b> With the normal factory, the menu list had 2 links. With <code>VisibleElementLocatorFactory</code>, the hidden second link failed <code>isElementUsable</code>. So the whole list counted as "not found yet". The locator retried for the full 1 second timeout and then returned an empty list, with no error.</p>
+    <p><b>Lines 36 to 38 show shadow DOM.</b> The page field <code>shadowButton</code> threw <code>NoSuchElementException</code>, because a search from the page does not enter a shadow root. Then the program called <code>shadowHost.getShadowRoot()</code>, which returns the shadow root as a <code>SearchContext</code>. <code>ShadowPart</code> used it as the root of its locator factory, and its CSS field found the button. Its XPath field failed with <code>InvalidArgumentException</code>, because Chrome accepts only CSS selectors inside a shadow root.</p>
+  </section>
+
+  <section><h2>12. With PageFactory vs without: every difference</h2>
+    <p>"Without PageFactory" here means a page object with <code>By</code> fields. Its methods find each element through a small wait helper in the base page, such as this one.</p>
+<pre><code>protected WebElement find(By by) {
+    return wait.until(ExpectedConditions.visibilityOfElementLocated(by));
+}</code></pre>
+    <p><code>find</code> waits until an element that matches <code>by</code> is visible, then returns it. <code>wait</code> is a <code>WebDriverWait</code> field (Chapter 7.3). Chapter 5.1, Section 18 builds this helper together with <code>findAll</code> and <code>isPresent</code>.</p>
+    <table>
+      <tr><th>Point</th><th>With PageFactory</th><th>Without PageFactory (By fields)</th></tr>
+      <tr><td>Field type</td><td><code>WebElement</code> or <code>List&lt;WebElement&gt;</code> holding a proxy</td><td><code>By</code></td></tr>
+      <tr><td>Setup</td><td><code>initElements</code> in the constructor</td><td>None</td></tr>
+      <tr><td>When the element is found</td><td>On every method call on the field</td><td>When your method calls <code>findElement</code></td></tr>
+      <tr><td>Stale after a redraw</td><td>Not for normal fields, except the tiny race in Section 6.2. Yes with <code>@CacheLookup</code>, and yes for items saved from a list</td><td>Not if you find just before acting</td></tr>
+      <tr><td>Locators built from data</td><td>Not possible, annotation values must be constants</td><td>Easy, for example a method that returns a <code>By</code> for a product name</td></tr>
+      <tr><td>Waiting</td><td>None by default. <code>AjaxElementLocatorFactory</code> waits for presence on every use</td><td>Any condition with <code>WebDriverWait</code>, chosen per step</td></tr>
+      <tr><td>Use with <code>ExpectedConditions</code></td><td>Only the versions that take a <code>WebElement</code>, such as <code>visibilityOf(element)</code>. <code>stalenessOf(field)</code> never becomes true</td><td>All versions, including those that take a <code>By</code>, such as <code>numberOfElementsToBe</code></td></tr>
+      <tr><td>Checking that an element is absent right now</td><td>Needs a <code>List</code> field, because a missing <code>WebElement</code> field throws</td><td><code>driver.findElements(by).isEmpty()</code></td></tr>
+      <tr><td>Waiting until an element is gone</td><td><code>wait.until(invisibilityOf(field))</code> works. A missing element counts as invisible</td><td><code>wait.until(invisibilityOfElementLocated(by))</code></td></tr>
+      <tr><td>Messages per action</td><td>At least two, one find and one action. More if you call several methods</td><td>The same, one find and one action. You control when to reuse an element</td></tr>
+      <tr><td>Debugging</td><td>Stack traces pass through the proxy and reflection. Logging a field triggers a find</td><td>Plain method calls. A <code>By</code> prints its locator without touching the browser</td></tr>
+      <tr><td>Field types allowed</td><td>Only <code>WebElement</code> and <code>List&lt;WebElement&gt;</code>, unless you write a custom decorator</td><td>Anything. You build <code>Select</code> or a component object (a small page object for one repeated block, Section 13.7) in your method</td></tr>
+      <tr><td>Reading the code</td><td>Short methods, all locators listed at the top</td><td>Slightly longer methods, locators also listed at the top</td></tr>
+    </table>
+    <p><b>Field type and setup.</b> PageFactory needs one extra line, <code>initElements</code>. Forgetting it leaves every field <code>null</code>. The <code>By</code> style has nothing to forget.</p>
+    <p><b>When the element is found.</b> Both styles find late, at the moment of use. The difference is who decides. PageFactory finds on every single method call. The <code>By</code> style finds when your code says so.</p>
+    <p><b>Stale after a redraw.</b> A normal PageFactory field is as safe as finding just before acting. It loses that safety in two cases, which Section 10 proved. <code>@CacheLookup</code> keeps an old element. An element taken out of a list field with <code>get(i)</code> is a plain element.</p>
+    <p><b>Locators built from data.</b> This is the biggest practical limit. "The row for product X" needs a locator that contains X. An annotation cannot hold it. So even PageFactory projects keep some <code>By</code> code for rows, cells and menu items. The project then mixes two styles.</p>
+    <p><b>Waiting.</b> PageFactory itself never waits. The Ajax factory waits, but always for presence and on every use. With <code>By</code> fields you pick the right condition for each step, for example "clickable" before a click. PageFactory fields can also use the element versions of these conditions in a <code>WebDriverWait</code>, as Section 15.5 shows. Only the conditions that need a <code>By</code> are out of reach.</p>
+    <p><b>Use with ExpectedConditions.</b> Many useful conditions take a <code>By</code>, for example <code>numberOfElementsToBe(by, 6)</code> or <code>presenceOfElementLocated(by)</code>. A PageFactory field has no <code>By</code> you can pass. You can only use the conditions that take an element. Those work with proxies, because each check calls a method on the proxy, which finds again. One condition is a trap. <code>stalenessOf(field)</code> waits for the element to go stale, but a proxy never goes stale, so the wait always times out. Line 32 of the program proved it.</p>
+    <p><b>Absence right now.</b> A missing <code>WebElement</code> field throws on any call. So to ask "is the error banner absent at this moment?", you need a <code>List</code> field and <code>isEmpty()</code>, or a <code>try</code>/<code>catch</code>.</p>
+    <p><b>Waiting until an element is gone.</b> Here PageFactory has no problem. <code>wait.until(ExpectedConditions.invisibilityOf(spinner))</code> works on a proxy field. When the element is missing, Selenium catches the <code>NoSuchElementException</code> and counts it as invisible. Line 31 of the program proved it.</p>
+    <p><b>Messages per action.</b> Neither style is faster in general. PageFactory hides the find, so code that calls three methods on the same field sends three finds without anyone noticing. With <code>By</code> fields you can find once and call three methods on the result.</p>
+    <p><b>Debugging.</b> A failure inside a PageFactory field shows <code>$Proxy</code> and handler lines in the stack trace, as line 30 of the program showed. Read down to the first line of your own code. Logging the field sends a find. The printed text depends on the page at that moment. It is the real element's description when the element exists, and <code>Proxy element for: ...</code> when it does not. A <code>By</code> always prints the same plain text, such as <code>By.id: title</code>.</p>
+    <p><b>Field types.</b> The default decorator fills only <code>WebElement</code> and <code>List&lt;WebElement&gt;</code>. A custom <code>FieldDecorator</code> can fill other types, as Section 13.5 shows. That is extra framework code to maintain.</p>
+    <p><b>Reading the code.</b> Both styles keep all locators in one place at the top of the class. PageFactory methods are a little shorter. That is its real advantage.</p>
+  </section>
+
+  <section><h2>13. All the ways to set up PageFactory</h2>
+    <p>There are seven ways to fill a page object with PageFactory. Each is shown below with code, when to use it, when not, and its pitfalls.</p>
+    <ol>
+      <li><code>initElements(driver, this)</code> in the constructor</li>
+      <li><code>initElements(driver, Page.class)</code>, letting PageFactory create the object</li>
+      <li><code>initElements</code> once, in a base page</li>
+      <li><code>initElements</code> with <code>AjaxElementLocatorFactory</code></li>
+      <li><code>initElements</code> with a custom <code>FieldDecorator</code></li>
+      <li><code>initElements</code> with a custom <code>ElementLocatorFactory</code></li>
+      <li><code>initElements</code> scoped to one element, for a component</li>
+    </ol>
+    <p><b>The imports.</b> The code in Sections 13 to 17 leaves out its import lines to stay short. These imports cover all of it.</p>
+<pre><code>import java.lang.reflect.Field;
+import java.time.Duration;
+import java.util.List;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.SearchContext;
+import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.WrapsElement;
+import org.openqa.selenium.support.FindBy;
+import org.openqa.selenium.support.PageFactory;
+import org.openqa.selenium.support.pagefactory.AjaxElementLocator;
+import org.openqa.selenium.support.pagefactory.AjaxElementLocatorFactory;
+import org.openqa.selenium.support.pagefactory.DefaultElementLocatorFactory;
+import org.openqa.selenium.support.pagefactory.DefaultFieldDecorator;
+import org.openqa.selenium.support.pagefactory.ElementLocator;
+import org.openqa.selenium.support.pagefactory.ElementLocatorFactory;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.Select;
+import org.openqa.selenium.support.ui.WebDriverWait;</code></pre>
+    <p>The annotations live in <code>org.openqa.selenium.support</code>. The factories, locators and decorators live in <code>org.openqa.selenium.support.pagefactory</code>. The waits and <code>Select</code> live in <code>org.openqa.selenium.support.ui</code>.</p>
+
+    <h3>13.1 initElements(driver, this) in the constructor</h3>
+<pre><code>public class LoginPage {
+    @FindBy(id = "user-name") private WebElement username;
+
+    public LoginPage(WebDriver driver) {
+        PageFactory.initElements(driver, this);
+    }
+}
+
+LoginPage login = new LoginPage(driver);</code></pre>
+    <p><b>How it works.</b> The page object fills its own fields as soon as it is created. The caller cannot forget the call.</p>
+    <p><b>Use it when</b> you use PageFactory at all. This is the standard form.</p>
+    <p><b>Watch out.</b> Do not give an annotated field an initial value such as <code>= null</code>. Section 13.3 explains why that breaks base pages.</p>
+
+    <h3>13.2 initElements(driver, Page.class)</h3>
+<pre><code>public class LoginPage {
+    @FindBy(id = "user-name") private WebElement username;
+
+    public LoginPage(WebDriver driver) {       // no initElements call here
+    }
+}
+
+LoginPage login = PageFactory.initElements(driver, LoginPage.class);</code></pre>
+    <p><b>How it works.</b> PageFactory creates the object for you and then fills it. It first looks for a <code>public</code> constructor that takes one <code>WebDriver</code>. If there is none, it uses a constructor with no parameters. Then it calls <code>initElements(driver, page)</code> and returns the page.</p>
+    <p><b>Use it when</b> a team wants the creation of pages to go through one place, for example a helper that also logs page changes.</p>
+    <p><b>When not.</b> If the constructor needs other arguments, such as a wait or a config object, this form cannot call it.</p>
+    <p><b>Watch out.</b> If no suitable constructor exists, it throws a <code>RuntimeException</code> that wraps <code>NoSuchMethodException</code>, for example <code>java.lang.NoSuchMethodException: LoginPage.&lt;init&gt;()</code>. <code>&lt;init&gt;</code> is how Java names a constructor. If the constructor also calls <code>initElements</code>, the fields are simply filled twice.</p>
+
+    <h3>13.3 initElements once, in a base page</h3>
+<pre><code>public abstract class BasePage {
+    protected final WebDriver driver;
+
+    protected BasePage(WebDriver driver) {
+        this.driver = driver;
+        PageFactory.initElements(driver, this);   // "this" is the real subclass object
+    }
+}
+
+public class LoginPage extends BasePage {
+    @FindBy(id = "user-name") private WebElement username;   // no "= null" here
+
+    public LoginPage(WebDriver driver) {
+        super(driver);
+    }
+}</code></pre>
+    <p><b>How it works.</b> <code>this</code> inside <code>BasePage</code> is the <code>LoginPage</code> object. <code>initElements</code> starts at the real class, <code>LoginPage</code>, and walks up to <code>BasePage</code>. So it fills the fields of both. Chapter 12.3 (<a href="selenium-base-layers.html">Base Layers</a>) builds full base classes.</p>
+    <p><b>Use it when</b> all pages use PageFactory. One call covers every page.</p>
+    <p><b>Watch out.</b> Java runs the parent constructor first, and only then runs the field initial values of the subclass. A field written as <code>private WebElement username = null;</code> is set to a proxy by <code>BasePage</code>, and then set back to <code>null</code> by the subclass. A field with no initial value keeps the proxy. So never write <code>= null</code> on a PageFactory field.</p>
+
+    <h3>13.4 initElements with AjaxElementLocatorFactory</h3>
+<pre><code>public SearchResultsPage(WebDriver driver) {
+    PageFactory.initElements(new AjaxElementLocatorFactory(driver, 10), this);
+}</code></pre>
+    <p><b>How it works.</b> Every field retries its find every 250 milliseconds, for up to 10 seconds, on every use. Section 9 lists the rules.</p>
+    <p><b>Use it when</b> an old PageFactory project has no explicit waits, and you need a quick improvement on a page that loads data slowly.</p>
+    <p><b>When not.</b> Do not use it on pages where you check for absence, because each check waits the full timeout. Do not use it when you need "visible" or "clickable", because it only waits for presence.</p>
+    <p><b>Watch out.</b> Keep the implicit wait at zero, and do not wrap these fields in another long <code>WebDriverWait</code>. The waits multiply.</p>
+
+    <h3>13.5 initElements with a custom FieldDecorator</h3>
+    <p>A field decorator decides what goes into each field. The default one only handles <code>WebElement</code> and <code>List&lt;WebElement&gt;</code>. This one also fills <code>Select</code> fields. <code>Select</code> is Selenium's helper class for <code>&lt;select&gt;</code> dropdowns.</p>
+<pre><code>public class SelectAwareDecorator extends DefaultFieldDecorator {
+    public SelectAwareDecorator(SearchContext context) {
+        super(new DefaultElementLocatorFactory(context));
+    }
+
+    @Override
+    public Object decorate(ClassLoader loader, Field field) {
+        if (field.getType() == Select.class) {
+            ElementLocator locator = factory.createLocator(field);   // "factory" is a protected field of the parent
+            return new Select(proxyForLocator(loader, locator));      // wrap a normal proxy in a Select
+        }
+        return super.decorate(loader, field);                         // everything else as usual
+    }
+}
+
+// in the page object
+@FindBy(id = "sort") private Select sortBy;
+
+public ProductsPage(WebDriver driver) {
+    PageFactory.initElements(new SelectAwareDecorator(driver), this);
+}</code></pre>
+    <p><b>How it works.</b> For a <code>Select</code> field, the decorator asks the factory for the field's locator, creates the usual proxy with the parent's protected method <code>proxyForLocator</code>, and wraps it in a <code>Select</code>. For any other field, it calls the parent's normal code.</p>
+    <p><b>Use it when</b> a framework has its own element types, such as <code>Button</code> or <code>Table</code> classes, and wants them filled by annotations.</p>
+    <p><b>When not.</b> For one or two dropdowns, a method that returns <code>new Select(dropdown)</code> is simpler.</p>
+    <p><b>Watch out.</b> The <code>Select</code> constructor reads the element's tag name at once, to check that it is a <code>&lt;select&gt;</code>. That is a find during <code>initElements</code>. If the dropdown is not on the page yet, the page object fails to build. The custom decorator has made this field eager instead of lazy.</p>
+
+    <h3>13.6 initElements with a custom ElementLocatorFactory</h3>
+    <p>A locator factory decides how each field looks up its element. The program's <code>LoggingLocatorFactory</code> logs every real find. A more useful version waits until the element is visible, not just present.</p>
+<pre><code>public class VisibleElementLocatorFactory implements ElementLocatorFactory {
+    private final SearchContext context;
+    private final int timeoutSeconds;
+
+    public VisibleElementLocatorFactory(SearchContext context, int timeoutSeconds) {
+        this.context = context;
+        this.timeoutSeconds = timeoutSeconds;
+    }
+
+    @Override
+    public ElementLocator createLocator(Field field) {
+        return new AjaxElementLocator(context, field, timeoutSeconds) {
+            @Override
+            protected boolean isElementUsable(WebElement element) {
+                try {
+                    return element.isDisplayed();      // hidden: "not found yet", so try again
+                } catch (StaleElementReferenceException e) {
+                    return false;                      // replaced while checking: try again
+                }
+            }
+        };
+    }
+}</code></pre>
+    <p><b>How it works.</b> <code>createLocator</code> runs once per field during <code>initElements</code>. It returns an <code>AjaxElementLocator</code> written as an anonymous subclass. The subclass overrides <code>isElementUsable</code>, the check from Section 9, step 3. Now a hidden element counts as "not found yet", and the locator keeps retrying.</p>
+    <p><b>Why the <code>try</code>/<code>catch</code>.</b> The page can replace the element between the find and <code>isDisplayed()</code>. Then <code>isDisplayed()</code> throws <code>StaleElementReferenceException</code>. The Ajax retry loop catches only <code>NoSuchElementException</code>, so without the <code>catch</code> the stale error would end the wait and reach your test. Returning <code>false</code> turns it into one more retry.</p>
+    <p><b>Use it when</b> you must keep PageFactory but want one rule for all fields, such as visibility, logging, or a retry after a stale element.</p>
+    <p><b>When not.</b> When different steps need different conditions. One factory applies one rule to every field.</p>
+    <p><b>Watch out.</b></p>
+    <ul>
+      <li>The rule runs on every use of every field, including absence checks, which then wait the full timeout.</li>
+      <li>On a <code>List</code> field, every item must pass the check. If one item is hidden, such as a hidden template row, the whole list waits the full timeout and then comes back empty, with no error. Lines 34 and 35 of the program proved it. So use this factory only for pages whose fields are single <code>WebElement</code> fields, or write list locators that match only visible items.</li>
+    </ul>
+
+    <h3>13.7 initElements scoped to one element, for a component</h3>
+    <p>A <b>component</b> is a part of the page that appears many times, such as a product card. A component object is a small page object for one card.</p>
+<pre><code>public class ProductCard {
+    @FindBy(css = ".name") private WebElement name;
+    @FindBy(css = ".add")  private WebElement addButton;
+
+    public ProductCard(SearchContext root) {
+        PageFactory.initElements(new DefaultElementLocatorFactory(root), this);
+    }
+
+    public String name() { return name.getText(); }
+    public void add()    { addButton.click(); }
+}
+
+// one ProductCard per card element
+List&lt;ProductCard&gt; cards = driver.findElements(By.cssSelector(".card")).stream()
+        .map(ProductCard::new)
+        .toList();</code></pre>
+    <p><b>How it works.</b> The locators search inside <code>root</code>, not the whole page. <code>.name</code> means "the name inside this card". <code>ProductCard::new</code> is a constructor reference. It is short for <code>card -&gt; new ProductCard(card)</code>.</p>
+    <p><b>Use it when</b> a page repeats the same block many times.</p>
+    <p><b>Watch out.</b> The root here is a plain element from <code>findElements</code>. If the list redraws, the root goes stale, and every field of the card fails. Rebuild the cards after the page changes. Also start every XPath with <code>.//</code>, because <code>//</code> escapes the root (Chapter 5.1, Section 14).</p>
+  </section>
+
+  <section><h2>14. The decision table</h2>
+    <table>
+      <tr><th>Situation</th><th>Choice</th></tr>
+      <tr><td>A new framework</td><td><code>By</code> fields and an explicit-wait helper in a base page</td></tr>
+      <tr><td>An existing framework already built on PageFactory</td><td>Keep it. Remove <code>@CacheLookup</code> from elements that redraw, and add explicit waits in the methods</td></tr>
+      <tr><td>A static, server-rendered page with a fixed header</td><td>PageFactory is fine. <code>@CacheLookup</code> only for elements that never change</td></tr>
+      <tr><td>A single-page app that redraws often</td><td><code>By</code> fields. If you keep PageFactory, no <code>@CacheLookup</code></td></tr>
+      <tr><td>Locators that depend on data, such as "row for product X"</td><td><code>By</code>, built by a method</td></tr>
+      <tr><td>You must check that an element is absent</td><td><code>By</code> with <code>findElements(by).isEmpty()</code>, or a PageFactory <code>List</code> field without the Ajax factory</td></tr>
+      <tr><td>You must wait until a spinner or banner is gone</td><td>Either style. <code>wait.until(invisibilityOf(field))</code> works on a proxy</td></tr>
+      <tr><td>Elements appear late and you need a condition per step</td><td><code>WebDriverWait</code> with <code>By</code></td></tr>
+      <tr><td>Elements appear late, old PageFactory code, no time to refactor</td><td><code>AjaxElementLocatorFactory</code>, with the implicit wait at zero</td></tr>
+      <tr><td>The same block repeats many times</td><td>Component objects, either with <code>By</code> and a root element, or with a scoped <code>DefaultElementLocatorFactory</code></td></tr>
+      <tr><td>Custom element types in fields</td><td>A custom <code>FieldDecorator</code>, or plain methods that build the type</td></tr>
+    </table>
+    <p><b>A new framework.</b> <code>By</code> fields avoid the proxy rules, allow locators built from data, and work with every <code>ExpectedConditions</code> method. That is why most new frameworks choose them.</p>
+    <p><b>An existing PageFactory framework.</b> Rewriting hundreds of pages is rarely worth it. Fix the real risks instead. Remove <code>@CacheLookup</code> from anything that can redraw, and wait for the right condition in each method.</p>
+    <p><b>A static page.</b> If the DOM does not change while the page object lives, the proxies and the cache cause no problems.</p>
+    <p><b>A single-page app.</b> Frequent redraws make cached fields stale and saved list items stale. <code>By</code> fields make the fresh find visible in the code.</p>
+    <p><b>Locators from data.</b> Annotations cannot hold them, so <code>By</code> is the only choice.</p>
+    <p><b>Absence.</b> A <code>WebElement</code> field cannot answer "absent" without an exception. A <code>List</code> field can, but only without the Ajax factory, or the answer takes the full timeout.</p>
+    <p><b>Waiting until something is gone.</b> <code>invisibilityOf</code> treats a missing element as invisible, so it works on a proxy field as well as on a <code>By</code>.</p>
+    <p><b>Late elements.</b> <code>WebDriverWait</code> lets each step wait for what it needs. The Ajax factory is a fallback for old code.</p>
+    <p><b>Repeated blocks.</b> Both styles support components. The key is that the component searches only inside its root.</p>
+    <p><b>Custom types.</b> A decorator is powerful but adds framework code. Plain methods are easier for new team members.</p>
+  </section>
+
+  <section><h2>15. Real situations at work</h2>
+    <p>These are the PageFactory problems that testers meet most often on real projects, with the fix for each.</p>
+
+    <h3>15.1 The optional banner that breaks the test</h3>
+    <p>A shop sometimes shows a promo pop-up. The page object has <code>@FindBy(id = "promo-close") WebElement closePromo;</code> and the test does this.</p>
+<pre><code>if (closePromo.isDisplayed()) {      // throws when the pop-up is not in the page
+    closePromo.click();
+}</code></pre>
+    <p>On days without the pop-up, <code>isDisplayed()</code> throws <code>NoSuchElementException</code>, as line 5 of the program showed. The fix is a <code>List</code> field, which answers "none" with an empty list.</p>
+<pre><code>@FindBy(id = "promo-close")
+private List&lt;WebElement&gt; closePromo;
+
+public void closePromoIfShown() {
+    if (!closePromo.isEmpty() &amp;&amp; closePromo.get(0).isDisplayed()) {
+        closePromo.get(0).click();
+    }
+}</code></pre>
+    <p>Each use of <code>closePromo</code> above runs a new list lookup, so this method sends up to three list lookups. That is acceptable for a pop-up. If the pop-up appears a moment after the page loads, wait for a sign that the page has settled first (Chapter 5.1, Section 15).</p>
+    <p><b>What real teams do first.</b> A test that sometimes meets a pop-up is harder to trust. If you can, turn the promo off in the test setup, so the test never meets it. Common ways are a cookie that marks the promo as already seen, or a feature flag. A feature flag is a setting that turns one feature on or off without a new release. Keep the <code>List</code> check for pop-ups you cannot switch off.</p>
+
+    <h3>15.2 @CacheLookup added "for speed"</h3>
+    <p>Someone adds <code>@CacheLookup</code> to every field to make the suite faster. Tests start failing with <code>StaleElementReferenceException</code>, but only after a filter, a sort or a save. Those actions redraw part of the page, and the cached elements belong to the old part. The time saved is a few milliseconds per call. The cost is random failures. Remove <code>@CacheLookup</code> from every element that can redraw. On a single-page app, that is nearly every element.</p>
+
+    <h3>15.3 Deleting a row from a grid</h3>
+    <p>A test saves the matching row from a list field, then clicks Delete inside it.</p>
+<pre><code>WebElement row = rows.stream()
+        .filter(r -&gt; r.findElement(By.className("name")).getText().equals("Bike Light"))
+        .findFirst().orElseThrow();
+waitForGridToSettle();   // your own wait, for example until the loading spinner is gone
+row.findElement(By.cssSelector(".delete")).click();   // StaleElementReferenceException</code></pre>
+    <p><code>findFirst()</code> takes the first row that passed the filter. It returns an <code>Optional</code>, a box that may be empty. <code>orElseThrow()</code> returns the row, or throws <code>NoSuchElementException</code> if no row matched.</p>
+    <p>The items of a list field are plain elements, so <code>row</code> goes stale when the grid redraws. The fix is to find the row just before acting. A method that builds a <code>By</code> from the name is the clearest way. PageFactory cannot express it, because the name is data.</p>
+<pre><code>private By rowFor(String name) {
+    return By.xpath("//div[contains(concat(' ', @class, ' '), ' row ')]"
+            + "[.//span[@class='name' and text()='" + name + "']]");
+}
+
+public void delete(String name) {
+    driver.findElement(rowFor(name)).findElement(By.cssSelector(".delete")).click();
+}</code></pre>
+    <p>Two details in the XPath matter.</p>
+    <ul>
+      <li><code>contains(@class,'row')</code> would also match classes such as <code>row-header</code>. <code>contains(concat(' ', @class, ' '), ' row ')</code> puts a space before and after the class list. Then it looks for the whole word <code>row</code> with spaces around it, so only the class <code>row</code> matches.</li>
+      <li>The name sits inside single quotes. A name with an apostrophe, such as <i>O'Brien</i>, ends the quoted text early, and the XPath becomes invalid. For data like that, match on a <code>data-test</code> id instead, or build the text with XPath's <code>concat()</code> function.</li>
+    </ul>
+
+    <h3>15.4 Saving several finds on a slow grid</h3>
+    <p>A method calls three things on the same field.</p>
+<pre><code>if (price.isDisplayed() &amp;&amp; !price.getText().isEmpty()) {
+    return price.getText();
+}</code></pre>
+    <p>Each call on the proxy is one find plus one action, so this is six messages. On a remote grid each message can take 50 milliseconds or more. When the element cannot change inside the method, take the real element once and reuse it.</p>
+<pre><code>WebElement real = ((WrapsElement) price).getWrappedElement();   // one find
+if (real.isDisplayed() &amp;&amp; !real.getText().isEmpty()) {
+    return real.getText();
+}</code></pre>
+    <p>Now the method sends four messages. Do not keep <code>real</code> in a field. It is a plain element and goes stale like any other.</p>
+
+    <h3>15.5 Waiting on PageFactory fields</h3>
+    <p>The methods of <code>ExpectedConditions</code> that take a <code>WebElement</code> work with proxies.</p>
+<pre><code>wait.until(ExpectedConditions.visibilityOf(username));
+wait.until(ExpectedConditions.elementToBeClickable(loginButton)).click();</code></pre>
+    <p>Each check calls a method such as <code>isDisplayed()</code> on the proxy, which finds the element again. When the element is missing, the find throws <code>NoSuchElementException</code>. <code>WebDriverWait</code> ignores that exception by default and checks again. So the wait works even before the element exists.</p>
+    <p><b>Waiting for something to disappear also works.</b></p>
+<pre><code>wait.until(ExpectedConditions.invisibilityOf(spinner));</code></pre>
+    <p><code>invisibilityOf</code> calls <code>isDisplayed()</code> on the proxy. While the spinner is shown, that returns <code>true</code>, so the wait goes on. Once the spinner is removed, the find throws <code>NoSuchElementException</code>. Selenium catches it and counts a missing element as invisible. So the wait ends. Line 31 of the program proved it.</p>
+    <p><b>The <code>stalenessOf</code> trap.</b> Testers often wait for a page change with <code>wait.until(ExpectedConditions.stalenessOf(menuLink))</code>. On a proxy this never becomes true, because each check finds the element again.</p>
+    <ul>
+      <li>If the new page has an element with the same locator, the check finds it and says "not stale".</li>
+      <li>If nothing matches, the find throws <code>NoSuchElementException</code>. <code>WebDriverWait</code> ignores it and checks again.</li>
+    </ul>
+    <p>Either way the wait ends in <code>TimeoutException</code>, as line 32 showed. Take a plain element first, and wait on that one.</p>
+<pre><code>WebElement oldLink = ((WrapsElement) menuLink).getWrappedElement();   // plain element, found now
+menuLink.click();
+wait.until(ExpectedConditions.stalenessOf(oldLink));                  // true once the old page is gone</code></pre>
+    <p>Line 33 showed this version working. Often it is simpler to wait for an element of the new page to be visible.</p>
+    <p>Conditions that need a <code>By</code>, such as <code>numberOfElementsToBe(by, 6)</code>, cannot use a field. Teams then keep a <code>By</code> constant next to the field, with the same locator written twice. When one copy is updated and the other is not, tests break in confusing ways. This is a common reason to move to <code>By</code> fields.</p>
+
+    <h3>15.6 Parallel runs with shared page objects</h3>
+    <p>Each proxy keeps the driver it was built with. Two common setups share one page object between threads.</p>
+    <ul>
+      <li>A page object in a <code>static</code> field is shared by every test.</li>
+      <li>TestNG with <code>parallel="methods"</code> runs the test methods of one class on several threads at once. All those methods share one object of the test class. So a page object kept in a normal field of the test class is shared too.</li>
+    </ul>
+    <p>Either way, several threads act on one browser. The symptoms are typing in the wrong window and random failures. A retry that creates a new driver adds one more problem. Old page objects still point at the old, closed session, so using them throws <code>NoSuchSessionException</code>.</p>
+    <p>The fix is simple. Create page objects inside each test method, from the current thread's driver. Never keep them in fields of the test class. Chapter 15.4 (<a href="selenium-parallel-at-scale.html">Parallel at Scale</a>) covers <code>ThreadLocal</code> drivers. <code>ThreadLocal</code> is a Java class that keeps a separate value for each thread.</p>
+
+    <h3>15.7 Moving a project from PageFactory to By fields</h3>
+    <p>When a team decides to move, it can do it one page at a time, because both styles can live in one project.</p>
+    <ol>
+      <li>Turn each <code>@FindBy</code> into a <code>private final By</code> field with the same locator.</li>
+      <li>In each method, replace <code>field.action()</code> with <code>find(by).action()</code>, where <code>find</code> is a wait helper in the base page.</li>
+      <li>Replace each <code>List&lt;WebElement&gt;</code> field with <code>findAll(by)</code> or <code>driver.findElements(by)</code>.</li>
+      <li>Remove the <code>initElements</code> call when no annotated fields are left.</li>
+      <li>Run that page's tests before moving to the next page.</li>
+    </ol>
+
+    <h3>15.8 Frames and shadow DOM</h3>
+    <p>A proxy searches wherever the driver points at the moment of use. Two cases catch testers. The usual sign is "the locator works in DevTools, but the field throws <code>NoSuchElementException</code>".</p>
+    <p><b>Frames.</b> An <code>iframe</code> is a separate page shown inside the page, often used for payment forms. After <code>driver.switchTo().frame("payment")</code>, every search runs inside that frame. So fields of the main page throw <code>NoSuchElementException</code>. After <code>driver.switchTo().defaultContent()</code>, which goes back to the main page, the fields of the frame fail the same way. Switch inside the page object's method, so tests cannot forget it.</p>
+<pre><code>public void payWith(String card) {
+    driver.switchTo().frame("payment");          // searches now run inside the iframe
+    try {
+        cardNumber.sendKeys(card);
+        payButton.click();
+    } finally {
+        driver.switchTo().defaultContent();      // always go back to the main page
+    }
+}</code></pre>
+    <p><code>finally</code> makes sure the switch back happens even when a step inside fails.</p>
+    <p><b>Shadow DOM.</b> A normal <code>@FindBy</code> field cannot reach inside a shadow root, as line 36 showed. Build a component object whose factory searches the shadow root.</p>
+<pre><code>public PaymentWidget(WebElement host) {
+    PageFactory.initElements(new DefaultElementLocatorFactory(host.getShadowRoot()), this);
+}</code></pre>
+    <p>Three rules apply.</p>
+    <ul>
+      <li>Use CSS selectors in its fields. Chrome rejects XPath inside a shadow root with <code>InvalidArgumentException: invalid argument: invalid locator</code>, as line 38 showed.</li>
+      <li>The shadow root is a plain reference, not a proxy. If the page redraws the host element, build the component object again.</li>
+      <li>A shadow root inside another shadow root needs one more step. Get the inner host from the outer component, then call <code>getShadowRoot()</code> on it.</li>
+    </ul>
+  </section>
+
+  <section><h2>16. Exceptions and failures</h2>
+    <h3>Thrown when the page object is created</h3>
+    <table>
+      <tr><th>Exception</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>IllegalArgumentException</code></td><td><code>initElements</code></td><td>One <code>@FindBy</code> sets two strategies. The message is <code>You must specify at most one location strategy. Number found: 2 ([css:b, id: a])</code></td><td>Keep one attribute per <code>@FindBy</code></td></tr>
+      <tr><td><code>IllegalArgumentException</code></td><td><code>initElements</code></td><td><code>@FindBy</code> and <code>@FindBys</code> on one field. The message is <code>If you use a '@FindBys' annotation, you must not also use a '@FindBy' annotation</code></td><td>Use one of them</td></tr>
+      <tr><td><code>IllegalArgumentException</code></td><td><code>initElements</code></td><td><code>@FindAll</code> and <code>@FindBy</code> on one field. The message is <code>If you use a '@FindAll' annotation, you must not also use a '@FindBy' annotation</code></td><td>Use one of them</td></tr>
+      <tr><td><code>RuntimeException</code> wrapping <code>NoSuchMethodException</code></td><td><code>initElements(driver, Page.class)</code></td><td>The class has no public constructor that takes a <code>WebDriver</code>, and no constructor without parameters. The cause reads like <code>java.lang.NoSuchMethodException: LoginPage.&lt;init&gt;()</code></td><td>Add the constructor, or create the object yourself and use <code>initElements(driver, page)</code></td></tr>
+    </table>
+    <h3>Thrown when a field is used</h3>
+    <table>
+      <tr><th>Exception</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>NullPointerException</code></td><td>Any call on a field</td><td><code>initElements</code> was never called. Or the field is a <code>List</code> without an annotation. Or its type is not <code>WebElement</code> or <code>List&lt;WebElement&gt;</code>. Or <code>= null</code> overwrote it after a base-page constructor</td><td>Call <code>initElements</code>, annotate every <code>List</code>, use the right type, remove <code>= null</code></td></tr>
+      <tr><td><code>NoSuchElementException</code></td><td>Any call except <code>toString</code>, including <code>isDisplayed()</code></td><td>The fresh find matched nothing. The message is <code>no such element: Unable to locate element: {...}</code></td><td>Check the locator. Wait for the element. Use a <code>List</code> field for optional elements</td></tr>
+      <tr><td><code>NoSuchElementException</code> from the Ajax factory</td><td>After the timeout</td><td>No element appeared in time. The message is <code>Timed out after N seconds. Unable to locate the element</code></td><td>The message does not name the locator. Find the first line of your own code in the stack trace. It names the field, and the <code>@FindBy</code> above the field holds the locator</td></tr>
+      <tr><td><code>NoSuchElementException</code></td><td>A field whose locator works in DevTools</td><td>The element is inside an iframe or a shadow root, and the search runs in the main page</td><td>Switch to the frame first, or scope the factory to the shadow root (Section 15.8)</td></tr>
+      <tr><td><code>NoSuchElementException</code> from <code>@FindBys</code> or <code>@FindAll</code></td><td>A single <code>WebElement</code> field</td><td>No step or no option matched. The message starts with <code>Cannot locate an element using By.chained(</code> or <code>By.all(</code></td><td>Test each part of the chain in DevTools</td></tr>
+      <tr><td><code>StaleElementReferenceException</code></td><td>A <code>@CacheLookup</code> field after a redraw</td><td>The cache holds the old element and is never refreshed</td><td>Remove <code>@CacheLookup</code></td></tr>
+      <tr><td><code>StaleElementReferenceException</code></td><td>An element saved from a <code>List</code> field, or a component root</td><td>Items from a list proxy are plain elements</td><td>Go through the field again, or find by a <code>By</code> just before acting</td></tr>
+      <tr><td><code>StaleElementReferenceException</code></td><td>A normal field, rarely</td><td>The page replaced the element between the proxy's find and its action</td><td>Wait for the page to settle, or retry once (Chapter 7.6)</td></tr>
+      <tr><td><code>ElementNotInteractableException</code></td><td><code>click()</code> or <code>sendKeys()</code></td><td>The Ajax factory returned a present but hidden element</td><td>Wait for visibility, or use a factory that checks <code>isDisplayed()</code> (Section 13.6)</td></tr>
+      <tr><td><code>ClassCastException</code></td><td><code>(RemoteWebElement) field</code></td><td>The field holds a proxy class, not a <code>RemoteWebElement</code></td><td>Use <code>((WrapsElement) field).getWrappedElement()</code></td></tr>
+      <tr><td><code>TimeoutException</code></td><td><code>wait.until(visibilityOf(field))</code></td><td>The element never became visible in time</td><td>Check the locator and the page state</td></tr>
+      <tr><td><code>TimeoutException</code></td><td><code>wait.until(stalenessOf(field))</code></td><td>A proxy finds the element again on every check, so it never goes stale</td><td>Wait on a plain element from <code>getWrappedElement()</code>, or wait for an element of the new page (Section 15.5)</td></tr>
+      <tr><td><code>InvalidArgumentException</code></td><td>An XPath field in a component scoped to a shadow root</td><td>Chrome accepts only CSS selectors inside a shadow root. The message is <code>invalid argument: invalid locator</code></td><td>Use a CSS selector</td></tr>
+      <tr><td><code>NoSuchSessionException</code></td><td>Any call on a field</td><td>The page object was built with a driver that has since quit, for example before a retry created a new driver</td><td>Create page objects inside each test method, from the current driver</td></tr>
+    </table>
+    <p>The real messages from the program look like this.</p>
+<pre><code class="bash">no such element: Unable to locate element: {"method":"css selector","selector":"#coupon"}
+Timed out after 3 seconds. Unable to locate the element
+java.lang.NoSuchMethodException: PageFactoryDemo$NoDriverConstructorPage.&lt;init&gt;()
+invalid argument: invalid locator</code></pre>
+    <p><b>Read the time of the failure.</b> A failure inside <code>initElements</code> means an annotation is written wrongly. A failure on use means the page is not in the state you expected. They need different fixes.</p>
+    <p><b>Where the line number points.</b> A <code>NoSuchElementException</code> from a field points at the line where you used the field, not at the annotation. Line 30 of the program showed the pattern. Above your own line you see <code>$Proxy</code> and <code>LocatingElementHandler</code>. Your line names the field, and the field's <code>@FindBy</code> holds the locator.</p>
+  </section>
+
+  <section><h2>17. PageFactory in a framework</h2>
+    <p>If a framework uses PageFactory, these rules keep it safe. The base page below puts them in code. It calls <code>initElements</code> once and adds wait helpers that take a field.</p>
+<pre><code>public abstract class BasePage {
+    protected final WebDriver driver;
+    protected final WebDriverWait wait;
+
+    protected BasePage(WebDriver driver) {
+        this.driver = driver;
+        this.wait = new WebDriverWait(driver, Duration.ofSeconds(10));   // implicit wait stays 0
+        PageFactory.initElements(driver, this);                          // fills subclass fields too
+    }
+
+    // Wait until the field's element is visible, then return it.
+    protected WebElement visible(WebElement element) {
+        return wait.until(ExpectedConditions.visibilityOf(element));
+    }
+
+    // Wait until a List field finds at least one element, then return the first one.
+    protected WebElement first(List&lt;WebElement&gt; elements) {
+        wait.until(d -&gt; !elements.isEmpty());
+        return elements.get(0);
+    }
+}
+
+public class LoginPage extends BasePage {
+    @FindBy(id = "user-name")             private WebElement username;
+    @FindBy(id = "password")              private WebElement password;
+    @FindBy(id = "login-button")          private WebElement loginButton;
+    @FindBy(css = "[data-test='error']")  private List&lt;WebElement&gt; errors;
+
+    public LoginPage(WebDriver driver) {
+        super(driver);
+    }
+
+    public void loginAs(String user, String pass) {
+        visible(username).sendKeys(user);
+        password.sendKeys(pass);
+        loginButton.click();
+    }
+
+    // Call it only when the test expects an error. It waits up to 10 seconds for one.
+    public String errorText() {
+        return first(errors).getText();
+    }
+}</code></pre>
+    <p><b>What each piece does.</b></p>
+    <ul>
+      <li>The base constructor fills the fields of every page that extends it. The fields have no initial value, so the subclass does not overwrite them.</li>
+      <li><code>visible(username)</code> waits for the username box. <code>visibilityOf</code> calls <code>isDisplayed()</code> on the proxy, and the proxy finds the element on each check. When the box is visible, the wait returns the same object it was given, which is still the proxy. So the <code>sendKeys</code> that follows finds the box once more, and it never goes stale.</li>
+      <li><code>errors</code> is a <code>List</code> field, because the error is optional. An empty list means "no error on the page right now".</li>
+      <li><code>first(errors)</code> waits until the list is not empty. <code>d -&gt; !elements.isEmpty()</code> is a lambda, a short function. <code>wait.until</code> calls it again and again, passing the driver as <code>d</code>, until it returns <code>true</code>. Each call runs a fresh <code>findElements</code> through the list proxy. After 10 seconds without an error, the wait throws <code>TimeoutException</code>.</li>
+      <li>Why wait at all? Right after <code>loginButton.click()</code>, the page may not have drawn the error yet. A single <code>isEmpty()</code> check at that moment says "no error", even when an error is about to appear. The test passes on a fast laptop and fails on a slower CI machine.</li>
+      <li>To check that there is <b>no</b> error, do not check right after the click either. First wait for the sign that the login finished, such as the header of the next page. Then check <code>errors.isEmpty()</code>.</li>
+      <li>No field has <code>@CacheLookup</code>.</li>
+      <li>The test calls only methods, such as <code>loginAs</code> and <code>errorText</code>. It never touches a field.</li>
+    </ul>
+    <p>The same page object without PageFactory keeps <code>By</code> fields and uses the <code>find</code> helper from Section 12, together with <code>findAll</code> and <code>isPresent(By)</code> from Chapter 5.1, Section 18. Chapter 12.3 builds both kinds of base class in full.</p>
+  </section>
+
+  <section><h2>18. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Forgetting <code>initElements</code></td><td>Every field is <code>null</code>, and the first use throws <code>NullPointerException</code></td><td>Call it in the constructor or in the base page</td></tr>
+      <tr><td><code>isDisplayed()</code> on an optional <code>WebElement</code> field</td><td><code>NoSuchElementException</code> when the element is absent, instead of <code>false</code></td><td>Use a <code>List</code> field and <code>isEmpty()</code></td></tr>
+      <tr><td><code>@CacheLookup</code> on elements that redraw</td><td><code>StaleElementReferenceException</code> after a filter, sort, save or reload</td><td>Remove it. Use it only for elements that never change</td></tr>
+      <tr><td>Saving an item from a list field in a variable</td><td>Stale after a redraw, because the item is a plain element</td><td>Go through the field each time, or find with a <code>By</code> before acting</td></tr>
+      <tr><td>A <code>List</code> field without an annotation</td><td>It stays <code>null</code></td><td>Always annotate <code>List</code> fields</td></tr>
+      <tr><td>A <code>WebElement</code> field without an annotation</td><td>It searches by the field name. Renaming the field changes the locator</td><td>Always write <code>@FindBy</code></td></tr>
+      <tr><td><code>= null</code> on an annotated field, with <code>initElements</code> in a base page</td><td>The subclass sets the field back to <code>null</code></td><td>Leave annotated fields without an initial value</td></tr>
+      <tr><td>Trying to build an annotation from data</td><td>Does not compile, because annotation values must be constants</td><td>Write a method that returns a <code>By</code></td></tr>
+      <tr><td>Ajax factory plus an implicit wait</td><td>Waits multiply and become hard to predict</td><td>Implicit wait 0</td></tr>
+      <tr><td>Absence checks with the Ajax factory</td><td>Each check waits the full timeout</td><td>Use a normal factory or <code>findElements(by).isEmpty()</code> for those checks</td></tr>
+      <tr><td><code>@FindAll</code> expecting unique results</td><td>An element that matches two locators appears twice</td><td>Make the locators exclusive, or use one CSS selector with a comma, which returns each element once (Section 8.3)</td></tr>
+      <tr><td>Casting a field to <code>RemoteWebElement</code></td><td><code>ClassCastException</code></td><td>Use <code>getWrappedElement()</code></td></tr>
+      <tr><td>Logging fields freely</td><td>Each log line sends a find to the browser</td><td>Log the field name. The locator is in the <code>@FindBy</code> above that field. In code, <code>new Annotations(field).buildBy()</code> gives the <code>By</code> without a find (line 29)</td></tr>
+      <tr><td>Sharing page objects in <code>static</code> fields, or in test-class fields with <code>parallel="methods"</code></td><td>Threads act on one browser</td><td>Create page objects inside each test method, from that thread's driver</td></tr>
+      <tr><td>Checking a <code>List</code> field once, right after a click</td><td>The error or message is not drawn yet, so the check passes or fails too early</td><td>Wait until the list is not empty, or wait for the page to finish changing before an absence check</td></tr>
+      <tr><td><code>stalenessOf(field)</code> on a proxy</td><td>Always <code>TimeoutException</code></td><td>Wait on a plain element from <code>getWrappedElement()</code>, or on an element of the next page</td></tr>
+      <tr><td>A visible-only Ajax factory on <code>List</code> fields</td><td>One hidden item makes the whole list empty after the full timeout</td><td>Use it for single elements only</td></tr>
+      <tr><td>Using main-page fields while switched into an iframe</td><td><code>NoSuchElementException</code>, though the locator is right</td><td>Switch to the frame inside the page object's method, and switch back in <code>finally</code></td></tr>
+    </table>
+  </section>
+
+  <section><h2>19. Rules to remember</h2>
+    <ol>
+      <li><code>initElements</code> puts a proxy into every <code>WebElement</code> field and every annotated <code>List&lt;WebElement&gt;</code> field. With the default decorator, it sends nothing to the browser.</li>
+      <li>Every method call on a normal proxy finds the element again, so a normal field survives a redraw.</li>
+      <li>A missing element throws on use, even from <code>isDisplayed()</code>. Use a <code>List</code> field for anything optional.</li>
+      <li>A list field finds the list again on every call, but the items it hands out are plain elements that can go stale.</li>
+      <li><code>@CacheLookup</code> keeps the first element forever. Use it only for elements that never leave the DOM.</li>
+      <li><code>@FindBys</code> chains its locators, meaning AND. <code>@FindAll</code> joins their results, meaning OR, and keeps duplicates.</li>
+      <li>A broken annotation fails in <code>initElements</code>. A missing element fails when the field is used.</li>
+      <li><code>AjaxElementLocatorFactory</code> retries every 250 milliseconds until its timeout, on every use, and checks only presence.</li>
+      <li>Annotation values must be constants, so locators that depend on data need <code>By</code> objects.</li>
+      <li>For new frameworks, <code>By</code> fields with explicit-wait helpers are simpler and more flexible. In PageFactory frameworks, keep the implicit wait at zero and wait in the methods.</li>
+      <li><code>invisibilityOf(field)</code> works on a proxy, because a missing element counts as invisible. <code>stalenessOf(field)</code> never becomes true on a proxy.</li>
+      <li>A proxy searches wherever the driver points now. Switch into a frame before using its fields, and scope a factory to the shadow root for shadow DOM.</li>
+      <li>Create page objects inside each test method, never in shared fields.</li>
+    </ol>
+  </section>
+
+  <section><h2>20. Interview questions</h2>
+    <p><b>Q1. What is PageFactory?</b><br>It is a Selenium support class that fills the element fields of a page object. You annotate each field with <code>@FindBy</code> and call <code>PageFactory.initElements(driver, this)</code>. Each field then holds a proxy that finds its element when you use it.</p>
+    <p><b>Q2. What does initElements actually put into a field?</b><br>A Java dynamic proxy that implements <code>WebElement</code>, <code>WrapsElement</code> and <code>Locatable</code>. Its class has a generated name such as <code>jdk.proxy2.$Proxy6</code>. Behind it is a <code>LocatingElementHandler</code> with one <code>ElementLocator</code> for that field.</p>
+    <p><b>Q3. Does initElements find the elements?</b><br>No, not with the default decorator. It sends nothing to the browser. Each element is found when its field is used. That is why you can create the page object before the page has loaded.</p>
+    <p><b>Q4. Why does a normal PageFactory field not throw StaleElementReferenceException after a redraw?</b><br>Because every method call on the proxy runs a new <code>findElement</code> first, then calls the method on that fresh element. Only a very short race between the find and the action can still cause it.</p>
+    <p><b>Q5. What does @CacheLookup do, and when is it dangerous?</b><br>It keeps the first element found and reuses it on every call. It saves one find per call. It is dangerous when the page redraws or reloads that element, because the cache is never refreshed and every later call throws <code>StaleElementReferenceException</code>.</p>
+    <p><b>Q6. What is the difference between @FindBys and @FindAll?</b><br><code>@FindBys</code> is a chain. Each locator searches inside the result of the previous one, so it means AND. <code>@FindAll</code> runs every locator and joins the results, so it means OR. <code>@FindAll</code> keeps duplicates.</p>
+    <p><b>Q7. What happens if you call isDisplayed() on a PageFactory field whose element is not on the page?</b><br>It throws <code>NoSuchElementException</code>. It does not return <code>false</code>, because the proxy's find fails before <code>isDisplayed()</code> runs. For optional elements I use a <code>List</code> field and check <code>isEmpty()</code>.</p>
+    <p><b>Q8. How does a List&lt;WebElement&gt; field behave?</b><br>Each list call, such as <code>size()</code> or <code>get(0)</code>, runs a new <code>findElements</code>. An empty result is an empty list, not an exception. The items it returns are plain elements, so a saved item can go stale.</p>
+    <p><b>Q9. What is AjaxElementLocatorFactory?</b><br>A locator factory whose locators retry the find every 250 milliseconds until a timeout. A missing element throws <code>NoSuchElementException</code> with "Timed out after N seconds". A missing list returns empty after the timeout. It waits on every use and only for presence.</p>
+    <p><b>Q10. Why should you not mix AjaxElementLocatorFactory with an implicit wait?</b><br>Each retry inside the Ajax loop is a normal find, and the implicit wait applies to each one. The waits multiply, and the total time becomes unpredictable.</p>
+    <p><b>Q11. What is an ElementLocatorFactory, and why would you write your own?</b><br>It is an interface with one method, <code>createLocator(Field)</code>, which decides how each field finds its element. I would write one to apply one rule to every field, for example waiting for visibility by overriding <code>isElementUsable</code>, or logging every lookup.</p>
+    <p><b>Q12. A field without any annotation: what happens?</b><br>A <code>WebElement</code> field is located by id or name equal to the field name. A <code>List&lt;WebElement&gt;</code> field without an annotation is left <code>null</code>.</p>
+    <p><b>Q13. Can you write @FindBy(xpath = "//tr[td='" + product + "']")?</b><br>No. Annotation values must be compile-time constants. For locators built from data, I write a method that returns a <code>By</code>.</p>
+    <p><b>Q14. PageFactory or By fields for a new framework, and why?</b><br>By fields. They allow locators built from data, work with every <code>ExpectedConditions</code> method, check absence without exceptions, and have no hidden proxy rules. PageFactory is fine on stable pages and in existing frameworks, if <code>@CacheLookup</code> is avoided.</p>
+    <p><b>Q15. Scenario: tests pass locally but fail with StaleElementReferenceException after a teammate's change. The diff only adds @CacheLookup to many fields. What do you say?</b><br>The cache keeps the first element. Any filter, sort, save or reload that redraws those elements makes the cached references stale. I would remove <code>@CacheLookup</code> from everything that can redraw. The few milliseconds saved per call are not worth flaky tests.</p>
+    <p><b>Q16. Scenario: a cookie banner appears only for new users, and the test fails with NoSuchElementException on returning users. The code is if (banner.isDisplayed()) banner.click(). Fix it.</b><br>Change the field to <code>List&lt;WebElement&gt;</code> and click only if the list is not empty and its first item is displayed. On a missing element, a <code>WebElement</code> proxy throws on any call, including <code>isDisplayed()</code>.</p>
+    <p><b>Q17. Scenario: a test picks a row from a list field, waits for an autosave, then clicks Delete in that row and gets a stale error. Why, if PageFactory "re-finds" elements?</b><br>The list field re-finds the list on each call, but the row it returned is a plain <code>RemoteWebElement</code>. The autosave redrew the grid, so the saved row is stale. I find the row by a <code>By</code> built from its name just before clicking.</p>
+    <p><b>Q18. Scenario: you must keep PageFactory, but many steps fail because buttons are present but still hidden. What do you do?</b><br>In each method I wait with <code>wait.until(ExpectedConditions.visibilityOf(field))</code> or <code>elementToBeClickable(field)</code>. If the whole project needs it, I write a custom <code>ElementLocatorFactory</code> that returns an <code>AjaxElementLocator</code> whose <code>isElementUsable</code> checks <code>isDisplayed()</code>.</p>
+    <p><b>Q19. How can a proxy be passed to executeScript or Actions?</b><br>The proxy implements <code>WrapsElement</code>. Selenium unwraps it with <code>getWrappedElement()</code> and sends the real element reference to the browser.</p>
+    <p><b>Q20. You call initElements in a base page constructor, but one subclass field is always null. Why?</b><br>That field is written with an initial value, such as <code>= null</code>. Java runs the base constructor first, which sets the proxy. Then it runs the subclass field initial values, which set the field back to <code>null</code>. Removing the initial value fixes it.</p>
+    <p><b>Q21. What is the difference between PageFactory and the Page Object Model?</b><br>The Page Object Model is a design pattern. It uses one class per page, and that class holds the locators and actions of the page. PageFactory is one Selenium class that fills the element fields of such a class. You can follow the Page Object Model without PageFactory, by using <code>By</code> fields.</p>
+    <p><b>Q22. Is PageFactory deprecated?</b><br>Not in Java. In Selenium 4.52 the class is not marked deprecated. In the .NET version of Selenium it was marked obsolete around version 3.11 and later removed. It now lives in a separate community package called DotNetSeleniumExtras.</p>
+    <p><b>Q23. Scenario: wait.until(stalenessOf(menuLink)) always times out. Why?</b><br><code>menuLink</code> is a PageFactory proxy. Each check finds the element again, so it never goes stale. If nothing matches, the <code>NoSuchElementException</code> is ignored by the wait. I take a plain element with <code>getWrappedElement()</code> before the click and wait on that, or I wait for an element of the next page.</p>
+    <p><b>Q24. Scenario: page objects are fields of a TestNG test class. Under parallel="methods", tests type into each other's browsers. Why?</b><br>With <code>parallel="methods"</code>, all test methods of the class share one object of the test class. So they share its fields and the page objects in them, and each proxy keeps the driver it was built with. I create the page objects inside each test method, from the current thread's <code>ThreadLocal</code> driver.</p>
+    <p><b>Q25. Scenario: hasError() passes locally and fails on CI. It returns !errors.isEmpty() right after the login click. Why?</b><br>It checks once. On the slower CI machine, the error is not drawn yet at that moment. I wait until the list is not empty, with a timeout, before reading the error. For a "no error" check, I first wait for the next page to load.</p>
+    <p><b>Q26. Scenario: the locator works in DevTools, but the PageFactory field throws NoSuchElementException. What do you check?</b><br>Whether the element is inside an iframe or a shadow root. For a frame, I switch to it before using the field and switch back after. For a shadow root, I build a component object with <code>new DefaultElementLocatorFactory(host.getShadowRoot())</code> and use CSS selectors only.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

@@ -1198,10 +1198,11 @@ const TOPICS = [
     section: "S12. Framework Design",
     order: 2,
     title: "12.2 PageFactory: @FindBy, @CacheLookup, initElements, Lazy Proxies, AjaxElementLocatorFactory; With vs Without",
-    file: "",
+    file: "selenium-pagefactory.html",
     summary: "How PageFactory proxies work, stale handling, caching risks, custom ElementLocatorFactory, and the decision table.",
     keywords: "PageFactory, @FindBy, @CacheLookup, initElements, AjaxElementLocatorFactory, lazy proxy",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
