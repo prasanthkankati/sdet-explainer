@@ -1225,10 +1225,11 @@ const TOPICS = [
     section: "S12. Framework Design",
     order: 4,
     title: "12.4 Configuration — All Ways: .properties, YAML, JSON, Env Vars, -D System Props, Maven Profiles, Owner, Typed Config with Precedence",
-    file: "",
+    file: "selenium-framework-configuration.html",
     summary: "Every configuration source used in industry, a typed Config class, and the precedence order CI expects.",
     keywords: "configuration, properties file, yaml, snakeyaml, environment variables, system properties, maven profiles, owner library, config precedence",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
