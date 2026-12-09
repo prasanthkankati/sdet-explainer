@@ -1313,10 +1313,11 @@ const TOPICS = [
     section: "S13. Code Quality & Collaboration",
     order: 4,
     title: "13.4 Framework as a Library: Versioning, Publishing to Nexus/Artifactory, Consuming in Multiple Repos",
-    file: "",
+    file: "selenium-framework-as-library.html",
     summary: "Splitting core framework from test repos, semantic versioning, publishing and consuming artifacts.",
     keywords: "framework library, semantic versioning, nexus, artifactory, maven publish, multi repo",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
