@@ -1169,10 +1169,11 @@ const TOPICS = [
     section: "S11. Exceptions, Debugging & Migration",
     order: 3,
     title: "11.3 Best & Worst Practices: Official Guidelines and Anti-patterns",
-    file: "",
+    file: "selenium-best-worst-practices.html",
     summary: "Independent tests, no shared state, no Thread.sleep, no XPath by index, fresh browser per test, test data strategy; the official worst-practices list.",
     keywords: "selenium best practices, worst practices, test independence, fresh browser, captcha, two factor, file download",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
