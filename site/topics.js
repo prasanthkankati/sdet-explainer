@@ -1093,10 +1093,11 @@ const TOPICS = [
     section: "S9. JavaScript & Advanced DOM",
     order: 3,
     title: "9.3 Shadow DOM: getShadowRoot(), Nested Roots, Open vs Closed, JS Fallback",
-    file: "",
+    file: "selenium-shadow-dom.html",
     summary: "Locating inside web components with Selenium 4, nested shadow roots, NoSuchShadowRootException, closed roots and what cannot be done.",
     keywords: "shadow dom, getShadowRoot, shadow root, web components, NoSuchShadowRootException, nested shadow root",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",

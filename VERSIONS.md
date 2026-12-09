@@ -96,6 +96,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.17** | 2026-12-01 | Selenium 9.2 Published | 9.2 JS Utility Catalogue written in the 5.1 depth standard (basics to advanced, readability first), real program output, four-agent review applied. | `site/topics/selenium-js-utility-catalogue.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.18** | 2026-12-01 | Selenium 9.1 Published | 9.1 JavascriptExecutor written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-javascript-executor.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.19** | 2026-12-01 | Selenium 12.3 Published | 12.3 Base Layers Styles written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-base-layers.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.20** | 2026-12-09 | Selenium 9.3 Published | 9.3 Shadow DOM written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-shadow-dom.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
