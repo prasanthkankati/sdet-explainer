@@ -1148,10 +1148,11 @@ const TOPICS = [
     section: "S11. Exceptions, Debugging & Migration",
     order: 1,
     title: "11.1 Selenium Exceptions Map: 18 Exceptions — Cause, Detection, Fix (Each Reproduced)",
-    file: "",
+    file: "selenium-exceptions-map.html",
     summary: "NoSuchElement, StaleElementReference, ElementClickIntercepted, ElementNotInteractable, Timeout, NoSuchFrame/Window/Alert, InvalidSelector, SessionNotCreated, UnhandledAlert, MoveTargetOutOfBounds, InvalidArgument, Javascript, NoSuchShadowRoot, UnexpectedTagName, ScriptTimeout, WebDriverException.",
     keywords: "selenium exceptions, NoSuchElementException, StaleElementReferenceException, TimeoutException, ElementClickInterceptedException, SessionNotCreatedException, InvalidSelectorException",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
