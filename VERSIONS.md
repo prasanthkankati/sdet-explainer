@@ -100,6 +100,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.21** | 2026-12-09 | Selenium 12.2 Published | 12.2 PageFactory written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-pagefactory.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.22** | 2026-12-09 | Selenium 10.2 Published | 10.2 Logs written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-browser-logs.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.23** | 2026-12-09 | Selenium 10.4 Published | 10.4 Emulation written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-cdp-emulation.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.24** | 2026-12-09 | Selenium 11.4 Published | 11.4 Selenium 3 to 4 Migration written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-3-to-4-migration.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

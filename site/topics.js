@@ -1179,10 +1179,11 @@ const TOPICS = [
     section: "S11. Exceptions, Debugging & Migration",
     order: 4,
     title: "11.4 Selenium 3 to 4 Migration: Removed & Deprecated APIs, Duration, Capabilities, Actions, Checklist",
-    file: "",
+    file: "selenium-3-to-4-migration.html",
     summary: "What changed, compile errors you will meet, replacements, and a migration checklist for an existing framework.",
     keywords: "selenium 4 migration, deprecated, DesiredCapabilities, Duration, findElementBy, executeScript changes",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
