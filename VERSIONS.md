@@ -98,6 +98,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.19** | 2026-12-01 | Selenium 12.3 Published | 12.3 Base Layers Styles written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-base-layers.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.20** | 2026-12-09 | Selenium 9.3 Published | 9.3 Shadow DOM written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-shadow-dom.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.21** | 2026-12-09 | Selenium 12.2 Published | 12.2 PageFactory written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-pagefactory.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.22** | 2026-12-09 | Selenium 10.2 Published | 10.2 Logs written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-browser-logs.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

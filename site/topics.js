@@ -1115,10 +1115,11 @@ const TOPICS = [
     section: "S10. BiDi, CDP & Network",
     order: 2,
     title: "10.2 Logs: Console, JavaScript Exceptions, Driver Logs, LogEntries & BiDi LogInspector",
-    file: "",
+    file: "selenium-browser-logs.html",
     summary: "Capturing browser console output and JS errors during tests, attaching them to reports, driver-level logging.",
     keywords: "console logs, javascript exceptions, LogInspector, LogEntries, driver logs, browser logs",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
