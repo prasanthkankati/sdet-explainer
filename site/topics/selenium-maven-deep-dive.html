@@ -1,0 +1,1349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 14.1: Maven Deep Dive for Test Projects: Lifecycle, Surefire vs Failsafe, suiteXmlFiles, -D Properties, Profiles, settings.xml</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>14.1 Maven Deep Dive for Test Projects: Lifecycle, Surefire vs Failsafe, suiteXmlFiles, -D Properties, Profiles, settings.xml</h1>
+
+  <section><h2>1. Maven for test projects in one minute</h2>
+    <p class="def"><b>Maven</b> is a program that builds a Java project from one command. For a test project, "build" means three jobs. It downloads the libraries, it compiles the test code, and it runs the tests. You type <code>mvn test</code>, and Maven does all three in the right order.</p>
+    <p>Chapter 2.2 showed how to create a Maven project and add Selenium to it. This chapter goes deeper. It covers everything a tester needs to run the same tests in different ways from the command line.</p>
+    <p>The command line matters because CI servers use it. <b>CI</b> stands for continuous integration. A CI server is a machine that builds the project and runs the tests by itself after every change. Jenkins, GitHub Actions and GitLab CI are examples. A CI server has no IDE and nobody clicks anything. It only types commands, so every way of running your tests must work as a Maven command.</p>
+    <p>Six ideas carry the whole chapter.</p>
+    <ul>
+      <li>The <b>lifecycle</b> is a fixed list of steps, called <b>phases</b>. <code>mvn verify</code> runs every phase up to <code>verify</code>, in order.</li>
+      <li><b>Surefire</b> is the plugin that runs tests in the <code>test</code> phase. <b>Failsafe</b> is the plugin that runs browser tests in the later <code>integration-test</code> phase. A <b>plugin</b> is a small program that Maven downloads and runs to do one kind of work.</li>
+      <li><b>suiteXmlFiles</b> is a Surefire setting. It tells Surefire to run a TestNG suite file, such as <code>testng-smoke.xml</code>, instead of searching for test classes.</li>
+      <li><b>-D properties</b> are values you type on the command line, such as <code>-Dbrowser=firefox</code>. They replace the defaults in the project file, and they can reach your test code.</li>
+      <li><b>Profiles</b> are named groups of settings, such as <code>staging</code>. You switch one on with <code>-Pstaging</code>.</li>
+      <li><b>settings.xml</b> is a file for one machine or one user. It says where Maven downloads from, which passwords to use, and whether to work offline.</li>
+    </ul>
+    <p>Here is one command that uses all of them.</p>
+<pre><code class="bash">mvn verify -Pstaging -Dbrowser=firefox</code></pre>
+    <p>Read it from left to right.</p>
+    <ol>
+      <li><code>mvn</code> starts Maven.</li>
+      <li><code>verify</code> runs the lifecycle up to the <code>verify</code> phase. Surefire runs the fast tests, then Failsafe runs the browser tests.</li>
+      <li><code>-Pstaging</code> switches on the profile called <code>staging</code>. In this chapter's project, that profile points the tests at the staging server.</li>
+      <li><code>-Dbrowser=firefox</code> sets the property <code>browser</code> to <code>firefox</code>. The test code reads it and starts Firefox.</li>
+    </ol>
+    <p>Maven also reads <code>settings.xml</code> on every run, so it knows where to download from. The sections below explain each part, starting with the file Maven reads first.</p>
+  </section>
+
+  <section><h2>2. What Maven reads: pom.xml and XML</h2>
+    <p>Every Maven project has a file called <code>pom.xml</code> in its top folder. <b>POM</b> stands for Project Object Model. It describes the project. It holds the project's name, the libraries it needs and the plugins that build it. Maven reads it at the start of every command.</p>
+    <p><b>The file is written in XML.</b> XML is a text format for data. Five small words are enough to read it.</p>
+    <ul>
+      <li>An <b>element</b> is a name in angle brackets with a value inside, such as <code>&lt;browser&gt;chrome&lt;/browser&gt;</code>. <code>&lt;browser&gt;</code> is the opening tag, <code>&lt;/browser&gt;</code> is the closing tag, and <code>chrome</code> is the value.</li>
+      <li>Elements can be <b>nested</b>. An element inside another element belongs to it. <code>&lt;properties&gt;&lt;browser&gt;chrome&lt;/browser&gt;&lt;/properties&gt;</code> means "browser is one of the properties".</li>
+      <li>A <b>comment</b> starts with <code>&lt;!--</code> and ends with <code>--&gt;</code>. Maven ignores it. It is a note for people.</li>
+      <li>An <b>attribute</b> is extra information inside an opening tag, such as <code>name="Smoke"</code> in <code>&lt;suite name="Smoke"&gt;</code>.</li>
+      <li><code>${name}</code> is a <b>placeholder</b>. Maven replaces it with the value of the property called <code>name</code> before it does anything else. This replacement is called <b>interpolation</b>.</li>
+    </ul>
+    <p><b>Coordinates.</b> Three elements name every project and every library. <code>groupId</code> is the owner, usually a reversed company domain, such as <code>com.example.qa</code>. <code>artifactId</code> is the project name, such as <code>shop-ui-tests</code>. <code>version</code> is the release, such as <code>1.0.0</code>. Together they are called the <b>coordinates</b>. A library such as Selenium is found by its coordinates. For Selenium they are <code>org.seleniumhq.selenium</code>, <code>selenium-java</code> and <code>4.52.0</code>. A downloadable file with coordinates is called an <b>artifact</b>. Most artifacts are <b>jar</b> files. A jar is one zip file that holds compiled <code>.class</code> files, so a whole library travels as one file.</p>
+    <p><b>The Super POM.</b> Your <code>pom.xml</code> is short because Maven fills in the rest. Maven has a built-in file of defaults called the <b>Super POM</b>. It says, for example, that test code lives in <code>src/test/java</code>, that build output goes to <code>target</code>, and that libraries come from <b>Maven Central</b>, the public download site at <code>https://repo.maven.apache.org/maven2</code>. Every project silently inherits these defaults.</p>
+    <p><b>The effective POM.</b> The full set of settings that Maven really uses is your <code>pom.xml</code>, plus the Super POM, plus any parent POM, plus the active profiles, with every <code>${...}</code> replaced. A <b>parent POM</b> is another <code>pom.xml</code> that this one inherits settings from. It is named in a <code>&lt;parent&gt;</code> element. Companies use one parent POM to give all their projects the same plugin versions. This chapter's project has no parent. The combined result is called the <b>effective POM</b>. When a setting does not do what you expect, the effective POM shows the truth. Section 15 shows two ways to print it.</p>
+  </section>
+
+  <section><h2>3. The lifecycle and its phases</h2>
+    <p><b>What a phase is.</b> A phase is a named step of the build, such as <code>compile</code> or <code>test</code>. A phase does no work by itself. It is a slot. Plugins attach their work to it.</p>
+    <p><b>What the lifecycle is.</b> The lifecycle is the fixed order of the phases. Maven has three lifecycles.</p>
+    <ul>
+      <li>The <b>clean</b> lifecycle deletes the <code>target</code> folder. Its main phase is <code>clean</code>.</li>
+      <li>The <b>default</b> lifecycle builds, tests and ships the project. This chapter is about this one.</li>
+      <li>The <b>site</b> lifecycle builds a documentation website. Test projects rarely use it.</li>
+    </ul>
+    <p><b>The phases a tester meets.</b> The default lifecycle has 23 phases. These are the ones that matter for a test project, in order.</p>
+    <table>
+      <tr><th>Phase</th><th>What happens in a test project</th></tr>
+      <tr><td><code>validate</code></td><td>Maven checks that the POM is complete and correct</td></tr>
+      <tr><td><code>compile</code></td><td>Code in <code>src/main/java</code> is compiled. A framework keeps its page objects and helpers there (Chapter 2.4)</td></tr>
+      <tr><td><code>process-test-resources</code></td><td>Files in <code>src/test/resources</code>, such as suite files, are copied to <code>target/test-classes</code></td></tr>
+      <tr><td><code>test-compile</code></td><td>Code in <code>src/test/java</code> is compiled</td></tr>
+      <tr><td><code>test</code></td><td>Surefire runs the tests</td></tr>
+      <tr><td><code>package</code></td><td>The compiled main code is packed into a jar file (Section 2)</td></tr>
+      <tr><td><code>pre-integration-test</code></td><td>Optional set-up, such as starting a server or a Selenium Grid</td></tr>
+      <tr><td><code>integration-test</code></td><td>Failsafe runs the browser tests</td></tr>
+      <tr><td><code>post-integration-test</code></td><td>Optional clean-up, such as stopping that server</td></tr>
+      <tr><td><code>verify</code></td><td>Failsafe checks the results and fails the build if a test failed</td></tr>
+      <tr><td><code>install</code></td><td>The jar is copied into your local repository (Section 9), so other projects on your machine can use it</td></tr>
+      <tr><td><code>deploy</code></td><td>The jar is uploaded to a shared company repository</td></tr>
+    </table>
+    <p><b>A phase runs every phase before it.</b> This is the key rule of the lifecycle. When you type <code>mvn test</code>, Maven runs <code>validate</code>, <code>compile</code>, <code>test-compile</code> and every other phase up to <code>test</code>. When you type <code>mvn verify</code>, it runs all of those, then <code>package</code>, the three integration phases and <code>verify</code>. You never need to type <code>mvn compile test</code>. <code>mvn test</code> already compiles.</p>
+    <p><b>Combining lifecycles.</b> <code>mvn clean verify</code> runs the clean lifecycle first, then the default lifecycle up to <code>verify</code>. Starting from an empty <code>target</code> folder means no old class files or old reports survive from a previous run. CI servers almost always use <code>clean</code>. Clean also deletes the old reports, so copy any report you still need before you run it again.</p>
+    <p><b>Which command for which job.</b></p>
+    <ul>
+      <li><code>mvn test</code> runs only the Surefire tests. Use it while you write code.</li>
+      <li><code>mvn verify</code> runs Surefire and Failsafe tests and reports failures correctly. Use it in CI.</li>
+      <li><code>mvn install</code> is needed only when another project on your machine uses this one as a library. Section 18 explains when a test framework is a library.</li>
+    </ul>
+    <p><b>Do not stop at integration-test.</b> <code>mvn integration-test</code> runs the browser tests, but it skips <code>post-integration-test</code> and <code>verify</code>. The clean-up does not run, and a failing browser test does not fail the build. Always use <code>verify</code> or a later phase. Section 5 explains why Failsafe is built this way.</p>
+  </section>
+
+  <section><h2>4. Plugins, goals and executions</h2>
+    <p><b>Maven itself does almost nothing.</b> All real work is done by plugins. The compiler plugin compiles. Surefire runs tests. The jar plugin builds jars. Maven downloads each plugin the first time it is needed and keeps it in the local repository.</p>
+    <p><b>A goal is one task of a plugin.</b> One plugin can have several goals. The compiler plugin has <code>compile</code> and <code>testCompile</code>. Failsafe has <code>integration-test</code> and <code>verify</code>. A goal is written as <code>plugin:goal</code>, such as <code>surefire:test</code>.</p>
+    <p><b>Binding attaches a goal to a phase.</b> When Maven reaches a phase, it runs every goal bound to that phase. Which goals Maven binds depends on the project's <b>packaging</b>. The <code>&lt;packaging&gt;</code> element in the POM tells Maven what the build produces. The default is <code>jar</code>, so most POMs leave the element out. This chapter's POM leaves it out too. For packaging <code>jar</code>, Maven binds these goals by default.</p>
+    <table>
+      <tr><th>Phase</th><th>Goal bound by default</th></tr>
+      <tr><td><code>process-resources</code></td><td><code>resources:resources</code></td></tr>
+      <tr><td><code>compile</code></td><td><code>compiler:compile</code></td></tr>
+      <tr><td><code>process-test-resources</code></td><td><code>resources:testResources</code></td></tr>
+      <tr><td><code>test-compile</code></td><td><code>compiler:testCompile</code></td></tr>
+      <tr><td><code>test</code></td><td><code>surefire:test</code></td></tr>
+      <tr><td><code>package</code></td><td><code>jar:jar</code></td></tr>
+      <tr><td><code>install</code></td><td><code>install:install</code></td></tr>
+      <tr><td><code>deploy</code></td><td><code>deploy:deploy</code></td></tr>
+    </table>
+    <p>Notice what is missing. Nothing is bound to <code>integration-test</code> or <code>verify</code>. Failsafe does nothing until you bind its goals yourself. That is the most common reason a team's <code>*IT</code> tests never run.</p>
+    <p><b>An execution is one binding that you write.</b> Inside a plugin, the <code>&lt;executions&gt;</code> element lists the goals to bind.</p>
+<pre><code class="xml">&lt;executions&gt;
+  &lt;execution&gt;
+    &lt;goals&gt;
+      &lt;goal&gt;integration-test&lt;/goal&gt;
+      &lt;goal&gt;verify&lt;/goal&gt;
+    &lt;/goals&gt;
+  &lt;/execution&gt;
+&lt;/executions&gt;</code></pre>
+    <p>You do not have to name the phase here. Each Failsafe goal declares its own default phase. <code>integration-test</code> goes to the phase of the same name, and <code>verify</code> goes to the <code>verify</code> phase. You can add <code>&lt;phase&gt;</code> to move a goal, and the phase name <code>none</code> switches it off. The program in Section 10 uses <code>none</code> to switch off the jar step.</p>
+    <p><b>Configuration sets the plugin's options.</b> The <code>&lt;configuration&gt;</code> element holds the plugin's settings. Each child element is one setting, such as <code>&lt;suiteXmlFiles&gt;</code>. Configuration placed directly under <code>&lt;plugin&gt;</code> applies to all of that plugin's executions. Configuration placed inside one <code>&lt;execution&gt;</code> applies only to that execution.</p>
+    <p><b>Running a goal directly.</b> You can type a goal instead of a phase, such as <code>mvn surefire:test</code>. Maven then runs only that goal and no phases before it. Nothing is compiled first, so it runs whatever old classes are in <code>target</code>. Use phases for normal work.</p>
+    <p><b>How to read Maven's log.</b> Each goal prints one header line when it starts. The header <code>--- surefire:3.5.2:test (default-test) @ shop-ui-tests ---</code> has four parts.</p>
+    <ul>
+      <li><code>surefire</code> is the plugin.</li>
+      <li><code>3.5.2</code> is the plugin version.</li>
+      <li><code>test</code> is the goal.</li>
+      <li><code>(default-test)</code> is the execution id. Ids that start with <code>default-</code> come from Maven's built-in bindings. <code>shop-ui-tests</code> is the project.</li>
+    </ul>
+    <p><b>Always pin plugin versions.</b> A plugin can get its version in two ways when you do not write one.</p>
+    <ul>
+      <li>You declare a plugin in the POM but leave out <code>&lt;version&gt;</code>. Maven 3 picks a version itself and prints a warning.</li>
+      <li>You never declare the plugin at all, as with the compiler plugin in this chapter's project. Maven takes the version from its own built-in list and prints no warning.</li>
+    </ul>
+    <p>In both cases the version comes from the Maven install, not from your project. A laptop and a CI server with different Maven versions then run different plugin versions, and the same test can behave differently. Declare the plugins that run your tests, Surefire and Failsafe, with a fixed <code>&lt;version&gt;</code>, as this chapter's project does. Section 15.2 shows the Maven Wrapper, which also fixes the Maven version itself.</p>
+  </section>
+
+  <section><h2>5. Surefire and Failsafe</h2>
+    <p>Both plugins come from the same Apache project and share most of their code and settings. They differ in when they run and in how they fail.</p>
+    <h3>5.1 Surefire</h3>
+    <p>Surefire's <code>test</code> goal runs in the <code>test</code> phase. It is bound by default, so every project has it, even without a line in the POM.</p>
+    <p><b>Which classes it runs.</b> Without a suite file, Surefire scans the compiled test classes and runs those whose names match these patterns. <code>**</code> means "in any folder".</p>
+    <ul>
+      <li><code>**/Test*.java</code>, for example <code>TestLogin</code></li>
+      <li><code>**/*Test.java</code>, for example <code>LoginTest</code></li>
+      <li><code>**/*Tests.java</code>, for example <code>LoginTests</code></li>
+      <li><code>**/*TestCase.java</code>, for example <code>LoginTestCase</code></li>
+    </ul>
+    <p>A class called <code>LoginChecks</code> matches none of these, so Surefire silently skips it.</p>
+    <p><b>Which test library it uses.</b> Surefire looks at the project's libraries. When it finds TestNG, it uses its TestNG <b>provider</b>, the part of Surefire that knows how to start TestNG. The log says <code>Using auto detected provider org.apache.maven.surefire.testng.TestNGProvider</code>.</p>
+    <p><b>It runs tests in a separate Java process.</b> By default Surefire starts a new Java program just for the tests. This is called a <b>forked JVM</b>. A JVM (Java Virtual Machine) is the program that runs Java code, and "forked" means "started as a separate process". Maven itself keeps running in its own JVM. This detail matters for properties, as Section 7 explains.</p>
+    <p><b>How to read its count line.</b> At the end, Surefire prints a line such as <code>Tests run: 3, Failures: 0, Errors: 0, Skipped: 0</code>.</p>
+    <ul>
+      <li><b>Tests run</b> counts the test methods that were started.</li>
+      <li><b>Failures</b> counts tests whose check failed, such as an <code>Assert.assertEquals</code> that did not match.</li>
+      <li><b>Errors</b> counts tests that crashed with an exception the test did not expect. With TestNG, Surefire usually reports both kinds as Failures. Run 9 in Section 10 shows an exception counted as a failure.</li>
+      <li><b>Skipped</b> counts tests that did not run, for example because the <code>@BeforeClass</code> method they depend on failed.</li>
+    </ul>
+    <p><b>How it fails.</b> Surefire runs all its tests. If any of them failed, it then stops the build with the message <code>There are test failures.</code> Later phases do not run.</p>
+    <p><b>Where the reports go.</b> Surefire writes its reports to <code>target/surefire-reports</code>. Two kinds of files matter.</p>
+    <ul>
+      <li><code>TEST-&lt;name&gt;.xml</code> files, one per test class. When a suite file is used, there is one file for the whole suite, <code>TEST-TestSuite.xml</code>. They are in <b>JUnit XML</b> format, a standard XML layout for test results that every CI tool can read. CI report steps read <code>**/surefire-reports/*.xml</code> and <code>**/failsafe-reports/*.xml</code>, count the tests from these files and draw the results page. This is also how a CI step can fail a run that executed zero tests.</li>
+      <li>TestNG's own reports, such as <code>testng-results.xml</code>, <code>emailable-report.html</code> and, after a failure, <code>testng-failed.xml</code>. Section 16.6 uses the last one.</li>
+    </ul>
+    <p>Each <code>TEST-*.xml</code> file also has a <code>&lt;properties&gt;</code> block. It lists the Java system properties of the test run, including every value passed with <code>-D</code> or <code>systemPropertyVariables</code>. Section 13 explains why that matters for passwords.</p>
+    <h3>5.2 Failsafe</h3>
+    <p>Failsafe is meant for <b>integration tests</b>. These are tests that need something outside the code, such as a running website, a database or a browser. Selenium tests are integration tests.</p>
+    <p><b>Which classes it runs.</b> Failsafe uses different name patterns.</p>
+    <ul>
+      <li><code>**/IT*.java</code>, for example <code>ITHomePage</code></li>
+      <li><code>**/*IT.java</code>, for example <code>HomePageIT</code></li>
+      <li><code>**/*ITCase.java</code>, for example <code>HomePageITCase</code></li>
+    </ul>
+    <p>The two pattern sets rarely overlap, but they can. A class named <code>ITLoginTest</code> starts with <code>IT</code> and ends with <code>Test</code>, so both plugins run it. A Surefire suite file that lists an <code>*IT</code> class also makes Surefire run it. Pick one naming rule and keep to it.</p>
+    <p><b>Why it has two goals.</b> Browser tests often need set-up and clean-up around them. For example, a team starts the application in <code>pre-integration-test</code> and stops it in <code>post-integration-test</code>. If the tests stopped the build at once, the clean-up would never run, and the application would keep running on the CI machine. So Failsafe splits the work.</p>
+    <ol>
+      <li>The <code>integration-test</code> goal runs the tests and writes the results to <code>target/failsafe-reports</code>. It never stops the build, even when tests fail.</li>
+      <li>Maven continues to <code>post-integration-test</code>, so the clean-up runs.</li>
+      <li>The <code>verify</code> goal reads the saved results. If any test failed, it stops the build with <code>There are test failures.</code>.</li>
+    </ol>
+    <p>That is where the name comes from. The build fails safely, after the clean-up.</p>
+    <p><b>It needs a jar or the classes folder.</b> Failsafe runs after <code>package</code>. It tests the packed jar when there is one, and the <code>target/classes</code> folder when there is not.</p>
+    <h3>5.3 How a team uses both</h3>
+    <ul>
+      <li>Fast checks with no browser, such as utility classes, data builders and API helpers, are named <code>*Test</code>. Surefire runs them first, in seconds.</li>
+      <li>Browser tests are named <code>*IT</code>. Failsafe runs them after the fast checks pass.</li>
+    </ul>
+    <p>A broken helper then fails the build in seconds, before any browser starts. Many Selenium teams skip this split and run everything with Surefire through a TestNG suite file. That works too. Section 12 compares the two plugins row by row.</p>
+  </section>
+
+  <section><h2>6. suiteXmlFiles: running a TestNG suite file</h2>
+    <p><b>What a TestNG suite file is.</b> TestNG can read an XML file that lists which classes to run, with which settings. It is usually called <code>testng.xml</code>, and teams often keep several, such as <code>testng-smoke.xml</code> and <code>testng-regression.xml</code>. Chapter 2.6 covers the file itself.</p>
+    <p><b>What suiteXmlFiles does.</b> It is a Surefire setting that names one or more suite files.</p>
+<pre><code class="xml">&lt;suiteXmlFiles&gt;
+  &lt;suiteXmlFile&gt;src/test/resources/testng-smoke.xml&lt;/suiteXmlFile&gt;
+&lt;/suiteXmlFiles&gt;</code></pre>
+    <p>When it is set, Surefire stops scanning for <code>*Test</code> classes. It hands the suite file to TestNG, and TestNG runs exactly what the file lists. The path is relative to the project folder.</p>
+    <p><b>What changes in the log.</b> Surefire prints <code>Running TestSuite</code> instead of one <code>Running</code> line per class. TestNG runs the whole suite as one unit, so the counts appear once for the suite.</p>
+    <p><b>Choosing the suite from the command line.</b> If you put a property inside the path, the command line can choose the file.</p>
+<pre><code class="xml">&lt;suiteXmlFile&gt;src/test/resources/${suite}&lt;/suiteXmlFile&gt;</code></pre>
+    <p>Now <code>mvn test -Dsuite=testng-regression.xml</code> runs the regression suite. The program in Section 10 does the same through a profile.</p>
+    <p><b>Three facts about suiteXmlFiles.</b> Section 10 proves the first one. The second was checked on a copy of the project in which one test method was given a group, because the project itself has no groups. A TestNG <b>group</b> is a label on a test method, such as <code>@Test(groups = "smoke")</code>. Section 14.4 shows groups in detail.</p>
+    <ul>
+      <li><b>-Dtest replaces the suite file.</b> When you pass <code>-Dtest=SomeClass</code>, Surefire ignores <code>suiteXmlFiles</code> and runs only that class.</li>
+      <li><b>-Dgroups still applies on top of the suite file.</b> With Surefire 3.5.2, <code>-Dgroups=smoke</code> keeps only tests in the <code>smoke</code> group, even from a suite file. In the copy, the smoke suite has three tests, one of them in the group, and the run printed <code>Tests run: 1</code>.</li>
+      <li><b>Failsafe has its own setting.</b> Surefire's <code>suiteXmlFiles</code> does not affect Failsafe. If you want Failsafe to run a suite file, give Failsafe its own <code>suiteXmlFiles</code>.</li>
+    </ul>
+  </section>
+
+  <section><h2>7. Properties: how a value reaches the test</h2>
+    <p>"Property" means three different things in a Maven test project. Most confusion about <code>-Dbrowser</code> comes from mixing them up.</p>
+    <ol>
+      <li><b>POM properties</b> are the elements inside <code>&lt;properties&gt;</code> in <code>pom.xml</code>. They exist only inside Maven, as values for <code>${...}</code>.</li>
+      <li><b>User properties</b> are the values you type after <code>-D</code> on the command line, such as <code>-Dbrowser=edge</code>. "D" stands for "define".</li>
+      <li><b>Java system properties</b> are values inside a running Java program. Your test reads one with <code>System.getProperty("browser")</code>. It returns the value as a <code>String</code>, or <code>null</code> when the property was never set.</li>
+    </ol>
+    <h3>7.1 Which value wins inside the POM</h3>
+    <p>When Maven replaces <code>${browser}</code>, it looks for the value in this order and takes the first one it finds.</p>
+    <ol>
+      <li>A user property from the command line, such as <code>-Dbrowser=edge</code>.</li>
+      <li>A property from an active profile in <code>settings.xml</code> (Section 9).</li>
+      <li>A property from an active profile in <code>pom.xml</code>.</li>
+      <li>The value in the main <code>&lt;properties&gt;</code> block.</li>
+    </ol>
+    <p>So the main block holds defaults, profiles replace them for one environment, and the command line replaces everything for one run. This order was checked on a copy of this chapter's project. With <code>-Pstaging</code> and a <code>settings.xml</code> profile that set <code>env</code>, the test saw the settings value. Adding <code>-Denv=from-cli</code> beat both.</p>
+    <p><b>Two POM profiles that set the same property.</b> The profile written later in <code>pom.xml</code> wins. The order you type after <code>-P</code> does not matter. In the same copy, two profiles <code>pa</code> and <code>pb</code>, with <code>pb</code> written second, both set <code>env</code>. <code>-Ppb,pa</code> gave <code>env=from-pb</code>.</p>
+    <p><b>An empty -D value still wins.</b> <code>-Dbrowser=</code> with nothing after the equals sign sets <code>browser</code> to an empty string. That empty string beats the default <code>chrome</code>. On this project the test printed <code>browser=</code> and failed with <code>Unsupported browser: </code>. Section 16.9 shows how this happens in CI.</p>
+    <p><b>Built-in properties.</b> Some <code>${...}</code> names exist without being defined.</p>
+    <ul>
+      <li><code>${project.version}</code>, <code>${project.basedir}</code> and <code>${project.build.directory}</code> come from the POM itself. <code>basedir</code> is the project folder, and <code>build.directory</code> is <code>target</code>.</li>
+      <li><code>${env.CI}</code> is the operating system's environment variable <code>CI</code>. An <b>environment variable</b> is a named value that the operating system gives every program it starts. CI servers set many of them.</li>
+      <li><code>${user.home}</code> and other Java system properties of the Maven JVM.</li>
+      <li><code>${settings.localRepository}</code> comes from <code>settings.xml</code>.</li>
+    </ul>
+    <h3>7.2 Why a POM property does not reach the test by itself</h3>
+    <p>Recall that Surefire runs the tests in a forked JVM, a separate Java program. A POM property lives only in Maven's JVM. The forked JVM never sees it. So a property that is only in <code>&lt;properties&gt;</code> gives <code>null</code> in the test. Section 10 proves this with a property called <code>team</code>.</p>
+    <p><b>systemPropertyVariables builds the bridge.</b> This Surefire and Failsafe setting lists Java system properties to set in the forked JVM.</p>
+<pre><code class="xml">&lt;systemPropertyVariables&gt;
+  &lt;browser&gt;${browser}&lt;/browser&gt;
+&lt;/systemPropertyVariables&gt;</code></pre>
+    <p>Read it in two parts. The element name <code>browser</code> is the name of the Java system property. The value <code>${browser}</code> is the Maven property, replaced before the tests start. A value travels in four steps.</p>
+    <ol>
+      <li>The command line, a profile or <code>&lt;properties&gt;</code> gives the Maven property <code>browser</code> a value.</li>
+      <li>Maven puts that value into <code>systemPropertyVariables</code>.</li>
+      <li>Surefire starts the forked JVM with the Java system property <code>browser</code> set to it.</li>
+      <li>The test calls <code>System.getProperty("browser")</code> and gets it.</li>
+    </ol>
+    <p><b>User properties are copied too.</b> Surefire also copies every <code>-D</code> user property into the forked JVM. So <code>-Dteam=payments</code> reaches the test even without a line in <code>systemPropertyVariables</code>. When both set the same name, Surefire prints <code>System property [browser] overwritten by user properties from Maven session</code> and the command-line value wins. Section 10 shows both facts.</p>
+    <p><b>So why write systemPropertyVariables at all?</b> Because without it, the default values and the profile values never reach the test. Only values typed on the command line would. With it, the test always gets a value, and the command line can still change it.</p>
+    <p><b>An undefined property arrives empty.</b> If <code>${baseUrl}</code> has no value anywhere, Surefire 3.5.2 sets the system property to an empty string. The test does not see <code>null</code>, and it does not see the text <code>${baseUrl}</code>. Give every property a default in <code>&lt;properties&gt;</code>, and let the test check for empty values.</p>
+    <p><b>Running the test from the IDE.</b> When you run a test class from IntelliJ or Eclipse, Maven is not involved. No profile, no <code>&lt;properties&gt;</code> default and no <code>systemPropertyVariables</code> apply. To set the value there, open <i>Run &gt; Edit Configurations</i> in IntelliJ and type <code>-Dbrowser=firefox</code> in the <i>VM options</i> box. In Eclipse the box is <i>VM arguments</i> on the <i>Arguments</i> tab. This sets the Java system property directly in the JVM that runs the test. That is why test code should always have a default, as <code>HomePageIT</code> does with <code>System.getProperty("browser", "chrome")</code>.</p>
+    <p><b>argLine is a second bridge.</b> The Surefire setting <code>argLine</code> holds extra options for the forked JVM's command line, such as <code>&lt;argLine&gt;-Xmx1g&lt;/argLine&gt;</code>, which gives the tests 1 GB of memory. It can also hold <code>-Dname=value</code> pairs, but <code>systemPropertyVariables</code> is easier to read, so use <code>argLine</code> only for memory and JVM options.</p>
+  </section>
+
+  <section><h2>8. Profiles</h2>
+    <p><b>What a profile is.</b> A profile is a named block in the POM that changes the build only when it is active. It can change properties, dependencies, plugins and their configuration. A test project uses profiles mostly for environments (<code>qa</code>, <code>staging</code>), suites (<code>smoke</code>, <code>regression</code>) and places (<code>local</code>, <code>ci</code>, <code>grid</code>).</p>
+<pre><code class="xml">&lt;profiles&gt;
+  &lt;profile&gt;
+    &lt;id&gt;staging&lt;/id&gt;
+    &lt;properties&gt;
+      &lt;env&gt;staging&lt;/env&gt;
+      &lt;baseUrl&gt;https://staging.shop.example&lt;/baseUrl&gt;
+    &lt;/properties&gt;
+  &lt;/profile&gt;
+&lt;/profiles&gt;</code></pre>
+    <p><code>&lt;id&gt;</code> is the profile's name. The <code>&lt;properties&gt;</code> inside it replace the main ones while the profile is active.</p>
+    <h3>8.1 The ways to activate a profile</h3>
+    <ol>
+      <li>By name on the command line, with <code>-P</code></li>
+      <li>By default, with <code>activeByDefault</code></li>
+      <li>By a property or an environment variable</li>
+      <li>By the Java version, the operating system, or a file that exists</li>
+      <li>From <code>settings.xml</code>, with <code>activeProfiles</code></li>
+    </ol>
+    <p><b>1. By name.</b> <code>mvn test -Pstaging</code> activates <code>staging</code>. <code>-Pstaging,regression</code> activates two. <code>-P !staging</code> or <code>-P -staging</code> deactivates one that would otherwise be active. In bash, <code>!</code> has a special meaning, so put it in quotes, <code>-P '!staging'</code>, or use the minus form. If you misspell the name, Maven only prints <code>The requested profile "stagin" could not be activated because it does not exist.</code> as a warning, and the build goes on without the profile.</p>
+    <p><b>2. By default.</b></p>
+<pre><code class="xml">&lt;activation&gt;
+  &lt;activeByDefault&gt;true&lt;/activeByDefault&gt;
+&lt;/activation&gt;</code></pre>
+    <p>The profile is active when no other profile of the same POM is active. That condition is a trap. The moment you type <code>-Pregression</code>, the default profile switches off. If the default profile held <code>baseUrl</code>, the regression run has no <code>baseUrl</code>. Put defaults in the main <code>&lt;properties&gt;</code> block instead, as this chapter's project does.</p>
+    <p><b>3. By a property or an environment variable.</b></p>
+<pre><code class="xml">&lt;activation&gt;
+  &lt;property&gt;
+    &lt;name&gt;env.CI&lt;/name&gt;
+  &lt;/property&gt;
+&lt;/activation&gt;</code></pre>
+    <p>With only a <code>&lt;name&gt;</code>, the profile is active when the property exists, whatever its value. The <code>env.</code> prefix means "the environment variable". GitHub Actions and GitLab CI set <code>CI=true</code> in every job, so this profile switches on by itself there. Jenkins does not set <code>CI</code> by default. Add it in the Jenkins job, or activate the profile on <code>env.JENKINS_URL</code>, which Jenkins sets. Two variations are common.</p>
+    <ul>
+      <li>Add <code>&lt;value&gt;true&lt;/value&gt;</code> under <code>&lt;name&gt;env.CI&lt;/name&gt;</code>. The profile is then active only when <code>CI</code> has exactly the value <code>true</code>.</li>
+      <li>Write <code>&lt;name&gt;!env.CI&lt;/name&gt;</code>. The <code>!</code> means "not", so the profile is active only when the variable <code>CI</code> does not exist. Teams use this for a <code>local</code> profile, for example one that shows the browser window on a laptop. Note the <code>env.</code> prefix. <code>!CI</code> without it would test a Java property called <code>CI</code>, not the environment variable.</li>
+    </ul>
+    <p>Property activation only sees <code>-D</code> user properties, Java system properties and environment variables. It does not see POM properties, because profiles are chosen before the POM properties are read.</p>
+    <p><b>4. By the Java version, the operating system or a file.</b> <code>&lt;jdk&gt;17&lt;/jdk&gt;</code> activates on Java 17. <code>&lt;os&gt;&lt;family&gt;windows&lt;/family&gt;&lt;/os&gt;</code> activates on Windows. <code>&lt;file&gt;&lt;exists&gt;${basedir}/local.properties&lt;/exists&gt;&lt;/file&gt;</code> activates when that file exists. Testers use the file form for "use my local settings when I have created that file".</p>
+    <p><b>5. From settings.xml.</b> Section 9 shows <code>&lt;activeProfiles&gt;</code>. It activates a profile on every build on that machine.</p>
+    <h3>8.2 Which profiles are active</h3>
+    <p><code>mvn help:active-profiles</code> lists the active profiles and where each one is defined. It uses the help plugin, so the plugin must be downloaded once (Section 15).</p>
+  </section>
+
+  <section><h2>9. settings.xml, the local repository, mirrors and offline mode</h2>
+    <h3>9.1 The local repository</h3>
+    <p>Every artifact Maven downloads is stored on your disk in the <b>local repository</b>. By default it is the folder <code>~/.m2/repository</code>. <code>~</code> means your home folder. The path inside it follows the coordinates. Selenium 4.52.0 is stored in <code>~/.m2/repository/org/seleniumhq/selenium/selenium-java/4.52.0/</code>.</p>
+    <p>Maven looks there first. It downloads only what is missing. That is why the first build on a new machine is slow and the second one is fast. CI systems save this folder between runs, which is called <b>caching</b>, for the same reason. You can point Maven at another folder with <code>-Dmaven.repo.local=/path/to/repo</code>.</p>
+    <h3>9.2 What settings.xml is</h3>
+    <p><code>settings.xml</code> holds settings that belong to a machine or a person, not to the project. Maven reads two copies and merges them.</p>
+    <ul>
+      <li>The <b>user settings</b> are in <code>~/.m2/settings.xml</code>. They win when both files set the same thing.</li>
+      <li>The <b>global settings</b> are in the <code>conf</code> folder of the Maven install, <code>${maven.home}/conf/settings.xml</code>. <code>maven.home</code> is the folder where Maven is installed. Maven sets this property itself. The global settings apply to every user of that install.</li>
+    </ul>
+    <p><code>-s path/to/settings.xml</code> uses another user settings file for one run. <code>-gs</code> does the same for the global file. CI pipelines often keep a <code>ci-settings.xml</code> and pass it with <code>-s</code>.</p>
+    <p><b>Why it is a separate file.</b> <code>pom.xml</code> is committed to Git and is the same for everyone. <code>settings.xml</code> holds passwords and company network details. Those must not be in Git, and they differ between a laptop and a CI server.</p>
+    <h3>9.3 What goes in settings.xml</h3>
+<pre><code class="xml">&lt;settings&gt;
+  &lt;!-- Where downloads are stored. Leave it out to use ~/.m2/repository. --&gt;
+  &lt;localRepository&gt;/data/maven-repo&lt;/localRepository&gt;
+
+  &lt;!-- true = never use the network, same as -o on every run. --&gt;
+  &lt;offline&gt;false&lt;/offline&gt;
+
+  &lt;!-- Send every download to the company repository instead of Maven Central. --&gt;
+  &lt;mirrors&gt;
+    &lt;mirror&gt;
+      &lt;id&gt;company-repo&lt;/id&gt;
+      &lt;mirrorOf&gt;*&lt;/mirrorOf&gt;
+      &lt;url&gt;https://repo.company.example/maven-public/&lt;/url&gt;
+    &lt;/mirror&gt;
+  &lt;/mirrors&gt;
+
+  &lt;!-- The login for the server whose id is company-repo. --&gt;
+  &lt;servers&gt;
+    &lt;server&gt;
+      &lt;id&gt;company-repo&lt;/id&gt;
+      &lt;username&gt;${env.REPO_USER}&lt;/username&gt;
+      &lt;password&gt;${env.REPO_PASSWORD}&lt;/password&gt;
+    &lt;/server&gt;
+  &lt;/servers&gt;
+
+  &lt;!-- Needed only when the network allows web access through a proxy. --&gt;
+  &lt;proxies&gt;
+    &lt;proxy&gt;
+      &lt;id&gt;office&lt;/id&gt;
+      &lt;active&gt;true&lt;/active&gt;
+      &lt;protocol&gt;https&lt;/protocol&gt;
+      &lt;host&gt;proxy.company.example&lt;/host&gt;
+      &lt;port&gt;8080&lt;/port&gt;
+      &lt;nonProxyHosts&gt;localhost|*.company.example&lt;/nonProxyHosts&gt;
+    &lt;/proxy&gt;
+  &lt;/proxies&gt;
+
+  &lt;!-- A machine-wide value, here the address of this office's Selenium Grid. --&gt;
+  &lt;profiles&gt;
+    &lt;profile&gt;
+      &lt;id&gt;office-grid&lt;/id&gt;
+      &lt;properties&gt;
+        &lt;gridUrl&gt;http://grid.company.example:4444&lt;/gridUrl&gt;
+      &lt;/properties&gt;
+    &lt;/profile&gt;
+  &lt;/profiles&gt;
+  &lt;activeProfiles&gt;
+    &lt;activeProfile&gt;office-grid&lt;/activeProfile&gt;
+  &lt;/activeProfiles&gt;
+&lt;/settings&gt;</code></pre>
+    <p>Each block has one job.</p>
+    <ul>
+      <li><b>localRepository</b> moves the local repository, for example to a bigger disk.</li>
+      <li><b>offline</b> set to <code>true</code> makes every run offline (Section 9.5).</li>
+      <li><b>mirrors</b> redirect downloads (Section 9.4).</li>
+      <li><b>servers</b> hold logins. The <code>&lt;id&gt;</code> must be exactly the id of the mirror or repository that needs the login. Section 9.4 explains where these ids come from. <code>${env.REPO_PASSWORD}</code> reads the password from an environment variable, so the file itself holds no secret. CI systems keep such secrets in their own secret store and expose them as environment variables.</li>
+      <li><b>proxies</b> are for office networks with a proxy server. A <b>proxy server</b> is a company machine that forwards web traffic to the internet. On such a network, programs cannot reach the internet directly, so every download must go through the proxy. <code>&lt;host&gt;</code> and <code>&lt;port&gt;</code> give the proxy's address. A <b>host</b> is a machine name, such as <code>localhost</code> or <code>repo.company.example</code>. <code>nonProxyHosts</code> lists hosts that Maven reaches directly, without the proxy, separated by <code>|</code>. <code>*.company.example</code> means every host whose name ends in <code>.company.example</code>.</li>
+      <li><b>profiles</b> in settings.xml can hold only properties and repository lists, not plugins. <b>activeProfiles</b> switches them on for every build. Here every project on this machine gets <code>${gridUrl}</code>.</li>
+    </ul>
+    <h3>9.4 Mirrors</h3>
+    <p>A <b>repository</b> is a server that stores artifacts. Maven Central is the default one. A <b>mirror</b> tells Maven "whenever you would download from that repository, download from this address instead". Companies run their own repository server, often Nexus or Artifactory. It keeps a copy of everything downloaded from Central, adds the company's own libraries, and works when the internet is slow or blocked.</p>
+    <p><b>Repository ids.</b> Every repository has an id, a short name. Maven Central's id is <code>central</code>. A project can add more repositories in a <code>&lt;repositories&gt;</code> block in <code>pom.xml</code>. Each <code>&lt;repository&gt;</code> there has its own <code>&lt;id&gt;</code>, such as <code>internal-releases</code>. A mirror also has an <code>&lt;id&gt;</code>, such as <code>company-repo</code> above. These ids are what <code>&lt;mirrorOf&gt;</code> and <code>&lt;server&gt;</code> refer to.</p>
+    <p><code>&lt;mirrorOf&gt;</code> says which repositories the mirror replaces.</p>
+    <ul>
+      <li><code>central</code> replaces only Maven Central.</li>
+      <li><code>*</code> replaces every repository.</li>
+      <li><code>external:*</code> replaces every repository except those on your own machine. A repository is on your machine when its address uses <code>localhost</code> or is a <code>file:</code> path to a folder.</li>
+      <li><code>*,!internal-releases</code> replaces every repository except the one with id <code>internal-releases</code>. The <code>!</code> means "except".</li>
+    </ul>
+    <h3>9.5 Offline mode</h3>
+    <p><code>mvn -o test</code>, or <code>--offline</code>, tells Maven not to use the network at all. Every plugin and library must already be in the local repository. Use it on a plane, on a CI agent with no internet, or to prove that a build does not need new downloads.</p>
+    <p>If something is missing, the build fails. The message looks like the one below. This is an adapted example. The real run on this chapter's machine printed the same sentence, but with that machine's own repository name in place of <code>central</code>. The artifact name changes from case to case.</p>
+<pre><code class="bash">Cannot access central (https://repo.maven.apache.org/maven2) in offline mode and the artifact org.apache.maven.shared:file-management:jar:3.1.0 has not been downloaded from it before.</code></pre>
+    <p><b>Why a file you have can still be "missing".</b> Maven 3 remembers which repository each file came from, in a small file called <code>_remote.repositories</code> next to it. If you switch to a mirror with another id, Maven may treat files downloaded through the old id as unknown. The usual fix is to run once online with the new settings.</p>
+    <p><b>Preparing for offline work.</b> Run the full build once online, with every command you plan to use offline. <code>mvn dependency:go-offline</code> downloads most things in one step, but it can miss plugins that are only loaded during a later phase, so the full online build is the safer preparation.</p>
+  </section>
+
+  <section><h2>10. A complete program</h2>
+    <p>The program is a small Maven test project called <code>shop-ui-tests</code>. It shows every idea from Sections 3 to 9 with real Maven runs. Three of its tests need no browser, so they run in a second. One test starts Chrome. The browser test opens a page that it writes to a temporary file, so it needs no website and no internet.</p>
+    <p>These are the project's files.</p>
+<pre><code class="bash">shop-ui-tests/
+  pom.xml
+  src/test/java/demo/BuildInfoTest.java      prints the settings that reach the test (Surefire)
+  src/test/java/demo/CartMathTest.java       two fast checks (Surefire)
+  src/test/java/demo/CheckoutRulesTest.java  one check that only the regression suite runs (Surefire)
+  src/test/java/demo/HomePageIT.java         a Chrome test (Failsafe)
+  src/test/resources/testng-smoke.xml        the default suite
+  src/test/resources/testng-regression.xml   the bigger suite</code></pre>
+    <p>Section 11 explains every block of every file.</p>
+<pre data-file="pom.xml" data-run="maven-deep-dive"><code class="xml">&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!--
+  Block 1: who this project is.
+  groupId + artifactId + version are the project's coordinates (Chapter 2.2).
+--&gt;
+&lt;project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+  &lt;groupId&gt;com.example.qa&lt;/groupId&gt;
+  &lt;artifactId&gt;shop-ui-tests&lt;/artifactId&gt;
+  &lt;version&gt;1.0.0&lt;/version&gt;
+
+  &lt;!--
+    Block 2: properties. Each tag defines a name you can use as ${name}.
+    The values here are the defaults. A profile or -Dname=value on the
+    command line replaces them.
+  --&gt;
+  &lt;properties&gt;
+    &lt;maven.compiler.release&gt;17&lt;/maven.compiler.release&gt;
+    &lt;project.build.sourceEncoding&gt;UTF-8&lt;/project.build.sourceEncoding&gt;
+    &lt;selenium.version&gt;4.52.0&lt;/selenium.version&gt;
+    &lt;testng.version&gt;7.10.2&lt;/testng.version&gt;
+    &lt;surefire.version&gt;3.5.2&lt;/surefire.version&gt;
+
+    &lt;!-- Test settings. They reach the tests through systemPropertyVariables (Blocks 4 and 5). --&gt;
+    &lt;browser&gt;chrome&lt;/browser&gt;
+    &lt;env&gt;qa&lt;/env&gt;
+    &lt;baseUrl&gt;https://qa.shop.example&lt;/baseUrl&gt;
+    &lt;headless&gt;false&lt;/headless&gt;
+    &lt;suite&gt;testng-smoke.xml&lt;/suite&gt;
+
+    &lt;!-- Defined here but NOT passed to the tests. The test will see null. --&gt;
+    &lt;team&gt;checkout&lt;/team&gt;
+
+    &lt;!--
+      Two skip switches. skipTests is Maven's usual switch, false by default.
+      skipUnitTests copies skipTests, so -DskipTests still skips Surefire,
+      and -DskipUnitTests=true skips Surefire alone (Block 4).
+    --&gt;
+    &lt;skipTests&gt;false&lt;/skipTests&gt;
+    &lt;skipUnitTests&gt;${skipTests}&lt;/skipUnitTests&gt;
+  &lt;/properties&gt;
+
+  &lt;!-- Block 3: the libraries the tests need. scope test = only for src/test. --&gt;
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.seleniumhq.selenium&lt;/groupId&gt;
+      &lt;artifactId&gt;selenium-java&lt;/artifactId&gt;
+      &lt;version&gt;${selenium.version}&lt;/version&gt;
+      &lt;scope&gt;test&lt;/scope&gt;
+    &lt;/dependency&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.testng&lt;/groupId&gt;
+      &lt;artifactId&gt;testng&lt;/artifactId&gt;
+      &lt;version&gt;${testng.version}&lt;/version&gt;
+      &lt;scope&gt;test&lt;/scope&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+
+  &lt;build&gt;
+    &lt;plugins&gt;
+      &lt;!--
+        Block 4: Surefire runs the fast tests in the "test" phase.
+        skipTests reads skipUnitTests, so Surefire can be switched off alone.
+        suiteXmlFiles makes Surefire run the TestNG suite file
+        instead of scanning for *Test classes.
+        systemPropertyVariables turns Maven properties into Java system
+        properties inside the JVM that runs the tests.
+      --&gt;
+      &lt;plugin&gt;
+        &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+        &lt;artifactId&gt;maven-surefire-plugin&lt;/artifactId&gt;
+        &lt;version&gt;${surefire.version}&lt;/version&gt;
+        &lt;configuration&gt;
+          &lt;skipTests&gt;${skipUnitTests}&lt;/skipTests&gt;
+          &lt;suiteXmlFiles&gt;
+            &lt;suiteXmlFile&gt;src/test/resources/${suite}&lt;/suiteXmlFile&gt;
+          &lt;/suiteXmlFiles&gt;
+          &lt;systemPropertyVariables&gt;
+            &lt;browser&gt;${browser}&lt;/browser&gt;
+            &lt;env&gt;${env}&lt;/env&gt;
+            &lt;baseUrl&gt;${baseUrl}&lt;/baseUrl&gt;
+            &lt;headless&gt;${headless}&lt;/headless&gt;
+          &lt;/systemPropertyVariables&gt;
+        &lt;/configuration&gt;
+      &lt;/plugin&gt;
+
+      &lt;!--
+        Block 5: Failsafe runs the *IT classes. Its two goals must be bound:
+        integration-test runs the tests and never stops the build,
+        verify (in the verify phase) fails the build if any of them failed.
+      --&gt;
+      &lt;plugin&gt;
+        &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+        &lt;artifactId&gt;maven-failsafe-plugin&lt;/artifactId&gt;
+        &lt;version&gt;${surefire.version}&lt;/version&gt;
+        &lt;configuration&gt;
+          &lt;systemPropertyVariables&gt;
+            &lt;browser&gt;${browser}&lt;/browser&gt;
+            &lt;env&gt;${env}&lt;/env&gt;
+            &lt;baseUrl&gt;${baseUrl}&lt;/baseUrl&gt;
+            &lt;headless&gt;${headless}&lt;/headless&gt;
+          &lt;/systemPropertyVariables&gt;
+        &lt;/configuration&gt;
+        &lt;executions&gt;
+          &lt;execution&gt;
+            &lt;goals&gt;
+              &lt;goal&gt;integration-test&lt;/goal&gt;
+              &lt;goal&gt;verify&lt;/goal&gt;
+            &lt;/goals&gt;
+          &lt;/execution&gt;
+        &lt;/executions&gt;
+      &lt;/plugin&gt;
+
+      &lt;!--
+        Block 6: a UI test project ships no jar. Moving the built-in
+        "default-jar" execution to the phase "none" switches the package
+        step off, so "mvn verify" goes straight from the tests to Failsafe.
+      --&gt;
+      &lt;plugin&gt;
+        &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+        &lt;artifactId&gt;maven-jar-plugin&lt;/artifactId&gt;
+        &lt;version&gt;3.4.1&lt;/version&gt;
+        &lt;executions&gt;
+          &lt;execution&gt;
+            &lt;id&gt;default-jar&lt;/id&gt;
+            &lt;phase&gt;none&lt;/phase&gt;
+          &lt;/execution&gt;
+        &lt;/executions&gt;
+      &lt;/plugin&gt;
+    &lt;/plugins&gt;
+  &lt;/build&gt;
+
+  &lt;!--
+    Block 7: profiles. A profile is a named set of changes. It is off
+    until it is activated with -P&lt;id&gt; or by its &lt;activation&gt; rule.
+  --&gt;
+  &lt;profiles&gt;
+    &lt;!-- mvn test -Pstaging : point the same tests at the staging server --&gt;
+    &lt;profile&gt;
+      &lt;id&gt;staging&lt;/id&gt;
+      &lt;properties&gt;
+        &lt;env&gt;staging&lt;/env&gt;
+        &lt;baseUrl&gt;https://staging.shop.example&lt;/baseUrl&gt;
+      &lt;/properties&gt;
+    &lt;/profile&gt;
+
+    &lt;!-- mvn test -Pregression : run the bigger suite file --&gt;
+    &lt;profile&gt;
+      &lt;id&gt;regression&lt;/id&gt;
+      &lt;properties&gt;
+        &lt;suite&gt;testng-regression.xml&lt;/suite&gt;
+      &lt;/properties&gt;
+    &lt;/profile&gt;
+
+    &lt;!-- Turns on by itself when the environment variable CI exists (CI servers set it). --&gt;
+    &lt;profile&gt;
+      &lt;id&gt;ci&lt;/id&gt;
+      &lt;activation&gt;
+        &lt;property&gt;
+          &lt;name&gt;env.CI&lt;/name&gt;
+        &lt;/property&gt;
+      &lt;/activation&gt;
+      &lt;properties&gt;
+        &lt;headless&gt;true&lt;/headless&gt;
+      &lt;/properties&gt;
+    &lt;/profile&gt;
+  &lt;/profiles&gt;
+&lt;/project&gt;</code></pre>
+<pre data-file="testng-smoke.xml" data-run="maven-deep-dive"><code class="xml">&lt;!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd"&gt;
+&lt;!-- The smoke suite: the few fast checks that run on every change. --&gt;
+&lt;suite name="Smoke"&gt;
+  &lt;test name="Smoke checks"&gt;
+    &lt;classes&gt;
+      &lt;class name="demo.BuildInfoTest"/&gt;
+      &lt;class name="demo.CartMathTest"/&gt;
+    &lt;/classes&gt;
+  &lt;/test&gt;
+&lt;/suite&gt;</code></pre>
+<pre data-file="testng-regression.xml" data-run="maven-deep-dive"><code class="xml">&lt;!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd"&gt;
+&lt;!-- The regression suite: everything in smoke plus the slower checks. --&gt;
+&lt;suite name="Regression"&gt;
+  &lt;test name="Regression checks"&gt;
+    &lt;classes&gt;
+      &lt;class name="demo.BuildInfoTest"/&gt;
+      &lt;class name="demo.CartMathTest"/&gt;
+      &lt;class name="demo.CheckoutRulesTest"/&gt;
+    &lt;/classes&gt;
+  &lt;/test&gt;
+&lt;/suite&gt;</code></pre>
+<pre data-file="BuildInfoTest.java" data-run="maven-deep-dive"><code>package demo;
+
+import org.testng.Assert;
+import org.testng.annotations.Test;
+
+import java.util.List;
+
+/**
+ * Reads the settings that Maven passed in as Java system properties
+ * and prints them, so you can see what each command line changed.
+ */
+public class BuildInfoTest {
+
+    @Test
+    public void settingsArriveFromMaven() {
+        // System.getProperty returns the value, or null when the property was never set.
+        String browser = System.getProperty("browser");
+        String env = System.getProperty("env");
+        String baseUrl = System.getProperty("baseUrl");
+        String headless = System.getProperty("headless");
+        String team = System.getProperty("team");   // in &lt;properties&gt;, but not in systemPropertyVariables
+
+        System.out.println("[BuildInfoTest] browser=" + browser + " env=" + env
+                + " baseUrl=" + baseUrl + " headless=" + headless + " team=" + team);
+
+        // A typo such as -Dbrowser=crome must fail fast, with a clear message.
+        Assert.assertTrue(List.of("chrome", "firefox", "edge").contains(browser),
+                "Unsupported browser: " + browser);
+        Assert.assertTrue(baseUrl.startsWith("https://" + env + "."),
+                "baseUrl does not belong to env " + env + ": " + baseUrl);
+    }
+}</code></pre>
+<pre data-file="CartMathTest.java" data-run="maven-deep-dive"><code>package demo;
+
+import org.testng.Assert;
+import org.testng.annotations.Test;
+
+/**
+ * Two fast checks with no browser. Surefire runs them in the test phase.
+ */
+public class CartMathTest {
+
+    static double total(double... prices) {
+        double sum = 0;
+        for (double p : prices) {
+            sum += p;
+        }
+        return Math.round(sum * 100) / 100.0;   // keep two decimals
+    }
+
+    @Test
+    public void totalAddsAllItems() {
+        Assert.assertEquals(total(29.99, 9.99, 7.99), 47.97);
+    }
+
+    @Test
+    public void tenPercentDiscount() {
+        Assert.assertEquals(Math.round(total(50.00) * 0.9 * 100) / 100.0, 45.00);
+    }
+}</code></pre>
+<pre data-file="CheckoutRulesTest.java" data-run="maven-deep-dive"><code>package demo;
+
+import org.testng.Assert;
+import org.testng.annotations.Test;
+
+/**
+ * Listed only in testng-regression.xml, so it runs only with -Pregression.
+ */
+public class CheckoutRulesTest {
+
+    static boolean freeShipping(double total) {
+        return total &gt;= 50.00;
+    }
+
+    @Test
+    public void freeShippingFromFifty() {
+        Assert.assertTrue(freeShipping(50.00));
+        Assert.assertFalse(freeShipping(49.99));
+    }
+}</code></pre>
+<pre data-file="HomePageIT.java" data-run="maven-deep-dive"><code>package demo;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.edge.EdgeDriver;
+import org.openqa.selenium.edge.EdgeOptions;
+import org.openqa.selenium.firefox.FirefoxDriver;
+import org.openqa.selenium.firefox.FirefoxOptions;
+import org.testng.Assert;
+import org.testng.annotations.AfterClass;
+import org.testng.annotations.BeforeClass;
+import org.testng.annotations.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/**
+ * A browser test. The name ends in IT, so Surefire skips it and
+ * Failsafe runs it in the integration-test phase.
+ */
+public class HomePageIT {
+
+    private WebDriver driver;
+
+    // Picks the browser from -Dbrowser, which Failsafe passed in as a system property.
+    static WebDriver createDriver(String browser, boolean headless) {
+        switch (browser) {
+            case "chrome": {
+                ChromeOptions o = new ChromeOptions();
+                if (headless) o.addArguments("--headless=new");
+                return new ChromeDriver(o);
+            }
+            case "firefox": {
+                FirefoxOptions o = new FirefoxOptions();
+                if (headless) o.addArguments("-headless");
+                return new FirefoxDriver(o);
+            }
+            case "edge": {
+                EdgeOptions o = new EdgeOptions();
+                if (headless) o.addArguments("--headless=new");
+                return new EdgeDriver(o);
+            }
+            default:
+                throw new IllegalArgumentException("Unsupported browser: " + browser);
+        }
+    }
+
+    @BeforeClass
+    public void startBrowser() {
+        String browser = System.getProperty("browser", "chrome");
+        boolean headless = Boolean.parseBoolean(System.getProperty("headless", "false"));
+        System.out.println("[HomePageIT] starting " + browser + " headless=" + headless);
+        driver = createDriver(browser, headless);
+    }
+
+    @Test
+    public void homePageShowsShopName() throws Exception {
+        // A local page, so the test needs no network and no real shop.
+        Path page = Files.createTempFile("home", ".html");
+        Files.writeString(page, "&lt;html&gt;&lt;head&gt;&lt;title&gt;Demo Shop&lt;/title&gt;&lt;/head&gt;"
+                + "&lt;body&gt;&lt;h1 id='shop'&gt;Demo Shop&lt;/h1&gt;&lt;/body&gt;&lt;/html&gt;");
+        driver.get(page.toUri().toString());
+
+        String heading = driver.findElement(By.id("shop")).getText();
+        System.out.println("[HomePageIT] title=" + driver.getTitle() + " heading=" + heading);
+        Assert.assertEquals(heading, "Demo Shop");
+    }
+
+    @AfterClass(alwaysRun = true)
+    public void stopBrowser() {
+        if (driver != null) {
+            driver.quit();
+        }
+    }
+}</code></pre>
+    <p><b>How it was run.</b> The project was run for real with these tools.</p>
+    <ul>
+      <li>Maven 3.9.9 with Surefire and Failsafe 3.5.2.</li>
+      <li>JDK 27. The POM's <code>maven.compiler.release</code> of 17 made the compiler produce Java 17 class files.</li>
+      <li>Chrome 158, headless, with Selenium 4.52.0 and TestNG 7.10.2.</li>
+      <li>A machine with no internet access for Maven. Every command therefore uses <code>-o</code> (offline, Section 9.5).</li>
+    </ul>
+    <p>Every command also had <code>-B</code> (batch mode, which removes colours and progress bars) and a <code>-Dmaven.repo.local</code> path to a prepared local repository. Those two options are left out below to keep the lines short. Block 6 of the POM also keeps this offline setup working, because the jar plugin needs libraries that were not in the prepared repository.</p>
+    <p>A Maven run prints about 40 lines. The block below keeps only the lines that matter for this chapter.</p>
+    <ul>
+      <li>The plugin header lines, which start with <code>---</code>.</li>
+      <li>The lines printed by the tests, which start with <code>[BuildInfoTest]</code> or <code>[HomePageIT]</code>.</li>
+      <li>The test counts and the final result.</li>
+      <li>The first line of each error.</li>
+    </ul>
+    <p>Each run starts with the command after a <code>$</code>, which stands for the terminal prompt. <code>CI=true mvn ...</code> is bash syntax. It sets the environment variable <code>CI</code> for that one command only. On Windows, PowerShell needs <code>$env:CI="true"</code> as a separate command first. In the older cmd window, type <code>set CI=true</code> first.</p>
+    <p>What it prints:</p>
+<pre data-output="maven-deep-dive" data-main="mvn"><code class="bash">$ mvn -o test
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[INFO] Running TestSuite
+[BuildInfoTest] browser=chrome env=qa baseUrl=https://qa.shop.example headless=false team=null
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+$ mvn -o test -Pstaging -Dbrowser=edge -Dteam=payments
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[WARNING] System property [browser] overwritten by user properties from Maven session
+[INFO] Running TestSuite
+[BuildInfoTest] browser=edge env=staging baseUrl=https://staging.shop.example headless=false team=payments
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+$ mvn -o test -Pregression
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[INFO] Running TestSuite
+[BuildInfoTest] browser=chrome env=qa baseUrl=https://qa.shop.example headless=false team=null
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+$ mvn -o test -Dtest=CartMathTest
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[INFO] Running demo.CartMathTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+$ mvn -o test -Dtest=CartMathTest#tenPercentDiscount
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[INFO] Running demo.CartMathTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+$ mvn -o test -Dtest=NoSuchTest
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+$ mvn -o test -Dbrowser=crome
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[WARNING] System property [browser] overwritten by user properties from Maven session
+[INFO] Running TestSuite
+[BuildInfoTest] browser=crome env=qa baseUrl=https://qa.shop.example headless=false team=null
+java.lang.AssertionError: Unsupported browser: crome expected [true] but found [false]
+[ERROR]   BuildInfoTest.settingsArriveFromMaven:27 Unsupported browser: crome expected [true] but found [false]
+[ERROR] Tests run: 3, Failures: 1, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.2:test (default-test) on project shop-ui-tests: There are test failures.
+
+$ CI=true mvn -o verify
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[INFO] Running TestSuite
+[BuildInfoTest] browser=chrome env=qa baseUrl=https://qa.shop.example headless=true team=null
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
+[INFO] --- failsafe:3.5.2:integration-test (default) @ shop-ui-tests ---
+[INFO] Running demo.HomePageIT
+[HomePageIT] starting chrome headless=true
+[HomePageIT] title=Demo Shop heading=Demo Shop
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] --- failsafe:3.5.2:verify (default) @ shop-ui-tests ---
+[INFO] BUILD SUCCESS
+
+$ CI=true mvn -o verify -Dbrowser=opera -Dtest=CartMathTest
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[WARNING] System property [browser] overwritten by user properties from Maven session
+[INFO] Running demo.CartMathTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+[INFO] --- failsafe:3.5.2:integration-test (default) @ shop-ui-tests ---
+[WARNING] System property [browser] overwritten by user properties from Maven session
+[INFO] Running demo.HomePageIT
+[HomePageIT] starting opera headless=true
+java.lang.IllegalArgumentException: Unsupported browser: opera
+[ERROR]   HomePageIT.startBrowser:55-&gt;createDriver:46 IllegalArgument Unsupported browser: opera
+[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 1
+[INFO] --- failsafe:3.5.2:verify (default) @ shop-ui-tests ---
+[INFO] BUILD FAILURE
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-failsafe-plugin:3.5.2:verify (default) on project shop-ui-tests: There are test failures.
+
+$ mvn -o -X test -Pstaging -Dbrowser=edge -Dtest=CartMathTest
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[DEBUG]   (s) suiteXmlFiles = [/tmp/mvn141/shop-ui-tests/src/test/resources/testng-smoke.xml]
+[DEBUG]   (s) systemPropertyVariables = {baseUrl=https://staging.shop.example, browser=edge, env=staging, headless=false}
+[WARNING] System property [browser] overwritten by user properties from Maven session
+[INFO] Running demo.CartMathTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+$ mvn -o verify -DskipTests
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[INFO] Tests are skipped.
+[INFO] --- failsafe:3.5.2:integration-test (default) @ shop-ui-tests ---
+[INFO] Tests are skipped.
+[INFO] --- failsafe:3.5.2:verify (default) @ shop-ui-tests ---
+[INFO] Tests are skipped.
+[INFO] BUILD SUCCESS
+
+$ CI=true mvn -o verify -DskipUnitTests=true -Dit.test=HomePageIT
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[INFO] Tests are skipped.
+[INFO] --- failsafe:3.5.2:integration-test (default) @ shop-ui-tests ---
+[INFO] Running demo.HomePageIT
+[HomePageIT] starting chrome headless=true
+[HomePageIT] title=Demo Shop heading=Demo Shop
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] --- failsafe:3.5.2:verify (default) @ shop-ui-tests ---
+[INFO] BUILD SUCCESS
+
+$ mvn -o test -Dtest=NoSuchTest -DfailIfNoTests=true
+[INFO] --- surefire:3.5.2:test (default-test) @ shop-ui-tests ---
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.2:test (default-test) on project shop-ui-tests: No tests were executed!  (Set -DfailIfNoTests=false to ignore this error.) -&gt; [Help 1]</code></pre>
+  </section>
+
+  <section><h2>11. Code details explained</h2>
+    <h3>The syntax first</h3>
+    <ul>
+      <li><b>XML header.</b> <code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;</code> says that the file is XML and that its characters are stored as UTF-8. It is optional but usual.</li>
+      <li><b>The project element.</b> <code>xmlns</code>, <code>xmlns:xsi</code> and <code>xsi:schemaLocation</code> name the official POM format. Maven does not need them, but an IDE uses them to check your tags and suggest names while you type.</li>
+      <li><b>modelVersion.</b> <code>4.0.0</code> is the only POM format version that Maven 3 accepts. It is not your project's version.</li>
+      <li><b>The DOCTYPE line in the suite files.</b> <code>&lt;!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd"&gt;</code> names TestNG's file format, so TestNG and the IDE can check the file. TestNG has a copy of that format inside its jar, so it does not go online for it.</li>
+      <li><b>package demo;</b> puts each test class in the package <code>demo</code>. The file must then be in the folder <code>src/test/java/demo</code>. The suite files name classes with the package, as <code>demo.BuildInfoTest</code>.</li>
+      <li><b>@Test, @BeforeClass, @AfterClass.</b> These are TestNG annotations. An <b>annotation</b> is a label that starts with <code>@</code> and gives a tool extra information about the code below it. <code>@Test</code> marks a test method. <code>@BeforeClass</code> runs once before the first test of the class. <code>@AfterClass(alwaysRun = true)</code> runs once after the last one, even if something failed.</li>
+      <li><b>Assert.</b> <code>Assert.assertTrue(condition, message)</code> and <code>Assert.assertEquals(actual, expected)</code> come from TestNG. When the check is false, they throw <code>AssertionError</code>, which marks the test as failed and puts the message in the report.</li>
+      <li><b>double... prices.</b> The three dots make a <b>varargs</b> parameter. The caller can pass any number of <code>double</code> values, and the method receives them as an array.</li>
+      <li><b>Math.round(sum * 100) / 100.0</b> rounds to two decimals. Adding prices such as <code>29.99 + 9.99 + 7.99</code> gives a value with tiny binary errors, such as <code>47.970000000000006</code>. Rounding removes them before the comparison.</li>
+      <li><b>switch with case blocks.</b> In <code>createDriver</code>, <code>switch (browser)</code> jumps to the <code>case</code> whose text equals the value. Each case returns, so no <code>break</code> is needed. <code>default</code> runs when no case matches.</li>
+      <li><b>System.getProperty(name, default).</b> The two-argument form returns the default instead of <code>null</code> when the property is not set. <code>HomePageIT</code> uses it so the class also runs from an IDE, where Maven sets nothing. Section 7.2 shows how to set a value in the IDE's VM options.</li>
+      <li><b>Boolean.parseBoolean(text)</b> returns <code>true</code> only for the text <code>true</code>, in any letter case. Every other text, including a typo, gives <code>false</code>.</li>
+    </ul>
+
+    <h3>pom.xml, block by block</h3>
+    <p><b>Block 1, coordinates.</b> The project is <code>com.example.qa:shop-ui-tests:1.0.0</code>. The artifactId is the name that appears in every plugin header line, <code>@ shop-ui-tests</code>.</p>
+    <p><b>Block 2, properties.</b> It has three kinds of entries.</p>
+    <ul>
+      <li><code>maven.compiler.release</code> and <code>project.build.sourceEncoding</code> are read by the compiler plugin. <code>17</code> means "compile for Java 17". UTF-8 means "read the source files as UTF-8".</li>
+      <li><code>selenium.version</code>, <code>testng.version</code> and <code>surefire.version</code> keep version numbers in one place. Surefire and Failsafe always share a version, so one property serves both.</li>
+      <li><code>browser</code>, <code>env</code>, <code>baseUrl</code>, <code>headless</code> and <code>suite</code> are the test settings with their default values. <code>team</code> is there on purpose to show what happens to a property that is not passed on.</li>
+      <li><code>skipTests</code> and <code>skipUnitTests</code> are the two skip switches. <code>skipTests</code> is the name both plugins already read, and its default here is <code>false</code>. <code>skipUnitTests</code> is this project's own name. Its value is <code>${skipTests}</code>, so it simply copies <code>skipTests</code> unless you set it yourself. Block 4 explains why both are needed.</li>
+    </ul>
+    <p><b>Block 3, dependencies.</b> Selenium and TestNG, both with <code>&lt;scope&gt;test&lt;/scope&gt;</code>, which makes them available to <code>src/test</code> only. Chapter 2.2 explains scopes.</p>
+    <p><b>Block 4, Surefire.</b> Three settings.</p>
+    <ul>
+      <li><code>&lt;skipTests&gt;${skipUnitTests}&lt;/skipTests&gt;</code> makes Surefire skip when <code>skipUnitTests</code> is true. Failsafe does not read <code>skipUnitTests</code>, so <code>-DskipUnitTests=true</code> switches off Surefire alone (Run 12). Why the copy in Block 2? A value written inside a plugin's <code>&lt;configuration&gt;</code> replaces what the plugin would read from <code>-DskipTests</code>. Without the copy, <code>-DskipTests</code> would skip only Failsafe, and Surefire would still run its tests. With the copy, <code>-DskipTests</code> sets <code>skipTests</code>, <code>skipUnitTests</code> copies it, and both plugins skip (Run 11). The broken version was checked on a copy of the project. There, <code>mvn test -DskipTests</code> still printed <code>Tests run: 3</code>.</li>
+      <li><code>suiteXmlFiles</code> points at <code>src/test/resources/${suite}</code>. With the default, that is <code>testng-smoke.xml</code>.</li>
+      <li><code>systemPropertyVariables</code> passes four Maven properties into the forked JVM as Java system properties with the same names. <code>team</code> is not in the list.</li>
+    </ul>
+    <p><b>Block 5, Failsafe.</b> The same four system properties, because Failsafe starts its own forked JVM and does not share Surefire's configuration. The <code>&lt;executions&gt;</code> block binds both goals. Without it, Failsafe would never run. The execution has no <code>&lt;id&gt;</code>, so Maven calls it <code>default</code>, which is the <code>(default)</code> in Failsafe's header lines.</p>
+    <p><b>Block 6, the jar plugin.</b> A UI test project has no main code to ship, so a jar is useless. The execution id <code>default-jar</code> is the id of Maven's built-in jar binding. Giving it the phase <code>none</code> switches that binding off, so <code>mvn verify</code> goes from <code>test</code> straight to Failsafe. There is a cost. <code>mvn install</code> and <code>mvn deploy</code> need the jar, so with this block they fail with <code>The packaging for this project did not assign a file to the build artifact</code>. That was not run here, because those commands are not needed in a test project. Leave this block out if your project does build or install a jar.</p>
+    <p><b>Block 7, profiles.</b></p>
+    <ul>
+      <li><code>staging</code> replaces <code>env</code> and <code>baseUrl</code>.</li>
+      <li><code>regression</code> replaces <code>suite</code>, so Surefire reads <code>testng-regression.xml</code>.</li>
+      <li><code>ci</code> has no name to type. Its <code>&lt;activation&gt;</code> switches it on whenever the environment variable <code>CI</code> exists, and it sets <code>headless</code> to <code>true</code>.</li>
+    </ul>
+
+    <h3>The suite files</h3>
+    <p>Each suite file has one <code>&lt;suite&gt;</code>, one <code>&lt;test&gt;</code> and a list of <code>&lt;class&gt;</code> elements. The smoke suite lists two classes with three test methods. The regression suite adds <code>CheckoutRulesTest</code>, so it has four test methods. Neither lists <code>HomePageIT</code>. That class is Failsafe's job.</p>
+
+    <h3>The test classes</h3>
+    <p><b>BuildInfoTest</b> reads five system properties and prints them on one line that starts with <code>[BuildInfoTest]</code>. That line is the evidence of what each command changed. Then it checks two things.</p>
+    <ul>
+      <li>The browser must be <code>chrome</code>, <code>firefox</code> or <code>edge</code>. <code>List.of(...)</code> creates a fixed list, and <code>contains</code> checks membership. A typo fails here with a clear message, before any browser is started.</li>
+      <li>The <code>baseUrl</code> must start with <code>https://</code> plus the <code>env</code> name plus a dot. This catches a mixed-up run, such as <code>env=staging</code> with the QA address.</li>
+    </ul>
+    <p><b>CartMathTest</b> has two plain Java checks with no browser. <code>total(29.99, 9.99, 7.99)</code> must be <code>47.97</code>, and 90 percent of 50.00 must be 45.00.</p>
+    <p><b>CheckoutRulesTest</b> has one check. It is listed only in the regression suite, so its test is counted only when the regression suite runs.</p>
+    <p><b>HomePageIT</b> is the browser test. Its name ends in <code>IT</code>, so Surefire's patterns skip it and Failsafe's patterns pick it up.</p>
+    <ul>
+      <li><code>createDriver</code> chooses the driver class from the browser name. An unknown name throws <code>IllegalArgumentException</code>, a standard Java exception for "this argument is not allowed".</li>
+      <li><code>startBrowser</code> runs before the test. It reads <code>browser</code> and <code>headless</code> and starts the browser. Headless means without a visible window, which CI machines need because they have no screen.</li>
+      <li><code>homePageShowsShopName</code> writes a small HTML page to a temporary file, opens it with <code>driver.get</code>, reads the heading and checks that it says <i>Demo Shop</i>.</li>
+      <li><code>stopBrowser</code> closes the browser with <code>quit()</code>. The <code>if (driver != null)</code> check is needed because the driver is <code>null</code> when <code>startBrowser</code> failed.</li>
+    </ul>
+
+    <h3>Each run in the output</h3>
+    <p><b>Run 1, <code>mvn -o test</code>.</b> Only the defaults are used.</p>
+    <ul>
+      <li>The header shows <code>surefire:3.5.2:test (default-test)</code>, the built-in binding from Section 4. No Failsafe line appears, because <code>test</code> comes before <code>integration-test</code>.</li>
+      <li><code>Running TestSuite</code> means Surefire handed the suite file to TestNG instead of scanning classes.</li>
+      <li>The test saw <code>browser=chrome env=qa baseUrl=https://qa.shop.example headless=false</code>, the defaults from <code>&lt;properties&gt;</code>, carried over by <code>systemPropertyVariables</code>.</li>
+      <li>It saw <code>team=null</code>. <code>team</code> is a POM property, but it is not in <code>systemPropertyVariables</code>, so it never reached the forked JVM. This proves Section 7.2.</li>
+      <li><code>Tests run: 3</code> is one method in <code>BuildInfoTest</code> plus two in <code>CartMathTest</code>, exactly the smoke suite. <code>Failures: 0, Errors: 0, Skipped: 0</code> means all three passed. Section 5.1 explains each column.</li>
+    </ul>
+    <p><b>Run 2, a profile plus -D values.</b> <code>-Pstaging</code> changed <code>env</code> and <code>baseUrl</code>. <code>-Dbrowser=edge</code> beat the default <code>chrome</code>. No browser was started, because only <code>BuildInfoTest</code> reads the value here. <code>-Dteam=payments</code> reached the test as <code>team=payments</code>, although <code>team</code> is not in <code>systemPropertyVariables</code>. That is Surefire copying user properties into the fork. The <code>[WARNING] System property [browser] overwritten by user properties from Maven session</code> line shows that <code>browser</code> was set by both routes, and the command line won.</p>
+    <p><b>Run 3, -Pregression.</b> The profile changed <code>suite</code> to <code>testng-regression.xml</code>. The count went from 3 to 4, because the regression suite adds <code>CheckoutRulesTest</code>. The test code did not change at all.</p>
+    <p><b>Run 4, -Dtest=CartMathTest.</b> The log says <code>Running demo.CartMathTest</code> instead of <code>Running TestSuite</code>, and the count is 2. <code>-Dtest</code> replaced the suite file. <code>BuildInfoTest</code> did not run, so no <code>[BuildInfoTest]</code> line appears.</p>
+    <p><b>Run 5, one method.</b> <code>CartMathTest#tenPercentDiscount</code> uses <code>#</code> to name a method inside the class. Only that method ran, so the count is 1.</p>
+    <p><b>Run 6, a -Dtest that matches nothing.</b> This is the dangerous result. <code>NoSuchTest</code> does not exist, yet the build printed <code>Tests run: 0</code> and <code>BUILD SUCCESS</code>. With <code>suiteXmlFiles</code> set, Surefire 3.5.2 did not complain. In a copy of the same project without <code>suiteXmlFiles</code>, the same command failed with <code>No tests matching pattern "NoSuchTest" were executed! (Set -Dsurefire.failIfNoSpecifiedTests=false to ignore this error.)</code>. A green build with zero tests proves nothing. Always read the count. Run 13 shows the setting that turns this case into a failure.</p>
+    <p><b>Run 7, a typo in -Dbrowser.</b> <code>crome</code> reached the test, and the browser check failed with <code>Unsupported browser: crome expected [true] but found [false]</code>. The second half of that message is TestNG's standard text for a failed <code>assertTrue</code>. The line <code>BuildInfoTest.settingsArriveFromMaven:27</code> comes from Surefire's summary. It names the class, the method and the source line of the failed check, line 27 of <code>BuildInfoTest.java</code>. The counts say <code>Failures: 1</code>. Surefire then stopped the build with <code>There are test failures.</code>, and nothing after the <code>test</code> phase ran.</p>
+    <p><b>Run 8, CI=true mvn -o verify.</b> The full lifecycle ran.</p>
+    <ul>
+      <li>The test saw <code>headless=true</code>, although nobody typed <code>-P</code>. The <code>ci</code> profile switched on because the environment variable <code>CI</code> existed.</li>
+      <li>Surefire ran the smoke suite, 3 tests.</li>
+      <li>The full log has no jar step between the two plugins, because Block 6 switched it off.</li>
+      <li><code>failsafe:3.5.2:integration-test (default)</code> found <code>HomePageIT</code> by its name, started headless Chrome, and printed <code>title=Demo Shop heading=Demo Shop</code>. Its count is 1.</li>
+      <li><code>failsafe:3.5.2:verify (default)</code> read the results, found no failure, and the build ended with <code>BUILD SUCCESS</code>.</li>
+    </ul>
+    <p><b>Run 9, a browser test fails.</b> This run proves how Failsafe fails.</p>
+    <ul>
+      <li><code>-Dtest=CartMathTest</code> limited Surefire to 2 tests, and they passed. <code>-Dtest</code> has no effect on Failsafe, which still ran <code>HomePageIT</code>. Failsafe's own filter is <code>-Dit.test</code>.</li>
+      <li><code>-Dbrowser=opera</code> reached <code>HomePageIT</code>, and <code>createDriver</code> threw <code>IllegalArgumentException: Unsupported browser: opera</code>. The summary line <code>HomePageIT.startBrowser:55-&gt;createDriver:46</code> shows the path of the call. <code>startBrowser</code>, at line 55, called <code>createDriver</code>, which threw at line 46. Failsafe shortens the exception name to <code>IllegalArgument</code> in that line.</li>
+      <li>The counts say <code>Tests run: 2, Failures: 1, Skipped: 1</code>, although the class has one test. TestNG counts the failed <code>@BeforeClass</code> method <code>startBrowser</code> as a failure. Then it skips the test that depended on it.</li>
+      <li>The build did not stop after the failure. The next header, <code>failsafe:3.5.2:verify</code>, still appears. In a real project, <code>post-integration-test</code> clean-up would run at this point.</li>
+      <li>Only the <code>verify</code> goal stopped the build, with <code>maven-failsafe-plugin:3.5.2:verify ... There are test failures.</code>. Compare that with Run 7, where Surefire's <code>test</code> goal stopped the build, and no later phase ran.</li>
+    </ul>
+    <p><b>Run 10, -X shows the real configuration.</b> <code>-X</code> turns on debug output, thousands of lines. Two of them are kept here. They show the values Surefire really received, after every <code>${...}</code> was replaced. The first line is the full suite file path. The second is <code>systemPropertyVariables = {baseUrl=https://staging.shop.example, browser=edge, env=staging, headless=false}</code>. The <code>(s)</code> mark is Maven's internal note that the value was given to the plugin through a setter method. You can ignore it. The suite file is still listed, but the run used <code>-Dtest</code>, so Surefire ran only <code>CartMathTest</code>, as in Run 4. This is how to check which value a setting really got when <code>help:effective-pom</code> is not available.</p>
+    <p><b>Run 11, mvn verify -DskipTests.</b> All three test goals printed <code>Tests are skipped.</code>, Surefire's <code>test</code> and Failsafe's <code>integration-test</code> and <code>verify</code>. The build succeeded. The tests were still compiled. This run proves that the <code>skipUnitTests</code> copy in Block 2 keeps <code>-DskipTests</code> working for Surefire. Section 14.6 compares the skip options.</p>
+    <p><b>Run 12, only the browser test.</b> <code>-DskipUnitTests=true</code> switched off Surefire alone, which printed <code>Tests are skipped.</code> <code>-Dit.test=HomePageIT</code> told Failsafe to run only that class. Failsafe ran it in headless Chrome, <code>Tests run: 1</code>, and the build succeeded. This is the command for rerunning one browser test (Section 16.2).</p>
+    <p><b>Run 13, failIfNoTests.</b> This is Run 6 again, with <code>-DfailIfNoTests=true</code> added. The count is still 0, but now the build failed with <code>No tests were executed!  (Set -DfailIfNoTests=false to ignore this error.)</code>. The <code>-&gt; [Help 1]</code> at the end points to a help link that Maven prints a few lines lower. The property name is <code>failIfNoTests</code>, with no <code>surefire.</code> in front. On this project, <code>-Dsurefire.failIfNoTests=true</code> was also tried, and it changed nothing. The same setting also failed a run with <code>-Dgroups=nomatch</code>, a group that no test has. Section 16.3 shows how to switch it on for every run.</p>
+  </section>
+
+  <section><h2>12. Surefire vs Failsafe: every difference</h2>
+    <table>
+      <tr><th>Point</th><th>Surefire</th><th>Failsafe</th></tr>
+      <tr><td>Phase</td><td><code>test</code></td><td><code>integration-test</code> and <code>verify</code></td></tr>
+      <tr><td>Bound by default</td><td>Yes</td><td>No. You must add the executions</td></tr>
+      <tr><td>Class names it runs</td><td><code>Test*</code>, <code>*Test</code>, <code>*Tests</code>, <code>*TestCase</code></td><td><code>IT*</code>, <code>*IT</code>, <code>*ITCase</code></td></tr>
+      <tr><td>On a test failure</td><td>Stops the build when its tests finish</td><td>Records it, lets <code>post-integration-test</code> run, then <code>verify</code> stops the build</td></tr>
+      <tr><td>Runs after the jar is built</td><td>No</td><td>Yes</td></tr>
+      <tr><td>Pick one test</td><td><code>-Dtest=</code></td><td><code>-Dit.test=</code></td></tr>
+      <tr><td>Skip only this plugin</td><td>No built-in switch (Block 4 of the program adds one)</td><td><code>-DskipITs</code></td></tr>
+      <tr><td>Reports folder</td><td><code>target/surefire-reports</code></td><td><code>target/failsafe-reports</code></td></tr>
+      <tr><td>Typical tests</td><td>Fast checks with no browser</td><td>Selenium and other tests that need a running system</td></tr>
+      <tr><td>Command that runs it</td><td><code>mvn test</code> or later</td><td><code>mvn verify</code> or later</td></tr>
+    </table>
+    <p><b>Phase.</b> Surefire runs before the jar exists. Failsafe runs after it, so integration tests can test the packed result.</p>
+    <p><b>Bound by default.</b> Surefire works with zero configuration. Failsafe needs the <code>&lt;executions&gt;</code> block, or it never runs, and no warning is printed.</p>
+    <p><b>Class names.</b> The default patterns rarely overlap, so a class usually runs in only one plugin. A name such as <code>ITLoginTest</code> matches both, and then both run it. A browser test named <code>LoginTest</code> runs in Surefire, not in Failsafe.</p>
+    <p><b>On a test failure.</b> This is the main difference. Run 7 and Run 9 in Section 10 show both behaviours.</p>
+    <p><b>Runs after the jar.</b> If the jar step fails, Failsafe never runs. Run 9 shows that Failsafe also worked with the jar step switched off, using the classes folder.</p>
+    <p><b>Pick one test.</b> The two plugins read different property names. That lets you filter one without touching the other, as Run 9 did.</p>
+    <p><b>Skip.</b> <code>-DskipTests</code> skips both. <code>-DskipITs</code> skips only Failsafe. Skipping only Surefire needs a property of your own, such as <code>skipUnitTests</code> in the program.</p>
+    <p><b>Reports.</b> CI must collect both folders, or the browser test results go missing from the build page.</p>
+    <p><b>Typical tests and command.</b> If all your tests use a browser and you run them through one suite file, Surefire alone is enough. Add Failsafe when you have fast checks worth running first, or set-up and clean-up around the browser tests.</p>
+  </section>
+
+  <section><h2>13. Where a value can come from: comparison</h2>
+    <p>A test needs settings such as the browser, the environment and the grid address. Maven offers six places to put them.</p>
+    <table>
+      <tr><th>Place</th><th>Example</th><th>Who sees it</th><th>Wins over</th><th>Use for</th></tr>
+      <tr><td><code>&lt;properties&gt;</code> in pom.xml</td><td><code>&lt;browser&gt;chrome&lt;/browser&gt;</code></td><td>Everyone, it is in Git</td><td>Nothing, it is the default</td><td>Defaults that work for everyone</td></tr>
+      <tr><td>A profile in pom.xml</td><td><code>-Pstaging</code></td><td>Everyone, it is in Git</td><td>Main properties</td><td>Named sets, such as environments and suites</td></tr>
+      <tr><td><code>-D</code> on the command line</td><td><code>-Dbrowser=edge</code></td><td>This one run</td><td>Everything else</td><td>One-off changes and CI parameters</td></tr>
+      <tr><td>An environment variable</td><td><code>${env.GRID_URL}</code> in the POM, or <code>System.getenv</code> in code</td><td>This machine or CI job</td><td>Depends on how the POM uses it</td><td>Machine facts. Secrets, read only with <code>System.getenv</code></td></tr>
+      <tr><td>A profile in settings.xml</td><td><code>&lt;gridUrl&gt;</code> in <code>office-grid</code></td><td>This machine or user</td><td>POM profiles and main properties</td><td>Machine-wide values that must not be in Git</td></tr>
+      <tr><td><code>.mvn/maven.config</code></td><td>A line <code>-Dbrowser=chrome</code></td><td>Everyone, it is in Git</td><td>Same as <code>-D</code></td><td>Options every run of this project should have</td></tr>
+    </table>
+    <p><b>Main properties.</b> These are the defaults. A new team member clones the project and <code>mvn test</code> works without any flag.</p>
+    <p><b>POM profiles.</b> A profile groups several values that belong together, such as <code>env</code> and <code>baseUrl</code>. One <code>-Pstaging</code> is safer than two <code>-D</code> values that can be mixed up.</p>
+    <p><b>-D values.</b> They win over everything, so CI jobs use them for parameters chosen per run, such as the browser in a cross-browser job.</p>
+    <p><b>Environment variables.</b> <code>${env.NAME}</code> reads one inside the POM, for example <code>&lt;gridUrl&gt;${env.GRID_URL}&lt;/gridUrl&gt;</code> inside <code>systemPropertyVariables</code>. If the variable is missing, the system property arrives empty, as Section 7.2 explains. Test code can also read one directly with <code>System.getenv("GRID_URL")</code>.</p>
+    <p><b>Passwords and tokens.</b> CI systems store secrets as environment variables. Read a secret in test code with <code>System.getenv("SHOP_PASSWORD")</code>. Never pass it through <code>-D</code>, <code>systemPropertyVariables</code> or a <code>${env.X}</code> in the POM. Values that take those routes become Java system properties, and system properties are printed and saved in three places.</p>
+    <ul>
+      <li><code>mvn -X</code> prints them in its debug output, as Run 10 shows for <code>systemPropertyVariables</code>.</li>
+      <li><code>mvn help:effective-pom</code> prints the POM with every <code>${...}</code> replaced.</li>
+      <li>Surefire and Failsafe write every system property into the <code>&lt;properties&gt;</code> block of each <code>TEST-*.xml</code> report. On this project, <code>TEST-TestSuite.xml</code> after the command of Run 7 held the line <code>&lt;property name="browser" value="crome"/&gt;</code>. CI tools archive these files, so a password there can be read by anyone who can open the build.</li>
+    </ul>
+    <p><b>settings.xml profiles.</b> They hold values that belong to one machine, such as the office grid address or a repository login. An active settings profile beats the POM's profiles and main properties when both set the same name. A <code>-D</code> value still beats it. This is the order from Section 7.1.</p>
+    <p><b>.mvn/maven.config.</b> This optional file in the project's <code>.mvn</code> folder holds command-line options, one per line, that Maven adds to every run of the project. Teams put <code>-B</code> or <code>--no-transfer-progress</code> there, so the options do not have to be typed. Options typed on the real command line are added after them.</p>
+  </section>
+
+  <section><h2>14. Choosing which tests run: every way</h2>
+    <p>These are all the ways to select tests from Maven.</p>
+    <ol>
+      <li>A suite file with <code>suiteXmlFiles</code>, chosen by a property or a profile</li>
+      <li><code>-Dtest</code> with a class, a method or a pattern</li>
+      <li><code>-Dit.test</code> for Failsafe</li>
+      <li><code>-Dgroups</code> and <code>-DexcludedGroups</code></li>
+      <li><code>&lt;includes&gt;</code> and <code>&lt;excludes&gt;</code> in the plugin configuration</li>
+      <li>Skipping with <code>-DskipTests</code>, <code>-DskipITs</code> or <code>-Dmaven.test.skip=true</code></li>
+    </ol>
+
+    <h3>14.1 A suite file</h3>
+<pre><code class="bash">mvn test                          # default suite, testng-smoke.xml
+mvn test -Pregression             # profile switches the suite
+mvn test -Dsuite=testng-regression.xml</code></pre>
+    <p>In bash, <code>#</code> starts a comment, so the text after it is a note, not part of the command.</p>
+    <p><b>Use it when</b> the team agrees on named sets of tests, kept in Git and reviewed like code. Suite files can also hold TestNG settings such as parallel runs and parameters.</p>
+    <p><b>Watch out.</b> A class missing from the suite file never runs, and nothing warns you. Review the suite file when you add a test class.</p>
+
+    <h3>14.2 -Dtest</h3>
+<pre><code class="bash">mvn test -Dtest=CartMathTest                       # one class
+mvn test -Dtest=CartMathTest#tenPercentDiscount    # one method
+mvn test -Dtest='CartMathTest#total*'              # methods whose names start with total
+mvn test -Dtest='Cart*Test,CheckoutRulesTest'      # several classes, comma-separated
+mvn test -Dtest='!BuildInfoTest'                   # every class except one</code></pre>
+    <p>Read the block with these rules.</p>
+    <ul>
+      <li><code>#</code> has two meanings here. Inside <code>CartMathTest#tenPercentDiscount</code> it is Surefire's separator between the class and the method. Bash starts a comment only at a <code>#</code> that comes after a space, so this <code>#</code> belongs to the value. The <code>#</code> after the spaces at the end of each line starts a bash comment, a note that is not part of the command.</li>
+      <li><code>*</code> matches any characters, so <code>Cart*Test</code> matches <code>CartMathTest</code>.</li>
+      <li><code>!</code> in front of a name means "every class except this one".</li>
+      <li>The single quotes stop bash from treating <code>*</code> and <code>!</code> as its own symbols.</li>
+      <li>In Windows PowerShell, put double quotes around the whole argument, such as <code>"-Dtest=CartMathTest#tenPercentDiscount"</code>. PowerShell can split an unquoted <code>-D</code> argument at a dot, so <code>-Dit.test=HomePageIT</code> and <code>-Dmaven.test.skip=true</code> need the quotes too.</li>
+    </ul>
+    <p><b>Use it when</b> you rerun one failing test on your machine.</p>
+    <p><b>Watch out.</b> It replaces the suite file (Run 4), so suite settings such as parallel runs and listeners in the file are not used. A <b>listener</b> is a class that TestNG calls when something happens, such as a test starting or failing. Frameworks use listeners for logging, screenshots and reports, and often name them in the suite file. A name that matches nothing can give a green build with zero tests (Run 6). It does not filter Failsafe (Run 9).</p>
+
+    <h3>14.3 -Dit.test</h3>
+<pre><code class="bash">mvn verify -Dit.test=HomePageIT</code></pre>
+    <p>It works like <code>-Dtest</code>, but for Failsafe. Surefire still runs all its tests first.</p>
+    <p><b>Use it when</b> you rerun one browser test.</p>
+    <p><b>Watch out.</b> To run only that browser test and no Surefire tests, you need a way to switch Surefire off alone. Maven has none built in. The program adds one with two properties and one Surefire setting.</p>
+<pre><code class="xml">&lt;properties&gt;
+  &lt;skipTests&gt;false&lt;/skipTests&gt;
+  &lt;skipUnitTests&gt;${skipTests}&lt;/skipUnitTests&gt;
+&lt;/properties&gt;
+...
+&lt;!-- inside the Surefire plugin --&gt;
+&lt;configuration&gt;
+  &lt;skipTests&gt;${skipUnitTests}&lt;/skipTests&gt;
+&lt;/configuration&gt;</code></pre>
+    <p>Then <code>mvn verify -DskipUnitTests=true -Dit.test=HomePageIT</code> runs only <code>HomePageIT</code> (Run 12). Do not leave out the first two lines. If <code>skipUnitTests</code> is a plain <code>false</code>, the Surefire setting always says <code>false</code>, and <code>-DskipTests</code> no longer skips Surefire. Block 4 in Section 11 explains why.</p>
+
+    <h3>14.4 -Dgroups and -DexcludedGroups</h3>
+<pre><code class="java">@Test(groups = {"smoke", "checkout"})
+public void guestCanCheckOut() { ... }</code></pre>
+<pre><code class="bash">mvn test -Dgroups=smoke
+mvn test -DexcludedGroups=slow</code></pre>
+    <p>TestNG groups are labels on test methods. The <code>groups</code> attribute of <code>@Test</code> lists them, and <code>{"smoke", "checkout"}</code> gives the method two labels. <code>-Dgroups</code> keeps only tests with one of the given labels. <code>-DexcludedGroups</code> removes tests with a label. Group names are case-sensitive, so <code>Smoke</code> and <code>smoke</code> are different groups.</p>
+    <p><b>Use it when</b> labels describe tests better than file lists, for example <code>smoke</code>, <code>slow</code> or <code>known-bug</code>.</p>
+    <p><b>Watch out.</b> A misspelled group name selects nothing, and Surefire 3.5.2 reported <code>Tests run: 0</code> with <code>BUILD SUCCESS</code> in a check made for this chapter, both with and without a suite file. Add <code>-DfailIfNoTests=true</code>, and the same mistake fails the build (Run 13).</p>
+
+    <h3>14.5 includes and excludes</h3>
+<pre><code class="xml">&lt;configuration&gt;
+  &lt;includes&gt;
+    &lt;include&gt;**/*Check.java&lt;/include&gt;
+  &lt;/includes&gt;
+  &lt;excludes&gt;
+    &lt;exclude&gt;**/experimental/**&lt;/exclude&gt;
+  &lt;/excludes&gt;
+&lt;/configuration&gt;</code></pre>
+    <p>These replace the default name patterns from Section 5. Here Surefire runs classes ending in <code>Check</code>, except those in an <code>experimental</code> folder.</p>
+    <p><b>Use it when</b> the project's naming does not follow the defaults, or a folder must be left out.</p>
+    <p><b>Watch out.</b> They do not work together with <code>suiteXmlFiles</code>, because the suite file decides what runs. Setting <code>&lt;includes&gt;</code> replaces all default patterns, so <code>*Test</code> classes stop running unless you list that pattern too.</p>
+
+    <h3>14.6 Skipping</h3>
+    <table>
+      <tr><th>Option</th><th>Compiles tests</th><th>Runs Surefire</th><th>Runs Failsafe</th></tr>
+      <tr><td><code>-DskipTests</code></td><td>Yes</td><td>No</td><td>No</td></tr>
+      <tr><td><code>-DskipITs</code></td><td>Yes</td><td>Yes</td><td>No</td></tr>
+      <tr><td><code>-DskipUnitTests=true</code> (the program's own property)</td><td>Yes</td><td>No</td><td>Yes</td></tr>
+      <tr><td><code>-Dmaven.test.skip=true</code></td><td>No</td><td>No</td><td>No</td></tr>
+    </table>
+    <p><b>-DskipTests</b> still compiles the tests, so a compile error is still caught. Run 11 shows Surefire printing <code>Tests are skipped.</code></p>
+    <p><b>-DskipITs</b> runs only the fast tests. Use it when you have no browser, for example on a small build agent.</p>
+    <p><b>-DskipUnitTests=true</b> exists only in projects that add it, as the program does in Blocks 2 and 4. It runs only the Failsafe tests (Run 12).</p>
+    <p><b>-Dmaven.test.skip=true</b> does not even compile <code>src/test</code>. In a test project, that is almost never what you want, because the tests are the product.</p>
+  </section>
+
+  <section><h2>15. Command-line options a tester uses</h2>
+    <table>
+      <tr><th>Option</th><th>What it does</th></tr>
+      <tr><td><code>-o</code>, <code>--offline</code></td><td>No network. Everything must be in the local repository</td></tr>
+      <tr><td><code>-B</code>, <code>--batch-mode</code></td><td>No questions, no colours. Use it in CI</td></tr>
+      <tr><td><code>-ntp</code>, <code>--no-transfer-progress</code></td><td>Hides the download progress lines, which fill CI logs</td></tr>
+      <tr><td><code>-q</code>, <code>--quiet</code></td><td>Shows only errors and the tests' own output</td></tr>
+      <tr><td><code>-X</code>, <code>--debug</code></td><td>Debug output, including every plugin's final configuration</td></tr>
+      <tr><td><code>-e</code>, <code>--errors</code></td><td>Shows the full Java stack trace of a Maven error</td></tr>
+      <tr><td><code>-U</code></td><td>Checks again for newer SNAPSHOT versions and for downloads that failed before</td></tr>
+      <tr><td><code>-s file</code></td><td>Uses another user settings.xml</td></tr>
+      <tr><td><code>-P a,b</code></td><td>Activates profiles</td></tr>
+      <tr><td><code>-Dname=value</code></td><td>Sets a user property</td></tr>
+      <tr><td><code>-pl module</code></td><td>Builds only one module of a multi-module project. Add <code>-am</code> to also build the modules it needs</td></tr>
+      <tr><td><code>-T 4</code></td><td>Builds up to 4 modules at the same time. It does not run tests in parallel inside a module</td></tr>
+      <tr><td><code>-fae</code></td><td>Fail at end. In a multi-module build, keeps building the other modules after one fails</td></tr>
+      <tr><td><code>-Dmaven.test.failure.ignore=true</code></td><td>Test failures do not fail the build. CI then reads the reports to mark the build as unstable</td></tr>
+    </table>
+    <p><b>-o.</b> Section 9.5 explains it. Every run in Section 10 used it.</p>
+    <p><b>-B and -ntp.</b> Without them, a CI log is full of colour codes and thousands of "Downloading..." lines. Put them in every CI command.</p>
+    <p><b>-q.</b> Useful on your machine when you only want the test output. Do not use it in CI, where you need the full log after a failure.</p>
+    <p><b>-X.</b> Run 10 used it to show the real <code>systemPropertyVariables</code>. The output is very long, so filter it. <code>grep</code> is a command-line tool that prints only the lines containing a given text. For example, <code>mvn -X test | grep systemPropertyVariables</code> sends Maven's output into <code>grep</code>, which keeps only the matching lines. On Windows PowerShell, <code>Select-String</code> does the same job.</p>
+    <p><b>-e.</b> When Maven itself fails, not a test, this shows the Java exception behind the short error. It prints the exception's <b>stack trace</b>. A stack trace is the list of method calls that were running when the exception happened, one per line, with the newest call at the top. The top lines usually name the real cause.</p>
+    <p><b>-U.</b> A <b>SNAPSHOT</b> version, such as <code>1.4.0-SNAPSHOT</code>, is a version still being developed. It can change under the same number. Maven checks for a newer copy once a day. <code>-U</code> forces the check now. It also retries downloads that failed before, which Maven otherwise remembers and does not retry for a while.</p>
+    <p><b>-s, -P and -D.</b> Sections 7 to 9 cover them.</p>
+    <p><b>-pl and -T.</b> They matter when a framework is split into modules (Chapter 13.4). Parallel test runs are a TestNG and Surefire setting, covered in Chapter 15.4.</p>
+    <p><b>-fae.</b> Without it, Maven stops at the first failed module, and you do not learn whether the others pass.</p>
+    <p><b>-Dmaven.test.failure.ignore=true.</b> Jenkins and other CI tools can show a build as "unstable" (yellow) when tests failed but the build itself worked. This option makes Maven finish with success, so the CI tool can make that decision from the reports. Never use it without a step that reads the reports, or failures go unnoticed.</p>
+    <h3>15.1 Seeing the effective POM and the active profiles</h3>
+    <p>The help plugin prints what Maven really uses.</p>
+<pre><code class="bash">mvn help:effective-pom -Pstaging -Dbrowser=edge -Doutput=effective-pom.xml
+mvn help:active-profiles -Pstaging
+mvn help:evaluate -Dexpression=baseUrl -q -DforceStdout -Pstaging</code></pre>
+    <ul>
+      <li><code>help:effective-pom</code> writes the full effective POM from Section 2, with profiles merged and every <code>${...}</code> replaced. <code>-Doutput</code> saves it to a file instead of the screen. Search it for <code>systemPropertyVariables</code> to see the values the tests will get.</li>
+      <li><code>help:active-profiles</code> lists the active profiles.</li>
+      <li><code>help:evaluate</code> prints one property's final value. <code>-q -DforceStdout</code> makes it print only the value, which is handy in scripts.</li>
+    </ul>
+    <p>The help plugin is not part of the project, so Maven downloads it the first time you use it. On the offline machine used for Section 10, it had never been downloaded, so <code>mvn -o help:effective-pom</code> failed with <code>No plugin found for prefix 'help' in the current project and in the plugin groups [org.apache.maven.plugins, org.codehaus.mojo]</code>. That is why Run 10 uses <code>-X</code> instead. Online, the help commands work at once.</p>
+    <h3>15.2 Three tools that keep runs the same everywhere</h3>
+    <p>None of these three was run for this chapter, because each needs files that were not on the offline machine.</p>
+    <p><b>The Maven Wrapper, mvnw.</b> The wrapper is a small script, <code>mvnw</code> for Linux and Mac and <code>mvnw.cmd</code> for Windows, committed to Git with the project. Its file <code>.mvn/wrapper/maven-wrapper.properties</code> names one exact Maven version. You type <code>./mvnw verify</code> instead of <code>mvn verify</code>. The first time, the script downloads that Maven version, and from then on every laptop and every CI agent uses it. That removes "it works with my Maven" problems. <code>mvn wrapper:wrapper</code> adds the wrapper to a project.</p>
+    <p><b>mvn dependency:tree.</b> It prints every library the project uses, as a tree that shows which library pulled in which. Use it when a test fails with <code>NoSuchMethodError</code> or <code>NoClassDefFoundError</code> after an upgrade. Those errors usually mean that two libraries need different versions of a third one, and Maven picked the wrong one. The tree shows the version Maven chose. <code>mvn dependency:tree -Dincludes=org.seleniumhq.selenium</code> shows only the Selenium part.</p>
+    <p><b>forkedProcessTimeoutInSeconds.</b> This Surefire and Failsafe setting stops the forked JVM after the given number of seconds. A hung browser or a test waiting forever then cannot block a CI agent for hours. Set it in the plugin's configuration, for example <code>&lt;forkedProcessTimeoutInSeconds&gt;3600&lt;/forkedProcessTimeoutInSeconds&gt;</code> for one hour. When the time runs out, the plugin stops the forked JVM, and the build fails with a message that the fork timed out.</p>
+  </section>
+
+  <section><h2>16. Real situations at work</h2>
+    <h3>16.1 The nightly job runs on staging with Firefox</h3>
+    <p>The CI job runs <code>mvn -B -ntp clean verify -Pstaging -Dbrowser=firefox</code>. The profile sets the environment, and <code>-D</code> sets the browser. A cross-browser job runs the same command three times with <code>chrome</code>, <code>firefox</code> and <code>edge</code>. The test code never changes. The command is <code>verify</code>, not <code>test</code>, because the browser tests are <code>*IT</code> classes that only Failsafe runs. Chapter 16.2 shows the CI side.</p>
+    <h3>16.2 Rerunning one failing test</h3>
+    <p>The report says <code>CheckoutIT.guestCanPay</code> failed. On your machine, run <code>mvn verify -DskipUnitTests=true -Dit.test=CheckoutIT#guestCanPay</code>, using the property from Section 14.3. If it is a Surefire test, run <code>mvn test -Dtest=CheckoutTest#guestCanPay</code>. Read the count in the log to make sure the test really ran.</p>
+    <h3>16.3 The build is green, but nothing was tested</h3>
+    <p>A colleague changed <code>-Dgroups=smoke</code> to <code>-Dgroups=Smoke</code> in the CI file. Group names are case-sensitive, so no test matched, and every build since then has been green with <code>Tests run: 0</code>. Run 6 shows the same effect with <code>-Dtest</code>. Protect yourself in three ways.</p>
+    <ul>
+      <li>Switch on <code>failIfNoTests</code>. Run 13 shows that <code>-DfailIfNoTests=true</code> fails the build when zero tests ran, even with a suite file. It also caught a <code>-Dgroups</code> value that matched nothing. To have it on every run, write <code>&lt;failIfNoTests&gt;true&lt;/failIfNoTests&gt;</code> in Surefire's <code>&lt;configuration&gt;</code>. Use the exact name <code>failIfNoTests</code>. <code>-Dsurefire.failIfNoTests=true</code> changed nothing on this project.</li>
+      <li>Check the count in CI as a second guard. The CI report step reads the <code>TEST-*.xml</code> files (Section 5.1). Most report steps have an option to fail the job when the files hold zero tests.</li>
+      <li>Do not rely on <code>surefire.failIfNoSpecifiedTests</code> alone. Its default is <code>true</code>, and it does catch a wrong <code>-Dtest</code> in a project without a suite file. Run 6 shows that it gives no protection when <code>suiteXmlFiles</code> is set, and it never covers <code>-Dgroups</code>. Never set it to <code>false</code> just to silence the error.</li>
+    </ul>
+    <h3>16.4 The build fails to download anything at the office</h3>
+    <p>The company network blocks Maven Central. The fix is in <code>~/.m2/settings.xml</code>, not in the POM. Three blocks are usually needed.</p>
+    <ol>
+      <li>A mirror to the company repository with <code>&lt;mirrorOf&gt;*&lt;/mirrorOf&gt;</code>.</li>
+      <li>A <code>&lt;server&gt;</code> with the same id as the mirror, holding the login.</li>
+      <li>A <code>&lt;proxy&gt;</code>, if the network needs one.</li>
+    </ol>
+    <p>Ask the build team for their settings file. Everyone on the team uses the same one.</p>
+    <h3>16.5 The test runs against the wrong server</h3>
+    <p>The test opens the QA site although the job uses <code>-Pstaging</code>. Find out where the value comes from, in this order.</p>
+    <ol>
+      <li>Print the settings at the start of the run, as <code>BuildInfoTest</code> does. Real frameworks log them in a listener (Chapter 12.6).</li>
+      <li>Check the profile name. A typo only gives a warning, <code>The requested profile "stagin" could not be activated because it does not exist.</code>.</li>
+      <li>Run <code>mvn help:effective-pom -Pstaging</code> or <code>mvn -X</code> and look at <code>systemPropertyVariables</code>.</li>
+      <li>Check whether the framework reads its own config file and ignores the system property. Chapter 12.4 shows how a framework should let a system property win over the file.</li>
+    </ol>
+    <h3>16.6 Rerunning flaky tests</h3>
+    <p>Surefire has <code>-Dsurefire.rerunFailingTestsCount=2</code>, but it works only with JUnit 4 and JUnit 5. With TestNG it does nothing. TestNG projects use a retry analyzer, a TestNG class that decides whether to run a failed test again (Chapter 12.6). Fix the cause of the flakiness first (Chapter 7.1).</p>
+    <p><b>Rerunning only the failed tests with testng-failed.xml.</b> After a run with failures, TestNG writes <code>target/surefire-reports/testng-failed.xml</code>. It is a suite file that lists only the failed test methods. On this project it appeared after the command of Run 7 and listed <code>demo.BuildInfoTest</code> with the method <code>settingsArriveFromMaven</code>. To rerun those tests, follow three steps.</p>
+    <ol>
+      <li>Copy the file out of <code>target</code> before the next run, because <code>clean</code> deletes it. With this project's POM, copy it to <code>src/test/resources/testng-rerun.xml</code>.</li>
+      <li>Run <code>mvn test -Dsuite=testng-rerun.xml</code>. On this project that ran exactly the one failed test, <code>Tests run: 1</code>.</li>
+      <li>Delete the copy afterwards, so it is never committed.</li>
+    </ol>
+    <h3>16.7 Reports must be published even when tests fail</h3>
+    <p>Allure and Extent are libraries that turn test results into an HTML report with steps and screenshots (Chapter 12.8). With Surefire, a failed test stops the build. A later CI step that builds the Allure or Extent report then never runs. Two fixes are common.</p>
+    <ul>
+      <li>Mark the report step in the CI file to run "always". Most CI tools have such a setting. It means the step runs even when an earlier step failed.</li>
+      <li>Run Maven with <code>-Dmaven.test.failure.ignore=true</code>, and let the CI tool decide the result from the reports.</li>
+    </ul>
+    <h3>16.8 The build server has no internet</h3>
+    <p>Some secure CI agents have no network. Prepare the local repository on a connected machine with the exact commands the agent will run, copy it to the agent, and run with <code>-o -Dmaven.repo.local=/path/to/repo</code>. This chapter's Maven runs were done exactly that way.</p>
+    <p>Offline mode covers only Maven. It does not cover browser drivers. When a test creates a <code>ChromeDriver</code>, Selenium Manager starts. Selenium Manager is the tool inside Selenium 4 that finds the browser driver and downloads it when it is missing. On an agent with no network, that download fails, and the test fails in <code>createDriver</code>. Install the browser and its driver on the agent, and put the driver on <code>PATH</code>, the list of folders where the operating system looks for programs.</p>
+    <h3>16.9 A blank CI parameter breaks the run</h3>
+    <p>A Jenkins job has a <code>BROWSER</code> parameter and runs <code>mvn verify -Dbrowser=${BROWSER}</code>. Someone starts the job with the parameter empty. The shell turns the command into <code>-Dbrowser=</code>, which sets <code>browser</code> to an empty string. As Section 7.1 shows, that empty value beats the POM default. On this project the test printed <code>browser=</code> and failed with <code>Unsupported browser: </code>. An empty profile parameter is worse. <code>-P${ENV}</code> becomes a bare <code>-P</code>, and Maven stops before it builds anything with <code>Unable to parse command line options: Missing argument for option: P</code>. That message was also produced on this project.</p>
+    <p>The fix has two parts.</p>
+    <ul>
+      <li>Give each parameter a default in the shell. <code>${BROWSER:-chrome}</code> means "the value of BROWSER, or <code>chrome</code> when it is empty or not set". Section 18 uses this form.</li>
+      <li>Check the value in the framework's config class and fail with a clear message, as <code>BuildInfoTest</code> does.</li>
+    </ul>
+    <h3>16.10 The tests pass locally but fail in CI with NoSuchMethodError</h3>
+    <p>This usually means CI uses different library versions than your laptop. Common causes are a different Maven version, a stale local repository on the agent, or two libraries that need different versions of a third one. Run <code>mvn dependency:tree</code> on both machines and compare (Section 15.2). Let the Selenium BOM set all Selenium module versions (Chapter 2.2), and use the Maven Wrapper so both machines run the same Maven. This case was not run for this chapter.</p>
+    <h3>16.11 A new library makes every run show Tests run: 0</h3>
+    <p>Someone adds a library, and from then on Surefire reports <code>Tests run: 0</code>. A common cause is a JUnit 5 library that arrives on the test classpath through the new library. Surefire then picks its JUnit provider instead of the TestNG provider, and the TestNG tests are not found. Check the line that starts with <code>Using auto detected provider</code> in the log. Find the JUnit library with <code>mvn dependency:tree</code> and exclude it in the dependency's <code>&lt;exclusions&gt;</code> block. Another fix is to tell Surefire which provider to use by adding <code>surefire-testng</code> as a dependency of the Surefire plugin. This case was not run for this chapter.</p>
+  </section>
+
+  <section><h2>17. Failures and error messages</h2>
+    <p>Each row is a message a tester meets, with its cause and fix. Rows marked "Run" appeared in Section 10. Rows marked "checked" were produced by small changes to a copy of the same project. Rows marked "not run here" were not produced for this chapter.</p>
+    <table>
+      <tr><th>Message</th><th>When and why</th><th>Fix</th></tr>
+      <tr><td><code>There are test failures.</code> from <code>maven-surefire-plugin:...:test</code> (Run 7)</td><td>A Surefire test failed. The build stops at the <code>test</code> phase</td><td>Read the <code>[ERROR]</code> lines above it, or <code>target/surefire-reports</code></td></tr>
+      <tr><td><code>There are test failures.</code> from <code>maven-failsafe-plugin:...:verify</code> (Run 9)</td><td>A Failsafe test failed. The build stops at the <code>verify</code> phase, after clean-up</td><td>Read <code>target/failsafe-reports</code></td></tr>
+      <tr><td><code>Tests run: 0</code> with <code>BUILD SUCCESS</code> (Run 6)</td><td>A <code>-Dtest</code> or <code>-Dgroups</code> value matched nothing, or a suite file lists no classes</td><td>Fix the name. Fail CI when zero tests ran</td></tr>
+      <tr><td><code>No tests matching pattern "NoSuchTest" were executed! (Set -Dsurefire.failIfNoSpecifiedTests=false to ignore this error.)</code> (checked)</td><td><code>-Dtest</code> matched nothing, in a project without <code>suiteXmlFiles</code></td><td>Fix the class or method name. Check its spelling and case</td></tr>
+      <tr><td><code>No tests were executed!  (Set -DfailIfNoTests=false to ignore this error.)</code> (Run 13)</td><td><code>failIfNoTests</code> is on, and zero tests ran. A <code>-Dtest</code> or <code>-Dgroups</code> value matched nothing, or the suite is empty</td><td>Fix the name or the suite. This error is the protection working, so do not switch it off</td></tr>
+      <tr><td><code>Cannot find class in classpath: demo.CartMathTst</code> (checked)</td><td>A <code>&lt;class name&gt;</code> in the suite file has a typo or the wrong package. Surefire reports it as <code>There was an error in the forked process</code>, and the build fails with <code>Tests run: 0</code></td><td>Correct the class name and the package in the suite file</td></tr>
+      <tr><td><code>Suite file .../src/test/resources/nope.xml is not a valid file</code> (checked)</td><td>The suite path in <code>suiteXmlFiles</code>, or in <code>-Dsuite</code>, does not exist</td><td>Fix the file name. The path is relative to the project folder</td></tr>
+      <tr><td><code>The requested profile "stagin" could not be activated because it does not exist.</code> (checked)</td><td>A misspelled <code>-P</code> name. It is only a <code>[WARNING]</code>, and the build continues without the profile</td><td>Fix the name. Search CI logs for this warning</td></tr>
+      <tr><td><code>Unable to parse command line options: Missing argument for option: P</code> (checked)</td><td><code>-P</code> has no profile name after it, for example because a CI parameter was empty (Section 16.9)</td><td>Give the parameter a default in the shell, such as <code>-P"${ENV:-qa}"</code></td></tr>
+      <tr><td><code>System property [browser] overwritten by user properties from Maven session</code> (Runs 2, 7, 9, 10)</td><td>A <code>-D</code> value and <code>systemPropertyVariables</code> set the same name. Not an error</td><td>Nothing. The command-line value wins, which is what you want</td></tr>
+      <tr><td>The test reads <code>null</code> (Run 1, <code>team=null</code>)</td><td>The value is only a POM property and is not in <code>systemPropertyVariables</code></td><td>Add it to <code>systemPropertyVariables</code> of Surefire and Failsafe</td></tr>
+      <tr><td>The test reads an empty string (checked)</td><td>The <code>${...}</code> in <code>systemPropertyVariables</code> has no value anywhere, or the command line had an empty value such as <code>-Dbrowser=</code></td><td>Give it a default in <code>&lt;properties&gt;</code>. Give CI parameters a shell default</td></tr>
+      <tr><td><code>Cannot access central (...) in offline mode and the artifact ... has not been downloaded from it before.</code> (adapted)</td><td>Offline mode, and a plugin or library is not in the local repository. The real run showed this form with the machine's own repository name in place of <code>central</code></td><td>Run once online with the same commands, or drop <code>-o</code></td></tr>
+      <tr><td><code>No plugin found for prefix 'help' in the current project and in the plugin groups [org.apache.maven.plugins, org.codehaus.mojo]</code> (checked)</td><td>The plugin of a <code>prefix:goal</code> command, here <code>help</code>, was never downloaded and Maven is offline, or the prefix is misspelled</td><td>Run the command once online so Maven downloads the plugin. Check the spelling of the prefix</td></tr>
+      <tr><td><code>Fatal error compiling: error: release version 17 not supported</code> (not run here)</td><td>Maven runs on an older Java than <code>maven.compiler.release</code> needs. Maven uses the Java in <code>JAVA_HOME</code></td><td>Install a newer JDK and point <code>JAVA_HOME</code> at it. <code>mvn -v</code> shows which Java Maven uses</td></tr>
+      <tr><td><code>Could not resolve dependencies for project ...</code> (not run here)</td><td>A library cannot be downloaded. Usual causes are a wrong version number, no network, a missing mirror login or a blocked repository</td><td>Check the coordinates, then settings.xml. Run with <code>-U</code> after fixing the network</td></tr>
+      <tr><td><code>The forked VM terminated without properly saying goodbye. VM crash or System.exit called?</code> (not run here)</td><td>The forked JVM died during the tests. Usual causes are too little memory, a test or library that calls <code>System.exit</code>, or a CI agent that killed the process</td><td>Read the <code>*.dumpstream</code> files in the reports folder. Raise the memory with <code>&lt;argLine&gt;-Xmx2g&lt;/argLine&gt;</code>. Remove any <code>System.exit</code> call</td></tr>
+      <tr><td><code>Tests run: 0</code> after adding a library (not run here)</td><td>A JUnit 5 library arrived on the classpath, and Surefire chose its JUnit provider instead of TestNG (Section 16.11)</td><td>Check <code>Using auto detected provider</code> in the log. Exclude the JUnit library, or add <code>surefire-testng</code> to the plugin's dependencies</td></tr>
+      <tr><td><code>java.lang.NoSuchMethodError</code> in CI only (not run here)</td><td>CI runs other library versions than your laptop (Section 16.10)</td><td>Compare <code>mvn dependency:tree</code>. Use the Selenium BOM and the Maven Wrapper</td></tr>
+    </table>
+    <p>Three of these are not errors at all, and they are the most dangerous.</p>
+    <ul>
+      <li><code>Tests run: 0</code> with <code>BUILD SUCCESS</code>.</li>
+      <li>The warning about a profile that does not exist.</li>
+      <li>A test that reads an empty string.</li>
+    </ul>
+    <p>The build stays green while the tests check the wrong thing or nothing. Read the counts and the first lines of every CI log, and switch on <code>failIfNoTests</code>.</p>
+  </section>
+
+  <section><h2>18. Maven in a framework</h2>
+    <p>A real Selenium framework's POM keeps the same structure as Section 10, with a few additions.</p>
+    <ul>
+      <li><b>Versions in properties.</b> Every library and plugin version is a property, and the Selenium BOM manages the Selenium module versions (Chapter 2.2). Chapter 14.4 covers keeping versions up to date.</li>
+      <li><b>One property per setting.</b> <code>browser</code>, <code>env</code>, <code>baseUrl</code>, <code>headless</code>, <code>gridUrl</code>, <code>suite</code>, each with a safe default, each passed through <code>systemPropertyVariables</code> of both plugins.</li>
+      <li><b>The framework reads them in one place.</b> A config class reads <code>System.getProperty</code> first, then its own file, then the default (Chapter 12.4). So <code>-D</code> always wins, from Maven and from the IDE's VM options (Section 7.2). The config class also rejects empty and unknown values with a clear message.</li>
+      <li><b>Profiles for environments and suites, not for single values.</b> <code>-Pstaging</code> and <code>-Pregression</code> are profiles. The browser is a plain <code>-D</code> value.</li>
+      <li><b>A <code>ci</code> profile activated by <code>env.CI</code></b> for headless mode and CI-only listeners.</li>
+      <li><b>No secrets in the POM or in -D.</b> The test code reads passwords with <code>System.getenv</code>. Repository logins live in <code>settings.xml</code>. Section 13 explains why.</li>
+      <li><b>The Maven Wrapper and the safety settings.</b> The project has <code>mvnw</code>, Surefire has <code>&lt;failIfNoTests&gt;true&lt;/failIfNoTests&gt;</code>, and both plugins have a <code>forkedProcessTimeoutInSeconds</code> (Section 15.2).</li>
+    </ul>
+    <p><b>The one CI command.</b></p>
+<pre><code class="bash">mvn -B -ntp clean verify -P"${ENV:-qa}" -Dbrowser="${BROWSER:-chrome}" -s ci-settings.xml</code></pre>
+    <p>Read it in parts.</p>
+    <ul>
+      <li><code>ENV</code> and <code>BROWSER</code> are environment variables of the CI job, such as Jenkins parameters.</li>
+      <li><code>${ENV:-qa}</code> is the shell's own syntax, not Maven's. It means "the value of ENV, or <code>qa</code> when ENV is empty or not set". The shell replaces it before Maven starts, so an empty parameter can no longer break the run (Section 16.9).</li>
+      <li>The double quotes keep the value as one argument, even if it contains a space.</li>
+      <li><code>-s ci-settings.xml</code> uses the CI's own settings file (Section 9.2).</li>
+    </ul>
+    <p>After the run, also when it failed, the job's report step reads <code>**/surefire-reports/*.xml</code> and <code>**/failsafe-reports/*.xml</code> (Section 5.1).</p>
+    <p><b>When the framework is a library.</b> Some companies put the framework in its own project and let many test projects depend on it (Chapter 13.4). Then the framework project runs <code>mvn deploy</code> to publish its jar to the company repository, and the test projects list it as a dependency. In that setup the jar step is needed, so Block 6 from Section 10 does not belong in the framework project.</p>
+  </section>
+
+  <section><h2>19. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Failsafe added without <code>&lt;executions&gt;</code></td><td><code>*IT</code> tests never run, with no warning</td><td>Bind the <code>integration-test</code> and <code>verify</code> goals</td></tr>
+      <tr><td>Running <code>mvn integration-test</code></td><td>Clean-up is skipped, and failed browser tests do not fail the build</td><td>Run <code>mvn verify</code></td></tr>
+      <tr><td>A browser test named <code>LoginTest</code></td><td>Surefire runs it in the <code>test</code> phase, not Failsafe</td><td>Name browser tests <code>*IT</code>, or use a suite file</td></tr>
+      <tr><td>Expecting a POM property in <code>System.getProperty</code></td><td>The test gets <code>null</code></td><td>Pass it through <code>systemPropertyVariables</code></td></tr>
+      <tr><td>Configuring <code>systemPropertyVariables</code> only in Surefire</td><td>Failsafe tests get <code>null</code> or old defaults</td><td>Configure both plugins</td></tr>
+      <tr><td>Defaults placed in an <code>activeByDefault</code> profile</td><td>They disappear when any other profile is activated</td><td>Put defaults in the main <code>&lt;properties&gt;</code></td></tr>
+      <tr><td>A typo in <code>-P</code>, <code>-Dtest</code> or <code>-Dgroups</code></td><td>A warning or zero tests, and a green build</td><td>Read the counts. Fail CI on zero tests</td></tr>
+      <tr><td>Expecting <code>-Dtest</code> to filter browser tests</td><td>Failsafe still runs all <code>*IT</code> classes</td><td>Use <code>-Dit.test</code></td></tr>
+      <tr><td>Using <code>-Dmaven.test.skip=true</code> to save time</td><td>Test code is not even compiled, so broken tests are merged</td><td>Use <code>-DskipTests</code></td></tr>
+      <tr><td>Passwords in <code>pom.xml</code></td><td>They end up in Git history for good</td><td>Use environment variables or <code>settings.xml</code></td></tr>
+      <tr><td>Plugin versions left out</td><td>Different machines run different plugin versions</td><td>Pin every plugin version</td></tr>
+      <tr><td><code>-Dmaven.test.failure.ignore=true</code> with no report check</td><td>Failures never turn a build red</td><td>Let CI read the reports and mark the build unstable</td></tr>
+      <tr><td><code>-Dsurefire.rerunFailingTestsCount</code> with TestNG</td><td>Nothing is rerun</td><td>Use a TestNG retry analyzer</td></tr>
+      <tr><td><code>&lt;skipTests&gt;${skipUnitTests}&lt;/skipTests&gt;</code> with <code>skipUnitTests</code> set to a plain <code>false</code></td><td><code>-DskipTests</code> no longer skips Surefire</td><td>Set <code>skipUnitTests</code> to <code>${skipTests}</code> and <code>skipTests</code> to <code>false</code> (Section 14.3)</td></tr>
+      <tr><td>Typing <code>-Dsurefire.failIfNoTests=true</code></td><td>Nothing changes, because the property is called <code>failIfNoTests</code></td><td>Use <code>-DfailIfNoTests=true</code> or the <code>&lt;failIfNoTests&gt;</code> setting</td></tr>
+      <tr><td>Passing a password with <code>-D</code> or <code>systemPropertyVariables</code></td><td>It appears in <code>-X</code> output and in every <code>TEST-*.xml</code> report</td><td>Read it in code with <code>System.getenv</code></td></tr>
+      <tr><td>CI parameters with no shell default</td><td>An empty value beats the POM default, or a bare <code>-P</code> stops Maven</td><td>Write <code>${BROWSER:-chrome}</code> and <code>${ENV:-qa}</code></td></tr>
+      <tr><td>Expecting <code>-o</code> to cover browser drivers</td><td>Selenium Manager tries to download the driver and fails offline</td><td>Install the browser and driver on the agent</td></tr>
+    </table>
+  </section>
+
+  <section><h2>20. Rules to remember</h2>
+    <ol>
+      <li>A phase runs every phase before it, so <code>mvn test</code> compiles and <code>mvn verify</code> runs both test plugins.</li>
+      <li>Run browser tests with <code>mvn verify</code>, never with <code>mvn integration-test</code>.</li>
+      <li>Surefire runs <code>*Test</code> classes and stops the build right after the <code>test</code> phase on a failure. Failsafe runs <code>*IT</code> classes and fails the build only in <code>verify</code>, after clean-up.</li>
+      <li>Failsafe does nothing until you bind its <code>integration-test</code> and <code>verify</code> goals.</li>
+      <li>A POM property reaches the test only through <code>systemPropertyVariables</code>. A <code>-D</code> value also reaches it directly.</li>
+      <li>A <code>-D</code> value wins over a <code>settings.xml</code> profile, which wins over a POM profile, which wins over the main <code>&lt;properties&gt;</code>. An empty <code>-D</code> value wins too.</li>
+      <li>Keep defaults in the main <code>&lt;properties&gt;</code> block, not in an <code>activeByDefault</code> profile.</li>
+      <li><code>-Dtest</code> replaces the suite file and does not affect Failsafe. Failsafe uses <code>-Dit.test</code>.</li>
+      <li>A green build with <code>Tests run: 0</code> tested nothing. Read the count on every run, and switch on <code>failIfNoTests</code>.</li>
+      <li>Machine settings, mirrors and repository logins belong in <code>settings.xml</code>. Test passwords are read with <code>System.getenv</code>, never passed through <code>pom.xml</code> or <code>-D</code>.</li>
+      <li>Offline mode works only when every plugin and library was downloaded before, with the same commands. It does not cover browser drivers.</li>
+    </ol>
+  </section>
+
+  <section><h2>21. Interview questions</h2>
+    <p><b>Q1. What is the Maven lifecycle?</b><br>It is the fixed order of build phases, such as <code>validate</code>, <code>compile</code>, <code>test-compile</code>, <code>test</code>, <code>package</code>, <code>integration-test</code>, <code>verify</code>, <code>install</code> and <code>deploy</code>. Running a phase runs every phase before it. Plugins bind their goals to phases to do the actual work.</p>
+    <p><b>Q2. What is the difference between a phase and a goal?</b><br>A phase is a step in the lifecycle and does no work by itself. A goal is one task of a plugin, such as <code>surefire:test</code>. Goals are bound to phases. <code>mvn test</code> runs all phases up to <code>test</code>. <code>mvn surefire:test</code> runs only that goal, without compiling first.</p>
+    <p><b>Q3. What is the difference between Surefire and Failsafe?</b><br>Surefire runs <code>*Test</code> classes in the <code>test</code> phase and stops the build right after that phase if any test failed. Failsafe runs <code>*IT</code> classes in <code>integration-test</code>, lets <code>post-integration-test</code> clean up, and fails the build in <code>verify</code>. Failsafe must be bound with executions.</p>
+    <p><b>Q4. How do you pass the browser name from the command line to a Selenium test?</b><br>I define a <code>browser</code> property with a default in <code>pom.xml</code> and pass it through <code>systemPropertyVariables</code> in Surefire and Failsafe. I run <code>mvn verify -Dbrowser=firefox</code>, and the framework reads <code>System.getProperty("browser")</code>. It must be <code>verify</code>, because the browser tests are <code>*IT</code> classes that only Failsafe runs. <code>mvn test</code> would never start a browser.</p>
+    <p><b>Q5. A property is in &lt;properties&gt;, but System.getProperty returns null. Why?</b><br>Tests run in a forked JVM. POM properties exist only inside Maven, so they must be passed with <code>systemPropertyVariables</code>. Only <code>-D</code> values from the command line are copied into the fork automatically.</p>
+    <p><b>Q6. What is suiteXmlFiles?</b><br>A Surefire setting that names TestNG suite files. Surefire then runs what the suite lists instead of scanning for <code>*Test</code> classes. I put a property in the path, so a profile or <code>-Dsuite</code> can choose smoke or regression.</p>
+    <p><b>Q7. What happens to suiteXmlFiles when you pass -Dtest?</b><br><code>-Dtest</code> replaces it. Only the named class or method runs, and settings from the suite file are not used. That includes parallel options and listeners, the classes TestNG calls when a test starts, passes or fails.</p>
+    <p><b>Q8. What is a Maven profile, and how do you activate one?</b><br>A named block of POM changes that applies only when active. I activate it with <code>-Pname</code>, by default with <code>activeByDefault</code>, by a property or environment variable, by JDK, OS or file, or from <code>activeProfiles</code> in settings.xml.</p>
+    <p><b>Q9. What is the activeByDefault trap?</b><br>An <code>activeByDefault</code> profile turns off as soon as any other profile of the same POM is activated. Defaults placed in it vanish when someone runs <code>-Pregression</code>. Defaults belong in the main properties.</p>
+    <p><b>Q10. What goes in settings.xml and not in pom.xml?</b><br>Things that belong to a machine or a person. These are the local repository path, mirrors, server logins, proxies, offline mode and machine-wide profiles. pom.xml is in Git and must not hold secrets or one machine's network setup.</p>
+    <p><b>Q11. What is a mirror?</b><br>A setting that redirects downloads for some repositories to another address, usually a company Nexus or Artifactory. <code>&lt;mirrorOf&gt;*&lt;/mirrorOf&gt;</code> redirects all of them. The login goes in a <code>&lt;server&gt;</code> with the same id.</p>
+    <p><b>Q12. What does mvn -o do, and when does it fail?</b><br>It runs Maven offline, from the local repository only. It fails when any plugin or library was never downloaded, with "Cannot access ... in offline mode and the artifact ... has not been downloaded from it before".</p>
+    <p><b>Q13. What is the difference between -DskipTests and -Dmaven.test.skip=true?</b><br><code>-DskipTests</code> compiles the tests but does not run them, in both plugins. <code>-Dmaven.test.skip=true</code> does not compile them either. <code>-DskipITs</code> skips only Failsafe.</p>
+    <p><b>Q14. You run mvn test -Dtest=LoginTest and the build is green. Are you sure LoginTest passed?</b><br>Not until I see <code>Running ...LoginTest</code> and a non-zero <code>Tests run</code> count. In a project with suiteXmlFiles, a name that matches nothing can give <code>Tests run: 0</code> and <code>BUILD SUCCESS</code>. I switch on <code>failIfNoTests</code>, so that case fails the build.</p>
+    <p><b>Q15. A browser test failed, but the build went on to the next phase. Is that a bug?</b><br>No, that is Failsafe's design. <code>integration-test</code> records the failure so that <code>post-integration-test</code> can clean up. The <code>verify</code> goal then fails the build. If the build ended green, someone probably ran <code>mvn integration-test</code> instead of <code>verify</code>.</p>
+    <p><b>Q16. The nightly run should use staging, but the tests hit QA. How do you debug it?</b><br>I check the log for "The requested profile ... does not exist", print the settings at the start of the run, and look at <code>systemPropertyVariables</code> in <code>mvn help:effective-pom</code> or <code>mvn -X</code>. Then I check that the framework lets the system property win over its config file.</p>
+    <p><b>Q17. How do you run only one browser test, without the unit tests?</b><br>I add a <code>skipUnitTests</code> property that feeds Surefire's <code>skipTests</code>, then run <code>mvn verify -DskipUnitTests=true -Dit.test=HomePageIT</code>. <code>-DskipTests</code> would skip Failsafe too. I set <code>skipUnitTests</code> to <code>${skipTests}</code>, so <code>-DskipTests</code> still skips Surefire.</p>
+    <p><b>Q18. How do you make headless mode switch on automatically in CI?</b><br>A <code>ci</code> profile activated by <code>&lt;property&gt;&lt;name&gt;env.CI&lt;/name&gt;&lt;/property&gt;</code> sets <code>headless</code> to <code>true</code>. GitHub Actions and GitLab CI set the <code>CI</code> environment variable, so the profile switches on by itself, and nobody types <code>-P</code>. On Jenkins I set <code>CI</code> in the job, or activate on <code>env.JENKINS_URL</code>.</p>
+    <p><b>Q19. Does -Dsurefire.rerunFailingTestsCount work with TestNG?</b><br>No. It works only with JUnit 4 and JUnit 5. A TestNG project uses a retry analyzer, and fixes the cause of the flakiness.</p>
+    <p><b>Q20. Why do CI builds use -B, -ntp and clean?</b><br><code>-B</code> removes questions and colour codes, and <code>-ntp</code> removes thousands of download lines, so the log stays readable. <code>clean</code> deletes old classes and reports, so the results come only from this run.</p>
+    <p><b>Q21. The Jenkins job fails with "Unsupported browser: " and nothing after the colon. What happened?</b><br>The <code>BROWSER</code> parameter was empty, so the command had <code>-Dbrowser=</code>. An empty <code>-D</code> value still beats the POM default. I give the parameter a shell default, <code>${BROWSER:-chrome}</code>, and let the config class reject empty values with a clear message.</p>
+    <p><b>Q22. Tests pass on your laptop but fail in CI with NoSuchMethodError. What do you check?</b><br>Library versions. I compare <code>mvn dependency:tree</code> on both machines, align Selenium modules with the Selenium BOM, and use the Maven Wrapper so both run the same Maven version.</p>
+    <p><b>Q23. After someone added a library, every build shows Tests run: 0. Why?</b><br>Most likely a JUnit 5 library came in with it, and Surefire switched to its JUnit provider, which does not run TestNG tests. I check <code>Using auto detected provider</code> in the log, find the library with <code>mvn dependency:tree</code>, and exclude it, or add <code>surefire-testng</code> to the plugin's dependencies.</p>
+    <p><b>Q24. The nightly run fails with "The forked VM terminated without properly saying goodbye". What do you do?</b><br>The test JVM died. I read the <code>*.dumpstream</code> files in the reports folder, look for memory limits on the agent or a <code>System.exit</code> call, and raise <code>-Xmx</code> in <code>argLine</code>. I also set <code>forkedProcessTimeoutInSeconds</code>, so a hung run cannot block the agent.</p>
+    <p><b>Q25. How do you keep secrets out of reports?</b><br>I read them in code with <code>System.getenv</code>. Values passed with <code>-D</code> or <code>systemPropertyVariables</code> become system properties, which <code>-X</code> prints and Surefire writes into every <code>TEST-*.xml</code> file that CI archives.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

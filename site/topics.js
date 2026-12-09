@@ -1317,10 +1317,11 @@ const TOPICS = [
     section: "S14. Build & Run",
     order: 1,
     title: "14.1 Maven Deep Dive for Test Projects: Lifecycle, Surefire vs Failsafe, suiteXmlFiles, -D Properties, Profiles, settings.xml",
-    file: "",
+    file: "selenium-maven-deep-dive.html",
     summary: "Everything a tester needs from Maven: phases, plugin configuration, passing browser and environment, mirrors and offline mode.",
     keywords: "maven lifecycle, surefire, failsafe, suiteXmlFiles, -D property, maven profiles, settings.xml, mvn test, mvn verify",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
