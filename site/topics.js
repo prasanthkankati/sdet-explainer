@@ -1258,10 +1258,11 @@ const TOPICS = [
     section: "S12. Framework Design",
     order: 7,
     title: "12.7 Logging: SLF4J + Log4j2/Logback, Config Files, Per-test Correlation Id, Levels, Parallel Runs, Attaching Logs",
-    file: "",
+    file: "selenium-framework-logging.html",
     summary: "Framework logging done properly: configuration, patterns, MDC correlation ids across threads, logs in reports.",
     keywords: "logging, slf4j, log4j2, logback, log4j2.xml, mdc, correlation id, log levels",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",

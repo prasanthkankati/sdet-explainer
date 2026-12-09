@@ -1,0 +1,1962 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 12.7: Logging: SLF4J + Log4j2/Logback, Config Files, Per-test Correlation Id, Levels, Parallel Runs, Attaching Logs</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>12.7 Logging: SLF4J + Log4j2/Logback, Config Files, Per-test Correlation Id, Levels, Parallel Runs, Attaching Logs</h1>
+
+  <section><h2>1. Logging in one minute</h2>
+    <p class="def">When a test fails on a build server, nobody watched it run. All you have is what the test wrote down while it ran. <b>Logging</b> means writing down each step the framework takes, as short lines of text, so that you can read them later.</p>
+    <p>Each line of text is called a <b>log line</b>. A log line in a test framework looks like this.</p>
+<pre><code class="bash">2026-12-09 06:56:24.711 [TestNG-test-cart-tests-3] WARN  [CartTest.removeItem] com.shop.pages.CartPage - No remove button for 'Onesie', nothing was removed</code></pre>
+    <p>Read it from left to right.</p>
+    <ul>
+      <li><code>2026-12-09 06:56:24.711</code> is the date and time, down to the millisecond.</li>
+      <li><code>[TestNG-test-cart-tests-3]</code> is the name of the <b>thread</b> that wrote the line. A thread is one line of work inside a running Java program. Section 2 explains threads.</li>
+      <li><code>WARN</code> is the <b>level</b>. It says how important the line is.</li>
+      <li><code>[CartTest.removeItem]</code> is the <b>correlation id</b>. It names the test that wrote the line. Here that is the test method <code>removeItem</code> in the class <code>CartTest</code>.</li>
+      <li><code>com.shop.pages.CartPage</code> is the name of the <b>logger</b>, which is the Java object that wrote the line. By habit it has the name of the class that uses it.</li>
+      <li>The rest is the <b>message</b> your code wrote.</li>
+    </ul>
+    <p>A Java test framework builds this with two parts.</p>
+    <ul>
+      <li><b>SLF4J</b> is the part your code calls. You write <code>log.info("Add '{}' to the cart", product)</code>. SLF4J only defines the methods. It does not write anything itself.</li>
+      <li>A <b>backend</b> is the part that really writes the lines. The two common backends are <b>Logback</b> and <b>Log4j2</b>. You put exactly one of them on the <b>classpath</b>, which is the list of jars and folders where Java looks for classes. SLF4J then hands every line to it.</li>
+    </ul>
+    <p>A <b>configuration file</b> tells the backend what to do. Logback reads <code>logback.xml</code>. Log4j2 reads <code>log4j2.xml</code>. The file decides three things.</p>
+    <ol>
+      <li>Which levels are kept. For example, keep DEBUG lines from our code, but only WARN lines from Selenium.</li>
+      <li>Where the lines go. For example, to the console, to one big file, and to one file per test.</li>
+      <li>What each line looks like. This is the <b>pattern</b>, such as "date, thread, level, test id, logger, message".</li>
+    </ol>
+    <p><b>Why the correlation id matters.</b> Frameworks run tests in parallel, which means several tests at the same time. Their lines then mix together in one file. The correlation id on every line tells you which test wrote it. You set it once per test, in a per-thread store called the <b>MDC</b>. The backend then adds it to every line by itself.</p>
+    <p><b>Attaching logs.</b> When a test fails, the framework takes that test's own lines and puts them into the test report. The person who reads the report sees the failure and the steps before it in one place.</p>
+    <p>The sections below build this up from the start. They begin with the question every beginner asks. Why not just use <code>System.out.println</code>?</p>
+  </section>
+
+  <section><h2>2. Why not System.out.println</h2>
+    <p><b>What a thread is.</b> A Java program runs its code on <b>threads</b>. A thread runs one statement after another. A simple program has one thread, called <code>main</code>. A program can start more threads, and then several pieces of code run at the same time.</p>
+    <p><b>What a parallel run is.</b> TestNG can run tests in parallel. With <code>parallel="methods"</code> and <code>thread-count="3"</code>, it starts three threads and gives each one a test method. Three browsers open at once, and the suite finishes sooner. Chapter 15.4 covers parallel runs in depth.</p>
+    <p><b>What goes wrong with println.</b> <code>System.out.println("Clicked Add")</code> prints text to the console. That works for a small program. In a test framework it fails in six ways.</p>
+    <ol>
+      <li><b>No level.</b> Every line has the same weight. You cannot hide the detailed lines and keep only the warnings.</li>
+      <li><b>No switch.</b> To make it quieter, you must delete or comment out the lines in the code.</li>
+      <li><b>No time and no thread.</b> You cannot tell when a step ran, or how long it took.</li>
+      <li><b>No test name.</b> In a parallel run the lines of three tests arrive mixed. The order depends on which thread runs first, and it changes from run to run. Nothing on a line says which test printed it.</li>
+      <li><b>Console only.</b> The text goes to the console and nowhere else. A build server may cut long console output or keep it only for a short time.</li>
+      <li><b>No per-test file.</b> You cannot give one test's lines to its report.</li>
+    </ol>
+    <p>A logging library fixes all six. Each line gets a level, a time, a thread name and a test id. A configuration file turns lines on and off and sends them to the console, to files, or to one file per test. You change the file, not the code.</p>
+  </section>
+
+  <section><h2>3. The pieces, one by one</h2>
+    <p>This section explains every word you meet in logging code and logging files. Later sections use them all.</p>
+
+    <h3>3.1 SLF4J, the facade</h3>
+    <p>SLF4J stands for Simple Logging Facade for Java. A <b>facade</b> is a front. It is a set of interfaces that code calls, while the real work is done somewhere else. SLF4J is one small jar, <code>slf4j-api</code>. It holds three things you use.</p>
+    <ul>
+      <li><code>org.slf4j.Logger</code> is an interface. It has the methods <code>trace</code>, <code>debug</code>, <code>info</code>, <code>warn</code> and <code>error</code>. Each one writes a line at that level.</li>
+      <li><code>org.slf4j.LoggerFactory</code> is a class. Its static method <code>getLogger(SomeClass.class)</code> gives you a <code>Logger</code>.</li>
+      <li><code>org.slf4j.MDC</code> is a class that holds the per-thread values such as the test id. Section 8 covers it.</li>
+    </ul>
+    <p><b>Why a facade exists.</b> Many libraries log. Selenium, TestNG, REST Assured and Apache HTTP clients all write log lines. If each one called a different backend directly, you would need to configure four logging systems. With a facade, libraries and your code all call SLF4J, and you choose one backend for all of them.</p>
+    <p><b>What it gives you.</b> Your framework code depends only on SLF4J. You can switch from Logback to Log4j2 by changing jars and the configuration file. Not one line of Java changes. The program in Section 10 is written that way.</p>
+    <p><b>Its limit.</b> SLF4J alone writes nothing. With no backend on the classpath, every line is dropped. Section 10 shows the warning SLF4J prints in that case.</p>
+
+    <h3>3.2 The backend: Logback or Log4j2</h3>
+    <p>A <b>backend</b> is the library that does the real work. It checks the level, formats the line and writes it to the console or a file.</p>
+    <ul>
+      <li><b>Logback</b> was written by the same author as SLF4J. Its jar <code>logback-classic</code> implements the SLF4J interfaces directly. It needs a second jar, <code>logback-core</code>. Spring Boot, a popular Java framework for building web applications, uses Logback by default. So the application you test may already use it.</li>
+      <li><b>Log4j2</b> is an Apache project. It has its own API, <code>log4j-api</code>, and its engine, <code>log4j-core</code>. To receive SLF4J calls it needs a third jar, the bridge <code>log4j-slf4j2-impl</code>. A <b>bridge</b> is a small jar that takes calls made to one API and passes them to another.</li>
+    </ul>
+    <p>Do not confuse Log4j2 with the old Log4j 1. Log4j 1 is end of life since 2015 and should not be used. Log4j2 is a separate, modern library.</p>
+    <p>In December 2021 a serious security bug was found in older Log4j2 versions. It is called <b>Log4Shell</b>. A crafted text in a log message could make the program load and run code from another server. More bugs of the same kind were found in the weeks after. Use Log4j2 2.17.1 or newer. Keep your logging jars up to date like any other dependency.</p>
+
+    <h3>3.3 The provider: how SLF4J and the backend meet</h3>
+    <p>A <b>provider</b> is the class inside the backend that tells SLF4J "I am here, use me". In SLF4J 2, each backend jar lists its provider class in a small text file inside the jar. The file is <code>META-INF/services/org.slf4j.spi.SLF4JServiceProvider</code>.</p>
+    <p>The first time your code calls <code>LoggerFactory.getLogger</code>, SLF4J uses Java's <code>ServiceLoader</code> to read those files. <code>ServiceLoader</code> is a standard Java class that finds such listed classes in all jars on the classpath. Section 6 lists every step and what happens with zero, one or two providers.</p>
+    <p>Older SLF4J 1.7 used a different way, called a <b>binding</b>. People still say "binding" for a provider. You will see both words in error messages.</p>
+
+    <h3>3.4 The logger and its name</h3>
+    <p>A <b>logger</b> is the object you call. The usual line at the top of a class is this.</p>
+<pre><code>private static final Logger log = LoggerFactory.getLogger(CartPage.class);</code></pre>
+    <ul>
+      <li><code>static</code> means one logger for the whole class, shared by all its objects.</li>
+      <li><code>final</code> means the variable is set once and never changed.</li>
+      <li><code>CartPage.class</code> gives the logger the full class name, <code>com.shop.pages.CartPage</code>, as its <b>logger name</b>.</li>
+    </ul>
+    <p>The name is printed on every line, so you know which class wrote it. It also places the logger in a tree. Section 4 explains the tree.</p>
+
+    <h3>3.5 The level</h3>
+    <p>A <b>level</b> marks how important a line is. SLF4J has five levels. From least to most important they are TRACE, DEBUG, INFO, WARN and ERROR. Section 4 explains each one and how the backend decides to keep or drop a line.</p>
+
+    <h3>3.6 The appender</h3>
+    <p>An <b>appender</b> is a destination for log lines. "Append" means "add to the end", and an appender adds each line to the end of its output. Common appenders are these.</p>
+    <ul>
+      <li>A console appender writes to the console.</li>
+      <li>A file appender writes to one file.</li>
+      <li>A rolling file appender starts a new file each day, or when the file gets too big.</li>
+      <li>A sifting appender in Logback, or a routing appender in Log4j2, picks a different file for each value of a key, such as one file per test.</li>
+    </ul>
+    <p>One line can go to several appenders. In the program, each line goes to the console, to <code>all.log</code> and to the test's own file.</p>
+
+    <h3>3.7 The pattern</h3>
+    <p>A <b>pattern</b> is a template for one line. It mixes plain text with <b>conversion words</b>, which start with <code>%</code>. For example, <code>%-5level</code> becomes the level, and <code>%msg</code> becomes the message. Section 7 lists every conversion word the chapter uses.</p>
+    <p>A <b>log event</b> is the object the backend builds for one log call. It holds the level, the message, the time, the thread name, the logger name, a copy of the MDC (Section 3.8) and the exception, if there is one.</p>
+    <p>In Logback the pattern lives inside an <b>encoder</b>. The encoder takes a log event and turns it into the bytes that are written to the file. In Log4j2 the pattern lives inside a <b>layout</b>, which does the same job. Both words mean "the part that formats the line".</p>
+
+    <h3>3.8 The MDC</h3>
+    <p>MDC stands for Mapped Diagnostic Context. It is a small map of keys and values, such as <code>testId = removeItem</code>. Each thread has its own map. When a line is written, the backend can print any value from the current thread's map. Section 8 covers it fully.</p>
+
+    <h3>3.9 The configuration file</h3>
+    <p>The configuration file is an XML file on the classpath. It names the appenders, gives each a pattern, and sets the level of each logger. The backend reads it once, at the first <code>getLogger</code> call. Section 7 explains where each backend looks for it.</p>
+  </section>
+
+  <section><h2>4. Levels and the logger tree</h2>
+    <h3>4.1 The five levels</h3>
+    <table>
+      <tr><th>Level</th><th>Meaning</th><th>Use it in a test framework for</th></tr>
+      <tr><td><code>TRACE</code></td><td>The finest detail</td><td>Page HTML, full request and response bodies, values inside loops. Normally off.</td></tr>
+      <tr><td><code>DEBUG</code></td><td>Detail that helps a developer</td><td>The locator used, the value read back, the wait that ran, the browser started or closed</td></tr>
+      <tr><td><code>INFO</code></td><td>The normal story of the run</td><td>Test start and end, and each business step, such as "Open the shop page" or "Add Backpack to the cart"</td></tr>
+      <tr><td><code>WARN</code></td><td>Something odd, but the run goes on</td><td>A retry happened, an optional element was missing, a setting fell back to a default</td></tr>
+      <tr><td><code>ERROR</code></td><td>Something failed</td><td>A test failed, a step threw an exception, the browser could not start</td></tr>
+    </table>
+    <p><b>TRACE</b> is for data that is too big or too frequent for daily use. You switch it on for one class while you hunt one bug.</p>
+    <p><b>DEBUG</b> answers "how did the step do it". When a test fails in CI, these lines usually point to the cause.</p>
+    <p><b>INFO</b> answers "what did the test do". A person who does not know the code can read the INFO lines like test steps.</p>
+    <p><b>WARN</b> means "look at this later". A test that passes with warnings may still hide a problem.</p>
+    <p><b>ERROR</b> means "this went wrong". Log the exception with it, so the stack trace is kept. Section 5 shows how.</p>
+    <p>Logback and Log4j2 also have the setting <code>OFF</code>, which drops every line. Log4j2 adds one more level, <code>FATAL</code>. SLF4J has no method for it, so SLF4J code never writes FATAL lines.</p>
+
+    <h3>4.2 How a level setting works</h3>
+    <p>A level set on a logger is a <b>threshold</b>. The logger keeps lines at that level and every level above it. It drops the rest.</p>
+    <table>
+      <tr><th>Logger set to</th><th>TRACE line</th><th>DEBUG line</th><th>INFO line</th><th>WARN line</th><th>ERROR line</th></tr>
+      <tr><td><code>TRACE</code></td><td>kept</td><td>kept</td><td>kept</td><td>kept</td><td>kept</td></tr>
+      <tr><td><code>DEBUG</code></td><td>dropped</td><td>kept</td><td>kept</td><td>kept</td><td>kept</td></tr>
+      <tr><td><code>INFO</code></td><td>dropped</td><td>dropped</td><td>kept</td><td>kept</td><td>kept</td></tr>
+      <tr><td><code>WARN</code></td><td>dropped</td><td>dropped</td><td>dropped</td><td>kept</td><td>kept</td></tr>
+      <tr><td><code>ERROR</code></td><td>dropped</td><td>dropped</td><td>dropped</td><td>dropped</td><td>kept</td></tr>
+    </table>
+    <p>A dropped line costs almost nothing. The logger checks the level first and returns at once. Section 5 shows the one case where you still pay a cost.</p>
+
+    <h3>4.3 The logger tree</h3>
+    <p>Logger names form a tree. The dots in a name are the branches.</p>
+<pre><code class="bash">root
+ &#9492;&#9472; com
+     &#9492;&#9472; com.shop                     level DEBUG (set in the file)
+         &#9500;&#9472; com.shop.pages
+         &#9474;    &#9492;&#9472; com.shop.pages.CartPage   no level set, so it uses DEBUG from com.shop
+         &#9492;&#9472; com.shop.tests
+              &#9500;&#9472; com.shop.tests.BaseTest  uses DEBUG from com.shop
+              &#9492;&#9472; com.shop.tests.CartTest  uses DEBUG from com.shop</code></pre>
+    <p>The top of the tree is the <b>root logger</b>. Every logger is below it.</p>
+    <p><b>Level inheritance.</b> When a logger has no level of its own, it walks up the tree and uses the first level it finds. This is called its <b>effective level</b>. In the program's file, only three levels are set.</p>
+    <ul>
+      <li><code>com.shop</code> is set to DEBUG. Every class of our framework inherits DEBUG.</li>
+      <li><code>org.openqa.selenium</code> is set to WARN. Selenium's loggers would inherit WARN. Section 14 explains why this setting needs one more step to work.</li>
+      <li>The root logger is set to INFO. Every other library, such as an HTTP client, inherits INFO.</li>
+    </ul>
+    <p>So one line in the file changes the level for a whole package. To hunt a bug in one page object, set just that class to TRACE.</p>
+
+    <h3>4.4 Two gates: the logger level and the appender filter</h3>
+    <p>A line passes two gates before it is written.</p>
+    <ol>
+      <li>The <b>logger level</b>. If the logger's effective level drops the line, it stops here. No appender sees it.</li>
+      <li>The <b>appender filter</b>. Each appender can have its own threshold. In the program, the console appender has a filter set to WARN, while the file appenders have none. So a DEBUG line from <code>CartPage</code> reaches the files but not the console.</li>
+    </ol>
+    <p>That is how one run gives a quiet console and detailed files. Section 10 shows this.</p>
+
+    <h3>4.5 Additivity: lines travel up the tree</h3>
+    <p>Appenders are attached to loggers. A line is written by the appenders of its own logger, and then by the appenders of every parent up to the root. This is called <b>additivity</b>, and it is on by default.</p>
+    <p>In the program all appenders hang on the root, so each line is written once per appender. The trap comes when you attach the same appender to <code>com.shop</code> and to the root. Then every line from <code>com.shop</code> is written twice. The fix is <code>additivity="false"</code> on the child logger, which stops lines from travelling further up.</p>
+    <p>The snippet below is written in XML, the format of the configuration file. Section 7.1 explains XML. Here is what each part means.</p>
+    <ul>
+      <li><code>&lt;logger name="com.shop" level="DEBUG" additivity="false"&gt;</code> sets the logger <code>com.shop</code> to DEBUG and stops its lines from going up to the root.</li>
+      <li><code>&lt;appender-ref ref="ALL"/&gt;</code> attaches the appender named <code>ALL</code> to this logger. The appender itself is defined elsewhere in the same file, with <code>name="ALL"</code>.</li>
+      <li><code>&lt;/logger&gt;</code> closes the logger element.</li>
+    </ul>
+<pre><code class="xml">&lt;logger name="com.shop" level="DEBUG" additivity="false"&gt;
+  &lt;appender-ref ref="ALL"/&gt;
+&lt;/logger&gt;</code></pre>
+  </section>
+
+  <section><h2>5. Writing log calls the right way</h2>
+    <h3>5.1 The {} placeholder</h3>
+<pre><code>log.info("Add '{}' to the cart", product);</code></pre>
+    <p>Each <code>{}</code> in the message is a <b>placeholder</b>. SLF4J replaces it with the next argument, using that argument's <code>toString()</code>. With two placeholders you pass two arguments, in order.</p>
+    <p><b>Why not join strings with +.</b> <code>log.debug("Locator: " + button)</code> builds the full string before <code>debug</code> is even called. If DEBUG is off, that work is wasted. With <code>log.debug("Locator: {}", button)</code>, SLF4J builds the string only when the line is kept.</p>
+    <p><b>What if the counts differ.</b> An extra argument is ignored. A placeholder with no argument is printed as <code>{}</code>. Neither throws, so check your messages in the log output.</p>
+
+    <h3>5.2 The trap: arguments are still computed</h3>
+    <p>Java computes every argument before it calls a method. That rule does not change for logging. Look at this line.</p>
+<pre><code>log.trace("Cart HTML: {}", cartHtml());</code></pre>
+    <p>Even when TRACE is off, <code>cartHtml()</code> runs first. Here it asks the browser for HTML, which takes a round trip. Then <code>trace</code> sees that TRACE is off and drops the result. The placeholder saved the string building, but not the browser call.</p>
+    <p>There are two fixes.</p>
+    <ol>
+      <li><b>Check the level first.</b> <code>isTraceEnabled()</code> returns <code>true</code> only when TRACE lines would be kept.
+<pre><code>if (log.isTraceEnabled()) {
+    log.trace("Cart HTML: {}", cartHtml());
+}</code></pre></li>
+      <li><b>Pass a supplier, with the fluent API of SLF4J 2.</b> A <b>fluent API</b> is a chain of method calls in which each call returns an object you call next. A <b>supplier</b> is a small function that produces a value only when someone asks for it. You write it as a lambda, <code>() -&gt; cartHtml()</code>.
+<pre><code>log.atTrace().setMessage("Cart HTML: {}").addArgument(() -&gt; cartHtml()).log();</code></pre>
+        <code>atTrace()</code> starts building one log line at TRACE level. <code>setMessage</code> sets the text, <code>addArgument</code> adds the supplier for the <code>{}</code>, and <code>log()</code> writes the line. When TRACE is off, <code>atTrace()</code> returns an object that ignores every call, so the supplier is never called.</li>
+    </ol>
+    <p>Section 10 proves this with two counters, one for each form.</p>
+    <p>For cheap arguments, such as a string or a number you already have, the plain <code>{}</code> form is fine. Use one of the two fixes only when the argument is costly to compute.</p>
+
+    <h3>5.3 Logging an exception</h3>
+<pre><code>log.error("FAILED {}", result.getName(), result.getThrowable());</code></pre>
+    <p><code>result</code> is TestNG's <code>ITestResult</code> object for the test that just ran. <code>getName()</code> returns the test method's name. <code>getThrowable()</code> returns the exception that made the test fail. Section 11.1 explains <code>ITestResult</code> in more detail.</p>
+    <p>The message has one placeholder, and there are two arguments. SLF4J has a rule for this case. If the <b>last</b> argument is a <code>Throwable</code>, and no placeholder is left for it, it is treated as the exception of the line. The backend then prints the full stack trace below the message.</p>
+    <p>A <code>Throwable</code> is the parent class of every Java exception and error. A <b>stack trace</b> is the list of method calls that led to the exception, one <code>at ...</code> line per call.</p>
+    <p><b>The common mistake</b> is <code>log.error("Failed: " + e)</code> or <code>log.error("Failed: {}", e.getMessage())</code>. Both keep only the one-line message, and the stack trace is lost.</p>
+
+    <h3>5.4 What not to log</h3>
+    <ul>
+      <li><b>Secrets.</b> Never log passwords, tokens, API keys or session cookies. Log files are copied to build servers and shared in bug reports. Log <code>"Type password (12 chars)"</code>, never the value.</li>
+      <li><b>Personal data.</b> Real customer names, emails and card numbers must not appear, even in a test system.</li>
+      <li><b>Noise.</b> A line inside a loop that runs 10,000 times at INFO buries the useful lines. Use TRACE, or log a summary after the loop.</li>
+    </ul>
+  </section>
+
+  <section><h2>6. How SLF4J finds its backend</h2>
+    <p>These steps run once, at the first <code>LoggerFactory.getLogger</code> call in the program.</p>
+    <ol>
+      <li>SLF4J asks <code>ServiceLoader</code> for every class listed in <code>META-INF/services/org.slf4j.spi.SLF4JServiceProvider</code> in every jar on the classpath.</li>
+      <li>If it finds exactly one provider, it uses it. Logback's provider is <code>ch.qos.logback.classic.spi.LogbackServiceProvider</code>. Log4j2's is <code>org.apache.logging.slf4j.SLF4JServiceProvider</code>, from the bridge jar.</li>
+      <li>The provider starts the backend. The backend looks for its configuration file and reads it.</li>
+      <li>From now on, every <code>getLogger</code> call returns a logger of that backend.</li>
+    </ol>
+    <p><b>Zero providers.</b> SLF4J prints three warning lines that start with <code>SLF4J(W):</code>. SLF4J marks each of its own messages with a letter in brackets. <code>(W)</code> marks a warning, <code>(I)</code> an info message and <code>(E)</code> an error. Then it uses a logger that does nothing, called the NOP logger. NOP stands for "no operation". Your code keeps running, but every log line is lost. Section 10 shows the real warning.</p>
+    <p><b>Two providers.</b> If both Logback and the Log4j2 bridge are on the classpath, SLF4J warns and uses the first one it found. Which one comes first depends on the order of jars on the classpath. That order can change when someone adds a dependency, so the backend can silently change. These are the message lines in <code>slf4j-api</code> 2.0.16. The program does not create this case, so the text comes from the library, not from a run.</p>
+<pre><code class="bash">SLF4J(W): Class path contains multiple SLF4J providers.
+SLF4J(W): Found provider [ch.qos.logback.classic.spi.LogbackServiceProvider@...]
+SLF4J(W): Found provider [org.apache.logging.slf4j.SLF4JServiceProvider@...]
+SLF4J(W): See https://www.slf4j.org/codes.html#multiple_bindings for an explanation.
+SLF4J(I): Actual provider is of type [...]</code></pre>
+    <p>The last line starts with <code>SLF4J(I)</code>, an info message. It names the provider SLF4J chose.</p>
+    <p><b>Picking the provider by name.</b> Since SLF4J 2.0.9 you can name the provider yourself with a system property. A system property is a named value given to the <code>java</code> command with <code>-D</code> (Section 7.2 explains it).</p>
+<pre><code class="bash">java -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider ...</code></pre>
+    <p>SLF4J then uses that class and does not search. This is a quick fix while you remove the second backend. It is not a reason to keep two backends.</p>
+    <p><b>A backend built for SLF4J 1.7.</b> Old backends, such as Logback 1.2, have no provider file. SLF4J 2 ignores them and warns "Class path contains SLF4J bindings targeting slf4j-api versions 1.7.x or earlier", followed by "Ignoring binding found at [...]". Then it falls back to NOP. The fix is a backend made for SLF4J 2: Logback 1.3 or newer, or <code>log4j-slf4j2-impl</code>.</p>
+    <p><b>The rule.</b> Put exactly one backend on the test classpath. When a library brings its own backend along, exclude it in Maven (Section 14.4).</p>
+  </section>
+
+  <section><h2>7. Configuration files and patterns</h2>
+    <h3>7.1 XML in two minutes</h3>
+    <p>Both files in this chapter are written in <b>XML</b>, a text format made of nested tags, like HTML.</p>
+    <ul>
+      <li><code>&lt;root level="INFO"&gt; ... &lt;/root&gt;</code> is an <b>element</b>. It has an opening tag, a closing tag with a slash, and content between them.</li>
+      <li><code>level="INFO"</code> is an <b>attribute</b>, a name and a value inside the opening tag.</li>
+      <li><code>&lt;logger name="com.shop" level="DEBUG"/&gt;</code> ends with <code>/&gt;</code>. That is an element with no content, written as one tag.</li>
+      <li><code>&lt;!-- ... --&gt;</code> is a comment. The backend ignores it.</li>
+      <li>The first line, <code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;</code>, says which XML version and text encoding the file uses.</li>
+    </ul>
+
+    <h3>7.2 Where each backend looks for its file</h3>
+    <table>
+      <tr><th>Step</th><th>Logback 1.5</th><th>Log4j2 2.24</th></tr>
+      <tr><td>1. A path given on the command line</td><td><code>-Dlogback.configurationFile=path/to/file.xml</code></td><td><code>-Dlog4j2.configurationFile=path/to/file.xml</code></td></tr>
+      <tr><td>2. The test file on the classpath</td><td><code>logback-test.xml</code></td><td><code>log4j2-test.xml</code> (or <code>.properties</code>, <code>.yaml</code>, <code>.json</code>)</td></tr>
+      <tr><td>3. The normal file on the classpath</td><td><code>logback.xml</code></td><td><code>log4j2.xml</code> (or the same other forms)</td></tr>
+      <tr><td>4. No file found</td><td>Console only, root at DEBUG, so every DEBUG line of every library appears</td><td>Console only, root at ERROR, so almost nothing appears</td></tr>
+    </table>
+    <p><b>What -D means.</b> <code>-D</code> sets a Java <b>system property</b>. A system property is a named value that the program and its libraries can read while they run. You type it on the <code>java</code> command line, before the main class, as in <code>java -Dlogback.configurationFile=config/debug.xml -cp ... com.shop.LogRunner</code>. In a Maven project you type <code>mvn test -Dlogback.configurationFile=...</code>, and Maven's test runner passes it on to the tests (Chapter 12.4 covers system properties).</p>
+    <p><b>Step 1</b> is useful in CI. You keep a quiet file and a detailed file in the project, and pick one per run without a rebuild.</p>
+    <p><b>Steps 2 and 3.</b> The <code>-test</code> file wins when both exist. In a Maven project, <code>src/test/resources</code> is on the classpath only while tests run (Chapter 2.4). So put <code>logback-test.xml</code> there, and the test settings never leak into a jar you ship.</p>
+    <p><b>Step 4</b> explains two common surprises. With Logback and no file, the console floods with DEBUG lines from Selenium and the HTTP client. With Log4j2 and no file, your INFO lines seem to vanish. Both mean the backend did not find your file. Check the file name and that its folder is on the classpath.</p>
+    <p>The YAML and JSON forms of the Log4j2 file need the Jackson library on the classpath. Jackson is a Java library that reads and writes JSON and YAML (Chapter 12.5). XML and properties files need nothing extra.</p>
+
+    <h3>7.3 The conversion words used in this chapter</h3>
+    <table>
+      <tr><th>Logback</th><th>Log4j2</th><th>Prints</th><th>Example</th></tr>
+      <tr><td><code>%d{yyyy-MM-dd HH:mm:ss.SSS}</code></td><td>same</td><td>Date and time in the given form</td><td><code>2026-12-09 06:30:03.756</code></td></tr>
+      <tr><td><code>%thread</code></td><td><code>%t</code></td><td>Thread name</td><td><code>TestNG-test-cart-tests-3</code></td></tr>
+      <tr><td><code>%-5level</code></td><td>same</td><td>Level, padded to 5 characters, left-aligned</td><td><code>INFO </code></td></tr>
+      <tr><td><code>%X{testId}</code></td><td>same</td><td>The MDC value for the key, or nothing</td><td><code>removeItem</code></td></tr>
+      <tr><td><code>%logger</code></td><td>same</td><td>Full logger name</td><td><code>com.shop.pages.CartPage</code></td></tr>
+      <tr><td><code>%logger{0}</code></td><td><code>%logger{1}</code></td><td>Only the class name</td><td><code>CartPage</code></td></tr>
+      <tr><td><code>%msg</code></td><td>same</td><td>The message, with placeholders filled</td><td><code>Badge now shows 1</code></td></tr>
+      <tr><td><code>%n</code></td><td>same</td><td>A line break</td><td></td></tr>
+      <tr><td><code>%nopex</code></td><td><code>alwaysWriteExceptions="false"</code></td><td>Do not print the stack trace</td><td></td></tr>
+    </table>
+    <p><b>The date.</b> The letters follow Java's date format. <code>yyyy</code> is the year, <code>MM</code> the month, <code>dd</code> the day, <code>HH</code> the hour from 0 to 23, <code>mm</code> the minutes, <code>ss</code> the seconds and <code>SSS</code> the milliseconds. Milliseconds matter in tests, because many steps take less than a second.</p>
+    <p><b>The padding.</b> In <code>%-5level</code>, the 5 means "at least 5 characters wide", and the minus means "text on the left, spaces on the right". So <code>INFO</code> and <code>ERROR</code> take the same width, and the columns line up.</p>
+    <p><b>The short logger name.</b> The number in braces means different things in the two backends. In Logback, <code>{0}</code> means "shorten as much as possible", which leaves the class name. In Log4j2, <code>{1}</code> means "keep the last 1 part of the name". Both print <code>CartPage</code>.</p>
+    <p><b>The stack trace.</b> When a line carries an exception, both backends add the stack trace after the message by default. <code>%nopex</code> in Logback, and <code>alwaysWriteExceptions="false"</code> in Log4j2, switch that off. The program does this for the console only, so the console stays short and the files keep the full trace.</p>
+  </section>
+
+  <section><h2>8. The MDC and the per-test correlation id</h2>
+    <h3>8.1 What a ThreadLocal is</h3>
+    <p>A <code>ThreadLocal</code> is a Java class that holds one value per thread. Thread A calls <code>set("x")</code> and later <code>get()</code> returns <code>"x"</code>. Thread B calls <code>get()</code> on the same object and sees its own value, or <code>null</code>. The threads never see each other's values.</p>
+    <p>The MDC is built on a <code>ThreadLocal</code>. Each thread has its own small map.</p>
+
+    <h3>8.2 The MDC methods</h3>
+    <table>
+      <tr><th>Method</th><th>What it does</th></tr>
+      <tr><td><code>MDC.put("testId", "removeItem")</code></td><td>Stores a value for the key, on the current thread only</td></tr>
+      <tr><td><code>MDC.get("testId")</code></td><td>Reads the value on the current thread, or <code>null</code></td></tr>
+      <tr><td><code>MDC.remove("testId")</code></td><td>Removes one key</td></tr>
+      <tr><td><code>MDC.clear()</code></td><td>Removes every key on the current thread</td></tr>
+      <tr><td><code>MDC.getCopyOfContextMap()</code></td><td>Returns a copy of the current thread's map, as a <code>Map&lt;String, String&gt;</code></td></tr>
+      <tr><td><code>MDC.setContextMap(map)</code></td><td>Replaces the current thread's map with the given one</td></tr>
+      <tr><td><code>MDC.putCloseable("step", "login")</code></td><td>Like <code>put</code>, but returns an object that removes the key when closed. Use it with try-with-resources (Section 13.1)</td></tr>
+    </table>
+    <p><b>How the id reaches the line.</b> When a line is written, the backend copies the current thread's MDC map into the log event. <code>%X{testId}</code> in the pattern prints the value. You never pass the id to <code>log.info</code>. It is added to every line by itself.</p>
+
+    <h3>8.3 Why per-thread is right for parallel tests</h3>
+    <p>In TestNG, a test method normally runs from start to end on one thread. With <code>parallel="methods"</code>, its <code>@BeforeMethod</code> and <code>@AfterMethod</code> run on that same thread too. So the plan is simple.</p>
+    <ol>
+      <li>In <code>@BeforeMethod</code>, call <code>MDC.put("testId", ...)</code> with an id built from the class and method name (Section 8.7).</li>
+      <li>Every line written on that thread, by the test, the page objects or the base class, now carries the id.</li>
+      <li>In <code>@AfterMethod</code>, call <code>MDC.clear()</code>.</li>
+    </ol>
+    <p>Three tests on three threads have three separate maps, so their ids never mix. Section 10 proves it.</p>
+    <p><b>The exception is <code>@Test(timeOut = ...)</code>.</b> <code>timeOut</code> fails a test that runs longer than the given number of milliseconds. To watch the clock, TestNG runs the test body on a separate thread. That thread's MDC is empty. So every line from the test body loses the id and lands in <code>no-test.log</code>. The setup and tear-down lines still carry it. Avoid <code>timeOut</code> on UI tests and use explicit waits instead (Chapter 7.1). If you must keep it, copy the MDC into the test body as in Section 8.5.</p>
+
+    <h3>8.4 Why you must clear it</h3>
+    <p>TestNG keeps its threads in a <b>thread pool</b>. A pool is a set of threads that are reused. When one test ends, the same thread runs the next test. If you do not clear the MDC, the next test starts with the old id. Its first lines, written before its own <code>put</code>, then carry the wrong test name. Always clear in <code>@AfterMethod(alwaysRun = true)</code>, inside a <code>finally</code> block, so it runs even when the test fails.</p>
+
+    <h3>8.5 Helper threads do not inherit the MDC</h3>
+    <p>Sometimes a test starts work on another thread, for example with an <code>ExecutorService</code>. That is a Java object that runs tasks on threads it manages. The new thread has its own, empty MDC map. Lines written there have no test id.</p>
+    <p>The fix has two steps.</p>
+    <ol>
+      <li>On the test thread, take a copy with <code>Map&lt;String, String&gt; context = MDC.getCopyOfContextMap();</code>.</li>
+      <li>On the helper thread, at the start of the task, put it back with <code>MDC.setContextMap(context);</code>. At the end of the task, call <code>MDC.clear()</code>, because pool threads are reused.</li>
+    </ol>
+    <p>Section 10 shows both cases. Without the copy, the line has an empty id, so a per-test file setup sends it to the default file instead of the test's file.</p>
+
+    <h3>8.6 Log4j2's ThreadContext</h3>
+    <p>Log4j2 has the same idea under another name, <code>ThreadContext</code>. When Log4j2 is the backend, the bridge connects SLF4J's <code>MDC</code> to <code>ThreadContext</code>. So the same <code>MDC.put</code> call works with both backends, and <code>%X{testId}</code> prints it in both. In Log4j2 config files you also see it written as <code>${ctx:testId}</code>. "ctx" is short for ThreadContext.</p>
+
+    <h3>8.7 Choosing a good id</h3>
+    <p>The id becomes part of a file name and the key that keeps tests apart. So two runs of a test must never get the same id. Four cases need care.</p>
+    <ol>
+      <li><b>The same method name in two classes.</b> <code>LoginTest.verifyTitle</code> and <code>CartTest.verifyTitle</code> both have the method name <code>verifyTitle</code>. With the method name alone, both write into <code>verifyTitle.log</code> in a parallel run. So start the id with the class name, as in <code>method.getDeclaringClass().getSimpleName() + "." + method.getName()</code>. <code>getDeclaringClass()</code> returns the class that holds the method, and <code>getSimpleName()</code> returns its name without the package.</li>
+      <li><b>Data-driven tests.</b> A <code>@DataProvider</code> runs one method once per data row (Chapter 12.5). Every row would get the same id and share one file. TestNG can pass the row's values to <code>@BeforeMethod</code>. Add a parameter of type <code>Object[]</code>, as in <code>startTest(Method method, Object[] params)</code>. TestNG fills it with the values of the row about to run. For a test with no data, the array is empty. Add the first value to the id, such as <code>CartTest.addProduct-Backpack</code>.</li>
+      <li><b>Retries.</b> A retry analyzer is a class that implements TestNG's <code>IRetryAnalyzer</code>. It tells TestNG to run a failed test again. The new attempt runs <code>@BeforeMethod</code> again and builds the same id. The program keeps a counter per id in <code>BaseTest</code>. The first start gets the plain id. The second start gets <code>-try2</code>, the third <code>-try3</code>. This works with any retry analyzer, because it counts starts, not failures.</li>
+      <li><b>File names.</b> Keep the id to letters, digits, dots, dashes and underscores. A slash, a colon or a space breaks the file name on some systems. The program replaces every other character with <code>_</code>, so <code>Bike Light</code> becomes <code>Bike_Light</code>.</li>
+    </ol>
+    <p>The program builds its id in exactly this way (Block B3 in Section 10.2). The output in Section 10 shows the two data rows in two separate files.</p>
+    <p><b>Ids that leave the test run.</b> When you send the id to a server (Section 15.6), it must also differ between CI builds. <code>CartTest.removeItem</code> is the same in every nightly run. Add a run id that is unique per build, such as the CI build number. An example is <code>build-1842/CartTest.removeItem</code>. Keep the slash out of file names, and use the run id only in the header.</p>
+  </section>
+
+  <section><h2>9. One log file per test</h2>
+    <p>A single <code>all.log</code> holds every line of the run, mixed. The correlation id lets you filter it, but a separate file per test is easier to read and to attach to a report. Both backends can split lines by an MDC key.</p>
+    <p><b>Logback: SiftingAppender.</b> "Sift" means "sort into groups". The SiftingAppender does this for each line.</p>
+    <ol>
+      <li>It reads the MDC key named in its <code>&lt;discriminator&gt;</code>, here <code>testId</code>. A <b>discriminator</b> is the part that tells lines apart. If the key is missing, it uses the <code>&lt;defaultValue&gt;</code>, here <code>no-test</code>.</li>
+      <li>It looks for an appender it already made for that value.</li>
+      <li>If there is none, it builds one from the template inside <code>&lt;sift&gt;</code>. Inside <code>&lt;sift&gt;</code>, <code>${testId}</code> means the discriminator's value for this line. It is not a system property or a file variable. So for the test <code>CartTest.removeItem</code>, the file is <code>tests/CartTest.removeItem.log</code>.</li>
+      <li>It passes the line to that appender.</li>
+    </ol>
+    <p>The same <code>${...}</code> form means something else outside <code>&lt;sift&gt;</code>. There, <code>${LOG_DIR}</code> reads a variable defined in the file with <code>&lt;property&gt;</code>, and <code>${logDir:-target/logs}</code> reads a system property, with a default after <code>:-</code>. Section 11.8 shows both.</p>
+    <p><b>Closing each test's file.</b> Every per-test appender keeps its file open. Logback closes it only after 30 minutes without a new line for that id. You can change that time with <code>&lt;timeout&gt;</code>. In a big suite this matters. A run of 2,000 tests keeps up to 2,000 files open at once. Each process may hold only a limited number of open files. On a Linux build agent the limit is often 1,024. When it is reached, Logback cannot open new files. It prints a status error such as <code>openFile(...) call failed. java.io.FileNotFoundException: ... (Too many open files)</code>, the new test's lines are lost, and even the browser may fail to start.</p>
+    <p>The fix is to tell Logback that a test is over. Logback closes a per-test file when it sees a line that carries a special <b>marker</b>. A marker is an SLF4J tag that you can attach to one log line, next to the level. The marker's name is <code>FINALIZE_SESSION</code>. Logback names it <code>ClassicConstants.FINALIZE_SESSION_MARKER</code>.</p>
+<pre><code>private static final Marker END_OF_TEST = MarkerFactory.getMarker("FINALIZE_SESSION");
+
+log.info(END_OF_TEST, "END {}", testId);   // the last line of the test</code></pre>
+    <ol>
+      <li><code>MarkerFactory.getMarker(name)</code> is an SLF4J method. It returns the marker with that name. Asking twice for the same name gives the same marker. So this is exactly Logback's marker, without importing a Logback class.</li>
+      <li><code>log.info(marker, message, args)</code> writes the line with the marker attached.</li>
+      <li>The line is still written to the file. Then Logback marks that file's appender as finished.</li>
+      <li>About 10 seconds later, when the next log line of the run arrives, Logback closes the file. The delay catches late lines from slow helper threads.</li>
+    </ol>
+    <p>The program writes this END line at the very end of <code>@AfterMethod</code>. Its output in Section 10 proves the effect. After the run, only <code>no-test.log</code> is still open. When the END line was removed for a trial run, all five per-test files were still open at the same point.</p>
+    <p><b>A file that is closed and then used again is emptied.</b> If a line with the same id arrives after the file was closed, Logback builds a new appender. With <code>&lt;append&gt;false&lt;/append&gt;</code> the new appender empties the file first. That is one more reason why every test run needs its own id (Section 8.7).</p>
+    <p><b>Why BaseTest can read the file while the test is still open.</b> A file appender writes each line to disk at once, because its setting <code>immediateFlush</code> is <code>true</code> by default. So the file on disk is complete when <code>@AfterMethod</code> reads it. An <code>AsyncAppender</code>, or <code>immediateFlush</code> set to <code>false</code>, keeps lines in memory for a while. Then the attached log may miss the last lines, often exactly the ones that show the failure.</p>
+    <p><b>Log4j2: Routing appender.</b> It does the same job with other words.</p>
+    <ol>
+      <li><code>&lt;Routes pattern="$${ctx:testId:-no-test}"&gt;</code> says what to split by. Log4j2 normally replaces every <code>${...}</code> once, when it reads the file. At that moment no test runs, so the value would always be the default. The double <code>$$</code> stops that early replacement. The file then keeps <code>${ctx:testId:-no-test}</code>, and Log4j2 works it out again for every line.</li>
+      <li><code>:-no-test</code> gives the default when the key is missing.</li>
+      <li>The <code>&lt;Route&gt;</code> inside holds the template appender. Log4j2 does not build it when it reads the file. It builds one appender per value, the first time a line with that value arrives. So inside <code>&lt;Route&gt;</code> one <code>$</code> is enough. <code>${ctx:testId:-no-test}</code> is worked out at that moment, from the line that caused it.</li>
+      <li><code>&lt;IdlePurgePolicy timeToLive="10" timeUnit="minutes"/&gt;</code> closes a test's file after 10 minutes with no new line. Without it, Log4j2 keeps every per-test file open until the program ends. Keep the time longer than the longest quiet gap inside one test. Otherwise a file can be closed in the middle of a test, and the next line opens it again with <code>append="false"</code>, which empties it.</li>
+    </ol>
+    <p>This Log4j2 setup was not run for this chapter. Section 10 explains why.</p>
+    <p>Section 10 shows the files the Logback setup produced.</p>
+  </section>
+
+  <section><h2>10. A complete program</h2>
+    <p>The program is a small TestNG project. It has three test methods. One of them reads two data rows, so the suite has four test runs. They run in parallel on three threads. Each test opens headless Chrome on a local shop page and adds a product to the cart. One test fails on purpose. After the run, a runner class reads the log files and prints them in a stable form.</p>
+    <p>It proves these points.</p>
+    <ul>
+      <li>The console shows only WARN and ERROR lines. The files keep INFO and DEBUG lines too. No TRACE line appears anywhere.</li>
+      <li>A costly TRACE argument is computed by the eager call, and never by the supplier.</li>
+      <li>Every line written by a test, its page object and its base class carries the test's id.</li>
+      <li>The id has the class name, and each data row gets its own id and its own file.</li>
+      <li>A helper thread loses the id, and gets it back when the MDC is copied.</li>
+      <li>Each per-test file holds only its own test's lines.</li>
+      <li>The END line closes each test's file, so no finished test keeps a file open.</li>
+      <li>The failed test's log ends up in its TestNG report, HTML-escaped and cut to the last 50 lines.</li>
+      <li>With no backend, SLF4J warns and drops every line.</li>
+    </ul>
+    <p>The project has this layout.</p>
+<pre><code class="bash">selenium-framework-logging/
+  run.sh                               compiles once, then runs each logging setup
+  config-logback/logback.xml           Logback configuration
+  config-log4j2/log4j2.xml             Log4j2 configuration
+  src/com/shop/pages/CartPage.java     page object that logs each step
+  src/com/shop/tests/BaseTest.java     test id, browser, log attachment
+  src/com/shop/tests/CartTest.java     the tests
+  src/com/shop/LogRunner.java          runs the suite and prints the logs
+  src/com/shop/NoBackend.java          the "no backend" case
+  lib/                                 the jars (Selenium, TestNG, SLF4J, Logback, Log4j2)</code></pre>
+    <p>The Java code uses only SLF4J. It never names Logback or Log4j2. The backend is chosen only by which jars and which configuration folder are on the classpath. It needs Java 17 or newer.</p>
+
+    <h3>10.1 The page object</h3>
+<pre data-file="src/com/shop/pages/CartPage.java"><code>package com.shop.pages;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
+/*
+ * Block P1: a small page object for the shop page.
+ * It logs every step. INFO says what the test does, DEBUG says how,
+ * TRACE holds big details that are normally switched off.
+ */
+public class CartPage {
+
+    // One logger per class. Its name is "com.shop.pages.CartPage".
+    private static final Logger log = LoggerFactory.getLogger(CartPage.class);
+
+    // Counters that prove when a log argument is computed (Block P3).
+    public static final AtomicInteger EAGER_CALLS = new AtomicInteger();
+    public static final AtomicInteger LAZY_CALLS = new AtomicInteger();
+
+    private final WebDriver driver;
+
+    public CartPage(WebDriver driver) {
+        this.driver = driver;
+    }
+
+    /* Block P2: open the page. INFO for the step, DEBUG for the detail. */
+    public void open(String url) {
+        log.info("Open the shop page");
+        driver.get(url);
+        log.debug("Page title is '{}'", driver.getTitle());
+    }
+
+    /* Block P3: add one product. Shows the {} placeholder and two ways to log at TRACE. */
+    public void add(String product) {
+        log.info("Add '{}' to the cart", product);
+        By button = By.cssSelector("[data-product='" + product + "'] button");
+        log.debug("Locator: {}", button);
+
+        // Eager: cartHtml(...) runs BEFORE trace() is called, even though TRACE is off.
+        log.trace("Cart HTML: {}", cartHtml(EAGER_CALLS));
+
+        // Lazy: the lambda runs only if TRACE is on. With TRACE off it never runs.
+        log.atTrace().setMessage("Cart HTML: {}").addArgument(() -&gt; cartHtml(LAZY_CALLS)).log();
+
+        driver.findElement(button).click();
+        log.debug("Badge now shows {}", count());
+    }
+
+    /* Block P4: this page has no remove button. WARN marks a problem the test can survive. */
+    public void remove(String product) {
+        log.info("Remove '{}' from the cart", product);
+        if (driver.findElements(By.cssSelector("[data-product='" + product + "'] .remove")).isEmpty()) {
+            log.warn("No remove button for '{}', nothing was removed", product);
+        }
+    }
+
+    public int count() {
+        return Integer.parseInt(driver.findElement(By.id("badge")).getText());
+    }
+
+    private String cartHtml(AtomicInteger counter) {
+        counter.incrementAndGet();
+        return driver.findElement(By.id("cart")).getDomProperty("outerHTML");
+    }
+}</code></pre>
+
+    <h3>10.2 The base test</h3>
+<pre data-file="src/com/shop/tests/BaseTest.java"><code>package com.shop.tests;
+
+import com.shop.pages.CartPage;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.slf4j.Marker;
+import org.slf4j.MarkerFactory;
+import org.testng.ITestResult;
+import org.testng.Reporter;
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeMethod;
+
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/*
+ * Block B1: the base class of every test.
+ * It gives each test its own correlation id (MDC "testId"), its own browser,
+ * and it attaches the test's log file to the TestNG report when the test fails or is skipped.
+ */
+public abstract class BaseTest {
+
+    private static final Logger log = LoggerFactory.getLogger(BaseTest.class);
+
+    // The log folder. -DlogDir=... overrides it. Both config files use the same default.
+    public static final String LOG_DIR = System.getProperty("logDir", "target/logs");
+
+    // Logback closes a test's own file when it sees a line with this marker.
+    // It is the same marker as Logback's ClassicConstants.FINALIZE_SESSION_MARKER.
+    // It is built by name, so this class still uses SLF4J only.
+    private static final Marker END_OF_TEST = MarkerFactory.getMarker("FINALIZE_SESSION");
+
+    // How many lines of the test's file go into the report: the last 50.
+    private static final int MAX_ATTACHED_LINES = 50;
+
+    // The runner sets this before the suite starts.
+    public static String pageUrl;
+
+    // Tests run in parallel, so each thread keeps its own driver and page object.
+    private static final ThreadLocal&lt;WebDriver&gt; DRIVER = new ThreadLocal&lt;&gt;();
+    private static final ThreadLocal&lt;CartPage&gt; CART = new ThreadLocal&lt;&gt;();
+
+    // Counts how often each id has started. A retry of the same test gets "-try2", "-try3".
+    private static final Map&lt;String, AtomicInteger&gt; STARTS = new ConcurrentHashMap&lt;&gt;();
+
+    protected CartPage cart() {
+        return CART.get();
+    }
+
+    /* Block B2: runs on the test's own thread, just before the test method. */
+    @BeforeMethod(alwaysRun = true)
+    public void startTest(Method method, Object[] params) {
+        String testId = buildTestId(method, params);
+        MDC.put("testId", testId);                     // from now on, every line on this thread carries it
+        log.info("START {}", testId);
+
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new");
+        DRIVER.set(new ChromeDriver(options));
+        log.debug("Browser started");
+
+        CART.set(new CartPage(DRIVER.get()));
+        cart().open(pageUrl);
+    }
+
+    /* Block B3: an id that is unique per class, method, data row and attempt, and safe as a file name. */
+    private static String buildTestId(Method method, Object[] params) {
+        String id = method.getDeclaringClass().getSimpleName() + "." + method.getName();
+        if (params.length &gt; 0) {
+            id = id + "-" + params[0];                 // the first value of the data row
+        }
+        id = id.replaceAll("[^A-Za-z0-9._-]", "_");   // "Bike Light" becomes "Bike_Light"
+        int attempt = STARTS.computeIfAbsent(id, k -&gt; new AtomicInteger()).incrementAndGet();
+        return attempt == 1 ? id : id + "-try" + attempt;
+    }
+
+    /* Block B4: runs on the same thread, just after the test method, whatever the result. */
+    @AfterMethod(alwaysRun = true)
+    public void finishTest(ITestResult result) {
+        String testId = MDC.get("testId");
+        try {
+            if (result.getStatus() == ITestResult.FAILURE) {
+                // The last argument is a Throwable, so SLF4J prints its stack trace.
+                log.error("FAILED {}", testId, result.getThrowable());
+                attachLogToReport(result);
+            } else if (result.getStatus() == ITestResult.SKIP) {
+                // A browser that did not start, or a retried attempt, ends as SKIP.
+                log.warn("SKIPPED {}", testId, result.getThrowable());
+                attachLogToReport(result);
+            } else {
+                log.info("PASSED {}", testId);
+            }
+        } finally {
+            WebDriver driver = DRIVER.get();
+            if (driver != null) {
+                driver.quit();
+                log.debug("Browser closed");
+            }
+            DRIVER.remove();
+            CART.remove();
+            log.info(END_OF_TEST, "END {}", testId);   // last line of this test: Logback closes its file
+            MDC.clear();                               // the thread may run another test next
+        }
+    }
+
+    /* Block B5: put the end of this test's own log file into the TestNG report. */
+    private void attachLogToReport(ITestResult result) {
+        Path file = Path.of(LOG_DIR, "tests", MDC.get("testId") + ".log");
+        try {
+            List&lt;String&gt; lines = Files.readAllLines(file);
+            List&lt;String&gt; tail = lines.subList(Math.max(0, lines.size() - MAX_ATTACHED_LINES), lines.size());
+            // Inside @AfterMethod, Reporter would attach to the after-method itself.
+            // This line makes the next Reporter.log calls go to the test's own result.
+            Reporter.setCurrentTestResult(result);
+            Reporter.log(escapeHtml("Log file " + file + ", last " + tail.size() + " of " + lines.size() + " lines"));
+            for (String line : tail) {
+                Reporter.log(escapeHtml(line));
+            }
+        } catch (IOException e) {
+            log.warn("Could not attach {}", file, e);
+        }
+    }
+
+    // TestNG puts Reporter text into its HTML report as it is. A log line with "&lt;div&gt;" would break the page.
+    private static String escapeHtml(String text) {
+        return text.replace("&amp;", "&amp;amp;").replace("&lt;", "&amp;lt;").replace("&gt;", "&amp;gt;");
+    }
+}</code></pre>
+
+    <h3>10.3 The tests</h3>
+<pre data-file="src/com/shop/tests/CartTest.java"><code>package com.shop.tests;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.testng.Assert;
+import org.testng.annotations.DataProvider;
+import org.testng.annotations.Test;
+
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/*
+ * Block T1: the tests. TestNG runs them at the same time on three threads.
+ * addProduct runs twice, once per data row, so the suite has four test runs.
+ */
+public class CartTest extends BaseTest {
+
+    private static final Logger log = LoggerFactory.getLogger(CartTest.class);
+
+    @DataProvider(name = "products")
+    public Object[][] products() {
+        return new Object[][] { {"Backpack"}, {"Bike Light"} };
+    }
+
+    @Test(dataProvider = "products")
+    public void addProduct(String product) {
+        cart().add(product);
+        Assert.assertEquals(cart().count(), 1, "cart badge");
+        log.info("Badge shows 1");
+    }
+
+    /* Block T2: the MDC lives on one thread. A helper thread does not see it unless you copy it. */
+    @Test
+    public void addBikeLight() throws Exception {
+        cart().add("Bike Light");
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            pool.submit(() -&gt; log.info("Helper thread, MDC not copied")).get();
+
+            Map&lt;String, String&gt; context = MDC.getCopyOfContextMap();   // copy on the test thread
+            pool.submit(() -&gt; {
+                MDC.setContextMap(context);                            // paste on the helper thread
+                try {
+                    log.info("Helper thread, MDC copied");
+                } finally {
+                    MDC.clear();                                       // leave the helper thread clean
+                }
+            }).get();
+        } finally {
+            pool.shutdown();
+        }
+        Assert.assertEquals(cart().count(), 1, "cart badge");
+    }
+
+    /* Block T3: this test fails on purpose, to show ERROR lines and the attached log. */
+    @Test
+    public void removeItem() {
+        cart().add("Onesie");
+        cart().remove("Onesie");
+        Assert.assertEquals(cart().count(), 0, "cart badge after remove");
+    }
+}</code></pre>
+
+    <h3>10.4 The runner</h3>
+<pre data-file="src/com/shop/LogRunner.java"><code>package com.shop;
+
+import com.shop.pages.CartPage;
+import com.shop.tests.BaseTest;
+import com.shop.tests.CartTest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.testng.ITestResult;
+import org.testng.Reporter;
+import org.testng.TestListenerAdapter;
+import org.testng.TestNG;
+import org.testng.xml.XmlClass;
+import org.testng.xml.XmlSuite;
+import org.testng.xml.XmlTest;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+/*
+ * Block R1: the runner. It runs the tests in parallel with TestNG,
+ * then reads the log files and prints them in a stable form.
+ */
+public class LogRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(LogRunner.class);
+
+    // "2026-12-09 06:30:01.123 [TestNG-test-cart-tests-3] INFO  [CartTest.removeItem] ..." -&gt; timestamp, thread, rest
+    private static final Pattern FILE_LINE =
+            Pattern.compile("^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\.\\d{3} \\[([^\\]]+)\\] (.*)$");
+    // "INFO  [CartTest.removeItem] com.shop..." -&gt; CartTest.removeItem
+    private static final Pattern TEST_ID = Pattern.compile("^\\S+\\s+\\[([^\\]]*)\\]");
+
+    private static final String HTML = """
+            &lt;html&gt;&lt;head&gt;&lt;title&gt;Shop&lt;/title&gt;&lt;/head&gt;&lt;body&gt;
+              &lt;p id="cart"&gt;Cart: &lt;span id="badge"&gt;0&lt;/span&gt;&lt;/p&gt;
+              &lt;div data-product="Backpack"&gt;&lt;span&gt;Backpack&lt;/span&gt; &lt;button onclick="add()"&gt;Add&lt;/button&gt;&lt;/div&gt;
+              &lt;div data-product="Bike Light"&gt;&lt;span&gt;Bike Light&lt;/span&gt; &lt;button onclick="add()"&gt;Add&lt;/button&gt;&lt;/div&gt;
+              &lt;div data-product="Onesie"&gt;&lt;span&gt;Onesie&lt;/span&gt; &lt;button onclick="add()"&gt;Add&lt;/button&gt;&lt;/div&gt;
+              &lt;script&gt;
+                function add() {
+                  const badge = document.getElementById('badge');
+                  badge.textContent = Number(badge.textContent) + 1;
+                }
+              &lt;/script&gt;
+            &lt;/body&gt;&lt;/html&gt;
+            """;
+
+    public static void main(String[] args) throws Exception {
+        // Block R2: which backend did SLF4J find on the classpath?
+        System.out.println("SLF4J backend: " + LoggerFactory.getILoggerFactory().getClass().getName());
+
+        Path page = Files.createTempFile("shop", ".html");
+        Files.writeString(page, HTML);
+        BaseTest.pageUrl = page.toUri().toString();
+        log.info("Suite starting");                       // main thread, no testId
+
+        // Block R3: a suite like testng.xml with parallel="methods" thread-count="3".
+        XmlSuite suite = new XmlSuite();
+        suite.setName("cart-suite");
+        suite.setParallel(XmlSuite.ParallelMode.METHODS);
+        suite.setThreadCount(3);
+        XmlTest xmlTest = new XmlTest(suite);
+        xmlTest.setName("cart-tests");
+        xmlTest.setXmlClasses(List.of(new XmlClass(CartTest.class)));
+
+        TestNG testng = new TestNG();
+        testng.setXmlSuites(List.of(suite));
+        testng.setUseDefaultListeners(false);             // no HTML reports in this demo
+        testng.setVerbose(0);
+        TestListenerAdapter results = new TestListenerAdapter();
+        testng.addListener(results);
+
+        System.out.println("--- console during the run (WARN and above only) ---");
+        testng.run();
+
+        // Block R4: Logback closes an ended test file 10 seconds after its END line,
+        // when the next line arrives. So wait 11 seconds, then write one more line.
+        Thread.sleep(11_000);
+        log.info("Suite finished");
+        System.out.println("--- after the run ---");
+        System.out.println("TestNG: passed " + results.getPassedTests().size()
+                + ", failed " + results.getFailedTests().size()
+                + ", skipped " + results.getSkippedTests().size());
+        System.out.println("Eager TRACE argument computed " + CartPage.EAGER_CALLS.get()
+                + " times, lazy TRACE argument computed " + CartPage.LAZY_CALLS.get() + " times");
+
+        Path logDir = Path.of(BaseTest.LOG_DIR);
+        System.out.println("Per-test files still open: " + openTestFiles(logDir.resolve("tests")));
+        printAllLog(logDir.resolve("all.log"));
+        printPerTestFiles(logDir.resolve("tests"));
+
+        // Block R7: what BaseTest attached to the report of the failed test.
+        for (ITestResult failed : results.getFailedTests()) {
+            List&lt;String&gt; attached = Reporter.getOutput(failed);
+            System.out.println("Report of " + failed.getName() + ": " + attached.size()
+                    + " attached lines, first: \"" + attached.get(0) + "\"");
+        }
+    }
+
+    /* Block R5: all.log, grouped by test id, with timestamp and thread name removed. */
+    private static void printAllLog(Path allLog) throws IOException {
+        Map&lt;String, List&lt;String&gt;&gt; byTest = new TreeMap&lt;&gt;();
+        TreeSet&lt;String&gt; threads = new TreeSet&lt;&gt;();
+        int lines = 0;
+        int stackLines = 0;
+        List&lt;String&gt; current = null;
+        for (String raw : Files.readAllLines(allLog)) {
+            Matcher m = FILE_LINE.matcher(raw);
+            if (m.matches()) {
+                lines++;
+                threads.add(m.group(1).replaceAll("\\d+", "N"));   // thread names, numbers hidden
+                String rest = m.group(2);
+                Matcher id = TEST_ID.matcher(rest);
+                String key = id.find() &amp;&amp; !id.group(1).isEmpty() ? id.group(1) : "(no testId)";
+                current = byTest.computeIfAbsent(key, k -&gt; new ArrayList&lt;&gt;());
+                current.add(rest);
+            } else if (raw.startsWith("\t") || raw.startsWith(" ")) {
+                stackLines++;                                       // "at ..." lines of a stack trace
+            } else if (current != null) {
+                current.add("    " + raw);                          // the exception's first line
+            }
+        }
+        System.out.println("all.log: " + lines + " log lines + " + stackLines
+                + " stack-trace lines (hidden), thread name kinds: " + threads);
+        byTest.forEach((test, testLines) -&gt; {
+            System.out.println("== " + test + " ==");
+            testLines.forEach(System.out::println);
+        });
+    }
+
+    /* Block R6: one file per test id. Each file must hold only its own test's lines. */
+    private static void printPerTestFiles(Path dir) throws IOException {
+        try (Stream&lt;Path&gt; files = Files.list(dir)) {
+            for (Path file : files.sorted().toList()) {
+                String name = file.getFileName().toString();
+                String id = name.replace(".log", "");
+                // Lines without a testId go to no-test.log and show an empty "[]".
+                String expected = id.equals("no-test") ? "[]" : "[" + id + "]";
+                List&lt;String&gt; lines = Files.readAllLines(file).stream()
+                        .filter(l -&gt; FILE_LINE.matcher(l).matches()).toList();
+                long foreign = lines.stream().filter(l -&gt; !l.contains(expected)).count();
+                System.out.println("tests/" + name + ": " + lines.size()
+                        + " lines, lines with another testId: " + foreign);
+            }
+        }
+    }
+
+    /* Block R8: the per-test files this JVM still holds open. Linux lists open files in /proc/self/fd. */
+    private static List&lt;String&gt; openTestFiles(Path testsDir) throws IOException {
+        Path fdDir = Path.of("/proc/self/fd");
+        if (!Files.isDirectory(fdDir)) {
+            return List.of("(not checked: this is not Linux)");
+        }
+        String folder = testsDir.toRealPath().toString();
+        List&lt;String&gt; open = new ArrayList&lt;&gt;();
+        try (Stream&lt;Path&gt; fds = Files.list(fdDir)) {
+            for (Path fd : fds.toList()) {
+                Path target;
+                try {
+                    target = Files.readSymbolicLink(fd);   // each entry links to the open file
+                } catch (IOException closedMeanwhile) {
+                    continue;                              // that file was closed while we looked
+                }
+                if (target.toString().startsWith(folder)) {
+                    open.add(target.getFileName().toString());
+                }
+            }
+        }
+        Collections.sort(open);
+        return open;
+    }
+}</code></pre>
+
+    <h3>10.5 The "no backend" class</h3>
+<pre data-file="src/com/shop/NoBackend.java"><code>package com.shop;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/*
+ * Run 3: slf4j-api is on the classpath, but no backend is.
+ * SLF4J warns once and then drops every log line.
+ */
+public class NoBackend {
+    public static void main(String[] args) {
+        Logger log = LoggerFactory.getLogger(NoBackend.class);
+        log.error("This line goes nowhere");
+        System.out.println("Logger class: " + log.getClass().getName());
+    }
+}</code></pre>
+
+    <h3>10.6 The Logback configuration</h3>
+<pre data-file="config-logback/logback.xml"><code class="xml">&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!-- Logback configuration. Logback reads it from the classpath at the first LoggerFactory call. --&gt;
+&lt;configuration&gt;
+
+  &lt;!-- Folder for all log files. -DlogDir=... on the java command line overrides the default. --&gt;
+  &lt;property name="LOG_DIR" value="${logDir:-target/logs}"/&gt;
+  &lt;!-- Full pattern for files: date, thread, level, test id, logger name, message. --&gt;
+  &lt;property name="FILE_PATTERN" value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{testId}] %logger - %msg%n"/&gt;
+
+  &lt;!-- 1. Console: only WARN and ERROR, short pattern, no stack traces. --&gt;
+  &lt;appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender"&gt;
+    &lt;filter class="ch.qos.logback.classic.filter.ThresholdFilter"&gt;
+      &lt;level&gt;WARN&lt;/level&gt;
+    &lt;/filter&gt;
+    &lt;encoder&gt;
+      &lt;pattern&gt;%-5level [%X{testId}] %logger{0} - %msg%n%nopex&lt;/pattern&gt;
+    &lt;/encoder&gt;
+  &lt;/appender&gt;
+
+  &lt;!-- 2. One file with every line of the whole run. --&gt;
+  &lt;appender name="ALL" class="ch.qos.logback.core.FileAppender"&gt;
+    &lt;file&gt;${LOG_DIR}/all.log&lt;/file&gt;
+    &lt;append&gt;false&lt;/append&gt;
+    &lt;encoder&gt;
+      &lt;pattern&gt;${FILE_PATTERN}&lt;/pattern&gt;
+    &lt;/encoder&gt;
+  &lt;/appender&gt;
+
+  &lt;!-- 3. One file per test. SiftingAppender picks the file by the MDC key "testId".
+       BaseTest ends each test with a FINALIZE_SESSION line, and Logback then closes that file. --&gt;
+  &lt;appender name="PER_TEST" class="ch.qos.logback.classic.sift.SiftingAppender"&gt;
+    &lt;discriminator&gt;
+      &lt;key&gt;testId&lt;/key&gt;
+      &lt;defaultValue&gt;no-test&lt;/defaultValue&gt;
+    &lt;/discriminator&gt;
+    &lt;sift&gt;
+      &lt;appender name="FILE-${testId}" class="ch.qos.logback.core.FileAppender"&gt;
+        &lt;file&gt;${LOG_DIR}/tests/${testId}.log&lt;/file&gt;
+        &lt;append&gt;false&lt;/append&gt;
+        &lt;encoder&gt;
+          &lt;pattern&gt;${FILE_PATTERN}&lt;/pattern&gt;
+        &lt;/encoder&gt;
+      &lt;/appender&gt;
+    &lt;/sift&gt;
+  &lt;/appender&gt;
+
+  &lt;!-- Levels: our code at DEBUG, Selenium's own loggers at WARN, everything else at INFO. --&gt;
+  &lt;logger name="com.shop" level="DEBUG"/&gt;
+  &lt;logger name="org.openqa.selenium" level="WARN"/&gt;
+
+  &lt;root level="INFO"&gt;
+    &lt;appender-ref ref="CONSOLE"/&gt;
+    &lt;appender-ref ref="ALL"/&gt;
+    &lt;appender-ref ref="PER_TEST"/&gt;
+  &lt;/root&gt;
+&lt;/configuration&gt;</code></pre>
+
+    <h3>10.7 The Log4j2 configuration (not run)</h3>
+<pre data-file="config-log4j2/log4j2.xml"><code class="xml">&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!-- Log4j2 configuration. Log4j2 reads it from the classpath at the first LoggerFactory call. --&gt;
+&lt;Configuration status="WARN"&gt;
+
+  &lt;Properties&gt;
+    &lt;!-- Folder for all log files. -DlogDir=... on the java command line overrides the default. --&gt;
+    &lt;Property name="logDir"&gt;${sys:logDir:-target/logs}&lt;/Property&gt;
+    &lt;!-- Full pattern for files: date, thread, level, test id, logger name, message. --&gt;
+    &lt;Property name="filePattern"&gt;%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level [%X{testId}] %logger - %msg%n&lt;/Property&gt;
+  &lt;/Properties&gt;
+
+  &lt;Appenders&gt;
+    &lt;!-- 1. Console: only WARN and ERROR, short pattern, no stack traces. --&gt;
+    &lt;Console name="CONSOLE" target="SYSTEM_OUT"&gt;
+      &lt;ThresholdFilter level="WARN"/&gt;
+      &lt;PatternLayout pattern="%-5level [%X{testId}] %logger{1} - %msg%n" alwaysWriteExceptions="false"/&gt;
+    &lt;/Console&gt;
+
+    &lt;!-- 2. One file with every line of the whole run. --&gt;
+    &lt;File name="ALL" fileName="${logDir}/all.log" append="false"&gt;
+      &lt;PatternLayout pattern="${filePattern}"/&gt;
+    &lt;/File&gt;
+
+    &lt;!-- 3. One file per test. Routing picks the file by the ThreadContext (MDC) key "testId".
+         IdlePurgePolicy closes a test's file after 10 minutes with no new line. --&gt;
+    &lt;Routing name="PER_TEST"&gt;
+      &lt;Routes pattern="$${ctx:testId:-no-test}"&gt;
+        &lt;Route&gt;
+          &lt;File name="FILE-${ctx:testId:-no-test}"
+                fileName="${logDir}/tests/${ctx:testId:-no-test}.log" append="false"&gt;
+            &lt;PatternLayout pattern="${filePattern}"/&gt;
+          &lt;/File&gt;
+        &lt;/Route&gt;
+      &lt;/Routes&gt;
+      &lt;IdlePurgePolicy timeToLive="10" timeUnit="minutes"/&gt;
+    &lt;/Routing&gt;
+  &lt;/Appenders&gt;
+
+  &lt;Loggers&gt;
+    &lt;!-- Levels: our code at DEBUG, Selenium's own loggers at WARN, everything else at INFO. --&gt;
+    &lt;Logger name="com.shop" level="DEBUG"/&gt;
+    &lt;Logger name="org.openqa.selenium" level="WARN"/&gt;
+    &lt;Root level="INFO"&gt;
+      &lt;AppenderRef ref="CONSOLE"/&gt;
+      &lt;AppenderRef ref="ALL"/&gt;
+      &lt;AppenderRef ref="PER_TEST"/&gt;
+    &lt;/Root&gt;
+  &lt;/Loggers&gt;
+&lt;/Configuration&gt;</code></pre>
+
+    <p>This file was written for the same program, but it was not run on this machine. The note after the output explains why.</p>
+    <h3>10.8 The run script</h3>
+<pre data-file="run.sh"><code class="bash">#!/usr/bin/env bash
+# Compiles the project once, then runs the same classes with the logging setups you name.
+# ./run.sh                      runs all three: logback, log4j2, none
+# ./run.sh logback none         runs only those two
+set -euo pipefail
+cd "$(dirname "$0")"
+
+LIB="${LIB:-lib}"                          # folder with the TestNG, SLF4J, Logback and Log4j2 jars
+SELENIUM="${SELENIUM:-lib/selenium}"       # folder with the Selenium jars
+
+COMMON="$SELENIUM/*:$LIB/testng-7.10.2.jar:$LIB/jcommander-1.82.jar:$LIB/slf4j-api-2.0.16.jar"
+LOGBACK="$LIB/logback-classic-1.5.12.jar:$LIB/logback-core-1.5.12.jar"
+LOG4J2="$LIB/log4j-api-2.24.2.jar:$LIB/log4j-core-2.24.2.jar:$LIB/log4j-slf4j2-impl-2.24.2.jar"
+
+rm -rf build
+mkdir -p build/classes
+javac --release 17 -d build/classes -cp "$COMMON" $(find src -name '*.java')
+
+RUNS="${*:-logback log4j2 none}"
+for run in $RUNS; do
+  case "$run" in
+    logback)
+      echo "##### Run: SLF4J + Logback #####"
+      java -cp "build/classes:config-logback:$COMMON:$LOGBACK" -DlogDir=build/logs-logback \
+           com.shop.LogRunner 2&gt; build/stderr-logback.txt
+      ;;
+    log4j2)
+      echo "##### Run: SLF4J + Log4j2 (same classes, other jars and config) #####"
+      java -cp "build/classes:config-log4j2:$COMMON:$LOG4J2" -DlogDir=build/logs-log4j2 \
+           com.shop.LogRunner 2&gt; build/stderr-log4j2.txt
+      ;;
+    none)
+      echo "##### Run: SLF4J with no backend #####"
+      java -cp "build/classes:$COMMON" com.shop.NoBackend 2&gt;&amp;1
+      ;;
+  esac
+  echo
+done</code></pre>
+    <p>It was run with the Logback setup and the "no backend" setup.</p>
+<pre><code class="bash">./run.sh logback none</code></pre>
+    <p>What it prints:</p>
+<pre data-output="framework-logging" data-main="LogRunner"><code class="bash">##### Run: SLF4J + Logback #####
+SLF4J backend: ch.qos.logback.classic.LoggerContext
+--- console during the run (WARN and above only) ---
+WARN  [CartTest.removeItem] CartPage - No remove button for 'Onesie', nothing was removed
+ERROR [CartTest.removeItem] BaseTest - FAILED CartTest.removeItem
+--- after the run ---
+TestNG: passed 3, failed 1, skipped 0
+Eager TRACE argument computed 4 times, lazy TRACE argument computed 0 times
+Per-test files still open: [no-test.log]
+all.log: 48 log lines + 23 stack-trace lines (hidden), thread name kinds: [TestNG-test-cart-tests-N, main, pool-N-thread-N]
+== (no testId) ==
+INFO  [] com.shop.LogRunner - Suite starting
+INFO  [] com.shop.tests.CartTest - Helper thread, MDC not copied
+INFO  [] com.shop.LogRunner - Suite finished
+== CartTest.addBikeLight ==
+INFO  [CartTest.addBikeLight] com.shop.tests.BaseTest - START CartTest.addBikeLight
+DEBUG [CartTest.addBikeLight] com.shop.tests.BaseTest - Browser started
+INFO  [CartTest.addBikeLight] com.shop.pages.CartPage - Open the shop page
+DEBUG [CartTest.addBikeLight] com.shop.pages.CartPage - Page title is 'Shop'
+INFO  [CartTest.addBikeLight] com.shop.pages.CartPage - Add 'Bike Light' to the cart
+DEBUG [CartTest.addBikeLight] com.shop.pages.CartPage - Locator: By.cssSelector: [data-product='Bike Light'] button
+DEBUG [CartTest.addBikeLight] com.shop.pages.CartPage - Badge now shows 1
+INFO  [CartTest.addBikeLight] com.shop.tests.CartTest - Helper thread, MDC copied
+INFO  [CartTest.addBikeLight] com.shop.tests.BaseTest - PASSED CartTest.addBikeLight
+DEBUG [CartTest.addBikeLight] com.shop.tests.BaseTest - Browser closed
+INFO  [CartTest.addBikeLight] com.shop.tests.BaseTest - END CartTest.addBikeLight
+== CartTest.addProduct-Backpack ==
+INFO  [CartTest.addProduct-Backpack] com.shop.tests.BaseTest - START CartTest.addProduct-Backpack
+DEBUG [CartTest.addProduct-Backpack] com.shop.tests.BaseTest - Browser started
+INFO  [CartTest.addProduct-Backpack] com.shop.pages.CartPage - Open the shop page
+DEBUG [CartTest.addProduct-Backpack] com.shop.pages.CartPage - Page title is 'Shop'
+INFO  [CartTest.addProduct-Backpack] com.shop.pages.CartPage - Add 'Backpack' to the cart
+DEBUG [CartTest.addProduct-Backpack] com.shop.pages.CartPage - Locator: By.cssSelector: [data-product='Backpack'] button
+DEBUG [CartTest.addProduct-Backpack] com.shop.pages.CartPage - Badge now shows 1
+INFO  [CartTest.addProduct-Backpack] com.shop.tests.CartTest - Badge shows 1
+INFO  [CartTest.addProduct-Backpack] com.shop.tests.BaseTest - PASSED CartTest.addProduct-Backpack
+DEBUG [CartTest.addProduct-Backpack] com.shop.tests.BaseTest - Browser closed
+INFO  [CartTest.addProduct-Backpack] com.shop.tests.BaseTest - END CartTest.addProduct-Backpack
+== CartTest.addProduct-Bike_Light ==
+INFO  [CartTest.addProduct-Bike_Light] com.shop.tests.BaseTest - START CartTest.addProduct-Bike_Light
+DEBUG [CartTest.addProduct-Bike_Light] com.shop.tests.BaseTest - Browser started
+INFO  [CartTest.addProduct-Bike_Light] com.shop.pages.CartPage - Open the shop page
+DEBUG [CartTest.addProduct-Bike_Light] com.shop.pages.CartPage - Page title is 'Shop'
+INFO  [CartTest.addProduct-Bike_Light] com.shop.pages.CartPage - Add 'Bike Light' to the cart
+DEBUG [CartTest.addProduct-Bike_Light] com.shop.pages.CartPage - Locator: By.cssSelector: [data-product='Bike Light'] button
+DEBUG [CartTest.addProduct-Bike_Light] com.shop.pages.CartPage - Badge now shows 1
+INFO  [CartTest.addProduct-Bike_Light] com.shop.tests.CartTest - Badge shows 1
+INFO  [CartTest.addProduct-Bike_Light] com.shop.tests.BaseTest - PASSED CartTest.addProduct-Bike_Light
+DEBUG [CartTest.addProduct-Bike_Light] com.shop.tests.BaseTest - Browser closed
+INFO  [CartTest.addProduct-Bike_Light] com.shop.tests.BaseTest - END CartTest.addProduct-Bike_Light
+== CartTest.removeItem ==
+INFO  [CartTest.removeItem] com.shop.tests.BaseTest - START CartTest.removeItem
+DEBUG [CartTest.removeItem] com.shop.tests.BaseTest - Browser started
+INFO  [CartTest.removeItem] com.shop.pages.CartPage - Open the shop page
+DEBUG [CartTest.removeItem] com.shop.pages.CartPage - Page title is 'Shop'
+INFO  [CartTest.removeItem] com.shop.pages.CartPage - Add 'Onesie' to the cart
+DEBUG [CartTest.removeItem] com.shop.pages.CartPage - Locator: By.cssSelector: [data-product='Onesie'] button
+DEBUG [CartTest.removeItem] com.shop.pages.CartPage - Badge now shows 1
+INFO  [CartTest.removeItem] com.shop.pages.CartPage - Remove 'Onesie' from the cart
+WARN  [CartTest.removeItem] com.shop.pages.CartPage - No remove button for 'Onesie', nothing was removed
+ERROR [CartTest.removeItem] com.shop.tests.BaseTest - FAILED CartTest.removeItem
+    java.lang.AssertionError: cart badge after remove expected [0] but found [1]
+DEBUG [CartTest.removeItem] com.shop.tests.BaseTest - Browser closed
+INFO  [CartTest.removeItem] com.shop.tests.BaseTest - END CartTest.removeItem
+tests/CartTest.addBikeLight.log: 11 lines, lines with another testId: 0
+tests/CartTest.addProduct-Backpack.log: 11 lines, lines with another testId: 0
+tests/CartTest.addProduct-Bike_Light.log: 11 lines, lines with another testId: 0
+tests/CartTest.removeItem.log: 12 lines, lines with another testId: 0
+tests/no-test.log: 3 lines, lines with another testId: 0
+Report of removeItem: 35 attached lines, first: "Log file build/logs-logback/tests/CartTest.removeItem.log, last 34 of 34 lines"
+
+##### Run: SLF4J with no backend #####
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+Logger class: org.slf4j.helpers.NOPLogger</code></pre>
+    <p>The output was the same in two runs in a row. The runner removes the time and the thread number from each line, and sorts the lines by test id. Without that, the order of lines from different tests would change from run to run. The whole run takes about 20 seconds. 11 of them are the runner's wait before "Suite finished" (Block R4). On this machine the command ran with the environment variable <code>_JAVA_OPTIONS</code> removed. That only hides a one-line notice from Java about that variable.</p>
+    <p><b>What the files really look like.</b> The runner prints a cleaned view. These are the lines 9 to 13 of the real file <code>build/logs-logback/tests/CartTest.removeItem.log</code>, copied as they are. The file has 36 lines in all.</p>
+<pre><code class="bash">2026-12-09 06:56:24.711 [TestNG-test-cart-tests-3] WARN  [CartTest.removeItem] com.shop.pages.CartPage - No remove button for 'Onesie', nothing was removed
+2026-12-09 06:56:24.743 [TestNG-test-cart-tests-3] ERROR [CartTest.removeItem] com.shop.tests.BaseTest - FAILED CartTest.removeItem
+java.lang.AssertionError: cart badge after remove expected [0] but found [1]
+	at org.testng.Assert.fail(Assert.java:111)
+	at org.testng.Assert.failNotEquals(Assert.java:1578)</code></pre>
+    <p>And these are its last three lines.</p>
+<pre><code class="bash">	at java.base/java.lang.Thread.run(Thread.java:1600)
+2026-12-09 06:56:24.844 [TestNG-test-cart-tests-3] DEBUG [CartTest.removeItem] com.shop.tests.BaseTest - Browser closed
+2026-12-09 06:56:24.844 [TestNG-test-cart-tests-3] INFO  [CartTest.removeItem] com.shop.tests.BaseTest - END CartTest.removeItem</code></pre>
+    <ul>
+      <li>Every log line starts with the date and time, then the thread name in brackets, then the level, then the test id in brackets. This is <code>FILE_PATTERN</code> from <code>logback.xml</code>.</li>
+      <li>The line after the ERROR line is the exception's first line, its class and message. It has no time and no id.</li>
+      <li>Each <code>at ...</code> line is one method call of the stack trace. It starts with a tab character, shown here as a wide space. These lines carry no id either, so <code>grep</code> on the id does not find them (Section 13.2).</li>
+    </ul>
+    <p><b>The Log4j2 setup was not run here.</b> This machine has <code>log4j-core</code> 2.24.2 but only <code>log4j-api</code> 2.23.1. Those two versions do not work together, and Section 16 shows the real error they gave. So there is no Log4j2 output on this page. With matching 2.24.2 jars, <code>./run.sh log4j2</code> should print the same groups and the same log lines. The first line would name <code>org.apache.logging.slf4j.Log4jLoggerFactory</code> as the backend. The stack-trace count may differ, because Log4j2 formats stack traces in its own way. The "still open" line would also differ, because Log4j2 ignores the END marker and closes files only through <code>IdlePurgePolicy</code>.</p>
+  </section>
+
+  <section><h2>11. Code details explained</h2>
+    <h3>11.1 The Java syntax first</h3>
+    <ul>
+      <li><b>Packages.</b> <code>package com.shop.pages;</code> puts the class in a package. The package name is also the first part of the logger name, which is why <code>com.shop</code> in the configuration covers all our classes.</li>
+      <li><b>AtomicInteger.</b> A counter that is safe to change from several threads at once. <code>incrementAndGet()</code> adds 1. A plain <code>int</code> could lose updates when two threads add at the same moment.</li>
+      <li><b>ThreadLocal.</b> Section 8.1 explains it. <code>DRIVER.set(...)</code> stores this thread's browser, <code>DRIVER.get()</code> reads it, and <code>DRIVER.remove()</code> deletes it. One TestNG object runs all the tests at once, so a plain field would be shared by the threads. Chapter 12.3 covers this pattern.</li>
+      <li><b>Method and Object[] as parameters.</b> <code>startTest(Method method, Object[] params)</code> asks TestNG for two things. <code>java.lang.reflect.Method</code> describes the test method that is about to run. <code>getName()</code> returns its name, and <code>getDeclaringClass()</code> returns the class it belongs to. <code>Object[] params</code> holds the values of the data row for this run, or nothing for a test without data. TestNG fills both parameters by itself. This is called <b>parameter injection</b>.</li>
+      <li><b>ITestResult.</b> <code>finishTest(ITestResult result)</code> gets the result of the test that just ran. <code>getStatus()</code> returns a code. <code>ITestResult.SUCCESS</code> means passed, <code>ITestResult.FAILURE</code> means failed, and <code>ITestResult.SKIP</code> means skipped. <code>getThrowable()</code> returns the exception that failed or skipped it, or <code>null</code>.</li>
+      <li><b>@DataProvider.</b> <code>@DataProvider(name = "products")</code> marks a method that returns the data rows as <code>Object[][]</code>, an array of rows. Each inner array is one row. <code>@Test(dataProvider = "products")</code> runs the test once per row and passes the row's values as the method's arguments.</li>
+      <li><b>alwaysRun = true.</b> On <code>@AfterMethod</code>, it makes TestNG run the method even after a failure. Without it, a failed setup could skip the clean-up.</li>
+      <li><b>try and finally.</b> The <code>finally</code> block runs whether the <code>try</code> block ends normally or throws. That is where the browser quits and the MDC is cleared.</li>
+      <li><b>ExecutorService.</b> <code>Executors.newSingleThreadExecutor()</code> makes a pool with one helper thread. <code>submit(task)</code> hands it a task and returns a <code>Future</code>, an object that represents a result to come. <code>get()</code> on the future waits until the task is done. <code>shutdown()</code> lets the helper thread end.</li>
+      <li><b>Lambda.</b> <code>() -&gt; log.info("...")</code> is a lambda, a short function written in place. The empty brackets mean it takes no input. The code after the arrow is what it does. A lambda with several statements uses braces, as in the second <code>submit</code>.</li>
+      <li><b>Marker.</b> <code>org.slf4j.Marker</code> is a named tag for a log line. <code>MarkerFactory.getMarker("FINALIZE_SESSION")</code> returns the marker with that name. <code>log.info(marker, "END {}", testId)</code> writes a line that carries it. Section 9 explains why.</li>
+      <li><b>ConcurrentHashMap.</b> A map that many threads can change at the same time without losing entries. <code>STARTS.computeIfAbsent(id, k -&gt; new AtomicInteger())</code> returns the counter for the id, and first creates one if the id is new. <code>incrementAndGet()</code> then adds 1 and returns the new count.</li>
+      <li><b>replaceAll.</b> <code>id.replaceAll("[^A-Za-z0-9._-]", "_")</code> replaces every character that is not a letter, a digit, a dot, an underscore or a dash with <code>_</code>. Inside square brackets, <code>^</code> at the start means "any character except these".</li>
+      <li><b>Ternary operator.</b> <code>attempt == 1 ? id : id + "-try" + attempt</code> means "if <code>attempt</code> is 1, use <code>id</code>, otherwise use <code>id</code> plus the suffix".</li>
+      <li><b>subList.</b> <code>lines.subList(from, to)</code> returns the part of a list from index <code>from</code> up to, but not including, <code>to</code>. <code>Math.max(0, lines.size() - 50)</code> starts 50 lines before the end, or at 0 for a shorter file. So <code>tail</code> holds the last 50 lines at most.</li>
+      <li><b>Thread.sleep.</b> <code>Thread.sleep(11_000)</code> pauses the current thread for 11,000 milliseconds. The underscore in a number only makes it easier to read.</li>
+      <li><b>Text block.</b> <code>"""</code> starts and ends a string that spans many lines. Java added it in version 15.</li>
+      <li><b>Regular expressions.</b> A <b>regular expression</b> is a pattern for matching text. <code>Pattern.compile(...)</code> builds one. <code>matcher(line).matches()</code> checks the whole line, and <code>group(1)</code> returns the part inside the first pair of round brackets. The table after this list explains each symbol the runner uses.</li>
+      <li><b>TreeMap and TreeSet.</b> A map and a set that keep their keys sorted. The runner uses them so the groups always print in the same order.</li>
+      <li><b>computeIfAbsent.</b> <code>byTest.computeIfAbsent(key, k -&gt; new ArrayList&lt;&gt;())</code> returns the list for the key, and first creates an empty one if the key is new.</li>
+      <li><b>Files.</b> <code>Files.readAllLines(path)</code> reads a file into a list of lines. <code>Files.list(dir)</code> returns a stream of the files in a folder. It is opened in a try-with-resources block, <code>try (Stream&lt;Path&gt; files = ...)</code>, which closes the stream at the end. <code>Files.readSymbolicLink(path)</code> returns the target of a link. <code>toRealPath()</code> returns a path with every link resolved.</li>
+    </ul>
+    <table>
+      <tr><th>Symbol</th><th>Meaning</th></tr>
+      <tr><td><code>^</code></td><td>The start of the line</td></tr>
+      <tr><td><code>$</code></td><td>The end of the line</td></tr>
+      <tr><td><code>\d</code></td><td>One digit</td></tr>
+      <tr><td><code>\d{4}</code></td><td>Exactly four digits</td></tr>
+      <tr><td><code>\.</code></td><td>A real dot. A dot alone means "any character".</td></tr>
+      <tr><td><code>\[</code> and <code>\]</code></td><td>Real square brackets</td></tr>
+      <tr><td><code>[^\]]+</code></td><td>One or more characters that are not <code>]</code></td></tr>
+      <tr><td><code>\S+</code></td><td>One or more characters that are not spaces</td></tr>
+      <tr><td><code>\s+</code></td><td>One or more spaces</td></tr>
+      <tr><td><code>(...)</code></td><td>A group. The text it matched can be read with <code>group(1)</code>, <code>group(2)</code> and so on.</td></tr>
+      <tr><td><code>.*</code></td><td>Any characters, any number of them</td></tr>
+    </table>
+    <p>Inside a Java string each backslash must be written twice. So <code>\d</code> appears in the code as <code>\\d</code>.</p>
+    <h3>11.2 The JavaScript in the page</h3>
+    <p>The shop page is written by <code>LogRunner</code> to a temporary file. Each Add button has <code>onclick="add()"</code>, which runs the JavaScript function <code>add</code> when the button is clicked.</p>
+    <ul>
+      <li><code>function add() { ... }</code> defines the function.</li>
+      <li><code>const badge = document.getElementById('badge');</code> finds the element whose id is <code>badge</code> and keeps it in a constant named <code>badge</code>.</li>
+      <li><code>badge.textContent</code> is the text inside the element, such as <code>"0"</code>.</li>
+      <li><code>Number(badge.textContent) + 1</code> turns the text into a number and adds 1. Writing the result back to <code>textContent</code> changes the badge on the page.</li>
+    </ul>
+    <p>There is no Remove button on the page. That is why the test <code>removeItem</code> fails.</p>
+
+    <h3>11.3 The shell script</h3>
+    <p><code>run.sh</code> is a <b>bash</b> script. Bash is the usual command shell on Linux and macOS. Each line is a command you could also type by hand.</p>
+    <ul>
+      <li><code>#!/usr/bin/env bash</code> is the first line. It tells the system to run the file with bash.</li>
+      <li>Lines that start with <code>#</code> are comments.</li>
+      <li><code>set -euo pipefail</code> makes the script stop at the first failing command (<code>-e</code>), treat an unset variable as an error (<code>-u</code>), and count a failure anywhere in a pipe as a failure (<code>pipefail</code>).</li>
+      <li><code>cd "$(dirname "$0")"</code> moves into the script's own folder. <code>$0</code> is the script's path, <code>dirname</code> cuts off the file name, and <code>$( ... )</code> runs a command and uses its output.</li>
+      <li><code>LIB="${LIB:-lib}"</code> sets the variable <code>LIB</code>. <code>${LIB:-lib}</code> means "the value of LIB if it is already set, otherwise <code>lib</code>". So you can point the script at another jar folder without editing it.</li>
+      <li><code>COMMON=...</code>, <code>LOGBACK=...</code> and <code>LOG4J2=...</code> are <b>classpath</b> strings. A classpath is the list of folders and jars where Java looks for classes and resources. On Linux and macOS, entries are joined with <code>:</code>. On Windows the separator is <code>;</code>. An entry that ends in <code>/*</code> means "every jar in this folder".</li>
+      <li><code>rm -rf build</code> deletes the old build folder, and <code>mkdir -p build/classes</code> creates a new one.</li>
+      <li><code>javac --release 17 -d build/classes -cp "$COMMON" $(find src -name '*.java')</code> compiles every Java file under <code>src</code>. <code>--release 17</code> makes class files that run on Java 17. <code>-d</code> names the output folder. <code>-cp</code> gives the classpath. Note that no backend jar is needed to compile, because the code only uses SLF4J.</li>
+      <li><code>RUNS="${*:-logback log4j2 none}"</code> takes the words given after <code>./run.sh</code>. <code>$*</code> is all of them. With none, it uses all three setups.</li>
+      <li><code>for run in $RUNS; do ... done</code> repeats the body for each word.</li>
+      <li><code>case "$run" in logback) ... ;; esac</code> picks the block whose label matches the word. <code>;;</code> ends a block.</li>
+      <li><code>java -cp "..." -DlogDir=build/logs-logback com.shop.LogRunner</code> runs the main class. <code>-DlogDir=...</code> sets a Java <b>system property</b>, a named value that code and configuration files can read. Both configuration files and <code>BaseTest</code> read <code>logDir</code>.</li>
+      <li>The backslash <code>\</code> at the end of a line continues the command on the next line.</li>
+      <li><code>2&gt; build/stderr-logback.txt</code> sends the program's error stream to a file. Java programs have two output streams. Standard output is for normal text, and standard error is for warnings. Selenium's own warnings go to standard error, so they are kept out of the printed output. <code>2&gt;&amp;1</code> in the last run does the opposite. It joins the error stream to the normal output, so you see SLF4J's warnings.</li>
+      <li><code>echo</code> prints a line of text.</li>
+    </ul>
+
+    <h3>11.4 CartPage, block by block</h3>
+    <p><b>Block P1</b> creates the logger and two counters. The logger's name is <code>com.shop.pages.CartPage</code>, so it inherits DEBUG from <code>com.shop</code>.</p>
+    <p><b>Block P2</b> opens the page. The INFO line names the business step. The DEBUG line records a detail, the page title. The URL is not logged, because it holds a temporary file path that changes every run.</p>
+    <p><b>Block P3</b> adds one product.</p>
+    <ol>
+      <li>The INFO line uses a placeholder for the product name.</li>
+      <li>The DEBUG line prints the <code>By</code> object. Its <code>toString()</code> gives readable text, such as <code>By.cssSelector: [data-product='Backpack'] button</code>. Logging the locator is the single most useful DEBUG line in a UI framework.</li>
+      <li>The eager <code>trace</code> line calls <code>cartHtml(EAGER_CALLS)</code> before <code>trace</code> runs. The counter goes up by one, a browser call is made, and the result is thrown away.</li>
+      <li>The fluent <code>atTrace()</code> line passes a supplier. TRACE is off, so the supplier never runs, and <code>LAZY_CALLS</code> stays at 0.</li>
+      <li>The click happens, and a DEBUG line records the badge value read back.</li>
+    </ol>
+    <p><b>Block P4</b> tries to remove a product. The page has no Remove button. Rather than throw, the page object logs a WARN line and goes on. The test's assertion then fails. This is the usual split in a framework. The page object reports what it saw, and the test decides pass or fail.</p>
+
+    <h3>11.5 BaseTest, block by block</h3>
+    <p><b>Block B1</b> holds the shared parts.</p>
+    <ul>
+      <li><code>BaseTest</code> has its own logger, so lifecycle lines show <code>com.shop.tests.BaseTest</code>.</li>
+      <li><code>LOG_DIR</code> reads the system property <code>logDir</code>. If nobody set it, it uses <code>target/logs</code>. Both configuration files use the same default. So <code>BaseTest</code> always looks in the folder the backend writes to, even when no <code>-DlogDir</code> is given, as in a plain <code>mvn test</code>.</li>
+      <li><code>END_OF_TEST</code> is the marker that closes a test's file (Section 9).</li>
+      <li><code>MAX_ATTACHED_LINES</code> limits the report attachment to the last 50 lines.</li>
+      <li>The two <code>ThreadLocal</code> fields give each thread its own driver and page object.</li>
+      <li><code>STARTS</code> counts how often each id has started, for the retry suffix.</li>
+    </ul>
+    <p><b>Block B2</b> runs before each test, on the test's thread.</p>
+    <ol>
+      <li>It builds the id with Block B3 and puts it in the MDC first. Every line after it, including the START line, carries the id.</li>
+      <li>Chrome starts without a window, because of <code>--headless=new</code>.</li>
+      <li>The page object is created and the page is opened.</li>
+    </ol>
+    <p><b>Block B3</b> builds the id, as Section 8.7 describes.</p>
+    <ol>
+      <li>It starts with the class name and the method name, such as <code>CartTest.addProduct</code>.</li>
+      <li>If the run has data, it adds the first value of the row, such as <code>-Backpack</code>.</li>
+      <li>It replaces unsafe characters with <code>_</code>.</li>
+      <li>It counts the start. The first start keeps the id. A later start of the same id, such as a retry, gets <code>-try2</code>, <code>-try3</code> and so on.</li>
+    </ol>
+    <p><b>Block B4</b> runs after each test, on the same thread.</p>
+    <ol>
+      <li>It reads the id from the MDC first, because the MDC is cleared at the end.</li>
+      <li>On failure, it writes an ERROR line with the exception as the last argument, so the stack trace goes into the files. Then it attaches the log.</li>
+      <li>On skip, it writes a WARN line and attaches the log too. A test ends as SKIP when its <code>@BeforeMethod</code> throws, for example when the browser cannot start. A retried attempt also ends as SKIP. These are common failures in CI, so they need the log as much as a failed test does.</li>
+      <li>On success, it writes a PASSED line at INFO.</li>
+      <li>The <code>finally</code> block quits the browser and removes the thread-local values. Then it writes the END line with the marker, so Logback closes the test's file. Then it clears the MDC. The "Browser closed" and END lines still carry the id, because <code>MDC.clear()</code> is the very last call.</li>
+    </ol>
+    <p><b>Block B5</b> attaches the log.</p>
+    <ol>
+      <li>It builds the file path from <code>LOG_DIR</code> and the current test id. That is the file the configuration's per-test appender writes.</li>
+      <li>It reads every line written so far and keeps the last 50. A long test can write thousands of lines. Thousands of lines in every failed test would make the report huge and slow to open. The first line of the attachment names the full file, so the reader can open it from the CI artifact.</li>
+      <li><code>Reporter.setCurrentTestResult(result)</code> is needed. TestNG's <code>Reporter.log</code> adds text to the "current" result. Inside <code>@AfterMethod</code>, the current result belongs to the after-method itself, not to the test. Without this line, the text lands in the wrong place, and the failed test's report has nothing. The first version of this program had exactly that bug (Section 16).</li>
+      <li>Each line goes through <code>escapeHtml</code> before <code>Reporter.log</code>. TestNG puts Reporter text into its HTML report as it is. A log line that holds page HTML, such as <code>&lt;div id="cart"&gt;</code>, would become part of the report page and break it. <code>escapeHtml</code> replaces <code>&amp;</code>, <code>&lt;</code> and <code>&gt;</code> with <code>&amp;amp;</code>, <code>&amp;lt;</code> and <code>&amp;gt;</code>, so the browser shows the characters instead of reading them as tags. The <code>&amp;</code> is replaced first, so the other replacements are not changed again.</li>
+    </ol>
+
+    <h3>11.6 CartTest, block by block</h3>
+    <p><b>Block T1</b> holds the data-driven test. <code>products()</code> returns two rows, <code>"Backpack"</code> and <code>"Bike Light"</code>. <code>addProduct</code> runs once per row. Each run adds the product, asserts the badge with TestNG's <code>Assert.assertEquals(actual, expected, message)</code>, and logs a final INFO line through <code>CartTest</code>'s own logger.</p>
+    <p><b>Block T2</b> shows the helper-thread problem.</p>
+    <ol>
+      <li>The first task runs <code>log.info</code> on the helper thread. That thread's MDC is empty, so the line has no id.</li>
+      <li>The test thread copies its map with <code>MDC.getCopyOfContextMap()</code>.</li>
+      <li>The second task sets that map on the helper thread, logs, and clears it in <code>finally</code>.</li>
+    </ol>
+    <p><b>Block T3</b> adds a product, tries to remove it, and asserts that the badge is 0. The badge is still 1, so <code>Assert.assertEquals</code> throws an <code>AssertionError</code> with the message <code>cart badge after remove expected [0] but found [1]</code>.</p>
+
+    <h3>11.7 LogRunner, block by block</h3>
+    <p><b>Block R1</b> holds two regular expressions. <code>FILE_LINE</code> splits a file line into the time, the thread name and the rest. <code>TEST_ID</code> takes the text inside the first <code>[...]</code> after the level.</p>
+    <p><b>Block R2</b> prints the class of the logger factory. <code>LoggerFactory.getILoggerFactory()</code> returns the backend's factory, so its class name tells you which backend SLF4J found. Then the runner writes the page and logs "Suite starting" on the main thread, which has no test id.</p>
+    <p><b>Block R3</b> builds a TestNG suite in code. It is the same as this <code>testng.xml</code>.</p>
+<pre><code class="xml">&lt;suite name="cart-suite" parallel="methods" thread-count="3"&gt;
+  &lt;test name="cart-tests"&gt;
+    &lt;classes&gt;&lt;class name="com.shop.tests.CartTest"/&gt;&lt;/classes&gt;
+  &lt;/test&gt;
+&lt;/suite&gt;</code></pre>
+    <p><code>setUseDefaultListeners(false)</code> stops TestNG from writing its HTML reports. <code>TestListenerAdapter</code> is a TestNG class that collects passed and failed results, so the runner can count them.</p>
+    <p><b>Block R4</b> waits 11 seconds after the tests, then logs "Suite finished". Section 9 explained why. Logback closes an ended file about 10 seconds after its END line, and only when a new line arrives. The wait and the extra line make that moment happen before the runner checks the open files. A real framework does not need this wait. In a real run, other tests keep writing lines, so the clean-up happens on its own.</p>
+    <p><b>Block R5</b> reads <code>all.log</code>.</p>
+    <ol>
+      <li>A line that matches <code>FILE_LINE</code> is a log line. The runner keeps the thread name, with digits replaced by <code>N</code>, and the rest of the line without the time.</li>
+      <li>A line that starts with a tab or a space is a stack trace line. It is counted, not printed.</li>
+      <li>Any other line is the first line of an exception. It is printed under the log line before it.</li>
+      <li>Lines are grouped by test id. Lines with an empty id go under <code>(no testId)</code>.</li>
+    </ol>
+    <p><b>Block R6</b> checks each file in <code>tests/</code>. It counts the log lines and the lines that carry a different id. For <code>no-test.log</code>, the expected id is the empty <code>[]</code>.</p>
+    <p><b>Block R7</b> reads what <code>BaseTest</code> attached to the failed test, with <code>Reporter.getOutput(result)</code>.</p>
+    <p><b>Block R8</b> lists the per-test files the program still holds open. On Linux, the folder <code>/proc/self/fd</code> has one entry for each file the running program has open. Each entry is a link to that file. The runner reads each link and keeps the ones that point into the <code>tests</code> folder. On other systems it prints that it did not check.</p>
+
+    <h3>11.8 logback.xml, part by part</h3>
+    <ol>
+      <li><code>&lt;property name="LOG_DIR" value="${logDir:-target/logs}"/&gt;</code> defines a variable. <code>${logDir:-target/logs}</code> reads the system property <code>logDir</code>, or uses <code>target/logs</code> if it is not set. <code>BaseTest.LOG_DIR</code> uses the same default. Later, <code>${LOG_DIR}</code> uses the variable.</li>
+      <li><code>FILE_PATTERN</code> holds the full pattern, so both file appenders share it.</li>
+      <li>The <code>CONSOLE</code> appender is a <code>ConsoleAppender</code>. Its <code>ThresholdFilter</code> lets only WARN and ERROR through. Its pattern is short and ends with <code>%nopex</code>, so no stack trace reaches the console.</li>
+      <li>The <code>ALL</code> appender is a <code>FileAppender</code> writing <code>all.log</code>. <code>&lt;append&gt;false&lt;/append&gt;</code> empties the file at the start of each run. With <code>true</code>, new lines would be added after the old ones.</li>
+      <li>The <code>PER_TEST</code> appender is the <code>SiftingAppender</code> from Section 9. The nested appender's name, <code>FILE-${testId}</code>, must also be unique per value. The END line from <code>BaseTest</code> closes each nested appender when its test is over.</li>
+      <li>The two <code>&lt;logger&gt;</code> elements set levels for <code>com.shop</code> and <code>org.openqa.selenium</code>.</li>
+      <li><code>&lt;root level="INFO"&gt;</code> sets the root level and attaches the three appenders with <code>&lt;appender-ref&gt;</code>. Every logger sends its lines up to the root, so every line reaches all three.</li>
+    </ol>
+
+    <h3>11.9 log4j2.xml, part by part (not run)</h3>
+    <p>This file was not run on this machine (Section 10). It is explained here so that you can use it with matching Log4j2 jars.</p>
+    <ol>
+      <li><code>&lt;Configuration status="WARN"&gt;</code>. The <code>status</code> attribute sets the level of Log4j2's own internal messages, such as "could not create appender". WARN shows problems and hides chatter.</li>
+      <li><code>&lt;Properties&gt;</code> holds variables. <code>${sys:logDir:-target/logs}</code> reads the system property <code>logDir</code>. The <code>sys:</code> prefix says where to look. <code>:-</code> gives the default.</li>
+      <li>The <code>Console</code> appender writes to standard output. <code>ThresholdFilter level="WARN"</code> does the same job as in Logback. <code>alwaysWriteExceptions="false"</code> keeps stack traces off the console.</li>
+      <li>The <code>File</code> appender writes <code>all.log</code>, starting fresh because of <code>append="false"</code>.</li>
+      <li>The <code>Routing</code> appender is the one from Section 9. Its <code>IdlePurgePolicy</code> closes a test's file after 10 minutes without a new line. Log4j2 ignores the END marker.</li>
+      <li><code>&lt;Loggers&gt;</code> sets the same levels as the Logback file. <code>&lt;Root&gt;</code> attaches the three appenders with <code>&lt;AppenderRef&gt;</code>.</li>
+    </ol>
+    <p>Element names in Log4j2 start with a capital letter. Logback uses lower case. Section 12.3 lines the two files up side by side.</p>
+
+    <h3>11.10 Each output line</h3>
+    <p><b>The run header.</b> <code>##### Run: SLF4J + Logback #####</code> comes from <code>echo</code> in <code>run.sh</code>.</p>
+    <p><b>The backend line.</b> <code>SLF4J backend: ch.qos.logback.classic.LoggerContext</code> proves that SLF4J found Logback. In Logback, the logger factory class is <code>LoggerContext</code>.</p>
+    <p><b>The console lines.</b> Between <code>--- console during the run ---</code> and <code>--- after the run ---</code>, the console appender printed only two lines. Both come from the failing test.</p>
+    <ul>
+      <li><code>WARN  [CartTest.removeItem] CartPage - No remove button ...</code> uses the short console pattern. It shows the level, the id, the short logger name and the message.</li>
+      <li><code>ERROR [CartTest.removeItem] BaseTest - FAILED CartTest.removeItem</code> has no stack trace under it, because of <code>%nopex</code>.</li>
+    </ul>
+    <p>The other 46 log lines of the run were INFO and DEBUG lines, and none of them reached the console. That is the appender filter at work. The order of the two lines is fixed, because both come from one thread.</p>
+    <p><b>The TestNG line.</b> <code>TestNG: passed 3, failed 1, skipped 0</code> matches the plan. The two runs of <code>addProduct</code> and the run of <code>addBikeLight</code> pass. <code>removeItem</code> fails on purpose. Nothing was skipped, so the SKIP branch of Block B4 did not run here.</p>
+    <p><b>The TRACE line.</b> <code>Eager TRACE argument computed 4 times, lazy TRACE argument computed 0 times</code>. Each of the four test runs called <code>add</code> once. The eager form computed the HTML each time, four browser calls for nothing. The supplier form never ran.</p>
+    <p><b>The open-files line.</b> <code>Per-test files still open: [no-test.log]</code>. All four test files were closed by their END lines. Only <code>no-test.log</code> is still open, because no END line is ever written for it. When the END line was removed from <code>BaseTest</code> for a trial run, this line listed all five files. In a suite of 2,000 tests, that difference decides whether the run hits the open-file limit (Section 9).</p>
+    <p><b>The all.log summary.</b> <code>all.log: 48 log lines + 23 stack-trace lines (hidden)</code>. The 23 stack lines belong to the one ERROR line. The thread name kinds are three.</p>
+    <ul>
+      <li><code>TestNG-test-cart-tests-N</code> is TestNG's worker threads. TestNG names them after the <code>&lt;test&gt;</code>, here <code>cart-tests</code>, plus a number. Section 1 showed one with the number 3.</li>
+      <li><code>main</code> is the runner's own thread.</li>
+      <li><code>pool-N-thread-N</code> is the helper thread from Block T2.</li>
+    </ul>
+    <p><b>The (no testId) group.</b> Three lines have an empty id, shown as <code>[]</code>.</p>
+    <ul>
+      <li><code>Suite starting</code> and <code>Suite finished</code> come from the main thread, outside any test.</li>
+      <li><code>Helper thread, MDC not copied</code> was written while the <code>addBikeLight</code> test was running. It still has no id, because it ran on the helper thread. In a real run this line would be impossible to link to its test.</li>
+    </ul>
+    <p><b>The CartTest.addBikeLight group.</b> Eleven lines tell the whole story of one test, in order.</p>
+    <ol>
+      <li>START and "Browser started" come from <code>@BeforeMethod</code>.</li>
+      <li>Open, title, add, locator and badge come from the page object.</li>
+      <li><code>Helper thread, MDC copied</code> comes from the helper thread after the copy. It carries the test id.</li>
+      <li>PASSED, "Browser closed" and END come from <code>@AfterMethod</code>.</li>
+    </ol>
+    <p>The lines come from three loggers, <code>BaseTest</code>, <code>CartPage</code> and <code>CartTest</code>. All carry the same id, set once in <code>@BeforeMethod</code>. So <code>@BeforeMethod</code>, the test and <code>@AfterMethod</code> did run on one thread. No TRACE line appears, because <code>com.shop</code> is at DEBUG.</p>
+    <p><b>The two addProduct groups.</b> <code>CartTest.addProduct-Backpack</code> and <code>CartTest.addProduct-Bike_Light</code> are two runs of the same method, one per data row. Each has its own id and its own eleven lines. The space in <code>Bike Light</code> became <code>_</code> in the id. With the method name alone, both rows would have shared one id and one file. The line <code>Badge shows 1</code> is the test's own line, from <code>CartTest</code>'s logger.</p>
+    <p><b>The CartTest.removeItem group.</b> The story ends differently. After the WARN line comes <code>ERROR ... FAILED CartTest.removeItem</code>. Under it is the exception's first line, <code>java.lang.AssertionError: cart badge after remove expected [0] but found [1]</code>. The stack trace below it is in the file but hidden by the runner. The last two lines, "Browser closed" and END, still carry the id.</p>
+    <p><b>The per-test files.</b></p>
+    <ul>
+      <li>The three passing test files have 11 lines each, and 0 lines with another test id. The sifting appender put each test's lines in its own file, and nothing else.</li>
+      <li><code>tests/CartTest.removeItem.log: 12 lines</code>. One more than the others, the WARN line. The exception and stack lines are not counted here, because they are not log lines.</li>
+      <li><code>tests/no-test.log: 3 lines</code>. These are the three lines with no id, sent to the default file.</li>
+    </ul>
+    <p>Add them up. 11 + 11 + 11 + 12 + 3 = 48, the same as the log lines in <code>all.log</code>. Every line went to exactly one per-test file.</p>
+    <p><b>The report line.</b> <code>Report of removeItem: 35 attached lines</code>. The file had 34 lines when <code>BaseTest</code> read it. These are 10 log lines, 1 exception line and 23 stack lines. "Browser closed" and END were written later, so they were not in the copy. 34 is less than 50, so all of them were kept. The report got one header line plus those 34 lines, 35 in all. The header names the full file path, so a reader of the report knows where the whole file is.</p>
+    <p><b>The "no backend" run.</b> Only <code>slf4j-api</code> was on the classpath.</p>
+    <ul>
+      <li><code>SLF4J(W): No SLF4J providers were found.</code> SLF4J looked for a provider file and found none. <code>(W)</code> marks a warning.</li>
+      <li><code>SLF4J(W): Defaulting to no-operation (NOP) logger implementation</code> says what it does instead.</li>
+      <li>The third line points to the SLF4J page about this case.</li>
+      <li><code>Logger class: org.slf4j.helpers.NOPLogger</code>. The logger exists, and calls on it do not fail, but <code>log.error("This line goes nowhere")</code> printed nothing. The program kept running with no log at all. That is why you must read those warning lines in a CI log.</li>
+    </ul>
+  </section>
+
+  <section><h2>12. Comparisons</h2>
+    <h3>12.1 System.out.println vs a logger</h3>
+    <table>
+      <tr><th>Point</th><th><code>System.out.println</code></th><th>SLF4J logger</th></tr>
+      <tr><td>Level</td><td>None</td><td>TRACE to ERROR</td></tr>
+      <tr><td>Turn lines off</td><td>Edit the code</td><td>Edit the configuration file</td></tr>
+      <tr><td>Time, thread, class</td><td>Only if you add them by hand</td><td>Added by the pattern</td></tr>
+      <tr><td>Test id in parallel runs</td><td>Only if you pass it to every call</td><td>Added from the MDC</td></tr>
+      <tr><td>Destinations</td><td>Console only</td><td>Console, files, one file per test, and more</td></tr>
+      <tr><td>Cost when not wanted</td><td>Always printed</td><td>A level check, close to nothing</td></tr>
+      <tr><td>Stack traces</td><td><code>e.printStackTrace()</code>, console only</td><td>Last argument of <code>error</code>, into every appender</td></tr>
+    </table>
+    <p><b>Level and turning lines off.</b> These two rows are the main reason to switch. With a logger, the same code can be quiet in CI and detailed on your machine.</p>
+    <p><b>Time, thread and class.</b> The pattern adds them to every line for free. With <code>println</code> you would build them by hand in every call.</p>
+    <p><b>Test id.</b> The MDC adds it without touching the call. With <code>println</code>, every page object method would need the test name as a parameter.</p>
+    <p><b>Destinations.</b> One logger call can feed the console, <code>all.log</code> and a per-test file at once.</p>
+    <p><b>Cost.</b> A dropped log line returns after one level check. A <code>println</code> always writes, and console output is slow.</p>
+    <p><b>Stack traces.</b> <code>printStackTrace()</code> writes to the console's error stream only. A logged exception reaches every file, with the test id on its first line.</p>
+
+    <h3>12.2 Logback vs Log4j2</h3>
+    <table>
+      <tr><th>Point</th><th>Logback 1.5</th><th>Log4j2 2.24</th></tr>
+      <tr><td>Jars for SLF4J code</td><td><code>logback-classic</code>, <code>logback-core</code></td><td><code>log4j-api</code>, <code>log4j-core</code>, <code>log4j-slf4j2-impl</code></td></tr>
+      <tr><td>Talks to SLF4J</td><td>Directly</td><td>Through the bridge jar</td></tr>
+      <tr><td>Minimum Java</td><td>11</td><td>8</td></tr>
+      <tr><td>Config file forms</td><td>XML</td><td>XML, JSON, YAML, properties</td></tr>
+      <tr><td>One file per key</td><td><code>SiftingAppender</code></td><td><code>Routing</code> appender</td></tr>
+      <tr><td>Per-thread context</td><td>SLF4J <code>MDC</code></td><td><code>ThreadContext</code>, reached through SLF4J <code>MDC</code></td></tr>
+      <tr><td>No config file</td><td>Console, DEBUG</td><td>Console, ERROR</td></tr>
+      <tr><td>Reload the file while running</td><td><code>scan="true"</code></td><td><code>monitorInterval="30"</code></td></tr>
+      <tr><td>Fast logging off the test thread</td><td><code>AsyncAppender</code></td><td>Async appender, and async loggers for very high volume</td></tr>
+    </table>
+    <p><b>Jars and SLF4J.</b> Logback needs two jars and no bridge. Log4j2 needs three, and all three must have the same version. Section 16 shows what a mismatch does.</p>
+    <p><b>Minimum Java.</b> Logback 1.5 needs Java 11 or newer. If your project is still on Java 8, use Logback 1.3, or Log4j2.</p>
+    <p><b>Config file forms.</b> Log4j2 accepts more forms. XML is the safe choice for both, because it needs no extra library.</p>
+    <p><b>One file per key.</b> Both can split lines by an MDC key. The program was run only with Logback's <code>SiftingAppender</code>. The Log4j2 file uses the <code>Routing</code> appender in the same way, but it was not run here. Logback can close a finished test's file when it sees the END marker. Log4j2 closes it only after an idle time, set with <code>IdlePurgePolicy</code>.</p>
+    <p><b>Per-thread context.</b> You call <code>MDC.put</code> in both cases. With Log4j2 the value is stored in <code>ThreadContext</code>.</p>
+    <p><b>No config file.</b> The defaults are opposite. A missing Logback file gives too much output, and a missing Log4j2 file gives almost none.</p>
+    <p><b>Reload.</b> Both can re-read the file every few seconds. That helps in a long run when you want more detail without restarting.</p>
+    <p><b>Async.</b> An async appender hands lines to a background thread, so the test does not wait for disk writes. Test suites rarely need it. Log4j2's async loggers matter for servers that write huge volumes.</p>
+    <p><b>Which to pick.</b> Both are fine for a test framework. Use the one your company or your application already uses. Then developers and testers read the same configuration style. Keep your framework code on SLF4J, so the choice can change later.</p>
+
+    <h3>12.3 The two configuration files side by side</h3>
+    <table>
+      <tr><th>Job</th><th><code>logback.xml</code></th><th><code>log4j2.xml</code></th></tr>
+      <tr><td>Top element</td><td><code>&lt;configuration&gt;</code></td><td><code>&lt;Configuration&gt;</code></td></tr>
+      <tr><td>Variable</td><td><code>&lt;property name="X" value="..."/&gt;</code></td><td><code>&lt;Property name="X"&gt;...&lt;/Property&gt;</code></td></tr>
+      <tr><td>System property with default</td><td><code>${logDir:-target/logs}</code></td><td><code>${sys:logDir:-target/logs}</code></td></tr>
+      <tr><td>Console</td><td><code>ConsoleAppender</code></td><td><code>&lt;Console&gt;</code></td></tr>
+      <tr><td>File</td><td><code>FileAppender</code></td><td><code>&lt;File&gt;</code></td></tr>
+      <tr><td>Pattern</td><td><code>&lt;encoder&gt;&lt;pattern&gt;</code></td><td><code>&lt;PatternLayout pattern="..."/&gt;</code></td></tr>
+      <tr><td>Level filter on an appender</td><td><code>ThresholdFilter</code> with <code>&lt;level&gt;</code></td><td><code>&lt;ThresholdFilter level="..."/&gt;</code></td></tr>
+      <tr><td>One file per test</td><td><code>SiftingAppender</code>, <code>&lt;discriminator&gt;</code>, <code>&lt;sift&gt;</code></td><td><code>&lt;Routing&gt;</code>, <code>&lt;Routes&gt;</code>, <code>&lt;Route&gt;</code></td></tr>
+      <tr><td>MDC value inside the config</td><td><code>${testId}</code> inside <code>&lt;sift&gt;</code></td><td><code>${ctx:testId}</code></td></tr>
+      <tr><td>Logger level</td><td><code>&lt;logger name="..." level="..."/&gt;</code></td><td><code>&lt;Logger name="..." level="..."/&gt;</code></td></tr>
+      <tr><td>Root</td><td><code>&lt;root&gt;</code> with <code>&lt;appender-ref&gt;</code></td><td><code>&lt;Root&gt;</code> with <code>&lt;AppenderRef&gt;</code></td></tr>
+    </table>
+    <p><b>Top element and variables.</b> Same idea, different case. Log4j2 groups variables inside <code>&lt;Properties&gt;</code>.</p>
+    <p><b>System property.</b> Logback looks up a plain name in its own variables, then in system properties, then in environment variables. Log4j2 needs a prefix that says where to look. <code>sys:</code> means system properties, and <code>env:</code> means environment variables.</p>
+    <p><b>Console, file and pattern.</b> Logback names the Java class of each appender. Log4j2 uses a short element name for each one.</p>
+    <p><b>Level filter.</b> Both have a <code>ThresholdFilter</code>. Logback puts the level in a child element, and Log4j2 in an attribute.</p>
+    <p><b>One file per test and the MDC value.</b> Section 9 explains both. Watch the <code>$$</code> in Log4j2's <code>Routes pattern</code>.</p>
+    <p><b>Logger and root.</b> The same structure. Log4j2 nests all loggers inside <code>&lt;Loggers&gt;</code>.</p>
+
+    <h3>12.4 SLF4J 1.7 vs SLF4J 2</h3>
+    <table>
+      <tr><th>Point</th><th>SLF4J 1.7</th><th>SLF4J 2.0</th></tr>
+      <tr><td>How it finds the backend</td><td>A class named <code>org.slf4j.impl.StaticLoggerBinder</code></td><td><code>ServiceLoader</code> and a provider file</td></tr>
+      <tr><td>Matching Logback</td><td>1.2</td><td>1.3 and newer</td></tr>
+      <tr><td>Matching Log4j2 bridge</td><td><code>log4j-slf4j-impl</code></td><td><code>log4j-slf4j2-impl</code></td></tr>
+      <tr><td>Fluent API, <code>atDebug()</code></td><td>No</td><td>Yes</td></tr>
+      <tr><td>No backend message</td><td><code>Failed to load class "org.slf4j.impl.StaticLoggerBinder"</code></td><td><code>No SLF4J providers were found.</code></td></tr>
+    </table>
+    <p><b>Finding the backend.</b> This is the change that matters. A 1.7 backend does not work with the 2.0 API, and the reverse is also true. If you mix them, you get the NOP logger and lose every line.</p>
+    <p><b>Matching versions.</b> Pair SLF4J 2 with Logback 1.3 or newer, or with <code>log4j-slf4j2-impl</code>. Note the "2" in that jar name.</p>
+    <p><b>Fluent API.</b> Only SLF4J 2 has <code>atDebug()</code> and the supplier arguments from Section 5.</p>
+    <p><b>Messages.</b> If you see the <code>StaticLoggerBinder</code> message, some part of your classpath still uses SLF4J 1.7.</p>
+  </section>
+
+  <section><h2>13. All the ways</h2>
+    <h3>13.1 Ways to set the correlation id</h3>
+    <ol>
+      <li>In <code>@BeforeMethod</code> of a base test class</li>
+      <li>In a TestNG <code>IInvokedMethodListener</code></li>
+      <li>For one step, with <code>MDC.putCloseable</code></li>
+      <li>In a Cucumber hook</li>
+    </ol>
+
+    <h4>1. In @BeforeMethod of a base test class</h4>
+    <p>This is the program's way.</p>
+<pre><code>@BeforeMethod(alwaysRun = true)
+public void startTest(Method method, Object[] params) {
+    MDC.put("testId", buildTestId(method, params));   // class, method, data row, attempt
+}
+
+@AfterMethod(alwaysRun = true)
+public void finishTest() {
+    MDC.clear();
+}</code></pre>
+    <p><b>Use it when</b> all tests extend one base class. Lines from the setup, such as "Browser started", already carry the id.</p>
+    <p><b>Do not use it when</b> some test classes do not extend the base class. They get no id.</p>
+    <p><b>Pitfall.</b> Several <code>@BeforeMethod</code> methods in a class hierarchy run parent first. Put the <code>MDC.put</code> in the topmost class, so it runs before any other setup line.</p>
+
+    <h4>2. In a TestNG IInvokedMethodListener</h4>
+    <p>A <b>listener</b> is a class that TestNG calls at certain moments of the run (Chapter 12.6). <code>IInvokedMethodListener</code> is called just before and just after every method TestNG runs, on that method's own thread.</p>
+<pre><code>public class TestIdListener implements IInvokedMethodListener {
+    @Override
+    public void beforeInvocation(IInvokedMethod method, ITestResult result) {
+        if (method.isTestMethod()) {
+            MDC.put("testId", result.getMethod().getMethodName());
+        }
+    }
+
+    @Override
+    public void afterInvocation(IInvokedMethod method, ITestResult result) {
+        if (method.isTestMethod()) {
+            MDC.remove("testId");
+        }
+    }
+}</code></pre>
+    <p>Register it with <code>@Listeners(TestIdListener.class)</code> on a class, or with a <code>&lt;listeners&gt;</code> entry in <code>testng.xml</code>.</p>
+    <p><b>Use it when</b> you cannot change every test class, or tests do not share a base class.</p>
+    <p><b>Do not use it when</b> setup lines must carry the id. <code>isTestMethod()</code> is false for <code>@BeforeMethod</code>, so the id is set only after the setup has run.</p>
+    <p><b>Pitfall.</b> Without the <code>isTestMethod()</code> check, the listener also fires for setup and tear-down methods, and their names become the id.</p>
+    <p><b>Second pitfall.</b> TestNG calls <code>afterInvocation</code> right after the test method, before <code>@AfterMethod</code> runs. So the id is gone during the tear-down. A FAILED line or a "Browser closed" line written in <code>@AfterMethod</code> then has no id. It goes to <code>no-test.log</code> and is missing from the test's own file and from the attached log. If you use a listener, write the result line inside the listener before you remove the id, or remove the id in <code>@AfterMethod</code> instead.</p>
+
+    <h4>3. For one step, with MDC.putCloseable</h4>
+<pre><code>try (MDC.MDCCloseable step = MDC.putCloseable("step", "checkout")) {
+    log.info("Pay with card");          // carries step=checkout
+}                                        // "step" is removed here</code></pre>
+    <p><b>try-with-resources</b> is a <code>try</code> with an object in brackets. Java closes that object at the end of the block, even after an exception. Closing an <code>MDCCloseable</code> removes its key. Add <code>[%X{step}]</code> to the pattern to print it.</p>
+    <p><b>Use it when</b> you want a second, short-lived key inside a test, such as the step or the user role.</p>
+    <p><b>Do not use it when</b> you want the test id. That key must live for the whole test.</p>
+    <p><b>Pitfall.</b> Closing removes the key. It does not restore an earlier value of the same key, so do not reuse the <code>testId</code> key here.</p>
+
+    <h4>4. In a Cucumber hook</h4>
+<pre><code>@Before
+public void tagScenario(Scenario scenario) {
+    MDC.put("testId", scenario.getName().replaceAll("[^A-Za-z0-9._-]", "_"));
+}
+
+@After
+public void untagScenario() {
+    MDC.clear();
+}</code></pre>
+    <p>Cucumber runs these hooks before and after each scenario, on the scenario's thread (Chapter 17.3). <code>replaceAll</code> turns every character that is not safe in a file name into <code>_</code>, because scenario names contain spaces.</p>
+    <p><b>Use it when</b> the suite is written in Cucumber.</p>
+    <p><b>Pitfall.</b> Two scenarios with the same name share one file. Add the line number from <code>scenario.getLine()</code> to keep them apart.</p>
+
+    <h3>13.2 Ways to get one log per test</h3>
+    <ol>
+      <li>A sifting or routing appender</li>
+      <li>Filtering the big file after the run</li>
+      <li>An in-memory appender that keeps lines until the test ends</li>
+    </ol>
+    <h4>1. A sifting or routing appender</h4>
+    <p>This is the program's way, explained in Section 9.</p>
+    <p><b>Use it when</b> you want a file per test on disk, ready to attach or to upload from CI.</p>
+    <p><b>Pitfall.</b> The file opens on the first line with that id. If the id is wrong or missing, lines go to <code>no-test.log</code>, and the test's file looks short.</p>
+    <h4>2. Filtering the big file after the run</h4>
+<pre><code class="bash">grep -F "[CartTest.removeItem]" build/logs-logback/all.log</code></pre>
+    <p><code>grep</code> is a command on Linux and macOS that prints the lines of a file that contain a pattern. <code>-F</code> makes it treat the pattern as plain text. Without <code>-F</code>, the square brackets and the dot would have special meanings. On the program's <code>all.log</code> this command prints the 12 log lines of <code>CartTest.removeItem</code>.</p>
+    <p><b>Use it when</b> you only need to read one test's lines now and then.</p>
+    <p><b>Do not use it when</b> you need the stack trace. Its <code>at ...</code> lines carry no id, so <code>grep</code> drops them.</p>
+    <h4>3. An in-memory appender</h4>
+<pre><code>// Logback only. ListAppender keeps every event in a Java list.
+ch.qos.logback.classic.Logger root =
+        (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+ListAppender&lt;ILoggingEvent&gt; memory = new ListAppender&lt;&gt;();
+memory.start();
+root.addAppender(memory);
+
+// later, for one test:
+List&lt;String&gt; lines = memory.list.stream()
+        .filter(e -&gt; "removeItem".equals(e.getMDCPropertyMap().get("testId")))
+        .map(ILoggingEvent::getFormattedMessage)
+        .toList();</code></pre>
+    <ul>
+      <li>SLF4J's <code>Logger</code> interface has no method to add an appender. So the code casts the logger to Logback's own class, <code>ch.qos.logback.classic.Logger</code>, which has <code>addAppender</code>. The cast works only when Logback is the backend. With Log4j2 it throws a <code>ClassCastException</code>.</li>
+      <li><code>Logger.ROOT_LOGGER_NAME</code> is the name of the root logger, <code>"ROOT"</code>. An appender on the root sees every line.</li>
+      <li><code>memory.start()</code> switches the appender on. Every Logback appender must be started. An appender that was never started ignores every line, and Logback records a status warning about it.</li>
+      <li><code>memory.list</code> is the plain Java list that holds the events.</li>
+    </ul>
+    <p><code>ILoggingEvent</code> is Logback's object for one log line. <code>getMDCPropertyMap()</code> returns the MDC copy saved with it. <code>getFormattedMessage()</code> returns the message with placeholders filled.</p>
+    <p><b>Use it when</b> you test the framework itself and want to assert that a warning was logged.</p>
+    <p><b>Do not use it when</b> the suite is large. Every line stays in memory until the list is cleared, and the code works only with Logback.</p>
+
+    <h3>13.3 Ways to attach logs to reports</h3>
+    <ol>
+      <li>The TestNG <code>Reporter</code></li>
+      <li>An Allure attachment</li>
+      <li>An Extent report entry</li>
+      <li>A CI artifact</li>
+    </ol>
+    <h4>1. The TestNG Reporter</h4>
+    <p>The program's way. The lines appear under "Reporter output" in TestNG's own HTML reports.</p>
+    <p><b>Pitfall.</b> In <code>@AfterMethod</code>, call <code>Reporter.setCurrentTestResult(result)</code> first, or the text goes to the after-method.</p>
+    <p><b>Second pitfall.</b> TestNG writes Reporter text into its HTML report as it is. A log line with page HTML in it becomes part of the report page and breaks its layout. Thousands of attached lines per failed test make the report huge. So escape each line, attach only the last lines, and name the full file in the first line. The program does all three (Block B5). TestNG also has <code>Reporter.setEscapeHtml(true)</code>, but that switch is global and changes every <code>Reporter.log</code> call in the suite.</p>
+    <h4>2. An Allure attachment</h4>
+<pre><code>Allure.addAttachment(testId + ".log", "text/plain", Files.readString(file), ".log");</code></pre>
+    <p>The four arguments are the name shown in the report, the content type, the text, and the file extension. <code>"text/plain"</code> tells the report it is plain text. <code>Files.readString</code> reads the whole file into one string.</p>
+    <p><b>Where it shows.</b> Called in the test or in a listener's <code>onTestFailure</code>, it appears in the test body. Called in <code>@AfterMethod</code>, it appears in the tear-down part of the same test's page. Chapter 12.8 covers Allure.</p>
+    <h4>3. An Extent report entry</h4>
+    <p><b>ExtentReports</b> is a library that builds an HTML test report with one entry per test. Chapter 12.8 sets it up.</p>
+<pre><code>extentTest.fail(MarkupHelper.createCodeBlock(Files.readString(file)));</code></pre>
+    <p><code>extentTest</code> is the <code>ExtentTest</code> object for the current test, the entry in the report. <code>fail(...)</code> adds a step with the status FAIL. <code>MarkupHelper</code> is an Extent class with helpers for formatted content. <code>createCodeBlock</code> wraps the text so the report keeps line breaks and uses a fixed-width font. For long files, pass only the last lines, as the program does for TestNG.</p>
+    <h4>4. A CI artifact</h4>
+    <p>An <b>artifact</b> is a file that the build server keeps after the job ends, for download. Upload the whole log folder, even when tests fail. In GitHub Actions the step looks like this (Chapter 16.2).</p>
+<pre><code class="bash">- name: Upload test logs
+  if: always()
+  uses: actions/upload-artifact@v4
+  with:
+    name: test-logs
+    path: target/logs/</code></pre>
+    <p>This is YAML, a format where indentation shows nesting and <code>key: value</code> pairs set options. <code>if: always()</code> runs the step even when an earlier step failed, which is exactly when you need the logs. <code>uses</code> names a ready-made action. <code>with</code> gives it options. Here they are the artifact name and the folder to upload.</p>
+    <p>In Jenkins, the same job is done in the <code>post</code> part of a <code>Jenkinsfile</code>, the file that describes a Jenkins pipeline.</p>
+<pre><code class="bash">post {
+    always {
+        archiveArtifacts artifacts: 'target/logs/**', allowEmptyArchive: true
+    }
+}</code></pre>
+    <p><code>post { always { ... } }</code> runs its steps after the pipeline, whether it passed or failed. <code>archiveArtifacts</code> keeps the matching files with the build. <code>target/logs/**</code> means every file under <code>target/logs</code>, in every subfolder. <code>allowEmptyArchive: true</code> stops the step from failing the build when no log was written. These two CI snippets were not run here, because no CI server was available.</p>
+    <p><b>Use it always.</b> Report attachments show one test. The artifact keeps <code>all.log</code> too, which shows what ran at the same time.</p>
+
+    <h3>13.4 Ways to change the level without changing code</h3>
+    <ol>
+      <li>Edit the configuration file</li>
+      <li>Read the level from a system property</li>
+      <li>Point to a different configuration file</li>
+      <li>Let the backend reload the file</li>
+    </ol>
+    <h4>1. Edit the configuration file</h4>
+    <p>Change <code>&lt;logger name="com.shop" level="DEBUG"/&gt;</code> to <code>TRACE</code>. Simple, but someone may commit the change by mistake and flood CI.</p>
+    <h4>2. Read the level from a system property</h4>
+<pre><code class="xml">&lt;!-- logback.xml --&gt;
+&lt;logger name="com.shop" level="${shopLevel:-DEBUG}"/&gt;
+
+&lt;!-- log4j2.xml --&gt;
+&lt;Logger name="com.shop" level="${sys:shopLevel:-DEBUG}"/&gt;</code></pre>
+    <p>Now <code>-DshopLevel=TRACE</code> on the command line raises the detail for one run. With Maven, <code>mvn test -DshopLevel=TRACE</code> passes the property on to the test run (Chapter 14.1).</p>
+    <p><b>Use it</b> for CI jobs that rerun failed tests with more detail.</p>
+    <h4>3. Point to a different configuration file</h4>
+<pre><code class="bash">java -Dlogback.configurationFile=config/logback-debug.xml ...
+java -Dlog4j2.configurationFile=config/log4j2-debug.xml ...</code></pre>
+    <p><b>Use it</b> when the debug setup differs in more than one level, for example extra appenders.</p>
+    <h4>4. Let the backend reload the file</h4>
+<pre><code class="xml">&lt;configuration scan="true" scanPeriod="30 seconds"&gt;   &lt;!-- Logback --&gt;
+&lt;Configuration monitorInterval="30"&gt;                  &lt;!-- Log4j2, seconds --&gt;</code></pre>
+    <p><b>Use it</b> for long local runs. On CI it adds nothing, because nobody edits the file during the run.</p>
+    <p><b>Avoid changing levels in Java code.</b> It is possible, for example with <code>Configurator.setLevel</code> in Log4j2, but it ties your code to one backend and hides the setting from the configuration file.</p>
+  </section>
+
+  <section><h2>14. Selenium's own logs, other libraries, and dependencies</h2>
+    <h3>14.1 Selenium logs with java.util.logging</h3>
+    <p>Java has a logging system built in, <code>java.util.logging</code>, often called <b>JUL</b>. Selenium writes its own log lines with JUL, not with SLF4J. JUL's default output goes to standard error, in its own two-line format. In the program's run, standard error held lines like these.</p>
+<pre><code class="bash">Dec 09, 2026 6:29:56 AM org.openqa.selenium.devtools.CdpVersionFinder findNearestMatch
+WARNING: Unable to find an exact match for CDP version 158, returning the closest version; found: 156; Please update to a Selenium version that supports CDP version 158</code></pre>
+    <p>So the line <code>&lt;logger name="org.openqa.selenium" level="WARN"/&gt;</code> in the program's configuration had no effect on them. Selenium's lines never reached Logback. They also carry no test id and do not appear in the per-test files.</p>
+    <p><b>The fix is a bridge from JUL to your backend.</b></p>
+    <p>For Logback, add the jar <code>org.slf4j:jul-to-slf4j</code>, in the same version as <code>slf4j-api</code>. Then install the bridge once, before the first test. The usual place is a <code>@BeforeSuite</code> method in <code>BaseTest</code>. TestNG runs a <code>@BeforeSuite</code> method once, before any test of the suite.</p>
+<pre><code>import org.slf4j.bridge.SLF4JBridgeHandler;
+
+@BeforeSuite(alwaysRun = true)
+public void routeJulToSlf4j() {
+    if (!SLF4JBridgeHandler.isInstalled()) {
+        SLF4JBridgeHandler.removeHandlersForRootLogger();   // stop JUL's own console output
+        SLF4JBridgeHandler.install();                        // send every JUL line to SLF4J
+    }
+}</code></pre>
+    <p><code>isInstalled()</code> stops a second install, which would write every line twice. <code>removeHandlersForRootLogger()</code> removes JUL's default handler, the part that prints the two-line format to standard error. <code>install()</code> adds a handler that passes every JUL line to SLF4J.</p>
+    <p>Also add this to <code>logback.xml</code>, inside <code>&lt;configuration&gt;</code>.</p>
+<pre><code class="xml">&lt;contextListener class="ch.qos.logback.classic.jul.LevelChangePropagator"&gt;
+  &lt;resetJUL&gt;true&lt;/resetJUL&gt;
+&lt;/contextListener&gt;</code></pre>
+    <p>A <code>&lt;contextListener&gt;</code> is a class that Logback calls when its configuration starts or changes. <code>LevelChangePropagator</code> is such a listener. It copies your Logback levels into JUL. So JUL drops unwanted lines early, instead of building them and passing them on, which is slow. <code>resetJUL</code> clears JUL's old level settings first.</p>
+    <p>For Log4j2, add the jar <code>log4j-jul</code> and start Java with <code>-Djava.util.logging.manager=org.apache.logging.log4j.jul.LogManager</code>. It must be on the command line, because JUL reads it once, when it starts. In Maven, <code>mvn test -D...</code> is too late for this property, because JUL may already have started. Put it in the Surefire plugin's <code>&lt;argLine&gt;</code>, which holds the options for the Java process that runs the tests (Chapter 14.1).</p>
+<pre><code class="xml">&lt;plugin&gt;
+  &lt;artifactId&gt;maven-surefire-plugin&lt;/artifactId&gt;
+  &lt;configuration&gt;
+    &lt;argLine&gt;-Djava.util.logging.manager=org.apache.logging.log4j.jul.LogManager&lt;/argLine&gt;
+  &lt;/configuration&gt;
+&lt;/plugin&gt;</code></pre>
+    <p>After the bridge, Selenium's lines go through your configuration. Most of them are written on the test thread, so they carry the test id too. Lines that Selenium writes from its own background threads, such as its HTTP client, have no id.</p>
+    <p>JUL has other level names. The bridges map them like this.</p>
+    <table>
+      <tr><th>JUL level</th><th>With jul-to-slf4j (Logback)</th><th>With log4j-jul (Log4j2)</th></tr>
+      <tr><td><code>SEVERE</code></td><td>ERROR</td><td>ERROR</td></tr>
+      <tr><td><code>WARNING</code></td><td>WARN</td><td>WARN</td></tr>
+      <tr><td><code>INFO</code></td><td>INFO</td><td>INFO</td></tr>
+      <tr><td><code>CONFIG</code></td><td>INFO</td><td>A Log4j2 level named CONFIG, between INFO and DEBUG</td></tr>
+      <tr><td><code>FINE</code></td><td>DEBUG</td><td>DEBUG</td></tr>
+      <tr><td><code>FINER</code></td><td>DEBUG</td><td>TRACE</td></tr>
+      <tr><td><code>FINEST</code></td><td>TRACE</td><td>A Log4j2 level named FINEST, below TRACE</td></tr>
+    </table>
+    <p>The first column is the level Selenium uses. The other two show the level your configuration sees. Most rows match. The difference is at the fine end. jul-to-slf4j turns both FINE and FINER into DEBUG, and only FINEST into TRACE. log4j-jul keeps more steps.</p>
+    <p><b>Keep Selenium at INFO or higher.</b> At DEBUG, Selenium logs each command it sends to the browser, with its values. The values typed with <code>sendKeys</code> can be among them, so a typed password can end up in the log. Keep <code>org.openqa.selenium</code> and the HTTP client loggers at INFO or higher in CI. Raise them only on your own machine, for one run.</p>
+
+    <h3>14.2 Other bridges, and the loop to avoid</h3>
+    <ul>
+      <li><code>jcl-over-slf4j</code> catches Apache Commons Logging, used by older Apache HTTP clients.</li>
+      <li><code>log4j-over-slf4j</code> catches code written for the old Log4j 1 API.</li>
+    </ul>
+    <p><b>Never put a bridge and its opposite together.</b> For example, <code>jul-to-slf4j</code> sends JUL to SLF4J, and the backend <code>slf4j-jdk14</code> sends SLF4J to JUL. Together they pass each line back and forth until the program fails with a <code>StackOverflowError</code>. SLF4J detects some of these pairs and stops at startup with an error that names both jars.</p>
+
+    <h3>14.3 The chromedriver log</h3>
+    <p>chromedriver is a separate program (Chapter 1.3). It has its own log, which no Java logger sees. It helps when a session cannot even start. You turn it on through the driver service.</p>
+<pre><code>ChromeDriverService service = new ChromeDriverService.Builder()
+        .withLogLevel(ChromiumDriverLogLevel.DEBUG)
+        .withLogFile(new File("target/logs/chromedriver-" + MDC.get("testId") + ".log"))
+        .build();
+WebDriver driver = new ChromeDriver(service, options);</code></pre>
+    <p>The browser's own console messages are a third kind of log. Chapter 10.2 covers them.</p>
+
+    <h3>14.4 Maven dependencies for each setup</h3>
+    <p>For Logback:</p>
+<pre><code class="xml">&lt;dependency&gt;
+  &lt;groupId&gt;org.slf4j&lt;/groupId&gt;
+  &lt;artifactId&gt;slf4j-api&lt;/artifactId&gt;
+  &lt;version&gt;2.0.16&lt;/version&gt;
+&lt;/dependency&gt;
+&lt;dependency&gt;
+  &lt;groupId&gt;ch.qos.logback&lt;/groupId&gt;
+  &lt;artifactId&gt;logback-classic&lt;/artifactId&gt;   &lt;!-- brings logback-core along --&gt;
+  &lt;version&gt;1.5.12&lt;/version&gt;
+&lt;/dependency&gt;</code></pre>
+    <p>For Log4j2, import the Log4j2 <b>BOM</b> first. BOM stands for Bill of Materials. It is a list of versions that keeps all Log4j2 jars on one version, so you write the version once.</p>
+<pre><code class="xml">&lt;dependencyManagement&gt;
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.apache.logging.log4j&lt;/groupId&gt;
+      &lt;artifactId&gt;log4j-bom&lt;/artifactId&gt;
+      &lt;version&gt;2.24.2&lt;/version&gt;
+      &lt;type&gt;pom&lt;/type&gt;
+      &lt;scope&gt;import&lt;/scope&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+&lt;/dependencyManagement&gt;
+
+&lt;dependencies&gt;
+  &lt;dependency&gt;
+    &lt;groupId&gt;org.apache.logging.log4j&lt;/groupId&gt;
+    &lt;artifactId&gt;log4j-slf4j2-impl&lt;/artifactId&gt;   &lt;!-- no version: the BOM gives it --&gt;
+  &lt;/dependency&gt;
+  &lt;dependency&gt;
+    &lt;groupId&gt;org.apache.logging.log4j&lt;/groupId&gt;
+    &lt;artifactId&gt;log4j-core&lt;/artifactId&gt;
+  &lt;/dependency&gt;
+&lt;/dependencies&gt;</code></pre>
+    <ul>
+      <li><code>&lt;dependencyManagement&gt;</code> sets versions for dependencies, but adds no jar by itself. A dependency listed later in <code>&lt;dependencies&gt;</code> without a version takes its version from here.</li>
+      <li><code>&lt;type&gt;pom&lt;/type&gt;</code> says that the BOM is not a jar. It is a <code>pom.xml</code> file that holds a list of versions.</li>
+      <li><code>&lt;scope&gt;import&lt;/scope&gt;</code> copies that list of versions into this project's <code>&lt;dependencyManagement&gt;</code>. This scope works only inside <code>&lt;dependencyManagement&gt;</code> and only with <code>&lt;type&gt;pom&lt;/type&gt;</code>.</li>
+    </ul>
+    <p><code>log4j-slf4j2-impl</code> brings <code>log4j-api</code> and <code>slf4j-api</code> along. The BOM makes sure <code>log4j-api</code> gets the same version as <code>log4j-core</code>. Chapter 14.4 explains BOMs in depth.</p>
+    <p><b>Excluding a second backend.</b> If a library you use brings Logback, and you chose Log4j2, exclude it.</p>
+<pre><code class="xml">&lt;dependency&gt;
+  &lt;groupId&gt;com.example&lt;/groupId&gt;
+  &lt;artifactId&gt;some-library&lt;/artifactId&gt;
+  &lt;version&gt;1.0&lt;/version&gt;
+  &lt;exclusions&gt;
+    &lt;exclusion&gt;
+      &lt;groupId&gt;ch.qos.logback&lt;/groupId&gt;
+      &lt;artifactId&gt;logback-classic&lt;/artifactId&gt;
+    &lt;/exclusion&gt;
+  &lt;/exclusions&gt;
+&lt;/dependency&gt;</code></pre>
+    <p>To see which library brings which jar, run <code>mvn dependency:tree</code> and search the output for <code>logback</code>, <code>log4j</code> and <code>slf4j</code>.</p>
+    <p><b>A library should not ship a backend.</b> If your framework is a jar that other teams use (Chapter 13.4), depend only on <code>slf4j-api</code>. Put the backend in the test project, often with <code>&lt;scope&gt;test&lt;/scope&gt;</code>, which keeps it out of anything you ship.</p>
+
+    <h3>14.5 Parallel JVMs: Surefire forks</h3>
+    <p>Maven runs tests with the <b>Surefire</b> plugin. With <code>&lt;forkCount&gt;2&lt;/forkCount&gt;</code>, Surefire starts two separate Java processes, called forks, and splits the test classes between them (Chapter 14.1). Each fork has its own MDC, its own Logback and its own open files.</p>
+    <p>The trap is the shared folder. Both forks open the same <code>all.log</code> with <code>append=false</code>. The second fork to start empties the file the first fork is writing. Both then write into the same file at their own positions, so lines overwrite each other. In the end <code>all.log</code> holds only part of the run, and some lines are cut in the middle.</p>
+    <p>The fix is one log folder per fork. Surefire replaces <code>${surefire.forkNumber}</code> with the fork's number, 1, 2 and so on.</p>
+<pre><code class="xml">&lt;plugin&gt;
+  &lt;artifactId&gt;maven-surefire-plugin&lt;/artifactId&gt;
+  &lt;configuration&gt;
+    &lt;forkCount&gt;2&lt;/forkCount&gt;
+    &lt;systemPropertyVariables&gt;
+      &lt;logDir&gt;${project.build.directory}/logs/fork-${surefire.forkNumber}&lt;/logDir&gt;
+    &lt;/systemPropertyVariables&gt;
+  &lt;/configuration&gt;
+&lt;/plugin&gt;</code></pre>
+    <p><code>&lt;systemPropertyVariables&gt;</code> sets system properties in each fork. <code>logDir</code> is the property that the configuration file and <code>BaseTest</code> read. <code>${project.build.directory}</code> is Maven's name for the <code>target</code> folder. The forks then write to <code>target/logs/fork-1</code> and <code>target/logs/fork-2</code>. The CI upload of <code>target/logs/**</code> still finds both. This setup was not run here.</p>
+  </section>
+
+  <section><h2>15. Real situations at work</h2>
+    <h3>15.1 A test fails only in the parallel CI run</h3>
+    <p>Open the failed test's own file from the CI artifact. Read the DEBUG lines just before the ERROR. Then look at <code>all.log</code> around the same time to see what the other tests were doing. Two tests that use the same user account, at the same second, is a common finding.</p>
+    <h3>15.2 The logs are empty in CI</h3>
+    <p>Search the job's console for <code>SLF4J(W)</code> or <code>StaticLoggerBinder</code>. If you find it, no backend was found, or the versions do not match. If there is no such warning, the backend found no configuration file. For Logback the console would then flood with DEBUG lines. For Log4j2 it would show almost nothing.</p>
+    <h3>15.3 Every line appears twice</h3>
+    <p>The same appender hangs on a logger and on one of its parents. Set <code>additivity="false"</code> on the child, or attach appenders only to the root (Section 4.5).</p>
+    <h3>15.4 A password appears in the logs</h3>
+    <p>Find where the line came from. There are three usual sources.</p>
+    <ol>
+      <li>A helper logged every <code>sendKeys</code> value. Change it to log the field name and the length only.</li>
+      <li>Selenium itself, at DEBUG, after the JUL bridge was installed. Its command lines can hold the typed values. Keep <code>org.openqa.selenium</code> at INFO or higher in CI (Section 14.1).</li>
+      <li>An API helper that uses REST Assured's <code>log().all()</code>. REST Assured is a Java library for testing HTTP APIs. <code>log().all()</code> prints the whole request, including the <code>Authorization</code> header that holds the token. Do not use it in CI. Use <code>log().ifValidationFails()</code>, which prints only when a check fails, and hide the header with the <code>blacklistHeader("Authorization")</code> option of REST Assured's <code>LogConfig</code>. REST Assured then prints the header's value as <code>[ BLACKLISTED ]</code>.</li>
+    </ol>
+    <p>Then ask the team to rotate the secret, which means replacing it with a new one, because the old one is now known. Delete the old CI artifacts that hold it. A log file is shared more widely than you expect.</p>
+    <h3>15.5 A retried test mixes its attempts in one log</h3>
+    <p>The retry used the same test id as the first attempt. The per-test appender for that id was still open, because Logback closes it only 30 minutes after the last line. So the second attempt's lines were added to the first attempt's file. The attached log then showed two attempts mixed, and nobody could tell which lines belonged to the failure.</p>
+    <p>If the file had been closed in between, it is worse. The next line with that id opens a new appender with <code>append=false</code>, which empties the file, and the first attempt's log is lost.</p>
+    <p>The fix is a new id per attempt, such as <code>CartTest.removeItem-try2</code>. The program's <code>BaseTest</code> does this with a counter (Block B3).</p>
+    <h3>15.6 Linking test logs to server logs</h3>
+    <p>When an API call from a test fails, the developers search their server logs. Send an id as an HTTP header, for example <code>X-Correlation-Id: build-1842/CartTest.removeItem</code>. Many servers log that header. Then one id finds the lines on both sides. Add a run id, such as the CI build number, because the test id alone is the same in every run (Section 8.7). Chapter 17.2 shows API calls from UI tests.</p>
+    <p>Also make the times comparable. Servers usually log in UTC, the world time with no time zone offset. Write your test times in UTC too. In Logback, use <code>%d{yyyy-MM-dd HH:mm:ss.SSS, UTC}</code>. The second value in the braces is the time zone. In Log4j2, use <code>%d{yyyy-MM-dd HH:mm:ss.SSS}{UTC}</code>.</p>
+    <h3>15.7 The console is too noisy to read in CI</h3>
+    <p>Keep the console at WARN, as the program does, and keep the detail in files. People then see the failures at once in the job output, and download the files when they need more.</p>
+    <h3>15.8 The nightly run dies with "Too many open files"</h3>
+    <p>Per-test logs were added last week. Since then, the big nightly suite fails after about a thousand tests. Browsers stop starting, and Logback prints <code>(Too many open files)</code>. Each finished test still holds its log file open, for 30 minutes in Logback, or until the end in Log4j2 without a purge policy. Write the END line with the <code>FINALIZE_SESSION</code> marker at the end of <code>@AfterMethod</code> for Logback. Add <code>IdlePurgePolicy</code> for Log4j2 (Section 9).</p>
+    <h3>15.9 The browser does not start, and the report has no log</h3>
+    <p>On the Grid, the browser failed to start in <code>@BeforeMethod</code>. TestNG marked the test SKIPPED, not FAILED. The base class attached logs only on FAILURE, so the most common CI problem had no log at all. Attach the log on SKIP too, as the program's Block B4 does.</p>
+    <h3>15.10 A test fails on Selenium Grid or a cloud grid</h3>
+    <p>The Grid has its own logs and often a video for each browser session. To find them, you need the <b>session id</b>, the id the Grid gave to that browser session. Log it at INFO right after the driver starts.</p>
+<pre><code>WebDriver driver = new RemoteWebDriver(gridUrl, options);
+log.info("Grid session {} on {}", ((RemoteWebDriver) driver).getSessionId(), gridUrl);</code></pre>
+    <p><code>getSessionId()</code> is a method of <code>RemoteWebDriver</code>, the driver class that talks to a remote Grid (Chapter 15.1). The cast is needed when the variable has the type <code>WebDriver</code>. The line then carries the test id and the session id together. One search in the Grid or the cloud dashboard finds the node log and the video.</p>
+    <h3>15.11 With parallel="classes", setup lines have no id</h3>
+    <p>With <code>parallel="classes"</code>, TestNG gives each class its own thread. <code>@BeforeClass</code> runs on that thread before any <code>@BeforeMethod</code>, so its lines have no test id and go to <code>no-test.log</code>. When a shared login in <code>@BeforeClass</code> fails, its lines are missing from every test's file. Put the class name in the MDC at the start of <code>@BeforeClass</code>, such as <code>MDC.put("testId", getClass().getSimpleName() + ".setup")</code>. Those lines then get their own file. <code>@BeforeMethod</code> replaces the value for each test later.</p>
+  </section>
+
+  <section><h2>16. Exceptions and failures</h2>
+    <table>
+      <tr><th>What you see</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>SLF4J(W): No SLF4J providers were found.</code> and then nothing is logged</td><td>At the first <code>getLogger</code></td><td>No backend jar on the classpath, or a backend built for SLF4J 1.7</td><td>Add <code>logback-classic</code>, or <code>log4j-slf4j2-impl</code> with <code>log4j-core</code></td></tr>
+      <tr><td><code>Failed to load class "org.slf4j.impl.StaticLoggerBinder"</code></td><td>At the first <code>getLogger</code></td><td><code>slf4j-api</code> 1.7 is on the classpath, with no 1.7 backend</td><td>Upgrade to <code>slf4j-api</code> 2 and a matching backend</td></tr>
+      <tr><td><code>SLF4J(W): Class path contains multiple SLF4J providers.</code></td><td>At the first <code>getLogger</code></td><td>Two backends on the classpath</td><td>Exclude one in Maven</td></tr>
+      <tr><td><code>NoClassDefFoundError: org/apache/logging/log4j/Logger</code></td><td>At the first <code>getLogger</code></td><td>The Log4j2 bridge is there, but <code>log4j-api</code> is missing</td><td>Add <code>log4j-api</code>, best through the BOM</td></tr>
+      <tr><td><code>NoSuchMethodError</code> inside <code>org.apache.logging.log4j...</code></td><td>When Log4j2 starts</td><td><code>log4j-api</code> and <code>log4j-core</code> have different versions</td><td>Use one version for all Log4j2 jars, with the BOM</td></tr>
+      <tr><td>Lines in <code>no-test.log</code>, or an empty <code>[]</code></td><td>During the run</td><td>The line was written on a thread with no MDC. That is the main thread, a helper thread, the thread of a <code>timeOut</code> test, or a <code>@BeforeClass</code> method</td><td>Copy the MDC into helper threads. Set an id in <code>@BeforeClass</code></td></tr>
+      <tr><td>A test's lines carry another test's id</td><td>During the run</td><td>The MDC was not cleared, and the pool thread was reused</td><td><code>MDC.clear()</code> in <code>@AfterMethod(alwaysRun = true)</code>, in <code>finally</code></td></tr>
+      <tr><td>The failed test's report shows no attached log</td><td>After the run</td><td><code>Reporter.log</code> was called in <code>@AfterMethod</code> without setting the current result</td><td><code>Reporter.setCurrentTestResult(result)</code> first</td></tr>
+      <tr><td>A skipped test's report shows no attached log</td><td>After the run</td><td>The base class attached the log only on FAILURE</td><td>Attach on <code>ITestResult.SKIP</code> too</td></tr>
+      <tr><td><code>openFile(...) call failed. java.io.FileNotFoundException: ... (Too many open files)</code></td><td>Late in a big run</td><td>Every per-test file stays open after its test ends</td><td>END line with the <code>FINALIZE_SESSION</code> marker (Logback), <code>IdlePurgePolicy</code> (Log4j2)</td></tr>
+      <tr><td>Two tests' lines in one per-test file</td><td>During the run</td><td>Two test runs got the same id. The usual causes are the same method name in two classes, two data rows, or a retry</td><td>Build the id from class, method, data row and attempt</td></tr>
+    </table>
+    <p><b>No providers.</b> Section 10 shows the real three lines. The danger is that nothing fails. The tests run, and every log line is dropped.</p>
+    <p><b>StaticLoggerBinder.</b> This message comes from SLF4J 1.7, so an old <code>slf4j-api</code> won on the classpath. <code>mvn dependency:tree</code> shows which library brought it.</p>
+    <p><b>Multiple providers.</b> Section 6 shows the full text. The run continues with one backend, and which one can change when the classpath order changes.</p>
+    <p><b>Missing log4j-api.</b> The first attempt to run the Log4j2 setup for this chapter hit this. The jar path pointed to a file that did not exist, and Java stopped with this real error.</p>
+<pre><code class="bash">Exception in thread "main" java.lang.NoClassDefFoundError: org/apache/logging/log4j/Logger
+	at org.apache.logging.slf4j.SLF4JServiceProvider.initialize(SLF4JServiceProvider.java:56)
+	...
+Caused by: java.lang.ClassNotFoundException: org.apache.logging.log4j.Logger</code></pre>
+    <p>The stack trace shows the path. SLF4J found the bridge's provider. The provider tried to use the Log4j2 API, and the API class was not there.</p>
+    <p><b>Mixed Log4j2 versions.</b> The second attempt used <code>log4j-api</code> 2.23.1 with <code>log4j-core</code> 2.24.2. Log4j2 printed this real error and then failed.</p>
+<pre><code class="bash">main ERROR Unable to create Lookup for ctx java.lang.NoSuchMethodError: 'java.util.stream.Stream org.apache.logging.log4j.util.ServiceLoaderUtil.safeStream(java.lang.Class, java.util.ServiceLoader, org.apache.logging.log4j.Logger)'
+...
+Exception in thread "main" java.lang.NoClassDefFoundError: Could not initialize class org.apache.logging.log4j.core.impl.ThreadContextDataInjector</code></pre>
+    <p>A <code>NoSuchMethodError</code> means the code was compiled against one version of a class and is running with another version that lacks the method. Here the 2.24.2 core called a method that the 2.23.1 API does not have. Notice "Lookup for ctx": the part that reads <code>${ctx:testId}</code> broke first.</p>
+    <p><b>Empty ids.</b> Section 10 shows a real case. The helper-thread line without a copy went to <code>no-test.log</code>.</p>
+    <p><b>Wrong ids.</b> This happens when a pool thread runs a second test and the first test's id is still set. Every line before the new <code>MDC.put</code> then carries the old name.</p>
+    <p><b>Missing report attachment.</b> The first version of the program's <code>BaseTest</code> called <code>Reporter.log</code> without <code>setCurrentTestResult</code>. <code>Reporter.getOutput</code> for the failed test then returned an empty list, and the runner failed with <code>IndexOutOfBoundsException: Index 0 out of bounds for length 0</code> when it read the first attached line.</p>
+    <p><b>Too many open files.</b> This was not produced on this machine. Section 10 shows the cause instead. Without the END line, all five per-test files were still open after the run. The exact text depends on the backend. Logback reports it as a status error when it tries to open the next file.</p>
+    <p><b>Errors in the configuration file.</b> A typo in a class name or an XML error does not stop the tests. Logback prints its own status lines that start with a time and <code>|-ERROR</code>. Log4j2 prints lines that start with <code>ERROR</code> or <code>StatusLogger</code>, as the mismatch example shows. Read the first lines of the run's output after every change to the file. In Logback, <code>&lt;configuration debug="true"&gt;</code> prints every step of reading the file. In Log4j2, <code>status="DEBUG"</code> does the same.</p>
+  </section>
+
+  <section><h2>17. Logging in a framework</h2>
+    <p>A framework sets logging up once, so that test authors only write <code>log.info(...)</code>.</p>
+    <h3>17.1 Where things live</h3>
+<pre><code class="bash">src/test/java/.../base/BaseTest.java       sets and clears the test id, attaches the log on failure or skip
+src/test/java/.../pages/*.java             one logger per page object, INFO steps, DEBUG details
+src/test/resources/logback-test.xml        console at WARN, all.log, one file per test
+target/logs/                               written by each run, uploaded by CI</code></pre>
+    <p>Maven writes build output to <code>target/</code>, so the log folder goes there in a Maven project. The program's files default to <code>target/logs</code> too. <code>run.sh</code> overrides it with <code>-DlogDir=build/logs-logback</code>, because the program has no Maven.</p>
+    <p><b>BaseTest and the configuration file must point to the same log folder.</b> <code>BaseTest</code> reads the test's file to attach it. If the two disagree, the attachment step finds no file and logs "Could not attach". The program keeps them in step with the same property, <code>logDir</code>, and the same default, <code>target/logs</code>, in both places.</p>
+
+    <h3>17.2 What each layer logs</h3>
+    <table>
+      <tr><th>Layer</th><th>INFO</th><th>DEBUG</th><th>WARN / ERROR</th></tr>
+      <tr><td>Base test</td><td>START, PASSED</td><td>Browser started and closed, browser and version</td><td>ERROR with the exception when a test fails</td></tr>
+      <tr><td>Page object</td><td>The business step, such as "Add Backpack to the cart"</td><td>Locator, value typed (not secrets), value read back</td><td>WARN when an optional element is missing</td></tr>
+      <tr><td>Wait helper</td><td>Nothing</td><td>"Waiting up to 10s for visibility of By.id: badge"</td><td>WARN when a wait took close to its limit</td></tr>
+      <tr><td>API helper</td><td>"POST /cart returned 201"</td><td>Request and response headers</td><td>ERROR on an unexpected status</td></tr>
+      <tr><td>Retry logic</td><td>Nothing</td><td>Each attempt</td><td>WARN "Retrying removeItem, attempt 2"</td></tr>
+    </table>
+    <p><b>Base test.</b> START and PASSED frame each test's story. The browser version at DEBUG saves a question when a failure is browser-specific.</p>
+    <p><b>Page object.</b> The INFO lines read like test steps. Logging the locator at DEBUG is the fastest path from a failure to the broken element.</p>
+    <p><b>Wait helper.</b> A wait that almost timed out is the early sign of a flaky test (Chapter 7.1).</p>
+    <p><b>API helper.</b> The status at INFO is short. Full bodies go to TRACE, because they can be large and may hold personal data.</p>
+    <p><b>Retry logic.</b> A WARN for every retry keeps flaky tests visible, even when they finally pass.</p>
+
+    <h3>17.3 Logging every Selenium action automatically</h3>
+    <p>Instead of writing a DEBUG line in every page method, you can wrap the driver once. Selenium's <code>WebDriverListener</code> gets a call before and after every driver and element command. Chapter 12.6 builds one.</p>
+<pre><code>public class LoggingListener implements WebDriverListener {
+    private static final Logger log = LoggerFactory.getLogger(LoggingListener.class);
+
+    @Override
+    public void beforeClick(WebElement element) {
+        log.debug("Click {}", element);
+    }
+}
+
+WebDriver driver = new EventFiringDecorator&lt;&gt;(new LoggingListener()).decorate(new ChromeDriver(options));</code></pre>
+    <p><code>EventFiringDecorator</code> wraps the real driver. Every call goes through the listener first. The listener runs on the test thread, so its lines carry the test id.</p>
+
+    <h3>17.4 Framework rules for logging</h3>
+    <ul>
+      <li>Framework code depends on <code>slf4j-api</code> only. The backend jar and its file live in the test project.</li>
+      <li>One <code>private static final Logger</code> per class, named after the class.</li>
+      <li>The base class owns the test id. Test authors never call <code>MDC.put("testId", ...)</code> themselves.</li>
+      <li>The id is unique per class, method, data row and attempt.</li>
+      <li>Any code that starts a thread copies the MDC into it.</li>
+      <li>Each test ends with the END line, so its file is closed.</li>
+      <li>The log is attached on FAILURE and on SKIP, HTML-escaped and cut to the last lines.</li>
+      <li>Secrets are masked in the shared helpers that type into fields and call APIs. That alone is not enough. Selenium and HTTP client loggers stay at INFO or higher in CI, and REST Assured's <code>log().all()</code> is never used there.</li>
+      <li>Each Surefire fork writes to its own log folder.</li>
+      <li>CI uploads the log folder even when the job fails, with <code>if: always()</code> or <code>post { always { ... } }</code>.</li>
+    </ul>
+  </section>
+
+  <section><h2>18. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td><code>System.out.println</code> in tests and pages</td><td>No levels, no test id, mixed lines in parallel runs</td><td>An SLF4J logger in every class</td></tr>
+      <tr><td>No backend, or two backends, on the classpath</td><td>Every line lost, or a backend chosen by jar order</td><td>Exactly one backend. Read the <code>SLF4J(W)</code> lines</td></tr>
+      <tr><td>Log4j2 jars of different versions</td><td><code>NoSuchMethodError</code> or <code>NoClassDefFoundError</code> at startup</td><td>Import <code>log4j-bom</code></td></tr>
+      <tr><td><code>log.debug("x=" + value)</code></td><td>The string is built even when DEBUG is off</td><td><code>log.debug("x={}", value)</code></td></tr>
+      <tr><td>A costly argument at TRACE, such as page HTML</td><td>The browser call runs even when TRACE is off</td><td><code>isTraceEnabled()</code>, or <code>atTrace()</code> with a supplier</td></tr>
+      <tr><td><code>log.error("Failed: " + e.getMessage())</code></td><td>The stack trace is lost</td><td>Pass the exception as the last argument</td></tr>
+      <tr><td>Setting the test id but never clearing it</td><td>The next test on that thread starts with the old id</td><td><code>MDC.clear()</code> in <code>@AfterMethod(alwaysRun = true)</code>, in <code>finally</code></td></tr>
+      <tr><td>Starting a helper thread without copying the MDC</td><td>Its lines have no id and miss the test's file</td><td><code>getCopyOfContextMap()</code> and <code>setContextMap()</code></td></tr>
+      <tr><td>The same id for every row of a data-driven test</td><td>All rows write into one file</td><td>Add the first data value to the id, from an <code>Object[]</code> parameter of <code>@BeforeMethod</code></td></tr>
+      <tr><td>The method name alone as the id</td><td>Two classes with the same method name share one file</td><td>Start the id with the class name</td></tr>
+      <tr><td>The same id for a retried attempt</td><td>Both attempts mixed in one file, or the first one emptied</td><td>A counter per id, with a <code>-try2</code> suffix</td></tr>
+      <tr><td>Per-test files never closed</td><td>"Too many open files" in big runs</td><td>END line with the <code>FINALIZE_SESSION</code> marker, or <code>IdlePurgePolicy</code></td></tr>
+      <tr><td>Attaching the log only on FAILURE</td><td>Skipped tests, such as a browser that did not start, have no log</td><td>Attach on SKIP too</td></tr>
+      <tr><td>Attaching every line as raw text</td><td>A broken or huge HTML report</td><td>Escape HTML, attach the last 50 lines, name the full file</td></tr>
+      <tr><td>A hard-coded or missing log folder in BaseTest</td><td>No file found, or a <code>NullPointerException</code> from <code>Path.of(null)</code></td><td>One property with the same default in code and config</td></tr>
+      <tr><td>Two Surefire forks with one log folder</td><td><code>all.log</code> holds half the run, with broken lines</td><td><code>logDir</code> with <code>${surefire.forkNumber}</code></td></tr>
+      <tr><td>The same appender on a logger and its parent</td><td>Every line written twice</td><td><code>additivity="false"</code>, or appenders on the root only</td></tr>
+      <tr><td>Console at DEBUG in CI</td><td>Thousands of lines hide the failure</td><td>Console at WARN, detail in files</td></tr>
+      <tr><td>Logging passwords or tokens</td><td>Secrets in shared files</td><td>Mask them in the shared helpers, keep Selenium and HTTP loggers at INFO or higher, no <code>log().all()</code> in CI</td></tr>
+      <tr><td>Expecting the backend file to control Selenium's lines</td><td>Selenium keeps writing JUL lines to standard error</td><td>Install the JUL bridge</td></tr>
+      <tr><td><code>Reporter.log</code> in <code>@AfterMethod</code> without setting the result</td><td>The log is not attached to the failed test</td><td><code>Reporter.setCurrentTestResult(result)</code></td></tr>
+      <tr><td>Uploading logs only when the job passes</td><td>No logs exactly when you need them</td><td><code>if: always()</code> on the upload step, or <code>post { always { ... } }</code> in Jenkins</td></tr>
+    </table>
+  </section>
+
+  <section><h2>19. Rules to remember</h2>
+    <ol>
+      <li>Write all framework code against SLF4J, and choose the backend with jars and a configuration file.</li>
+      <li>Put exactly one backend on the classpath, and read any line that starts with <code>SLF4J(W)</code>.</li>
+      <li>Keep all Log4j2 jars on one version by importing <code>log4j-bom</code>.</li>
+      <li>Use INFO for test steps, DEBUG for details such as locators, WARN for odd but survivable events, and ERROR with the exception for failures.</li>
+      <li>Use <code>{}</code> placeholders, and guard costly arguments with <code>isTraceEnabled()</code> or a supplier.</li>
+      <li>Pass the exception as the last argument, so the stack trace is kept.</li>
+      <li>Set the test id in the MDC at the very start of each test, on the test's thread, and clear it in a <code>finally</code> block at the end.</li>
+      <li>Build the id from the class, the method, the data row and the attempt, so no two test runs share it.</li>
+      <li>Copy the MDC into every helper thread, and clear it there when the task ends.</li>
+      <li>Keep the console quiet at WARN, and keep the detail in <code>all.log</code> and one file per test.</li>
+      <li>End each test with the <code>FINALIZE_SESSION</code> marker in Logback, or use <code>IdlePurgePolicy</code> in Log4j2, so finished tests do not keep files open.</li>
+      <li>Attach the test's own log to its report on FAILURE and on SKIP, escaped and cut to the last lines. Upload the whole log folder from CI even when the job fails.</li>
+      <li>Never log secrets or personal data. Keep Selenium and HTTP client loggers at INFO or higher in CI.</li>
+    </ol>
+  </section>
+
+  <section><h2>20. Interview questions</h2>
+    <p><b>Q1. What is SLF4J, and why do frameworks use it instead of calling Logback or Log4j2 directly?</b><br>SLF4J is a facade, a set of logging interfaces with no writing code. Code calls SLF4J, and one backend on the classpath does the work. The framework does not depend on a backend, so you can switch from Logback to Log4j2 by changing jars and the config file. Libraries that also use SLF4J then log through the same backend.</p>
+    <p><b>Q2. How does SLF4J 2 find its backend?</b><br>At the first <code>getLogger</code> call, it uses <code>ServiceLoader</code> to find classes listed in <code>META-INF/services/org.slf4j.spi.SLF4JServiceProvider</code>. With one provider it uses it. With none it warns and uses the NOP logger. With several it warns and uses the first one found.</p>
+    <p><b>Q3. What happens if there is no backend on the classpath?</b><br>SLF4J prints three <code>SLF4J(W)</code> lines and uses <code>NOPLogger</code>. The program keeps running, but every log line is dropped.</p>
+    <p><b>Q4. Explain the five levels and how a level setting works.</b><br>TRACE, DEBUG, INFO, WARN and ERROR, from least to most important. A logger set to a level keeps lines at that level and above. A logger without a level inherits the nearest level set above it in the name tree, up to the root.</p>
+    <p><b>Q5. Why use <code>{}</code> instead of string concatenation?</b><br>With <code>{}</code>, the string is built only if the line is kept. With <code>+</code>, it is built before the call, even when the level is off. The arguments themselves are still computed, so for costly values I use <code>isDebugEnabled()</code> or a supplier with <code>atDebug()</code>.</p>
+    <p><b>Q6. How do you log an exception so the stack trace is kept?</b><br>Pass it as the last argument, with no placeholder left for it, as in <code>log.error("FAILED {}", name, e)</code>. SLF4J treats a final <code>Throwable</code> as the line's exception and the backend prints the stack trace.</p>
+    <p><b>Q7. What is the MDC?</b><br>A per-thread map of keys and values, built on a <code>ThreadLocal</code>. The backend copies it into every log event, and <code>%X{key}</code> prints a value. I use it for the test id, so every line carries the test name without passing it around.</p>
+    <p><b>Q8. Tests run in parallel and the log is a mix of three tests. How do you fix that?</b><br>I put the test id in the MDC in <code>@BeforeMethod</code>, built from the class, the method, the data row and the attempt. I add <code>%X{testId}</code> to the pattern, and clear the MDC in <code>@AfterMethod</code>. Then I add a SiftingAppender in Logback, or a Routing appender in Log4j2, to write one file per test id.</p>
+    <p><b>Q9. Why must you clear the MDC after each test?</b><br>TestNG reuses its threads. Without clearing, the next test on the same thread starts with the previous test's id, and its first lines are labelled wrongly.</p>
+    <p><b>Q10. A test starts a background task, and the task's log lines have no test id. Why, and what is the fix?</b><br>The task runs on another thread, and the MDC is per thread. I copy the map with <code>MDC.getCopyOfContextMap()</code> on the test thread, set it with <code>MDC.setContextMap()</code> at the start of the task, and clear it at the end.</p>
+    <p><b>Q11. How do you get a quiet console but detailed files in the same run?</b><br>The loggers are at DEBUG, so the lines are created. The console appender has a <code>ThresholdFilter</code> at WARN. The file appenders have no filter, so they keep everything.</p>
+    <p><b>Q12. Logback or Log4j2: which and why?</b><br>Both work well. Logback talks to SLF4J directly and needs two jars. Log4j2 needs a bridge, accepts more config formats and has async loggers for very high volume. I pick what the company already uses and keep the framework on SLF4J so the choice can change.</p>
+    <p><b>Q13. Where does each backend look for its configuration, and what if it finds none?</b><br>A path in <code>-Dlogback.configurationFile</code> or <code>-Dlog4j2.configurationFile</code> first, then the <code>-test</code> file on the classpath, then the normal file. With none, Logback logs everything at DEBUG to the console and Log4j2 logs only ERROR.</p>
+    <p><b>Q14. You set <code>org.openqa.selenium</code> to WARN, but Selenium's lines still appear on the console in another format. Why?</b><br>Selenium logs with <code>java.util.logging</code>, not SLF4J. I add <code>jul-to-slf4j</code> and install <code>SLF4JBridgeHandler</code> for Logback, or use <code>log4j-jul</code> with the JUL log manager property for Log4j2. Then my configuration controls them, and they carry the test id.</p>
+    <p><b>Q15. After a dependency upgrade, the Log4j2 setup fails at startup with <code>NoSuchMethodError</code>. What do you check?</b><br>The versions of <code>log4j-api</code>, <code>log4j-core</code> and the bridge. A mix of versions causes exactly this. I run <code>mvn dependency:tree</code> and import <code>log4j-bom</code> so all Log4j2 jars share one version.</p>
+    <p><b>Q16. How do you attach a failed test's log to the report?</b><br>Each test has its own log file through the MDC and a sifting or routing appender. When a test fails or is skipped, I read the end of that file, escape the HTML and attach it. For TestNG that is <code>Reporter.log</code> after <code>Reporter.setCurrentTestResult(result)</code>. For Allure it is <code>Allure.addAttachment</code>, and for Extent a code block. CI also uploads the whole log folder, even when the job fails.</p>
+    <p><b>Q17. The CI job shows no log lines from your framework at all. How do you find out why?</b><br>I search the job output for <code>SLF4J(W)</code> or <code>StaticLoggerBinder</code>, which point to a missing or mismatched backend. If there are none, I check that the config file has the right name and is on the test classpath, for example in <code>src/test/resources</code>.</p>
+    <p><b>Q18. A data-driven test with 20 rows produces one huge log file. What went wrong?</b><br>Every row used the same id, so all rows went to one file. I add an <code>Object[] params</code> parameter to <code>@BeforeMethod</code>, which TestNG fills with the row's values. Then I add the first value to the id, such as <code>LoginTest.login-admin</code>, and keep it safe for file names.</p>
+    <p><b>Q19. What should a test framework never log?</b><br>Passwords, tokens, API keys, session cookies and real personal data. I mask them in the shared typing and API helpers, so individual tests cannot leak them.</p>
+    <p><b>Q20. How can test logs help developers who read server logs?</b><br>I send an id as a correlation header, such as <code>X-Correlation-Id</code>, on API calls. It holds the CI build number and the test id, because the test id alone repeats in every run. If the server logs that header, one id finds the matching lines in both the test log and the server log. I also log times in UTC, so both sides use the same clock.</p>
+    <p><b>Q21. You added per-test logs, and now the nightly run dies with "Too many open files". Why?</b><br>The sifting appender keeps every test's file open for 30 minutes after its last line. Thousands of tests reach the process's open-file limit. I end each test with a line that carries the <code>FINALIZE_SESSION</code> marker, so Logback closes that file. In Log4j2 I add <code>IdlePurgePolicy</code> to the Routing appender.</p>
+    <p><b>Q22. A password appears in a CI artifact, but the typing helper masks it. Where did it come from?</b><br>Usually from Selenium's DEBUG lines after the JUL bridge, or from REST Assured's <code>log().all()</code>, which prints the <code>Authorization</code> header. I raise those loggers to INFO, remove <code>log().all()</code> from CI, rotate the secret and delete the old artifacts.</p>
+    <p><b>Q23. Two parallel tests write into one log file. Why?</b><br>They got the same id. Common causes are the same method name in two classes, two rows of a data provider, or a retry. I build the id from the class, the method, the data row and the attempt.</p>
+    <p><b>Q24. The browser fails to start on the Grid. The report says SKIPPED and has no log. What do you change?</b><br>A failure in <code>@BeforeMethod</code> makes TestNG skip the test. I attach the log on SKIP too, not only on FAILURE. I also log the Grid URL and the session id at INFO, so the Grid's own logs and video can be found.</p>
+    <p><b>Q25. In a forked Surefire run, all.log holds only half the tests. Why?</b><br>Each fork is a separate Java process with its own Logback. Both forks opened the same <code>all.log</code> with <code>append=false</code>, so they emptied and overwrote each other's lines. I give each fork its own folder with <code>${surefire.forkNumber}</code> in the <code>logDir</code> property.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>
