@@ -1532,10 +1532,11 @@ const TOPICS = [
     section: "S17. Automation Strategy & Hybrid",
     order: 4,
     title: "17.4 Cross-browser, Responsive, Visual & Accessibility: Browser/OS Matrix, Viewports, Mobile Emulation vs Appium, Applitools/Percy, axe",
-    file: "",
+    file: "selenium-cross-browser-visual-a11y.html",
     summary: "Coverage beyond functional clicks: matrices, viewport testing, visual diffs and accessibility scans in the same suite.",
     keywords: "cross browser testing, responsive testing, viewport, mobile emulation, appium, visual testing, applitools, percy, axe accessibility",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
 
 // ==================== TRACK 4: TESTNG (T1 - T5) ====================
