@@ -1520,10 +1520,11 @@ const TOPICS = [
     section: "S17. Automation Strategy & Hybrid",
     order: 3,
     title: "17.3 Cucumber BDD with Selenium: Features, Step Definitions, Hooks, Runners, DataTable, Parallel, Reports; When BDD Helps",
-    file: "",
+    file: "selenium-cucumber-bdd.html",
     summary: "A complete Cucumber-TestNG setup and an honest view of when BDD adds value.",
     keywords: "cucumber, gherkin, feature file, step definitions, hooks, cucumber runner, datatable, cucumber parallel, cucumber reports",
-    status: "planned"
+    status: "done",
+    date: "2026-12-10"
   },
   {
     track: "Selenium",
