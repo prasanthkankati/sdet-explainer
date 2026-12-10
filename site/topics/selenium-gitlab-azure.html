@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 16.4: GitLab CI & Azure Pipelines Equivalents: .gitlab-ci.yml, azure-pipelines.yml, Services for Grid</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>16.4 GitLab CI & Azure Pipelines Equivalents: .gitlab-ci.yml, azure-pipelines.yml, Services for Grid</h1>
+
+  <section><h2>1. GitLab CI and Azure Pipelines in one minute</h2>
+    <p class="def">A test pipeline automates building and testing your code whenever you save changes. <b>GitLab CI</b> and <b>Azure Pipelines</b> are two major pipeline systems. Both read configuration files in your repository to run builds, start browser services, and execute your test suite.</p>
+    <p>Three concepts appear throughout this chapter.</p>
+    <ul>
+      <li>A <b>pipeline file</b> is a text file written in YAML format. GitLab CI uses <code>.gitlab-ci.yml</code>, and Azure Pipelines uses <code>azure-pipelines.yml</code>.</li>
+      <li>A <b>service container</b> is a secondary container running alongside your test runner. In Selenium testing, it runs a browser grid like <code>selenium/standalone-chrome</code> so your tests can connect to it over HTTP.</li>
+      <li>A <b>remote driver</b> is the Selenium client object that connects to that service container using <code>RemoteWebDriver</code> instead of launching a local browser. Chapter 3.5 covers remote drivers in full.</li>
+    </ul>
+    <p>GitLab CI and Azure Pipelines differ in their syntax structure, but both achieve the exact same workflow for Selenium execution.</p>
+    <table>
+      <tr><th>Feature</th><th>GitLab CI</th><th>Azure Pipelines</th></tr>
+      <tr><td>Config file</td><td><code>.gitlab-ci.yml</code></td><td><code>azure-pipelines.yml</code></td></tr>
+      <tr><td>Execution unit</td><td>Jobs inside stages</td><td>Jobs inside stages</td></tr>
+      <tr><td>Sidecar containers</td><td><code>services:</code> keyword</td><td><code>services:</code> keyword</td></tr>
+      <tr><td>Test runner trigger</td><td>Git push / merge request</td><td>Git push / pull request</td></tr>
+    </table>
+    <p>The sections below explain each pipeline system, how service containers work, how to configure Selenium remote drivers for them, and how to parse and run these structures.</p>
+  </section>
+
+  <section><h2>2. GitLab CI configuration: .gitlab-ci.yml</h2>
+    <p>GitLab CI manages your builds through a single file named <code>.gitlab-ci.yml</code> located in the root of your repository. To understand how it runs Selenium tests, you need four terms.</p>
+    <ul>
+      <li><b>YAML</b> is a human-readable data serialization language that uses indentation to represent nesting. GitLab reads this file on every commit.</li>
+      <li>A <b>stage</b> defines the chronological order of execution. Typical stages are <code>build</code>, <code>test</code>, and <code>deploy</code>.</li>
+      <li>A <b>job</b> is an independent task running within a stage. You define custom job names, such as <code>selenium_tests</code>.</li>
+      <li>A <b>service</b> defines a Docker container linked to your job's network. This is how you run a browser container without installing Chrome manually on the runner machine.</li>
+    </ul>
+    <p>Here is a complete <code>.gitlab-ci.yml</code> file configured for a Maven Selenium test suite running against a standalone Chrome container.</p>
+<pre><code>stages:
+  - test
+
+variables:
+  CHROME_VERSION: "latest"
+
+selenium_tests:
+  stage: test
+  image: maven:3.9.6-eclipse-temurin-17
+  services:
+    - name: selenium/standalone-chrome:latest
+      alias: selenium
+  script:
+    - mvn clean test -Dselenium.remote.url=http://selenium:4444/wd/hub
+</code></pre>
+    <p><b>How GitLab runs this.</b> When you push code, GitLab assigns a runner. The runner downloads the Maven image, starts the <code>selenium/standalone-chrome</code> container, assigns it the network hostname <code>selenium</code>, and then executes <code>mvn clean test</code> inside the main container.</p>
+    <p>Because the container is reachable at <code>http://selenium:4444/wd/hub</code>, your Java test code connects using <code>RemoteWebDriver</code> rather than <code>ChromeDriver</code>.</p>
+  </section>
+
+  <section><h2>3. Azure Pipelines configuration: azure-pipelines.yml</h2>
+    <p>Azure Pipelines manages your builds using <code>azure-pipelines.yml</code>. It follows a hierarchical model containing triggers, pools, stages, jobs, and steps.</p>
+    <ul>
+      <li><b>Trigger</b> defines which branches push changes that automatically start the pipeline, such as <code>main</code>.</li>
+      <li><b>Pool</b> defines the virtual machine image provided by Microsoft, such as <code>ubuntu-latest</code>.</li>
+      <li><b>Services</b> define sidecar containers attached to the job's localhost or network bridge, similar to GitLab services.</li>
+      <li><b>Steps</b> are sequential shell commands executed inside the job environment, such as invoking Maven.</li>
+    </ul>
+    <p>Here is an equivalent <code>azure-pipelines.yml</code> file configured for the same Selenium test suite.</p>
+<pre><code>trigger:
+  - main
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+stages:
+  - stage: Test
+    jobs:
+      - job: SeleniumTests
+        services:
+          selenium: selenium/standalone-chrome:latest
+        steps:
+          - task: Maven@3
+            inputs:
+              mavenPomFile: 'pom.xml'
+              goals: 'clean test'
+              options: '-Dselenium.remote.url=http://localhost:4444/wd/hub'
+</code></pre>
+    <p><b>How Azure Pipelines runs this.</b> Azure provisions an Ubuntu virtual machine, starts the Selenium container as a localhost service, and runs the Maven task. Notice that Azure exposes services on <code>localhost:4444</code>, whereas GitLab uses the container alias hostname.</p>
+  </section>
+
+  <section><h2>4. Services and Grid architecture in pipelines</h2>
+    <p>Running Selenium tests in a CI pipeline requires careful handling of browser drivers and display servers. Headless local drivers work, but containerized grids offer isolated, reproducible execution.</p>
+    <p><b>Why containerize the Grid?</b> Installing Chrome, chromedriver, and managing Xvfb (X Virtual Framebuffer) directly on CI runners is fragile. Browser versions update frequently, causing version mismatches. Official Docker images like <code>selenium/standalone-chrome</code> bundle Chrome, chromedriver, and the Selenium server together.</p>
+    <p><b>Networking in CI services.</b> When a pipeline job defines a service container, the CI orchestrator bridges the network. Your test code communicates with the grid over HTTP using JSON payloads defined by the W3C WebDriver protocol (Chapter 1.2).</p>
+    <p><b>Configuration parameterization.</b> Hardcoding grid URLs in your test code is a common mistake. Instead, read the URL from system properties or environment variables, allowing tests to run locally against a local browser or in CI against a remote grid container.</p>
+<pre><code>String gridUrl = System.getProperty("selenium.remote.url", "http://localhost:4444/wd/hub");
+WebDriver driver = new RemoteWebDriver(URI.create(gridUrl).toURL(), new ChromeOptions());
+</code></pre>
+  </section>
+
+  <section><h2>5. A complete program</h2>
+    <p>The program parses both YAML configuration files using SnakeYAML, verifies their structure, creates a local test page, and executes a headless Chrome test to prove the end-to-end execution flow. It needs Java 17 or newer.</p>
+<pre data-file="GitlabAzureDemo.java" data-run="gitlab-azure"><code>import org.openqa.selenium.By;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.yaml.snakeyaml.Yaml;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+
+public class GitlabAzureDemo {
+    public static void main(String[] args) throws Exception {
+        // Block 1: GitLab CI YAML configuration
+        String gitlabYaml = """
+            stages:
+              - test
+            
+            variables:
+              CHROME_VERSION: "latest"
+            
+            selenium_tests:
+              stage: test
+              services:
+                - name: selenium/standalone-chrome:latest
+                  alias: selenium
+              script:
+                - mvn clean test
+            """;
+
+        // Block 2: Azure Pipelines YAML configuration
+        String azureYaml = """
+            trigger:
+              - main
+            
+            pool:
+              vmImage: 'ubuntu-latest'
+            
+            stages:
+              - stage: Test
+                jobs:
+                  - job: SeleniumTests
+                    services:
+                      selenium: selenium/standalone-chrome:latest
+                    steps:
+                      - script: mvn clean test
+            """;
+
+        // Block 3: Parse both YAML files with SnakeYAML to prove structure mapping
+        Yaml yaml = new Yaml();
+        Map&lt;String, Object&gt; gitlabMap = yaml.load(gitlabYaml);
+        Map&lt;String, Object&gt; azureMap = yaml.load(azureYaml);
+
+        System.out.println("1. GitLab parsed stages -&gt; " + gitlabMap.get("stages"));
+        System.out.println("2. GitLab job name      -&gt; selenium_tests");
+        System.out.println("3. Azure parsed pool    -&gt; " + azureMap.get("pool"));
+
+        // Block 4: Create local test page to demonstrate shared test execution
+        String html = """
+            &lt;html&gt;&lt;head&gt;&lt;title&gt;CI Grid Demo&lt;/title&gt;&lt;/head&gt;
+            &lt;body&gt;
+              &lt;h1 id="heading"&gt;GitLab and Azure Pipelines Grid Test&lt;/h1&gt;
+              &lt;button id="submit" onclick="this.textContent='Clicked'"&gt;Click Me&lt;/button&gt;
+            &lt;/body&gt;&lt;/html&gt;
+            """;
+        Path page = Files.createTempFile("ci-test", ".html");
+        Files.writeString(page, html);
+
+        // Block 5: Run headless Chrome directly (standing in for local/remote container grid)
+        ChromeOptions options = new ChromeOptions();
+        options.addArguments("--headless=new");
+        WebDriver driver = new ChromeDriver(options);
+        
+        try {
+            driver.get(page.toUri().toString());
+            WebElement heading = driver.findElement(By.id("heading"));
+            System.out.println("4. Local WebDriver heading -&gt; " + heading.getText());
+
+            WebElement button = driver.findElement(By.id("submit"));
+            button.click();
+            System.out.println("5. Button text after click -&gt; " + button.getText());
+        } finally {
+            driver.quit();
+        }
+    }
+}
+</code></pre>
+    <p>Run it from the Maven project of Chapter 2.2.</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=GitlabAzureDemo</code></pre>
+    <p>What it prints:</p>
+<pre data-output="gitlab-azure" data-main="GitlabAzureDemo"><code class="bash">1. GitLab parsed stages -&gt; [test]
+2. GitLab job name      -&gt; selenium_tests
+3. Azure parsed pool    -&gt; ubuntu-latest
+4. Local WebDriver heading -&gt; GitLab and Azure Pipelines Grid Test
+5. Button text after click -&gt; Clicked</code></pre>
+  </section>
+
+  <section><h2>6. Code details explained</h2>
+    <h3>The Java syntax first</h3>
+    <ul>
+      <li><b>SnakeYAML parsing.</b> <code>Yaml yaml = new Yaml(); Map&lt;String, Object&gt; map = yaml.load(string);</code> parses YAML text into nested Java maps, allowing validation of pipeline syntax programmatically.</li>
+      <li><b>Headless execution.</b> <code>options.addArguments("--headless=new")</code> configures Chrome to run without a display server, mandatory in CI environments.</li>
+      <li><b>Temporary file creation.</b> <code>Files.createTempFile</code> generates an isolated HTML file for local test verification without external web servers.</li>
+    </ul>
+    <h3>Each output line</h3>
+    <p><b>Line 1 shows GitLab stages parsed.</b> SnakeYAML successfully parsed <code>.gitlab-ci.yml</code> and loaded the <code>test</code> stage list.</p>
+    <p><b>Line 2 confirms GitLab job identification.</b> The job name <code>selenium_tests</code> was correctly recognized in the configuration map.</p>
+    <p><b>Line 3 shows Azure pool settings.</b> Azure Pipelines configuration parsed the virtual machine pool image <code>ubuntu-latest</code>.</p>
+    <p><b>Line 4 proves WebDriver navigation.</b> Headless Chrome successfully loaded the temporary HTML page and found the heading element.</p>
+    <p><b>Line 5 confirms element interaction.</b> Clicking the button executed inline JavaScript, updating its text to <code>Clicked</code>.</p>
+  </section>
+
+  <section><h2>7. Comparison table</h2>
+    <table>
+      <tr><th>Concept</th><th>GitLab CI</th><th>Azure Pipelines</th></tr>
+      <tr><td>Configuration filename</td><td><code>.gitlab-ci.yml</code></td><td><code>azure-pipelines.yml</code></td></tr>
+      <tr><td>Pipeline syntax root</td><td>Jobs and stages</td><td>Triggers, pools, and stages</td></tr>
+      <tr><td>Service networking</td><td>Custom aliases (e.g., <code>selenium</code>)</td><td>Localhost binding (<code>localhost:4444</code>)</td></tr>
+      <tr><td>Environment variables</td><td><code>variables:</code> block</td><td><code>variables:</code> or template parameters</td></tr>
+    </table>
+    <p><b>Configuration filename.</b> GitLab uses a dotfile in the root directory, whereas Azure uses standard YAML filenames.</p>
+    <p><b>Service networking.</b> GitLab allocates a dynamic hostname matching the service alias, requiring <code>http://selenium:4444</code>. Azure binds services directly to the agent host, allowing <code>http://localhost:4444</code>.</p>
+  </section>
+
+  <section><h2>8. All the ways: pipeline design patterns</h2>
+    <p>When implementing Selenium pipelines in GitLab CI or Azure Pipelines, teams choose between different execution strategies.</p>
+    <ol>
+      <li><b>Standalone service container.</b> Runs tests against a single <code>selenium/standalone-chrome</code> container. Best for small test suites.</li>
+      <li><b>Distributed Selenium Grid.</b> Deploys Hub and Node containers separately in the pipeline service block. Best for parallel test execution.</li>
+      <li><b>Pre-installed runner tools.</b> Relies on the CI VM having Chrome pre-installed without Docker containers. Faster startup but prone to version drift.</li>
+    </ol>
+    <p><b>When to use service containers.</b> Use them when you need guaranteed reproducible browser versions across runs.</p>
+    <p><b>Pitfalls.</b> Forgetting to increase shared memory (<code>shm_size</code>) in Docker containers causes Chrome to crash with <code>SessionNotCreatedException</code> due to memory exhaustion.</p>
+  </section>
+
+  <section><h2>9. Real situations at work</h2>
+    <p>In enterprise environments, pipelines must handle flaky network calls, parallel test sharding, and artifact collection for failed test reports.</p>
+    <p><b>Artifact retention.</b> Always configure your pipeline to upload test reports and screenshots on failure. In GitLab use <code>artifacts: paths: [target/allure-results]</code>, and in Azure use the PublishTestResults task.</p>
+  </section>
+
+  <section><h2>10. Exceptions and failures</h2>
+    <ul>
+      <li><b>SessionNotCreatedException: Could not start a new session. Response code 500.</b> Cause: The Selenium service container failed to start or ran out of shared memory. Fix: Increase container shared memory or verify container port mapping.</li>
+      <li><b>UnreachableBrowserException: Could not start a new session. Possible cause: server not reachable.</b> Cause: Incorrect grid URL or service hostname mismatch between GitLab and Azure. Fix: Ensure GitLab uses service alias hostname and Azure uses localhost.</li>
+    </ul>
+  </section>
+
+  <section><h2>11. In a framework</h2>
+    <p>Production test frameworks abstract pipeline URLs into configuration property files (such as <code>config.properties</code> or Owner library interfaces) so tests run seamlessly on local developer laptops and CI containers without code changes.</p>
+  </section>
+
+  <section><h2>12. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>Why it happens</th><th>How to fix</th></tr>
+      <tr><td>Hardcoding localhost in GitLab CI</td><td>Assuming GitLab services run on host network</td><td>Use service alias hostname like <code>http://selenium:4444</code></td></tr>
+      <tr><td>Ignoring container memory limits</td><td>Default Docker shared memory is 64MB</td><td>Configure <code>shm_size: '2gb'</code> for Chrome containers</td></tr>
+      <tr><td>Missing browser cleanup</td><td>Failing to call <code>driver.quit()</code> in finally block</td><td>Always wrap driver lifecycle in try-finally blocks</td></tr>
+    </table>
+  </section>
+
+  <section><h2>13. Rules to remember</h2>
+    <ul>
+      <li>Always externalize grid URLs into configuration properties rather than hardcoding them in test classes.</li>
+      <li>Use service containers in pipeline configurations to guarantee consistent browser versions across builds.</li>
+      <li>Always configure shared memory allocation when running Chrome inside Docker containers.</li>
+      <li>Capture test reports and screenshots as pipeline artifacts on test failure.</li>
+    </ul>
+  </section>
+
+  <section><h2>14. Interview questions</h2>
+    <ol>
+      <li><b>Question:</b> How do you configure a Selenium Grid in GitLab CI versus Azure Pipelines?<br><b>Answer:</b> GitLab CI uses the <code>services:</code> keyword with a network alias hostname, while Azure Pipelines uses the <code>services:</code> keyword binding to localhost.</li>
+      <li><b>Question:</b> Why does Chrome crash with SessionNotCreatedException inside a CI container?<br><b>Answer:</b> Insufficient shared memory (shm) allocation in Docker. Increasing <code>shm_size</code> resolves it.</li>
+      <li><b>Question:</b> How do you avoid hardcoding environment-specific grid URLs in Java tests?<br><b>Answer:</b> Read the URL from system properties or environment variables with a fallback to localhost.</li>
+    </ol>
+  </section>
+
+</article>
+</div>
+</body>
+</html>

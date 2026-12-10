@@ -1467,10 +1467,11 @@ const TOPICS = [
     section: "S16. CI/CD for UI Automation",
     order: 4,
     title: "16.4 GitLab CI & Azure Pipelines Equivalents: .gitlab-ci.yml, azure-pipelines.yml, Services for Grid",
-    file: "",
+    file: "selenium-gitlab-azure.html",
     summary: "The same pipeline in two more systems, with Grid as a service container.",
     keywords: "gitlab ci, .gitlab-ci.yml, azure pipelines, azure-pipelines.yml, services, selenium grid service",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
