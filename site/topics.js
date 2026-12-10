@@ -1444,10 +1444,11 @@ const TOPICS = [
     section: "S16. CI/CD for UI Automation",
     order: 2,
     title: "16.2 GitHub Actions: Workflow YAML Line by Line — Checkout, setup-java + Cache, Headless Run, Reports, Artifacts, Matrix, Schedule, Secrets",
-    file: "",
+    file: "selenium-github-actions.html",
     summary: "A complete workflow for a Selenium + TestNG project explained line by line, with browser × OS matrix.",
     keywords: "github actions, workflow yaml, setup-java, cache maven, headless chrome, upload-artifact, matrix strategy, schedule cron, secrets",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",

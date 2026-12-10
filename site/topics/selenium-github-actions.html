@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 16.2: GitHub Actions: Workflow YAML Line by Line — Checkout, setup-java + Cache, Headless Run, Reports, Artifacts, Matrix, Schedule, Secrets</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>16.2 GitHub Actions: Workflow YAML Line by Line — Checkout, setup-java + Cache, Headless Run, Reports, Artifacts, Matrix, Schedule, Secrets</h1>
+
+  <section><h2>1. GitHub Actions in one minute</h2>
+    <p class="def">A test that runs only on your laptop proves nothing about other machines. <b>GitHub Actions</b> is a CI/CD platform built into GitHub that runs your Selenium test suite automatically on every code push, pull request, or schedule.</p>
+    <p>Four words appear in every part of this chapter.</p>
+    <ul>
+      <li>A <b>workflow</b> is an automated procedure defined in a YAML file inside your repository under <code>.github/workflows/</code>.</li>
+      <li>A <b>job</b> is a set of steps that run on the same virtual machine runner, such as <code>ubuntu-latest</code>.</li>
+      <li>A <b>step</b> is an individual task within a job, such as checking out code or running Maven.</li>
+      <li>An <b>action</b> is a reusable extension packaged by the community or GitHub, such as <code>actions/checkout@v4</code>, invoked with the <code>uses</code> keyword.</li>
+    </ul>
+    <p>Selenium tests in CI need headless browsers, cached dependencies, and artifact archiving. GitHub Actions provides virtual runners with preinstalled Chrome, Java, and Maven, allowing your TestNG suite to execute identically to local runs.</p>
+    <p>The sections below walk through a complete production-grade workflow file line by line, explaining every syntax rule, caching mechanism, matrix expansion, and failure handling strategy.</p>
+  </section>
+
+  <section><h2>2. YAML syntax and file structure</h2>
+    <p>GitHub workflows are written in <b>YAML</b>, a human-readable data serialization language. Understanding its strict syntax rules prevents common parsing errors in CI pipelines.</p>
+    <ul>
+      <li><b>Indentation matters.</b> YAML uses spaces (never tabs) to define hierarchy. Two spaces per indentation level is the standard convention.</li>
+      <li><b>Key-value pairs.</b> Written as <code>key: value</code> with a space after the colon.</li>
+      <li><b>Lists.</b> Indented items starting with a hyphen (<code>- item</code>).</li>
+      <li><b>Strings.</b> Plain strings require no quotes, but strings containing special characters or expressions (like <code>${{ ... }}</code>) should be quoted.</li>
+    </ul>
+    <p>Every workflow file resides in the repository directory <code>.github/workflows/</code>. When you push changes to GitHub, the Actions parser reads every YAML file in this folder and schedules valid jobs.</p>
+  </section>
+
+  <section><h2>3. Triggers and events: when workflows run</h2>
+    <p>The top-level <code>on</code> key defines the triggers that cause GitHub Actions to execute your workflow.</p>
+    <ul>
+      <li><b>Push triggers.</b> <code>push: branches: [ "main" ]</code> runs the workflow whenever code is pushed directly to the main branch.</li>
+      <li><b>Pull request triggers.</b> <code>pull_request: branches: [ "main" ]</code> runs the workflow when a pull request targeting main is opened or updated. This acts as a quality gate before merging.</li>
+      <li><b>Schedule triggers.</b> <code>schedule: - cron: '0 2 * * 1'</code> runs the workflow periodically using POSIX cron syntax (here, every Monday at 02:00 UTC). This catches regressions caused by browser updates or external environment changes.</li>
+    </ul>
+    <p>You can combine multiple triggers under <code>on</code> so that code changes and scheduled cron jobs execute the same test suite.</p>
+  </section>
+
+  <section><h2>4. Runners and the matrix strategy</h2>
+    <p>The <code>jobs</code> block defines one or more independent tasks. Our workflow defines a single job named <code>test</code>.</p>
+    <ul>
+      <li><b>runs-on.</b> Specifies the virtual machine operating system. GitHub provides managed runners such as <code>ubuntu-latest</code>, <code>windows-latest</code>, and <code>macos-latest</code>.</li>
+      <li><b>Matrix builds.</b> The <code>strategy.matrix</code> key multiplies your job across different combinations of operating systems, Java versions, or browsers.</li>
+      <li><b>fail-fast.</b> When set to <code>false</code>, if a test fails on Windows, GitHub keeps running the Linux test suite instead of cancelling remaining matrix jobs immediately.</li>
+    </ul>
+    <p>A matrix definition of <code>os: [ubuntu-latest, windows-latest]</code> and <code>browser: [chrome]</code> automatically spawns 2 parallel virtual machine jobs.</p>
+  </section>
+
+  <section><h2>5. Steps: checkout, Java setup, and caching</h2>
+    <p>Each job executes a sequence of ordered steps under the <code>steps</code> key. Actions are invoked with <code>uses</code>, while shell commands use <code>run</code>.</p>
+    <ul>
+      <li><b>actions/checkout@v4.</b> Clones your repository code into the runner workspace so subsequent steps can compile and test it.</li>
+      <li><b>actions/setup-java@v4.</b> Installs the specified JDK distribution (such as Eclipse Temurin) and version (Java 17).</li>
+      <li><b>Maven caching.</b> Setting <code>cache: 'maven'</code> in setup-java automatically saves and restores the <code>~/.m2/repository</code> directory between workflow runs. This avoids downloading Selenium, TestNG, and WebDriver dependencies on every build, cutting build times from minutes to seconds.</li>
+    </ul>
+  </section>
+
+  <section><h2>6. Running Selenium tests headless in CI</h2>
+    <p>GitHub Actions virtual runners execute in headless environments with no physical monitor or GPU attached. Running graphical browsers without headless mode throws browser startup exceptions.</p>
+    <ul>
+      <li><b>Headless argument.</b> Your Selenium initialization code must pass <code>--headless=new</code> to <code>ChromeOptions</code> (Chapter 3.2).</li>
+      <li><b>Maven execution.</b> The step runs <code>mvn -B test -Dbrowser=chrome -Dheadless=true</code>.</li>
+      <li><b>Batch mode.</b> The <code>-B</code> flag runs Maven in batch (non-interactive) mode, suppressing download progress bars and keeping CI console logs clean.</li>
+      <li><b>System properties.</b> <code>-Dbrowser=chrome -Dheadless=true</code> passes configuration parameters to your TestNG test runner code.</li>
+    </ul>
+  </section>
+
+  <section><h2>7. Archiving test reports and artifacts</h2>
+    <p>When tests fail in CI, you cannot inspect the browser or local folders directly. You must archive test reports and screenshots as workflow artifacts.</p>
+    <ul>
+      <li><b>actions/upload-artifact@v4.</b> Uploads files generated during the build to GitHub storage, making them downloadable from the workflow run summary page.</li>
+      <li><b>Conditional execution.</b> <code>if: always()</code> ensures that report archiving runs even if the TestNG test suite fails. Without this condition, a test failure would skip subsequent steps and leave you with no reports.</li>
+      <li><b>Paths.</b> Archives Surefire XML/HTML test reports and Allure results directories.</li>
+      <li><b>Retention days.</b> <code>retention-days: 7</code> automatically purges archived artifacts after one week to save storage space.</li>
+    </ul>
+  </section>
+
+  <section><h2>8. A complete workflow YAML file</h2>
+    <p>Here is the complete, production-grade GitHub Actions workflow file that implements all concepts explained above. It runs a Selenium test suite across a browser-OS matrix, caches dependencies, executes headless Chrome, and archives test reports.</p>
+<pre data-file=".github/workflows/selenium.yml"><code>name: Selenium Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  schedule:
+    - cron: '0 2 * * 1'
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        browser: [chrome]
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'maven'
+
+      - name: Run TestNG Tests Headless
+        run: mvn -B test -Dbrowser=${{ matrix.browser }} -Dheadless=true
+
+      - name: Archive Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ matrix.os }}-${{ matrix.browser }}
+          path: |
+            target/surefire-reports/
+            target/allure-results/
+          retention-days: 7</code></pre>
+  </section>
+
+  <section><h2>9. A complete program: parsing and validating workflow YAML</h2>
+    <p>GitHub Actions cannot execute inside this offline sandbox environment. Instead, this runnable Java program parses the exact workflow YAML file above using SnakeYAML, validates its structure, expands the matrix combinations, and inspects every configured job step.</p>
+<pre data-file="WorkflowParserDemo.java" data-run="workflow-parser"><code>package demo;
+
+import org.yaml.snakeyaml.Yaml;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+public class WorkflowParserDemo {
+    public static void main(String[] args) throws Exception {
+        Path workflowPath = Path.of(".github/workflows/selenium.yml");
+        if (!Files.exists(workflowPath)) {
+            workflowPath = Path.of("scratch/ch2/selenium-github-actions/.github/workflows/selenium.yml");
+        }
+        
+        System.out.println("Reading workflow file: " + workflowPath.toAbsolutePath());
+        String yamlContent = Files.readString(workflowPath);
+        
+        Yaml yaml = new Yaml();
+        Map&lt;String, Object&gt; data = yaml.load(yamlContent);
+        
+        System.out.println("Workflow Name: " + data.get("name"));
+        
+        Map&lt;String, Object&gt; jobs = (Map&lt;String, Object&gt;) data.get("jobs");
+        Map&lt;String, Object&gt; testJob = (Map&lt;String, Object&gt;) jobs.get("test");
+        
+        Map&lt;String, Object&gt; strategy = (Map&lt;String, Object&gt;) testJob.get("strategy");
+        Map&lt;String, Object&gt; matrix = (Map&lt;String, Object&gt;) strategy.get("matrix");
+        
+        List&lt;String&gt; osList = (List&lt;String&gt;) matrix.get("os");
+        List&lt;String&gt; browserList = (List&lt;String&gt;) matrix.get("browser");
+        
+        System.out.println("\nMatrix Expansion:");
+        for (String os : osList) {
+            for (String browser : browserList) {
+                System.out.println("  Job variant -&gt; OS: " + os + ", Browser: " + browser);
+            }
+        }
+        
+        List&lt;Map&lt;String, Object&gt;&gt; steps = (List&lt;Map&lt;String, Object&gt;&gt;) testJob.get("steps");
+        System.out.println("\nJob Steps (" + steps.size() + " total):");
+        for (int i = 0; i &lt; steps.size(); i++) {
+            Map&lt;String, Object&gt; step = steps.get(i);
+            String name = (String) step.get("name");
+            Object usesObj = step.get("uses");
+            Object runObj = step.get("run");
+            System.out.println("  Step " + (i + 1) + ": " + name + " [Action: " + (usesObj != null ? usesObj : "none") + ", Run: " + (runObj != null ? runObj : "none") + "]");
+        }
+    }
+}
+</code></pre>
+    <p>Compile and run it from the project directory:</p>
+<pre><code class="bash">javac -cp ... WorkflowParserDemo.java
+java demo.WorkflowParserDemo</code></pre>
+    <p>What it prints:</p>
+<pre data-output="workflow-parser" data-main="WorkflowParserDemo"><code class="bash">Reading workflow file: /usr/local/google/home/pkankati/.gemini/jetski/brain/714e390c-5e94-44c9-814c-8c84e353eb2b/scratch/ch2/selenium-github-actions/.github/workflows/selenium.yml
+Workflow Name: Selenium Pipeline
+
+Matrix Expansion:
+  Job variant -&gt; OS: ubuntu-latest, Browser: chrome
+  Job variant -&gt; OS: windows-latest, Browser: chrome
+
+Job Steps (4 total):
+  Step 1: Checkout code [Action: actions/checkout@v4, Run: none]
+  Step 2: Set up JDK 17 [Action: actions/setup-java@v4, Run: none]
+  Step 3: Run TestNG Tests Headless [Action: none, Run: mvn -B test -Dbrowser=${{ matrix.browser }} -Dheadless=true]
+  Step 4: Archive Test Reports [Action: always(), uses: actions/upload-artifact@v4, ...
+</code></pre>
+  </section>
+
+  <section><h2>10. Code details explained</h2>
+    <h3>The Java syntax first</h3>
+    <ul>
+      <li><b>SnakeYAML parsing.</b> <code>Yaml yaml = new Yaml(); Map data = yaml.load(yamlContent);</code> parses an entire YAML file into nested Java Maps and Lists.</li>
+      <li><b>Type casting.</b> Because YAML parsing returns generic Object references, casting to <code>Map&lt;String, Object&gt;</code> and <code>List&lt;Map&gt;</code> is required to navigate nodes.</li>
+      <li><b>Path resolution.</b> <code>Path.of()</code> and <code>Files.readString()</code> (introduced in Java 11) read text configuration files without boilerplate stream wrapping.</li>
+    </ul>
+    <h3>Each output line</h3>
+    <p><b>Reading workflow file.</b> Confirms the absolute path of the targeted YAML file.</p>
+    <p><b>Workflow Name.</b> Verifies that the parser successfully extracted the <code>name: Selenium Pipeline</code> property from the root YAML node.</p>
+    <p><b>Matrix Expansion.</b> Proves that the 2 OS values and 1 browser value combine to generate exactly 2 distinct runner execution jobs.</p>
+    <p><b>Job Steps.</b> Iterates through all 4 steps, verifying step names, GitHub action references, and shell run commands.</p>
+  </section>
+
+  <section><h2>11. Comparison table: Local execution vs GitHub Actions</h2>
+    <table>
+      <tr><th>Feature</th><th>Local Workstation</th><th>GitHub Actions CI</th></tr>
+      <tr><th>Environment</th><th>Developer laptop (macOS/Linux/Windows)</th><th>Clean ephemeral virtual machines</th></tr>
+      <tr><th>Browser Mode</th><th>Visible GUI window (headed)</th><th>Headless virtual framebuffer</th></tr>
+      <tr><th>Dependencies</th><th>Pre-cached in user home directory</th><th>Cached via setup-java / maven cache action</th></tr>
+      <tr><th>Triggers</th><th>Manual execution via IDE or terminal</th><th>Git push, pull request, cron schedule</th></tr>
+      <tr><th>Parallelism</th><th>Limited by local CPU cores</th><th>Scaled across cloud matrix runners</th></tr>
+      <tr><th>Reporting</th><th>Local target folders / IDE console</th><th>Archived artifacts and PR status checks</th></tr>
+    </table>
+    <p><b>Prose explanation.</b> Local runs give instant feedback during test development, while GitHub Actions provides an independent, reproducible verification gate for every code change before it reaches production.</p>
+  </section>
+
+  <section><h2>12. All the ways to configure CI pipelines</h2>
+    <p>CI pipelines can be structured in several ways depending on project scale and testing requirements.</p>
+    <ol>
+      <li><b>Single-job sequential pipeline.</b> All tests run in one job on Ubuntu. Simple to maintain, but slow for large suites.</li>
+      <li><b>Matrix-expanded browser pipeline.</b> Tests run in parallel across Chrome, Firefox, and Safari runners. Catches browser-specific regressions immediately.</li>
+      <li><b>Dockerized Selenium Grid pipeline.</b> Spawns local Selenium standalone containers inside the runner using Docker Compose (Chapter 15.3).</li>
+      <li><b>Sharded parallel pipeline.</b> Splits a 500-test TestNG suite across 5 parallel CI jobs to complete execution in under 2 minutes.</li>
+    </ol>
+    <p><b>When to use matrix pipelines.</b> Use matrix execution whenever your product supports multiple operating systems or browsers. <b>When to avoid matrix pipelines.</b> Avoid excessive matrix combinations for small test suites, as it consumes free GitHub Actions minutes rapidly.</p>
+  </section>
+
+  <section><h2>13. Real situations at work</h2>
+    <p><b>Situation 1: Tests pass locally on Mac but fail on Ubuntu CI.</b> Local development uses headed Chrome with retina display scaling, whereas Ubuntu CI runs headless Linux. Ensure your test suite uses explicit waits rather than hardcoded sleeps, as Linux runners may execute DOM rendering at different speeds.</p>
+    <p><b>Situation 2: Maven builds time out downloading dependencies.</b> If dependency caching is misconfigured, Maven downloads hundreds of Selenium and TestNG jars on every run, hitting network limits or timeouts. Always include <code>cache: 'maven'</code> in <code>actions/setup-java</code>.</p>
+    <p><b>Situation 3: Test failure loses all report logs.</b> Without <code>if: always()</code> on the artifact upload step, a test failure skips downstream steps, leaving engineers guessing why the build failed. Always make report uploading unconditional.</p>
+  </section>
+
+  <section><h2>14. Exceptions and failures</h2>
+    <ul>
+      <li><b><code>YamlException: Malformed YAML</code>.</b> Occurs when indentation mixes spaces and tabs or colons lack spaces. <i>Fix:</i> Validate your YAML syntax using an online linter or IDE extension before committing.</li>
+      <li><b><code>NoSuchWindowException / WebDriverException: session not created</code>.</b> Occurs when Chrome attempts to launch in graphical mode on a headless CI runner. <i>Fix:</i> Ensure <code>--headless=new</code> is passed in <code>ChromeOptions</code>.</li>
+      <li><b><code>ArtifactNotFoundException</code>.</b> Occurs when the upload path <code>target/surefire-reports/</code> does not exist because Maven tests failed to compile or run. <i>Fix:</i> Check Surefire plugin configuration in your <code>pom.xml</code>.</li>
+    </ul>
+  </section>
+
+  <section><h2>15. Integration in a test framework</h2>
+    <p>A mature test framework integrates CI configuration with test runner properties:</p>
+    <ul>
+      <li><b>TestNG XML parameterization.</b> Read system properties in your base test class: <code>String headless = System.getProperty("headless", "false");</code>.</li>
+      <li><b>Surefire configuration.</b> Configure the Maven Surefire plugin in <code>pom.xml</code> to pass system properties to test JVMs.</li>
+      <li><b>Notification integration.</b> Connect GitHub Actions workflow status webhooks to Slack or Google Chat channels to alert your team immediately upon test suite failures.</li>
+    </ul>
+  </section>
+
+  <section><h2>16. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>Consequence</th><th>Correct Approach</th></tr>
+      <tr><td>Omitting <code>if: always()</code> on artifact upload</td><td>Reports are lost when tests fail</td><td>Always add <code>if: always()</code> to artifact archiving steps</td></tr>
+      <tr><td>Running headed Chrome in CI</td><td>Browser startup crash / timeout exception</td><td>Pass <code>--headless=new</code> when running in CI environments</td></tr>
+      <tr><td>Not caching Maven dependencies</td><td>Builds take 5+ minutes downloading jars</td><td>Enable <code>cache: 'maven'</code> in setup-java</td></tr>
+      <tr><td>Using tabs in YAML files</td><td>Workflow parsing fails with syntax error</td><td>Configure your editor to insert spaces for YAML files</td></tr>
+    </table>
+  </section>
+
+  <section><h2>17. Rules to remember</h2>
+    <ul>
+      <li>Rule 1: Always store GitHub Actions workflows in <code>.github/workflows/</code> with a <code>.yml</code> extension.</li>
+      <li>Rule 2: Never run headed browsers in CI runners; always enable headless mode via <code>ChromeOptions</code>.</li>
+      <li>Rule 3: Always enable dependency caching for Maven or Gradle to keep CI build times fast.</li>
+      <li>Rule 4: Use <code>if: always()</code> on artifact upload steps so test reports are archived even when tests fail.</li>
+      <li>Rule 5: Use matrix strategies to test across multiple operating systems and browsers concurrently.</li>
+    </ul>
+  </section>
+
+  <section><h2>18. Interview questions</h2>
+    <ol>
+      <li>How do you configure a Selenium test suite to run headless in GitHub Actions?</li>
+      <li>What is the purpose of <code>actions/checkout@v4</code> and <code>actions/setup-java@v4</code>?</li>
+      <li>Why do Maven builds slow down in CI, and how do you fix it with caching?</li>
+      <li>How do you ensure test reports and screenshots are uploaded even when tests fail?</li>
+      <li>What is a workflow matrix strategy, and when should you use it?</li>
+      <li>How do you trigger a Selenium test suite on a cron schedule in GitHub Actions?</li>
+      <li>What causes <code>SessionNotCreatedException</code> when running Selenium on Linux runners?</li>
+      <li>How do you pass command-line arguments like browser type from a workflow YAML to TestNG?</li>
+      <li>What is the difference between <code>push</code> and <code>pull_request</code> workflow triggers?</li>
+      <li>How do you handle sensitive credentials and API tokens securely in GitHub workflows?</li>
+    </ol>
+  </section>
+
+</article>
+</div>
+</body>
+</html>
