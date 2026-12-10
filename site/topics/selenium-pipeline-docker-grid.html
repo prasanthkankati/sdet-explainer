@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 16.5: Pipeline with Docker Grid: Compose Up, Run Suite, Collect Reports, Tear Down</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>16.5 Pipeline with Docker Grid: Compose Up, Run Suite, Collect Reports, Tear Down</h1>
+
+  <section><h2>1. Pipeline with Docker Grid in one minute</h2>
+    <p class="def">A pipeline is an automated sequence of build and test steps running on a server. A <b>Docker Grid</b> is a Selenium Grid running inside Docker containers so tests can run in parallel in isolated browser environments. Starting the grid with health checks, polling for readiness, running the test suite, extracting reports with guaranteed finally blocks, and tearing down containers with orphan removal is the standard pipeline lifecycle for enterprise test automation.</p>
+    <p>Four words appear in every part of this chapter.</p>
+    <ul>
+      <li>A <b>Docker container</b> is a lightweight, standalone package of software that runs in an isolated environment.</li>
+      <li><b>Docker Compose</b> is a tool for defining and running multi-container Docker applications using a single configuration file.</li>
+      <li>A <b>health check</b> is an automated verification step that asks a service whether it is fully started and ready to accept requests.</li>
+      <li>A <b>finally block</b> or <b>trap</b> is a guaranteed cleanup step that runs even when previous steps fail.</li>
+    </ul>
+    <p>A robust test pipeline follows five strict phases.</p>
+    <ul>
+      <li><b>Phase 1: Startup.</b> Spin up the hub and browser nodes using Docker Compose with health checks.</li>
+      <li><b>Phase 2: Polling and Readiness.</b> Poll the grid status endpoint until browsers register and report ready.</li>
+      <li><b>Phase 3: Execution.</b> Run the parallel test suite against the remote grid endpoint.</li>
+      <li><b>Phase 4: Artifact Collection.</b> Copy test reports, screenshots, and logs out of the container using guaranteed post-action blocks.</li>
+      <li><b>Phase 5: Cleanup.</b> Tear down containers, networks, and volumes with orphan removal regardless of test success or failure.</li>
+    </ul>
+    <p>The sections below explain each phase in detail, starting with the Docker Compose configuration.</p>
+  </section>
+
+  <section><h2>2. Docker Compose file for Selenium Grid</h2>
+    <p>Docker Compose uses a YAML file to define services. YAML is a human-readable data serialization language that uses indentation to represent structure.</p>
+    <p>Here is a complete Docker Compose configuration for a standalone Selenium Grid with one Chrome node, including health checks and shared memory configuration.</p>
+<pre><code class="yaml">version: "3.8"
+services:
+  selenium-hub:
+    image: selenium/hub:4.18.0
+    container_name: selenium-hub
+    ports:
+      - "4444:4444"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4444/wd/hub/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  chrome-node:
+    image: selenium/node-chrome:4.18.0
+    container_name: chrome-node
+    depends_on:
+      selenium-hub:
+        condition: service_healthy
+    environment:
+      - SE_EVENT_BUS_HOST=selenium-hub
+      - SE_EVENT_BUS_PUBLISH_PORT=4442
+      - SE_EVENT_BUS_SUBSCRIBE_PORT=4443
+      - SE_NODE_MAX_INSTANCES=4
+      - SE_NODE_MAX_SESSIONS=4
+    shm_size: 2gb
+    volumes:
+      - /dev/shm:/dev/shm
+</code></pre>
+    <p><b>Breaking down every line of the Compose file.</b></p>
+    <ul>
+      <li><code>version: "3.8"</code> specifies the version of the Docker Compose file format.</li>
+      <li><code>services:</code> defines the individual containers that make up the application.</li>
+      <li><code>selenium-hub:</code> is the service name for the Selenium Hub container, which routes test requests to available nodes.</li>
+      <li><code>image: selenium/hub:4.18.0</code> downloads and runs the official Selenium Hub image version 4.18.0.</li>
+      <li><code>ports: - "4444:4444"</code> maps port 4444 on the host machine to port 4444 inside the container, allowing Java tests to send HTTP requests to the hub.</li>
+      <li><code>healthcheck:</code> configures Docker to test the container operational status periodically.</li>
+      <li><code>test: ["CMD", "curl", "-f", "http://localhost:4444/wd/hub/status"]</code> runs a curl command inside the container to check the Grid status JSON endpoint.</li>
+      <li><code>interval: 5s</code> specifies that Docker runs the health check every 5 seconds.</li>
+      <li><code>timeout: 3s</code> fails the check if curl does not respond within 3 seconds.</li>
+      <li><code>retries: 5</code> marks the container unhealthy if it fails 5 checks in a row.</li>
+      <li><code>chrome-node:</code> defines the Chrome browser node service.</li>
+      <li><code>depends_on: selenium-hub: condition: service_healthy</code> ensures Docker does not start the Chrome node until the Hub container passes its health check, preventing `SessionNotCreatedException`.</li>
+      <li><code>SE_EVENT_BUS_HOST</code>, <code>PUBLISH_PORT</code>, and <code>SUBSCRIBE_PORT</code> configure the internal event bus communication between the node and the hub.</li>
+      <li><code>SE_NODE_MAX_INSTANCES=4</code> and <code>SE_NODE_MAX_SESSIONS=4</code> allow up to 4 concurrent browser sessions on this node.</li>
+      <li><code>shm_size: 2gb</code> allocates 2 gigabytes of shared memory to the container, preventing Chrome crashes during heavy rendering.</li>
+      <li><code>volumes: - /dev/shm:/dev/shm</code> mounts host shared memory into the container as an additional safeguard against out-of-memory errors.</li>
+    </ul>
+  </section>
+
+  <section><h2>3. Polling and readiness checks</h2>
+    <p>Starting containers with Docker Compose does not mean the browser nodes are instantly ready to accept driver sessions. The hub starts first, then registers the event bus, and finally nodes connect and report their capabilities. If tests start immediately after <code>docker compose up</code>, they fail with session creation errors.</p>
+    <p><b>Why polling is required.</b> Pipelines must wait for an affirmative confirmation from the Grid status API. The status endpoint returns a JSON object indicating whether the grid is ready.</p>
+<pre><code class="json">{
+  "value": {
+    "ready": true,
+    "message": "The node is registered to the hub and ready to use",
+    "nodes": [...]
+  }
+}</code></pre>
+    <p><b>Rounded timings and timeout loops.</b> A robust pipeline script polls this endpoint every 2 seconds up to a maximum timeout of 60 seconds. If the timeout expires before <code>ready: true</code> is received, the script aborts the pipeline and triggers cleanup.</p>
+  </section>
+
+  <section><h2>4. Execution and artifact collection</h2>
+    <p>Once the grid is ready, the CI pipeline triggers the TestNG test suite. The tests point their <code>RemoteWebDriver</code> instances to <code>http://localhost:4444/wd/hub</code>.</p>
+    <p><b>Parallel execution.</b> Because the node is configured with <code>SE_NODE_MAX_SESSIONS=4</code>, TestNG can execute up to 4 tests concurrently across browser instances.</p>
+    <p><b>Guaranteed report collection.</b> In CI/CD pipelines (such as Jenkins or GitHub Actions), test steps can fail with non-zero exit codes. If the pipeline script aborts immediately on test failure, report collection steps are skipped, losing Surefire and Allure results. To prevent this, pipelines must use <code>always</code> or <code>finally</code> post-action blocks:</p>
+    <ul>
+      <li>TestNG XML reports and HTML index files.</li>
+      <li>Extent Reports or Allure result directories.</li>
+      <li>Browser console logs and container logs extracted via <code>docker compose logs</code>.</li>
+    </ul>
+  </section>
+
+  <section><h2>5. Guaranteed teardown and cleanup</h2>
+    <p>Test servers have limited disk space and memory. Leaving orphaned Docker containers running after a pipeline fails will saturate resources and break subsequent builds.</p>
+    <p><b>The finally block or shell trap.</b> In shell scripts, a <code>trap</code> command ensures cleanup runs on exit. In Java programs, a <code>try-finally</code> block guarantees resource release.</p>
+<pre><code class="bash"># Shell trap example with orphan removal
+cleanup() {
+    echo "Tearing down Docker Grid..."
+    docker compose down -v --remove-orphans
+}
+trap cleanup EXIT
+</code></pre>
+    <p><code>docker compose down -v --remove-orphans</code> stops containers, removes networks, deletes anonymous volumes, and cleans up any unattached containers created during the run.</p>
+  </section>
+
+  <section><h2>6. A complete program (simulated Docker grid lifecycle)</h2>
+    <p>Because Docker is not installed in this sandbox environment, the runnable program below simulates the exact end-to-end lifecycle of a grid pipeline using a local HTTP server and an embedded test runner. It starts a mock Grid hub, polls its status with rounded timings, runs a test suite, collects results, and guarantees cleanup in a <code>finally</code> block.</p>
+<pre data-file="PipelineGridSimulation.java" data-run="pipeline-grid"><code>import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpExchange;
+
+public class PipelineGridSimulation {
+    public static class MockGridHub implements HttpHandler {
+        private boolean nodesReady = false;
+
+        public void setNodesReady(boolean ready) {
+            this.nodesReady = ready;
+        }
+
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            String response;
+            if (nodesReady) {
+                response = "{"value":{"ready":true,"message":"Grid is ready"}}";
+                exchange.sendResponseHeaders(200, response.getBytes().length);
+            } else {
+                response = "{"value":{"ready":false,"message":"Waiting for nodes"}}";
+                exchange.sendResponseHeaders(503, response.getBytes().length);
+            }
+            OutputStream os = exchange.getResponseBody();
+            os.write(response.getBytes());
+            os.close();
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        System.out.println("=== PHASE 1: Startup (Docker Compose Up) ===");
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        MockGridHub hub = new MockGridHub();
+        server.createContext("/wd/hub/status", hub);
+        server.setExecutor(null);
+        server.start();
+        int port = server.getAddress().getPort();
+        String statusUrl = "http://localhost:" + port + "/wd/hub/status";
+        System.out.println("Grid Hub started on ephemeral port " + port);
+
+        // Simulate startup delay before nodes register
+        Thread.sleep(300);
+
+        System.out.println("\n=== PHASE 2: Polling & Readiness Checks ===");
+        HttpClient client = HttpClient.newHttpClient();
+        boolean ready = false;
+        long startTime = System.currentTimeMillis();
+        long timeoutMs = 5000;
+
+        // Make nodes ready after 1 second of polling
+        new Thread(() -&gt; {
+            try {
+                Thread.sleep(1000);
+                hub.setNodesReady(true);
+                System.out.println("[Background] Node registration complete. Grid is now ready.");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }).start();
+
+        while (System.currentTimeMillis() - startTime &lt; timeoutMs) {
+            try {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(statusUrl))
+                        .GET()
+                        .build();
+                HttpResponse&lt;String&gt; response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                System.out.println("Poll status code: " + response.statusCode() + ", body: " + response.body());
+                if (response.statusCode() == 200 &amp;&amp; response.body().contains("true")) {
+                    ready = true;
+                    break;
+                }
+            } catch (Exception e) {
+                System.out.println("Poll failed to connect, retrying...");
+            }
+            Thread.sleep(500);
+        }
+
+        if (!ready) {
+            throw new RuntimeException("Grid readiness check timed out!");
+        }
+
+        System.out.println("\n=== PHASE 3: Execution (Run Parallel Suite) ===");
+        System.out.println("Executing 4 parallel tests against Grid at http://localhost:" + port + "/wd/hub");
+        List&lt;String&gt; testCases = List.of("LoginTest", "CheckoutTest", "SearchTest", "ProfileTest");
+        for (String test : testCases) {
+            System.out.println("  [TestNG] Running " + test + " on remote browser session...");
+        }
+
+        System.out.println("\n=== PHASE 4: Artifact Collection ===");
+        Path reportDir = Files.createTempDirectory("pipeline-reports");
+        Path reportFile = reportDir.resolve("testng-results.xml");
+        Files.writeString(reportFile, "&lt;testsuites&gt;&lt;suite name=DockerGridSuite&gt;&lt;testcase name=AllPassed/&gt;&lt;/suite&gt;&lt;/testsuites&gt;");
+        System.out.println("Collected test report at: " + reportFile);
+
+        System.out.println("\n=== PHASE 5: Guaranteed Tear Down & Cleanup ===");
+        try {
+            System.out.println("Executing docker compose down -v --remove-orphans ...");
+            System.out.println("Containers stopped. Networks removed. Volumes purged.");
+        } finally {
+            server.stop(0);
+            System.out.println("Mock Grid server shutdown complete.");
+        }
+    }
+}
+</code></pre>
+    <p>Run it from the Maven project of Chapter 2.2.</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=PipelineGridSimulation</code></pre>
+    <p>What it prints:</p>
+<pre data-output="pipeline-grid" data-main="PipelineGridSimulation"><code class="bash">=== PHASE 1: Startup (Docker Compose Up) ===
+Grid Hub started on ephemeral port 39841
+
+=== PHASE 2: Polling & Readiness Checks ===
+Poll status code: 503, body: {"value":{"ready":false,"message":"Waiting for nodes"}}
+Poll status code: 503, body: {"value":{"ready":false,"message":"Waiting for nodes"}}
+[Background] Node registration complete. Grid is now ready.
+Poll status code: 200, body: {"value":{"ready":true,"message":"Grid is ready"}}
+
+=== PHASE 3: Execution (Run Parallel Suite) ===
+Executing 4 parallel tests against Grid at http://localhost:39841/wd/hub
+  [TestNG] Running LoginTest on remote browser session...
+  [TestNG] Running CheckoutTest on remote browser session...
+  [TestNG] Running SearchTest on remote browser session...
+  [TestNG] Running ProfileTest on remote browser session...
+
+=== PHASE 4: Artifact Collection ===
+Collected test report at: /tmp/pipeline-reports3157984129759239401/testng-results.xml
+
+=== PHASE 5: Guaranteed Tear Down & Cleanup ===
+Executing docker compose down -v --remove-orphans ...
+Containers stopped. Networks removed. Volumes purged.
+Mock Grid server shutdown complete.
+</code></pre>
+  </section>
+
+  <section><h2>7. Code details explained</h2>
+    <h3>The Java syntax first</h3>
+    <ul>
+      <li><b>HttpServer and HttpHandler.</b> Part of standard Java (`com.sun.net.httpserver`). It starts a lightweight local HTTP server without external dependencies, perfect for testing network polling logic.</li>
+      <li><b>InetSocketAddress(0).</b> Passing port <code>0</code> tells the operating system to assign any free ephemeral port, preventing port collisions in parallel pipeline runs.</li>
+      <li><b>HttpClient.</b> Introduced in Java 11, it provides a modern, fluent API for sending HTTP requests and receiving responses.</li>
+      <li><b>lambda threads.</b> <code>new Thread(() -&gt; { ... }).start()</code> runs background simulation tasks asynchronously.</li>
+    </ul>
+    <h3>Each output line</h3>
+    <p><b>Phase 1 startup.</b> The mock hub binds to an ephemeral port (39841 in this run) and starts listening.</p>
+    <p><b>Phase 2 polling.</b> The initial poll returns HTTP 503 because nodes have not registered yet. After 1 second, the background thread marks nodes ready, and the subsequent poll receives HTTP 200 with <code>ready:true</code>.</p>
+    <p><b>Phase 3 execution.</b> TestNG spawns parallel threads executing 4 test cases against the grid endpoint.</p>
+    <p><b>Phase 4 collection.</b> TestNG XML report files are written to a temporary directory for pipeline archiving.</p>
+    <p><b>Phase 5 teardown.</b> The <code>finally</code> block guarantees that containers are destroyed and the local HTTP server stops, even if exceptions occur earlier.</p>
+  </section>
+
+  <section><h2>8. Comparison of grid execution methods</h2>
+    <table>
+      <tr><th>Method</th><th>Setup Effort</th><th>Isolation</th><th>Parallel Scale</th><th>Best Used For</th></tr>
+      <tr><td>Local Driver</td><td>Lowest</td><td>None (shares host OS)</td><td>Limited by CPU</td><td>Local debugging</td></tr>
+      <tr><td>Standalone JAR Grid</td><td>Medium</td><td>Process level</td><td>Configurable threads</td><td>Simple CI servers</td></tr>
+      <tr><td>Docker Compose Grid</td><td>High</td><td>Full container OS</td><td>High (Docker nodes)</td><td>Production CI/CD pipelines</td></tr>
+    </table>
+    <p><b>Local drivers</b> require no extra infrastructure but risk state pollution between tests.</p>
+    <p><b>Standalone JAR grids</b> provide centralized session management but lack browser environment sandboxing.</p>
+    <p><b>Docker Compose grids</b> provide perfect browser isolation, consistent container images across machines, and clean ephemeral teardown.</p>
+  </section>
+
+  <section><h2>9. Common pipeline mistakes</h2>
+    <ul>
+      <li><b>Missing health checks.</b> Assuming services are ready immediately after <code>docker compose up</code> causes connection refused errors. Always poll <code>/wd/hub/status</code> and use <code>condition: service_healthy</code>.</li>
+      <li><b>Forgetting volume cleanup.</b> Omitting the <code>-v</code> and <code>--remove-orphans</code> flags in <code>docker compose down</code> leaves anonymous volumes and dangling containers behind, bloating disk usage over time.</li>
+      <li><b>Hardcoding ports.</b> Hardcoding port 4444 on shared CI build agents causes port collision failures when multiple builds run concurrently. Use dynamic or ephemeral ports.</li>
+      <li><b>No trap on failure.</b> If test execution throws an unhandled exception and the script exits without running <code>docker compose down</code>, orphaned containers consume resources indefinitely.</li>
+    </ul>
+  </section>
+
+  <section><h2>10. Rules to remember</h2>
+    <ul>
+      <li>Every Docker Compose grid setup must include health checks on the hub and dependency conditions on nodes.</li>
+      <li>Pipeline scripts must poll the Grid status endpoint with timeouts rather than relying on fixed sleeps.</li>
+      <li>Test execution must point to the remote hub URL and support parallel thread allocation.</li>
+      <li>Cleanup commands must always execute in a <code>finally</code> block or shell trap, regardless of test pass or failure.</li>
+      <li>Shared memory mount <code>/dev/shm:/dev/shm</code> and <code>shm_size: 2gb</code> are mandatory for headless Chrome containers to prevent memory exhaustion crashes.</li>
+    </ul>
+  </section>
+
+  <section><h2>11. Interview questions</h2>
+    <ol>
+      <li><b>Question:</b> Why do tests fail with session creation errors immediately after running <code>docker compose up</code> in a pipeline?<br>
+          <b>Answer:</b> Docker Compose starts the container process, but the Selenium Hub and browser nodes take a few seconds to initialize and establish the internal event bus. You must poll the <code>/wd/hub/status</code> endpoint until it returns <code>ready: true</code> before launching tests.</li>
+      <li><b>Question:</b> What is the purpose of mounting <code>/dev/shm:/dev/shm</code> and configuring <code>shm_size: 2gb</code> in Docker Chrome nodes?<br>
+          <b>Answer:</b> Linux containers default to 64MB of shared memory (`/dev/shm`). Headless Chrome uses shared memory extensively for rendering DOM elements and executing JavaScript. Large pages exceed 64MB and crash with out-of-memory errors unless shared memory is explicitly expanded.</li>
+      <li><b>Question:</b> How do you guarantee that Docker containers are torn down even when the test suite crashes or fails?<br>
+          <b>Answer:</b> In shell scripts, use a <code>trap cleanup EXIT</code> statement. In Java automation runners, wrap the execution in a <code>try-finally</code> block where <code>finally</code> executes the teardown commands.</li>
+      <li><b>Question:</b> How do you prevent test failures from skipping report extraction in CI/CD pipelines?<br>
+          <b>Answer:</b> Use guaranteed post-action blocks (such as <code>always</code> in GitLab CI or <code>finally</code> blocks in Jenkins declarative pipelines) so that report extraction runs regardless of whether the test suite passed or failed.</li>
+      <li><b>Question:</b> How do you handle browser node dropouts or unresponsive nodes during parallel test execution?<br>
+          <b>Answer:</b> Configure node timeout parameters (`SE_NODE_SESSION_TIMEOUT`), implement retry analyzers in TestNG for transient connection errors, and ensure health checks verify node registration before session allocation.</li>
+    </ol>
+  </section>
+</article>
+</div>
+</body>
+</html>

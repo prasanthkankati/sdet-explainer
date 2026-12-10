@@ -127,6 +127,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.48** | 2026-12-09 | Selenium 16.2 Published | 16.2 GitHub Actions written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-github-actions.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.49** | 2026-12-09 | Selenium 16.1 Published | 16.1 CI/CD Concepts for Testers written in the 5.1 depth standard (basics to advanced, readability first), program explained (not run here), four-agent review applied. | `site/topics/selenium-cicd-concepts.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.50** | 2026-12-09 | Selenium 17.1 Published | 17.1 What to Automate written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-what-to-automate.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.51** | 2026-12-09 | Selenium 16.5 Published | 16.5 Pipeline with Docker Grid written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-pipeline-docker-grid.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

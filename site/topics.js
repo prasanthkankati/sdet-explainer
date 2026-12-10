@@ -1477,10 +1477,11 @@ const TOPICS = [
     section: "S16. CI/CD for UI Automation",
     order: 5,
     title: "16.5 Pipeline with Docker Grid: Compose Up, Run Suite, Collect Reports, Tear Down; Health Checks & Timeouts",
-    file: "",
+    file: "selenium-pipeline-docker-grid.html",
     summary: "An end-to-end job that starts Grid in Docker, waits for readiness, runs in parallel, archives results and always cleans up.",
     keywords: "docker compose ci, selenium grid ci, health check, wait for grid, archive reports, teardown",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
