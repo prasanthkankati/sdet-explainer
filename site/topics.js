@@ -1368,10 +1368,11 @@ const TOPICS = [
     section: "S14. Build & Run",
     order: 5,
     title: "14.5 Execution & Test Environments: Local, Headless, Grid, Docker, Cloud; dev/qa/stage URLs; Data per Env; Secrets",
-    file: "",
+    file: "selenium-execution-environments.html",
     summary: "Where tests run versus what they test, environment switching, secrets management rules.",
     keywords: "execution environment, test environment, headless, dev qa stage, environment variables, secrets, vault",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",

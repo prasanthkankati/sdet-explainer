@@ -120,6 +120,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.41** | 2026-12-09 | Selenium 15.2 Published | 15.2 Grid Setup — All Ways written in the 5.1 depth standard (basics to advanced, readability first), program explained (not run here), four-agent review applied. | `site/topics/selenium-grid-setup.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.42** | 2026-12-09 | Selenium 14.2 Published | 14.2 Gradle Deep Dive written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-gradle-deep-dive.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.43** | 2026-12-09 | Selenium 15.3 Published | 15.3 Docker for the Test Suite written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-docker-test-suite.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.44** | 2026-12-09 | Selenium 14.5 Published | 14.5 Execution & Test Environments written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-execution-environments.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
