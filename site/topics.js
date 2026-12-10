@@ -1434,10 +1434,11 @@ const TOPICS = [
     section: "S16. CI/CD for UI Automation",
     order: 1,
     title: "16.1 CI/CD Concepts for Testers: Stages, Triggers, Artifacts, Gates & Where UI Tests Sit",
-    file: "",
+    file: "selenium-cicd-concepts.html",
     summary: "Pipelines explained for automation engineers: push/PR/schedule/manual triggers, post-deploy smoke vs nightly regression.",
     keywords: "ci/cd, pipeline stages, triggers, artifacts, quality gate, smoke tests in ci, nightly regression",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
