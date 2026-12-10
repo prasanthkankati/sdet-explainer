@@ -1335,10 +1335,11 @@ const TOPICS = [
     section: "S14. Build & Run",
     order: 2,
     title: "14.2 Gradle Deep Dive: Tasks, useTestNG Suites, System Properties, Parallel Forks, Filtering, Reports, Build Cache",
-    file: "",
+    file: "selenium-gradle-deep-dive.html",
     summary: "The Gradle equivalents, task graph, test filtering and parallel forks, HTML reports.",
     keywords: "gradle test task, useTestNG, systemProperty, maxParallelForks, test filtering, gradle reports, build cache",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
