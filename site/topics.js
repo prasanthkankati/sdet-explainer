@@ -1497,10 +1497,11 @@ const TOPICS = [
     section: "S17. Automation Strategy & Hybrid",
     order: 1,
     title: "17.1 What to Automate: Pyramid/Trophy, ROI, Candidate Selection, Smoke vs Sanity vs Regression, Tagging",
-    file: "",
+    file: "selenium-what-to-automate.html",
     summary: "Choosing tests worth automating in UI, suite design and tagging that CI can run selectively.",
     keywords: "test pyramid, testing trophy, automation roi, smoke suite, sanity suite, regression suite, test tagging",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
