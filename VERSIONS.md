@@ -122,6 +122,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.43** | 2026-12-09 | Selenium 15.3 Published | 15.3 Docker for the Test Suite written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-docker-test-suite.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.44** | 2026-12-09 | Selenium 14.5 Published | 14.5 Execution & Test Environments written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-execution-environments.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.45** | 2026-12-09 | Selenium 15.4 Published | 15.4 Parallel at Scale written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-parallel-at-scale.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.46** | 2026-12-09 | Selenium 15.5 Published | 15.5 Cloud Grids written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-cloud-grids.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

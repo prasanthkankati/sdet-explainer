@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 15.5: Cloud Grids: BrowserStack, Sauce Labs, LambdaTest — Capabilities Pattern, Tunnels, Local Testing, Limits</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>15.5 Cloud Grids: BrowserStack, Sauce Labs, LambdaTest — Capabilities Pattern, Tunnels, Local Testing, Limits</h1>
+
+  <section><h2>1. Cloud grids in one minute</h2>
+    <p class="def">A <b>cloud grid</b> is a Selenium Grid that a company runs for you on the internet. You rent its browsers. Your test runs on your machine, but the browser runs on the company's machine.</p>
+    <p>Three companies are common in testing jobs: <b>BrowserStack</b>, <b>Sauce Labs</b> and <b>LambdaTest</b>. This chapter calls each of them a <b>vendor</b>. A vendor is a company that sells a service.</p>
+    <p>The test code is the same code you already use with a Selenium Grid. Only three things are new.</p>
+    <ul>
+      <li>The <b>hub URL</b>. This is the web address where your test sends its commands. Each vendor has its own.</li>
+      <li>One <b>vendor block</b> inside the capabilities. Capabilities are the settings that describe the browser you want. The vendor block holds the vendor's own settings, such as your user name, the operating system and the test name. It has a fixed name: <code>bstack:options</code>, <code>sauce:options</code> or <code>LT:Options</code>.</li>
+      <li>A <b>tunnel</b>, but only when the app under test is not on the public internet. A tunnel is a small program you run inside your company network. It lets the vendor's browser open your internal pages.</li>
+    </ul>
+    <p>Cloud grids also have limits that a local grid does not have.</p>
+    <ul>
+      <li>You pay for a fixed number of browsers that may run at the same time.</li>
+      <li>A session that waits too long without a command is closed.</li>
+      <li>Every command travels over the internet, so every command is slower.</li>
+    </ul>
+    <p>The sections below start from what a remote session is. Then they build up to the vendor blocks, tunnels, limits and a full framework setup.</p>
+  </section>
+
+  <section><h2>2. The basics: what a remote session is</h2>
+    <p>With <code>new ChromeDriver()</code>, everything runs on your machine. Your Java code, chromedriver and Chrome sit side by side. Your code sends each command as a small HTTP message to chromedriver (Chapter 1.2).</p>
+    <p><b>HTTP</b> is the way programs ask each other for things over a network. A browser uses HTTP to get a web page. Selenium uses the same method to send commands.</p>
+    <p>A <b>remote session</b> moves the browser to another machine. Your Java code stays where it is. The messages are the same. Only the address they go to changes.</p>
+    <ul>
+      <li>The class you use is <code>RemoteWebDriver</code>. <code>ChromeDriver</code> is built on top of it as a subclass. <code>RemoteWebDriver</code> knows how to send W3C WebDriver messages to any address (Chapter 3.5).</li>
+      <li>You give it two things: the address of the other machine and the capabilities.</li>
+      <li>The address points at a <b>Selenium Grid</b>. A Grid is a server program that receives new-session requests and starts browsers on its machines (Chapter 15.1).</li>
+    </ul>
+    <p>Here is the smallest remote session.</p>
+<pre><code>ChromeOptions options = new ChromeOptions();
+WebDriver driver = new RemoteWebDriver(URI.create("http://localhost:4444").toURL(), options);
+driver.get("https://example.com");
+driver.quit();</code></pre>
+    <p>Step by step, this happens.</p>
+    <ol>
+      <li><code>new RemoteWebDriver(...)</code> sends <code>POST http://localhost:4444/session</code>. The body of the message holds the capabilities as JSON. <b>JSON</b> is a plain text format for data, made of names and values in curly braces.</li>
+      <li>The Grid reads the capabilities and looks for a machine that has a matching browser. In Grid words, such a machine is a <b>node</b>, and one browser place on it is a <b>slot</b>.</li>
+      <li>The node starts Chrome and answers with a <b>session id</b>. This is a long random string that names your browser session.</li>
+      <li>Every later command, such as <code>get</code> or <code>findElement</code>, goes to the Grid with that session id in its address. The Grid passes it on to the node.</li>
+      <li><code>quit()</code> sends <code>DELETE /session/{sessionId}</code>. The node closes Chrome and the slot is free again.</li>
+    </ol>
+    <p><b>Why <code>URI.create(...).toURL()</code>?</b> <code>RemoteWebDriver</code> wants a <code>java.net.URL</code> object. <code>URI.create</code> checks the text and builds a <code>URI</code>. <code>toURL()</code> turns it into a <code>URL</code>. The older <code>new URL("...")</code> does the same, but newer Java versions mark that constructor as deprecated, which means "still works, but do not use it in new code".</p>
+    <p>A cloud grid is this same picture. The address is the vendor's hub URL on the internet instead of <code>localhost</code>.</p>
+  </section>
+
+  <section><h2>3. What a cloud grid adds, and why teams pay for it</h2>
+    <p>A team can run its own Grid (Chapter 15.2) or run one in Docker (Chapter 15.3). So why pay a vendor? Because some things are hard to build yourself.</p>
+    <ul>
+      <li><b>Many operating systems.</b> A Linux build server cannot run Safari, which needs macOS. It cannot run Edge on Windows 10 and Windows 11 at the same time either. A vendor has all of them ready.</li>
+      <li><b>Many versions.</b> You can ask for "Chrome, the latest version", or "Chrome, one version older", or an exact old version that one customer still uses.</li>
+      <li><b>Real phones and tablets.</b> Vendors keep racks of real devices. Mobile testing uses Appium, which is outside this chapter, but the session pattern is the same.</li>
+      <li><b>Evidence for every test.</b> A vendor records a video of each session. It also keeps a list of every command, a screenshot per step and the browser console log. You open them in the vendor's web page, called the <b>dashboard</b>.</li>
+      <li><b>No upkeep.</b> You do not update browsers, drivers or machines. The vendor does it.</li>
+    </ul>
+    <p>The price of this is money, speed and some control. Section 9 explains each limit.</p>
+    <p><b>What the vendor does not change.</b> Your test code, your locators, your waits and your assertions stay the same. A test that is flaky on your machine stays flaky in the cloud. Often it gets worse, because every command is slower.</p>
+  </section>
+
+  <section><h2>4. Words you will meet</h2>
+    <p>Each vendor uses slightly different names for the same idea. This chapter uses the words below.</p>
+    <ul>
+      <li>A <b>hub URL</b> is the address you pass to <code>RemoteWebDriver</code>. For example, BrowserStack's is <code>https://hub-cloud.browserstack.com/wd/hub</code>. The ending <code>/wd/hub</code> is an old path that Grid version 3 used. Vendors still accept it.</li>
+      <li>A <b>user name</b> and an <b>access key</b> prove who you are. The access key is a long secret string from your vendor account page. It works like a password, so it must never appear in code or logs.</li>
+      <li>A <b>session</b> is one browser from start to <code>quit()</code>. On a cloud grid, one session is one row on the dashboard, with its own video.</li>
+      <li>A <b>build</b> is a group of sessions. You give all tests of one CI run the same build name, and the dashboard shows them together. <b>CI</b> means continuous integration: a server that runs your tests on every code change (Chapter 16.1).</li>
+      <li>A <b>project</b> is a group of builds, usually one per product.</li>
+      <li><b>Parallel sessions</b> are sessions that run at the same time. Your plan allows a fixed number. Some vendors call them "parallels" or "concurrency".</li>
+      <li>The <b>queue</b> is where extra new-session requests wait when all your parallel sessions are busy.</li>
+      <li>The <b>idle timeout</b> is how long a session may go without receiving any command. After that, the vendor closes it.</li>
+      <li>A <b>tunnel</b> is a program you run inside your network. It carries the cloud browser's traffic for your internal sites. Section 8 explains it step by step.</li>
+      <li>The <b>region</b> is the part of the world where the vendor's machines are, for example US West or EU Central. Some vendors give each region its own hub URL.</li>
+    </ul>
+  </section>
+
+  <section><h2>5. Capabilities: the standard keys and the vendor block</h2>
+    <p><b>What a capability is.</b> A capability is one setting in the new-session request. It has a name, called the key, and a value. All capabilities together form one JSON object. Chapter 3.4 covers the W3C rules in full. This section covers only what cloud grids need.</p>
+    <p><b>The standard keys.</b> The W3C WebDriver standard defines a short list of keys that every driver and grid understands. Three of them choose the browser.</p>
+    <ul>
+      <li><code>browserName</code> is the browser, for example <code>chrome</code>, <code>firefox</code>, <code>MicrosoftEdge</code> or <code>safari</code>. <code>new ChromeOptions()</code> sets it to <code>chrome</code> for you.</li>
+      <li><code>browserVersion</code> is the version. Vendors accept a number such as <code>"157"</code>, and also the words <code>"latest"</code> and <code>"latest-1"</code>, which mean "the newest" and "one before the newest".</li>
+      <li><code>platformName</code> is the operating system, for example <code>"Windows 11"</code> or <code>"macOS 14"</code>. The exact spelling each vendor accepts is in its own documentation.</li>
+    </ul>
+    <p><b>The extension keys.</b> Everything that is not in the standard list is an <b>extension capability</b>. The standard has one rule for them: the key must contain a colon. The part before the colon names the owner.</p>
+    <ul>
+      <li><code>goog:chromeOptions</code> belongs to Google. It holds Chrome arguments. <code>ChromeOptions.addArguments(...)</code> writes into it.</li>
+      <li><code>moz:firefoxOptions</code> belongs to Mozilla, for Firefox.</li>
+      <li><code>se:name</code> and other <code>se:</code> keys belong to Selenium Grid.</li>
+      <li><code>bstack:options</code>, <code>sauce:options</code> and <code>LT:Options</code> belong to the three vendors.</li>
+    </ul>
+    <p><b>Why the colon rule exists.</b> A driver that sees a key it does not know must decide what to do. With the colon rule, the decision is simple.</p>
+    <ul>
+      <li>A key with a colon that the driver does not own is ignored. So chromedriver ignores <code>sauce:options</code>, and nothing breaks.</li>
+      <li>A key without a colon that is not in the standard is an error. The standard says the driver must refuse it with the error <code>invalid argument</code>.</li>
+    </ul>
+    <p><b>The vendor block.</b> So each vendor asks you to put all its own settings inside one extension capability. The value of that capability is a map. A <b>map</b> is a set of key and value pairs. In JSON it is another object in curly braces.</p>
+    <p>In Java you build the map and add it with <code>setCapability</code>.</p>
+<pre><code>ChromeOptions options = new ChromeOptions();      // browserName = chrome
+options.setPlatformName("Windows 11");            // standard key
+options.setBrowserVersion("latest");              // standard key
+
+Map&lt;String, Object&gt; sauce = new HashMap&lt;&gt;();     // the vendor block
+sauce.put("username", System.getenv("SAUCE_USERNAME"));
+sauce.put("accessKey", System.getenv("SAUCE_ACCESS_KEY"));
+sauce.put("build", "shop-build-412");
+sauce.put("name", "Login works");
+options.setCapability("sauce:options", sauce);</code></pre>
+    <p>Selenium turns this into the JSON below. Selenium then wraps it inside a <code>capabilities</code> object in the body of <code>POST /session</code>.</p>
+<pre><code>{
+  "browserName": "chrome",
+  "browserVersion": "latest",
+  "platformName": "Windows 11",
+  "sauce:options": {
+    "username": "...",
+    "accessKey": "...",
+    "build": "shop-build-412",
+    "name": "Login works"
+  }
+}</code></pre>
+    <p><b>The old style, and why it fails.</b> Before Selenium 4, people wrote vendor settings as flat keys, such as <code>caps.setCapability("name", "Login works")</code> or <code>caps.setCapability("browserstack.local", "true")</code>. These keys have no colon. Under the W3C rules, they are invalid. Vendors read old keys only in their old mode. Once a vendor block is present, they read only the block. So a mixed request quietly loses settings. The test runs, but without a name, without a tunnel or on the wrong system.</p>
+    <p><b>Where to get the exact keys.</b> Each vendor has a web page called a <b>capability generator</b>. You pick the browser and system with menus, and it shows the Java code with the correct keys. Copy keys from there, never from an old blog post.</p>
+  </section>
+
+  <section><h2>6. The three vendors side by side</h2>
+    <p>The ideas are the same. The key names differ. This table lists what you set most often.</p>
+    <table>
+      <tr><th>Setting</th><th>BrowserStack</th><th>Sauce Labs</th><th>LambdaTest</th></tr>
+      <tr><td>Hub URL</td><td><code>https://hub-cloud.browserstack.com/wd/hub</code></td><td><code>https://ondemand.us-west-1.saucelabs.com/wd/hub</code> (one URL per region)</td><td><code>https://hub.lambdatest.com/wd/hub</code></td></tr>
+      <tr><td>Vendor block</td><td><code>bstack:options</code></td><td><code>sauce:options</code></td><td><code>LT:Options</code></td></tr>
+      <tr><td>User and key</td><td><code>userName</code>, <code>accessKey</code></td><td><code>username</code>, <code>accessKey</code></td><td><code>username</code>, <code>accessKey</code></td></tr>
+      <tr><td>Operating system</td><td><code>os</code> and <code>osVersion</code> inside the block</td><td>Standard <code>platformName</code></td><td>Standard <code>platformName</code></td></tr>
+      <tr><td>Test name</td><td><code>sessionName</code></td><td><code>name</code></td><td><code>name</code></td></tr>
+      <tr><td>Build name</td><td><code>buildName</code></td><td><code>build</code></td><td><code>build</code></td></tr>
+      <tr><td>Project name</td><td><code>projectName</code></td><td>Not a key; use <code>tags</code> or the build name</td><td><code>project</code></td></tr>
+      <tr><td>Use a tunnel</td><td><code>local: true</code> and <code>localIdentifier</code></td><td><code>tunnelName</code></td><td><code>tunnel: true</code> and <code>tunnelName</code></td></tr>
+      <tr><td>Tunnel program</td><td>BrowserStack Local (<code>BrowserStackLocal</code>)</td><td>Sauce Connect (<code>sc</code>)</td><td>LambdaTest Tunnel (<code>LT</code>)</td></tr>
+      <tr><td>Mark pass or fail</td><td><code>browserstack_executor: {"action": "setSessionStatus", ...}</code></td><td><code>sauce:job-result=passed</code></td><td><code>lambda-status=passed</code></td></tr>
+    </table>
+    <p><b>Hub URL.</b> This is the only line of connection code that changes. Sauce Labs has a separate URL per region, for example <code>us-west-1</code> or <code>eu-central-1</code>. Your account belongs to one region. A wrong region gives an authentication error, even with the right key.</p>
+    <p><b>Vendor block.</b> The name is case-sensitive. <code>LT:Options</code> has a capital L, T and O. <code>lt:options</code> is a different key, and the vendor ignores it.</p>
+    <p><b>User and key.</b> BrowserStack spells it <code>userName</code> with a capital N. The other two use <code>username</code>. A wrong spelling is ignored, and the session fails with an authentication error.</p>
+    <p><b>Operating system.</b> BrowserStack's usual style keeps the system in its own block as <code>os</code> and <code>osVersion</code>. Sauce Labs and LambdaTest use the standard <code>platformName</code>. Each vendor's generator shows which form it expects.</p>
+    <p><b>Test, build and project names.</b> These do not change how the test runs. They only label the session on the dashboard. Without them, you see hundreds of rows called "Untitled", and nobody can find the failed one.</p>
+    <p><b>Use a tunnel.</b> These keys tell the vendor to send the browser's traffic through your tunnel. The tunnel program must already be running with the same name. Section 8 explains this.</p>
+    <p><b>Mark pass or fail.</b> The vendor cannot know whether your assertion passed. It only sees browser commands. So by default every session that ends with <code>quit()</code> looks fine on the dashboard. You send a special string through <code>executeScript</code> to set the result. Section 14 explains it.</p>
+  </section>
+
+  <section><h2>7. Credentials and secrets</h2>
+    <p>The access key gives full use of your paid account. Anyone who has it can run sessions on your bill and can see your videos and logs. So the key is a <b>secret</b>, the same as a password.</p>
+    <p><b>Where the key must come from.</b> Read it at run time from an <b>environment variable</b>. An environment variable is a named value that the operating system gives to every program it starts.</p>
+<pre><code>String user = System.getenv("BROWSERSTACK_USERNAME");
+String key  = System.getenv("BROWSERSTACK_ACCESS_KEY");
+if (user == null || key == null) {
+    throw new IllegalStateException("Set BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY");
+}</code></pre>
+    <p><code>System.getenv</code> returns <code>null</code> when the variable is not set. The check stops the run with a clear message, instead of a confusing authentication error from the vendor.</p>
+    <p>You set the variable before you start the tests.</p>
+<pre><code class="bash">export BROWSERSTACK_USERNAME=jane_x1
+export BROWSERSTACK_ACCESS_KEY=paste-the-key-here
+mvn test</code></pre>
+    <p>This is shell code for Linux or macOS. <code>export NAME=value</code> creates an environment variable for this terminal and for every program started from it. On Windows PowerShell the same line is <code>$env:BROWSERSTACK_USERNAME="jane_x1"</code>.</p>
+    <p><b>In CI.</b> Every CI tool has a secrets store. You save the key there once. The CI tool puts it into an environment variable for the job and hides it in the job log. Chapter 16.2 shows this for GitHub Actions.</p>
+    <p><b>Keys inside the URL.</b> Vendor examples often put the user and key into the hub URL.</p>
+<pre><code>https://USER:KEY@hub-cloud.browserstack.com/wd/hub</code></pre>
+    <p>The part before <code>@</code> is called the <b>user info</b> of the URL. Selenium's HTTP client reads it and sends it as a login header with every message. It works. The risk is that URLs are printed in many places: exception messages, logs, report files. A key inside the URL leaks the first time a session fails to start. Prefer the vendor block, and mask the key when you log capabilities. The program in Section 10 masks it.</p>
+    <p><b>If a key leaks.</b> Open the vendor account page and create a new key. The old key stops working at once. Then update the CI secret.</p>
+  </section>
+
+  <section><h2>8. Tunnels: testing apps that are not public</h2>
+    <p><b>The problem.</b> The cloud browser runs on the vendor's machine, on the public internet. It can open any public site. It cannot open these.</p>
+    <ul>
+      <li><code>http://localhost:8080</code>. For the cloud browser, <code>localhost</code> means the vendor's own machine, not yours.</li>
+      <li>An internal address such as <code>http://qa.shop.internal</code> or <code>http://10.20.0.15</code>. Those names and numbers exist only inside your company network.</li>
+      <li>A staging site that your company firewall allows only from office addresses. A <b>firewall</b> is a network guard that blocks traffic that is not on its allow list.</li>
+    </ul>
+    <p>Without help, the cloud browser shows a browser error page, such as "This site can't be reached". Your test then fails on its first <code>findElement</code>.</p>
+    <p><b>What a tunnel is.</b> A tunnel is a small program from the vendor. You start it on a machine inside your network, usually the CI machine that runs the tests. It works in five steps.</p>
+    <ol>
+      <li>The tunnel program starts and logs in to the vendor with your user name and access key.</li>
+      <li>It opens a connection <b>from</b> your network <b>to</b> the vendor. Firewalls usually allow outgoing connections, so no one has to open a port into your network.</li>
+      <li>The connection is encrypted. Encrypted means scrambled so that only the two ends can read it.</li>
+      <li>Your test asks for a session with the tunnel capability, for example <code>local: true</code> on BrowserStack.</li>
+      <li>When the cloud browser opens a page, the vendor sends the request back through the tunnel. The tunnel program fetches the page from inside your network and sends the answer back. To the browser, your internal site looks reachable.</li>
+    </ol>
+    <p><b>Order matters.</b> The tunnel must be up before the first session starts, and it must stay up until the last session ends. Each tunnel program prints a ready message when it is connected. CI scripts wait for that message, or wait a fixed time, before they run the tests.</p>
+    <p><b>The commands.</b> Each vendor's program is downloaded from its website. These are the usual commands. Each line is one shell command, and <code>$NAME</code> means "the value of the environment variable NAME".</p>
+<pre><code class="bash"># BrowserStack Local
+./BrowserStackLocal --key $BROWSERSTACK_ACCESS_KEY --local-identifier build-412
+
+# Sauce Connect 5
+sc run --username $SAUCE_USERNAME --access-key $SAUCE_ACCESS_KEY --region us-west --tunnel-name build-412
+
+# LambdaTest Tunnel
+./LT --user $LT_USERNAME --key $LT_ACCESS_KEY --tunnelName build-412</code></pre>
+    <p>Lines that start with <code>#</code> are comments in shell code. <code>./</code> means "run the program in this folder". The last value on each line is the <b>tunnel name</b>.</p>
+    <p><b>Why a tunnel name matters.</b> Imagine two CI jobs running at the same time. Each one starts its own tunnel. Without names, the vendor cannot tell which tunnel belongs to which job. Sessions of one job can end up on the other job's tunnel, and when that job finishes and stops its tunnel, they lose the app. With names, each session asks for its own tunnel by name. Use the CI build number in the name, for example <code>build-412</code>. In the capabilities, the same name goes into <code>localIdentifier</code>, or into <code>tunnelName</code>.</p>
+    <p><b>Tunnels add delay.</b> Every page, image and script file of your app now travels through the tunnel and over the internet twice. Pages load slower than on a public site. Keep page-load timeouts generous (Chapter 3.7), and use explicit waits.</p>
+    <p><b>When you do not need a tunnel.</b> If the staging site is public, or open to the vendor's address ranges, skip the tunnel. It is one less moving part. Some companies ask the vendor for its list of IP addresses and allow only those in the firewall. An <b>IP address</b> is the number that names a machine on a network.</p>
+    <p><b>localhost through a tunnel.</b> Vendors handle <code>localhost</code> in different ways, and some browsers, Safari on iOS for example, need a special setting or a real host name for it. The safest choice is to open your app by a host name that the tunnel machine can resolve, such as <code>http://qa.shop.internal</code>, not <code>localhost</code>.</p>
+  </section>
+
+  <section><h2>9. Limits and cost</h2>
+    <p><b>Parallel sessions.</b> Most plans are priced by how many sessions may run at the same time. Say your plan allows 5. Your test runner starts 10 threads (Chapter 15.4). Then 5 sessions start, and 5 requests wait in the vendor's queue.</p>
+    <ul>
+      <li>The waiting requests start when running sessions call <code>quit()</code>.</li>
+      <li>The queue has a size limit and a time limit. When a limit is reached, the new-session request fails with <code>SessionNotCreatedException</code>. The message comes from the vendor and mentions the parallel limit or the queue.</li>
+      <li>So set your runner's thread count to your parallel limit, not higher. More threads do not make the run faster. They only add waiting and the risk of time-outs.</li>
+    </ul>
+    <p><b>The parallel limit is shared.</b> It counts every session in the account. If two teams share one account, one team's nightly run can block the other team's pull request checks. Agree on a split, or buy separate accounts.</p>
+    <p><b>Idle timeout.</b> A session that receives no command for a while is closed. The default is about 90 seconds on BrowserStack and Sauce Labs. Each vendor has a key to change it, within a maximum. Your next command then fails with <code>NoSuchSessionException</code>. This happens when your code does something long between two browser commands, for example a large database query, or when a debugger stops at a breakpoint.</p>
+    <p><b>Maximum session length.</b> A session also has a total time limit, for example 30 minutes by default on Sauce Labs. Keep tests short. One session per test is the normal pattern.</p>
+    <p><b>Every command is slower.</b> Each command is one trip over the internet and back. On your machine, a <code>findElement</code> takes a few milliseconds. To a cloud grid in another region, it can take 100 to 300 milliseconds. A test with 400 commands can then spend a minute just on travel.</p>
+    <ul>
+      <li>Pick the region closest to the machine that runs the tests.</li>
+      <li>Avoid needless commands. For example, read a list of texts once instead of calling <code>getText()</code> in a loop many times.</li>
+      <li>Never use <code>Thread.sleep</code> to "be safe". The session sits idle and still costs a slot.</li>
+    </ul>
+    <p><b>Session start time.</b> Starting a cloud browser takes longer than starting a local one: often 10 to 30 seconds, more for real devices. Selenium's default read timeout for one HTTP reply is 3 minutes, which is usually enough. Section 13 shows how to change it.</p>
+    <p><b>Money.</b> Cloud plans cost more as you add parallel sessions and devices. Teams usually keep the cloud for what they cannot run themselves.</p>
+    <ul>
+      <li>Run the main Chrome suite on your own Docker Grid (Chapter 15.3).</li>
+      <li>Run Safari, old browser versions and real phones on the cloud grid, often on a smaller nightly suite.</li>
+    </ul>
+    <p><b>Data.</b> Videos, screenshots and logs of your app are stored at the vendor. If your app shows real customer data in a test environment, check with your security team first. Vendors offer settings to turn off video or to mask typed text. Some companies also need an EU region for legal reasons.</p>
+  </section>
+
+  <section><h2>10. A complete program</h2>
+    <p>No cloud account is available where this chapter was written. So the program does two jobs.</p>
+    <ul>
+      <li>It builds the capabilities for BrowserStack, Sauce Labs and LambdaTest, and prints the exact JSON that Selenium would send. It does not connect to any vendor.</li>
+      <li>It runs the same <code>RemoteWebDriver</code> code against a local Selenium Grid on the same machine. This part really runs, so it proves the pattern.</li>
+    </ul>
+    <p>The vendor sessions, the status calls and the tunnels in this program were <b>not run</b> here. They need a paid account. With real credentials in the environment variables, you would change only the provider in Block 3 and start the tunnel first.</p>
+    <p>The program also starts a tiny web server on <code>localhost</code>. It plays the role of an internal app. The local Grid's browser can open it, because it runs on the same machine. A cloud browser could not, without a tunnel.</p>
+<pre data-file="CloudGridDemo.java" data-run="cloud-grids"><code>import com.sun.net.httpserver.HttpServer;
+import org.openqa.selenium.By;
+import org.openqa.selenium.Capabilities;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.SessionNotCreatedException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.json.Json;
+import org.openqa.selenium.remote.RemoteWebDriver;
+
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.TreeMap;
+
+/*
+ * One test, four places to run it: a local Selenium Grid, BrowserStack, Sauce Labs or LambdaTest.
+ * The test code is the same for all four. Only two things change per vendor:
+ *   1. the hub URL, which is where RemoteWebDriver sends its HTTP messages, and
+ *   2. one vendor block inside the capabilities: bstack:options, sauce:options or LT:Options.
+ *
+ * Usage: java CloudGridDemo &lt;local-grid-url&gt;
+ *   Example: java CloudGridDemo http://localhost:4444
+ * Credentials are read from environment variables. They are never written in the code.
+ */
+public class CloudGridDemo {
+
+    enum Provider { LOCAL, BROWSERSTACK, SAUCE, LAMBDATEST }
+
+    public static void main(String[] args) throws Exception {
+        String localGrid = args.length &gt; 0 ? args[0] : "http://localhost:4444";
+
+        // Block 1: build the capabilities for each cloud vendor and print the JSON that Selenium would send.
+        //          No network call happens here. toJson() only turns the Java object into a Map.
+        for (Provider p : new Provider[] {Provider.BROWSERSTACK, Provider.SAUCE, Provider.LAMBDATEST}) {
+            ChromeOptions caps = options(p, "Login works");
+            System.out.println("== " + p + " -&gt; " + hubUrl(p, localGrid));
+            System.out.println(new Json().toJson(masked(caps.toJson())));
+        }
+
+        // Block 2: a tiny "internal app" on this machine. A cloud browser cannot reach it without a tunnel.
+        //          The local Grid can, because its browser runs on this same machine.
+        HttpServer app = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        app.createContext("/", exchange -&gt; {
+            byte[] body = ("&lt;html&gt;&lt;head&gt;&lt;title&gt;Internal app&lt;/title&gt;&lt;/head&gt;"
+                    + "&lt;body&gt;&lt;h1 id='msg'&gt;Hello from localhost&lt;/h1&gt;&lt;/body&gt;&lt;/html&gt;").getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        app.start();
+        String appUrl = "http://localhost:" + app.getAddress().getPort() + "/";
+
+        // Block 3: the same RemoteWebDriver code, pointed at the local Grid. This part really runs.
+        RemoteWebDriver driver = new RemoteWebDriver(hubUrl(Provider.LOCAL, localGrid), options(Provider.LOCAL, "Login works"));
+        boolean passed = false;
+        try {
+            Capabilities actual = driver.getCapabilities();
+            System.out.println("== LOCAL run");
+            System.out.println("session id length : " + driver.getSessionId().toString().length());
+            System.out.println("browser           : " + actual.getBrowserName() + " " + actual.getBrowserVersion().split("\\.")[0]);
+            System.out.println("platform          : " + actual.getPlatformName());
+            driver.get(appUrl);
+            System.out.println("page title        : " + driver.getTitle());
+            System.out.println("h1 text           : " + driver.findElement(By.id("msg")).getText());
+            passed = driver.getTitle().equals("Internal app");
+        } finally {
+            // Block 4: tell the vendor dashboard whether the test passed, then end the session.
+            markStatus(driver, Provider.LOCAL, passed, passed ? "title matched" : "title did not match");
+            driver.quit();
+            app.stop(0);
+        }
+
+        // Block 5: cloud-style capabilities sent to a grid that cannot satisfy them.
+        ChromeOptions windows = options(Provider.LOCAL, "Wrong platform");
+        windows.setPlatformName("Windows 11");
+        try {
+            new RemoteWebDriver(hubUrl(Provider.LOCAL, localGrid), windows).quit();
+        } catch (SessionNotCreatedException e) {
+            System.out.println("== Windows 11 on a Linux grid -&gt; " + e.getClass().getSimpleName());
+            System.out.println("   " + e.getMessage().split("\n")[0]);
+        }
+
+        // Block 6: a hub URL where nothing is listening: a typo, a wrong port or a blocked network.
+        try {
+            new RemoteWebDriver(URI.create("http://localhost:1/wd/hub").toURL(), options(Provider.LOCAL, "Wrong URL")).quit();
+        } catch (SessionNotCreatedException e) {
+            System.out.println("== nothing listening at the hub URL -&gt; " + e.getClass().getSimpleName());
+            System.out.println("   " + e.getMessage().split("\n")[0]);
+        }
+    }
+
+    /* The hub URL per vendor. RemoteWebDriver sends "POST &lt;hub&gt;/session" to this address. */
+    static URL hubUrl(Provider p, String localGrid) throws Exception {
+        String url = switch (p) {
+            case LOCAL -&gt; localGrid;
+            case BROWSERSTACK -&gt; "https://hub-cloud.browserstack.com/wd/hub";
+            case SAUCE -&gt; "https://ondemand.us-west-1.saucelabs.com/wd/hub";
+            case LAMBDATEST -&gt; "https://hub.lambdatest.com/wd/hub";
+        };
+        return URI.create(url).toURL();
+    }
+
+    /* The capabilities pattern: standard W3C keys at the top, all vendor keys inside one prefixed block. */
+    static ChromeOptions options(Provider p, String testName) {
+        ChromeOptions o = new ChromeOptions();               // sets browserName = "chrome"
+        String build = env("BUILD_NAME", "local-build-1");   // groups all tests of one CI run on the dashboard
+        String tunnel = env("TUNNEL_NAME", "build-1-tunnel");
+        switch (p) {
+            case LOCAL -&gt; o.addArguments("--headless=new");  // the local node has no screen
+            case BROWSERSTACK -&gt; {
+                o.setBrowserVersion("latest");
+                Map&lt;String, Object&gt; bstack = new TreeMap&lt;&gt;();
+                bstack.put("userName", env("BROWSERSTACK_USERNAME", "YOUR_USER"));
+                bstack.put("accessKey", env("BROWSERSTACK_ACCESS_KEY", "YOUR_KEY"));
+                bstack.put("os", "Windows");
+                bstack.put("osVersion", "11");
+                bstack.put("projectName", "Shop");
+                bstack.put("buildName", build);
+                bstack.put("sessionName", testName);
+                bstack.put("local", true);                   // send traffic through BrowserStack Local
+                bstack.put("localIdentifier", tunnel);       // ...through this named tunnel
+                o.setCapability("bstack:options", bstack);
+            }
+            case SAUCE -&gt; {
+                o.setPlatformName("Windows 11");
+                o.setBrowserVersion("latest");
+                Map&lt;String, Object&gt; sauce = new TreeMap&lt;&gt;();
+                sauce.put("username", env("SAUCE_USERNAME", "YOUR_USER"));
+                sauce.put("accessKey", env("SAUCE_ACCESS_KEY", "YOUR_KEY"));
+                sauce.put("build", build);
+                sauce.put("name", testName);
+                sauce.put("tunnelName", tunnel);             // send traffic through this Sauce Connect tunnel
+                o.setCapability("sauce:options", sauce);
+            }
+            case LAMBDATEST -&gt; {
+                o.setPlatformName("Windows 11");
+                o.setBrowserVersion("latest");
+                Map&lt;String, Object&gt; lt = new TreeMap&lt;&gt;();
+                lt.put("username", env("LT_USERNAME", "YOUR_USER"));
+                lt.put("accessKey", env("LT_ACCESS_KEY", "YOUR_KEY"));
+                lt.put("build", build);
+                lt.put("project", "Shop");
+                lt.put("name", testName);
+                lt.put("tunnel", true);                      // send traffic through the LambdaTest tunnel
+                lt.put("tunnelName", tunnel);                // ...through this named tunnel
+                lt.put("w3c", true);
+                o.setCapability("LT:Options", lt);
+            }
+        }
+        return o;
+    }
+
+    /* Each vendor has its own way to mark a session passed or failed. A local Grid has none. */
+    static void markStatus(WebDriver driver, Provider p, boolean passed, String reason) {
+        String status = passed ? "passed" : "failed";
+        String script = switch (p) {
+            case BROWSERSTACK -&gt; "browserstack_executor: {\"action\": \"setSessionStatus\", \"arguments\": "
+                    + "{\"status\": \"" + status + "\", \"reason\": \"" + reason + "\"}}";
+            case SAUCE -&gt; "sauce:job-result=" + status;
+            case LAMBDATEST -&gt; "lambda-status=" + status;
+            case LOCAL -&gt; null;
+        };
+        if (script == null) {
+            System.out.println("status            : local Grid has no status API, skipped (" + status + ")");
+        } else {
+            ((JavascriptExecutor) driver).executeScript(script);
+        }
+    }
+
+    /* Read a setting from an environment variable, or use a placeholder. */
+    static String env(String name, String fallback) {
+        String value = System.getenv(name);
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    /* A sorted copy of the capabilities with every accessKey replaced, so logs never show a secret. */
+    @SuppressWarnings("unchecked")
+    static Map&lt;String, Object&gt; masked(Map&lt;String, Object&gt; caps) {
+        Map&lt;String, Object&gt; copy = new TreeMap&lt;&gt;(caps);
+        copy.replaceAll((key, value) -&gt; {
+            if (value instanceof Map&lt;?, ?&gt; inner) {
+                Map&lt;String, Object&gt; innerCopy = new TreeMap&lt;&gt;((Map&lt;String, Object&gt;) inner);
+                innerCopy.computeIfPresent("accessKey", (k, v) -&gt; "****");
+                return innerCopy;
+            }
+            return value;
+        });
+        return copy;
+    }
+}</code></pre>
+    <p><b>How to run it.</b> You need two terminals.</p>
+    <ol>
+      <li>In the first terminal, start a local Grid in standalone mode (Chapter 15.2). This command uses the Selenium Server jar and port 4444.
+<pre><code class="bash">java -jar selenium-server-4.52.0.jar standalone --port 4444 --reject-unsupported-caps true</code></pre>
+      </li>
+      <li>Wait for the line <code>Started Selenium Standalone</code>.</li>
+      <li>In the second terminal, run the program from the Maven project of Chapter 2.2, with the Grid URL as the argument.
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=CloudGridDemo -Dexec.args="http://localhost:4444"</code></pre>
+      </li>
+    </ol>
+    <p><code>--reject-unsupported-caps true</code> tells the Grid to refuse at once a request that no node can serve. Without it, the Grid keeps that request in its queue until the session request timeout, which is 300 seconds by default, and Block 5 waits that long before it fails.</p>
+    <p>What it prints:</p>
+<pre data-output="cloud-grids" data-main="CloudGridDemo"><code class="bash">== BROWSERSTACK -&gt; https://hub-cloud.browserstack.com/wd/hub
+{
+  "browserName": "chrome",
+  "browserVersion": "latest",
+  "bstack:options": {
+    "accessKey": "****",
+    "buildName": "local-build-1",
+    "local": true,
+    "localIdentifier": "build-1-tunnel",
+    "os": "Windows",
+    "osVersion": "11",
+    "projectName": "Shop",
+    "sessionName": "Login works",
+    "userName": "YOUR_USER"
+  },
+  "goog:chromeOptions": {
+    "args": [
+    ],
+    "extensions": [
+    ]
+  }
+}
+== SAUCE -&gt; https://ondemand.us-west-1.saucelabs.com/wd/hub
+{
+  "browserName": "chrome",
+  "browserVersion": "latest",
+  "goog:chromeOptions": {
+    "args": [
+    ],
+    "extensions": [
+    ]
+  },
+  "platformName": "Windows 11",
+  "sauce:options": {
+    "accessKey": "****",
+    "build": "local-build-1",
+    "name": "Login works",
+    "tunnelName": "build-1-tunnel",
+    "username": "YOUR_USER"
+  }
+}
+== LAMBDATEST -&gt; https://hub.lambdatest.com/wd/hub
+{
+  "LT:Options": {
+    "accessKey": "****",
+    "build": "local-build-1",
+    "name": "Login works",
+    "project": "Shop",
+    "tunnel": true,
+    "tunnelName": "build-1-tunnel",
+    "username": "YOUR_USER",
+    "w3c": true
+  },
+  "browserName": "chrome",
+  "browserVersion": "latest",
+  "goog:chromeOptions": {
+    "args": [
+    ],
+    "extensions": [
+    ]
+  },
+  "platformName": "Windows 11"
+}
+== LOCAL run
+session id length : 32
+browser           : chrome 158
+platform          : linux
+page title        : Internal app
+h1 text           : Hello from localhost
+status            : local Grid has no status API, skipped (passed)
+== Windows 11 on a Linux grid -&gt; SessionNotCreatedException
+   Could not start a new session. Response code 500. Message: Could not start a new session. No nodes support the capabilities in the request 
+== nothing listening at the hub URL -&gt; SessionNotCreatedException
+   Could not start a new session. Possible causes are invalid address of the remote server or browser start-up failure. Connection refused (connect failed) </code></pre>
+  </section>
+
+  <section><h2>11. Code details explained</h2>
+    <h3>The Java syntax first</h3>
+    <ul>
+      <li><b>enum.</b> <code>enum Provider { LOCAL, BROWSERSTACK, SAUCE, LAMBDATEST }</code> creates a type with exactly four fixed values. A variable of type <code>Provider</code> can hold only one of them. This is safer than a <code>String</code> such as <code>"sauce"</code>, which could be misspelled.</li>
+      <li><b>switch with arrows.</b> <code>switch (p) { case SAUCE -&gt; ... }</code> runs only the branch after the matching arrow. There is no fall-through to the next case, so no <code>break</code> is needed. When the switch gives back a value, as in <code>String url = switch (p) { ... };</code>, it is a <b>switch expression</b>. The compiler then checks that every enum value has a branch. Both forms need Java 14 or newer.</li>
+      <li><b>Map and TreeMap.</b> A <code>Map&lt;String, Object&gt;</code> holds pairs of a <code>String</code> key and a value of any type. <code>TreeMap</code> is a map that keeps its keys in alphabetical order. The program uses it so the printed JSON has a stable order. <code>HashMap</code> would work the same for the vendor, but its order can change between runs.</li>
+      <li><b>Pattern matching for instanceof.</b> <code>if (value instanceof Map&lt;?, ?&gt; inner)</code> checks the type and, when it matches, gives you a variable <code>inner</code> of that type. <code>&lt;?, ?&gt;</code> means "a map of some unknown key and value types". It needs Java 16 or newer.</li>
+      <li><b>replaceAll and computeIfPresent.</b> <code>map.replaceAll((key, value) -&gt; ...)</code> replaces every value with what the lambda returns. <code>map.computeIfPresent("accessKey", (k, v) -&gt; "****")</code> changes that one value only if the key exists. A <b>lambda</b> such as <code>(k, v) -&gt; "****"</code> is a short function written in place: it takes <code>k</code> and <code>v</code> and returns the text after the arrow.</li>
+      <li><b>@SuppressWarnings("unchecked").</b> The cast <code>(Map&lt;String, Object&gt;) inner</code> cannot be fully checked by Java at run time, so the compiler warns. This annotation tells the compiler that the warning is expected here.</li>
+      <li><b>Text joined with +.</b> The HTML of the internal app is built from two strings joined with <code>+</code>, to keep the lines short.</li>
+      <li><b>try and finally.</b> The code in <code>finally</code> runs even when the code in <code>try</code> throws. So the status call, <code>quit()</code> and <code>app.stop(0)</code> always run.</li>
+      <li><b>The message line.</b> <code>e.getMessage().split("\n")[0]</code> keeps only the first line of a long exception message. The other lines hold build and system details.</li>
+    </ul>
+
+    <h3>The classes from outside Selenium</h3>
+    <ul>
+      <li><b>HttpServer</b> comes with the JDK in the package <code>com.sun.net.httpserver</code>. It is a very small web server. <code>new InetSocketAddress("localhost", 0)</code> means "listen on this machine only, on any free port". Port 0 asks the operating system to choose a free port, so the program never clashes with another program.</li>
+      <li><b>createContext("/", exchange -&gt; ...)</b> says "for every request, run this lambda". <code>exchange</code> is one request and its reply. The lambda sets the content type header, sends status <code>200</code>, which means OK, writes the HTML and closes the exchange.</li>
+      <li><b>app.getAddress().getPort()</b> returns the port the operating system chose. The program builds the app URL from it.</li>
+    </ul>
+
+    <h3>The classes from Selenium</h3>
+    <ul>
+      <li><b>ChromeOptions</b> is a <code>MutableCapabilities</code> object for Chrome. <code>MutableCapabilities</code> is Selenium's class for a set of capabilities that you can change. <code>setPlatformName</code>, <code>setBrowserVersion</code> and <code>setCapability</code> all write into it.</li>
+      <li><b>toJson()</b> is a method of <code>MutableCapabilities</code>. It returns a <code>Map&lt;String, Object&gt;</code> with exactly the keys and values that Selenium will put into the new-session request. Despite its name, it returns a map, not text.</li>
+      <li><b>Json</b> is Selenium's own JSON tool, in <code>org.openqa.selenium.json</code>. <code>new Json().toJson(map)</code> turns a map into JSON text, with line breaks and indentation. Selenium uses the same tool to write the real request body.</li>
+      <li><b>RemoteWebDriver</b> is the client for any remote end: a Grid, a cloud vendor or a driver started elsewhere. <code>getCapabilities()</code> returns what the remote end really gave you, which can differ from what you asked for. <code>getSessionId()</code> returns the session id.</li>
+      <li><b>JavascriptExecutor</b> is the interface with <code>executeScript</code> (Chapter 9.1). <code>RemoteWebDriver</code> implements it.</li>
+      <li><b>SessionNotCreatedException</b> is the exception Selenium throws when <code>POST /session</code> fails for any reason.</li>
+    </ul>
+
+    <h3>Each block</h3>
+    <p><b>Block 1 builds and prints the three vendor requests.</b> The loop calls <code>options(p, "Login works")</code> for each vendor. It prints the vendor's hub URL and then the JSON. <code>masked(...)</code> makes a copy in which every <code>accessKey</code> is <code>****</code>, so the key never reaches the console. Nothing here touches the network. This is why the block is safe to run without an account.</p>
+    <p><b>The method <code>options</code> is the capabilities pattern.</b> Read it from top to bottom.</p>
+    <ol>
+      <li>It always starts with <code>new ChromeOptions()</code>, which sets <code>browserName</code> to <code>chrome</code>.</li>
+      <li>It reads the build name and the tunnel name from environment variables, with placeholders for this demo. In CI, <code>BUILD_NAME</code> would be the CI build number.</li>
+      <li>For <code>LOCAL</code>, it only adds <code>--headless=new</code>, because the local node runs Chrome without a screen.</li>
+      <li>For each cloud vendor, it sets the standard keys first. Then it fills one <code>TreeMap</code> with the vendor's own keys and adds it under the vendor block name.</li>
+      <li>User names and access keys come from <code>env(...)</code>. If a variable is missing, a placeholder such as <code>YOUR_USER</code> is used. A real framework would stop with an error instead (Section 7).</li>
+    </ol>
+    <p><b>The method <code>hubUrl</code></b> returns the only other thing that changes per vendor. For <code>LOCAL</code> it returns the URL from the command line.</p>
+    <p><b>Block 2 starts the internal app.</b> It is a one-page web site at <code>http://localhost:&lt;port&gt;/</code> with the title <i>Internal app</i> and a heading with the id <code>msg</code>.</p>
+    <p><b>Block 3 is the part that really runs.</b> It is the line you would use for any vendor: <code>new RemoteWebDriver(hubUrl(...), options(...))</code>. It reads the returned capabilities, opens the internal app, and reads the title and the heading. <code>passed</code> becomes <code>true</code> only if the title is right.</p>
+    <p><b>Block 4 reports the result and ends the session.</b> <code>markStatus</code> builds the vendor's special string. For a cloud vendor it would send it with <code>executeScript</code>. A local Grid has no such feature, so it prints that it skipped the call. Then <code>quit()</code> frees the slot.</p>
+    <p><b>Block 5 sends a cloud-style request to the wrong grid.</b> It asks for Chrome on <code>Windows 11</code>. The local Grid has only Linux nodes, so it refuses.</p>
+    <p><b>Block 6 uses a hub URL where nothing listens.</b> Port 1 on <code>localhost</code> has no server. This is the same failure as a typo in a vendor URL, a wrong port or a company proxy that blocks the connection.</p>
+
+    <h3>Each part of the output</h3>
+    <p><b>The BROWSERSTACK block.</b> The first line shows the hub URL. The JSON below it has the standard keys <code>browserName</code> and <code>browserVersion</code> at the top. Everything that belongs to BrowserStack is inside <code>bstack:options</code>: the masked key, the names, <code>os</code> and <code>osVersion</code>, and the tunnel keys <code>local</code> and <code>localIdentifier</code>. Notice <code>"local": true</code> without quotes. It is a JSON <b>boolean</b>, a true or false value, because the Java code put the boolean <code>true</code>, not the text <code>"true"</code>.</p>
+    <p><b>The <code>goog:chromeOptions</code> part.</b> <code>ChromeOptions</code> always adds this key, with empty lists for <code>args</code> and <code>extensions</code>. The vendor passes it on to chromedriver on its machine. This is where your Chrome arguments go, also in the cloud. The odd line break inside the empty brackets is just how Selenium's JSON writer prints an empty list.</p>
+    <p><b>The SAUCE block.</b> The operating system is now the standard key <code>platformName</code>, at the top level. The Sauce block holds the names and <code>tunnelName</code>. Keys appear in alphabetical order because the program used <code>TreeMap</code>. Selenium does not care about order.</p>
+    <p><b>The LAMBDATEST block.</b> The block <code>LT:Options</code> is printed first because capital letters sort before small letters. It has the tunnel switch <code>"tunnel": true</code>, the tunnel name, and <code>"w3c": true</code>, which tells LambdaTest to read the request by the W3C rules.</p>
+    <p><b>The three blocks side by side</b> prove the main point of the chapter. The standard part is the same. One vendor block and one URL change.</p>
+    <p><b>The LOCAL run lines.</b></p>
+    <ul>
+      <li><code>session id length : 32</code> shows that the Grid created a real session. The id is random, so the program prints only its length, which keeps the output the same on every run.</li>
+      <li><code>browser : chrome 158</code> and <code>platform : linux</code> come from <code>getCapabilities()</code>. They are what the node really started. On a cloud grid this is how you confirm that you got the version and system you asked for.</li>
+      <li><code>page title : Internal app</code> and <code>h1 text : Hello from localhost</code> show that the remote browser opened a page that exists only on <code>localhost</code>. It worked because the Grid's browser is on the same machine. On a cloud grid, the same lines would need a tunnel.</li>
+      <li><code>status : local Grid has no status API, skipped (passed)</code> shows the status step. The test passed, but a local Grid has no dashboard to tell.</li>
+    </ul>
+    <p><b>The Windows 11 line.</b> The exception is <code>SessionNotCreatedException</code>. The Grid answered with HTTP status 500 and the message <code>No nodes support the capabilities in the request</code>. You get the same kind of failure when you send cloud capabilities to your own Grid by mistake, or when you ask a vendor for a combination it does not offer.</p>
+    <p><b>The "nothing listening" line.</b> The exception is again <code>SessionNotCreatedException</code>, but the message is different: <code>Possible causes are invalid address of the remote server or browser start-up failure. Connection refused</code>. "Connection refused" means no program answered at that address. The request never reached a grid. Reading the message tells you which of the two problems you have.</p>
+  </section>
+
+  <section><h2>12. Comparisons</h2>
+    <h3>12.1 Local Grid, Docker Grid and cloud grid</h3>
+    <table>
+      <tr><th>Point</th><th>Your own Grid</th><th>Docker Grid</th><th>Cloud grid</th></tr>
+      <tr><td>Who runs the machines</td><td>Your team</td><td>Your team, in containers</td><td>The vendor</td></tr>
+      <tr><td>Browsers and systems</td><td>What you install</td><td>Linux images: Chrome, Firefox, Edge</td><td>Windows, macOS, Linux, many versions, real phones</td></tr>
+      <tr><td>Safari</td><td>Only on your own Mac nodes</td><td>No</td><td>Yes</td></tr>
+      <tr><td>Speed per command</td><td>Fast, same network</td><td>Fast, same network</td><td>Slower, over the internet</td></tr>
+      <tr><td>Internal apps</td><td>Reachable</td><td>Reachable with the right Docker network</td><td>Need a tunnel</td></tr>
+      <tr><td>Video and logs</td><td>Only if you set them up</td><td>Optional video container</td><td>Built in, on the dashboard</td></tr>
+      <tr><td>Parallel limit</td><td>Your hardware</td><td>Your hardware</td><td>Your plan</td></tr>
+      <tr><td>Cost</td><td>Machines and your time</td><td>Machines and your time</td><td>A monthly or yearly fee</td></tr>
+      <tr><td>Code change</td><td>Hub URL</td><td>Hub URL</td><td>Hub URL, vendor block and maybe a tunnel</td></tr>
+    </table>
+    <p><b>Who runs the machines.</b> With your own or a Docker Grid, someone on your team updates browsers and fixes broken nodes. With a cloud grid, the vendor does it, and you only write tests.</p>
+    <p><b>Browsers and systems.</b> The official Selenium Docker images run Linux. That covers Chrome, Firefox and Edge, but not Windows-only or macOS-only bugs. A vendor covers those.</p>
+    <p><b>Safari.</b> Safari runs only on Apple systems. Without your own Macs, a cloud grid is the usual way to test it.</p>
+    <p><b>Speed per command.</b> A Grid in your own network answers in milliseconds. A cloud grid adds internet travel to every command, as Section 9 explains.</p>
+    <p><b>Internal apps.</b> A Grid inside your network sees your internal sites. A cloud browser needs a tunnel. The program in Section 10 shows the local case.</p>
+    <p><b>Video and logs.</b> A cloud grid records them for every session without setup. With your own Grid, you add a video recorder yourself.</p>
+    <p><b>Parallel limit.</b> On your own Grid, the limit is the number of machines and their memory. On a cloud grid, it is the number in your contract.</p>
+    <p><b>Cost.</b> Your own Grid is not free. It costs machines and the hours someone spends keeping it alive. Teams compare that with the vendor's price.</p>
+    <p><b>Code change.</b> The test code is the same in all three. Only the setup that creates the driver changes, which is why it belongs in one factory class (Section 17).</p>
+
+    <h3>12.2 Plain RemoteWebDriver vs the vendor SDK</h3>
+    <table>
+      <tr><th>Point</th><th>Plain <code>RemoteWebDriver</code></th><th>Vendor SDK</th></tr>
+      <tr><td>What you add</td><td>Nothing, only Selenium</td><td>A vendor library and a config file</td></tr>
+      <tr><td>Where capabilities live</td><td>In your Java factory</td><td>In the vendor's config file</td></tr>
+      <tr><td>Tunnel start and stop</td><td>Your CI script</td><td>The SDK does it</td></tr>
+      <tr><td>Pass or fail status</td><td>Your listener sends it</td><td>The SDK sends it</td></tr>
+      <tr><td>Switching vendors</td><td>Change the URL and the block</td><td>Replace the SDK and its config</td></tr>
+    </table>
+    <p><b>What you add.</b> An <b>SDK</b>, short for software development kit, is a library from the vendor. BrowserStack, for example, offers one for Java. The plain way needs nothing beyond Selenium.</p>
+    <p><b>Where capabilities live.</b> With an SDK, you list browsers and systems in a config file, and the SDK adds them to each session. Your factory can then create a plain <code>RemoteWebDriver</code>.</p>
+    <p><b>Tunnel, and status.</b> The SDK starts the tunnel before the tests and stops it after. It also marks each session passed or failed from the TestNG result. With the plain way, you write those parts yourself.</p>
+    <p><b>Switching vendors.</b> The plain way keeps vendor details in one method. An SDK ties the project more tightly to one vendor. Many teams start with the plain way, because they understand every part of it.</p>
+  </section>
+
+  <section><h2>13. All the ways to connect to a cloud grid</h2>
+    <p>There are five ways. All of them end in the same <code>POST /session</code> message.</p>
+    <ol>
+      <li><code>new RemoteWebDriver(url, options)</code> with a vendor block</li>
+      <li>The user and key inside the hub URL</li>
+      <li><code>RemoteWebDriver.builder()</code> with a <code>ClientConfig</code></li>
+      <li>The vendor SDK with a config file</li>
+      <li>A factory that reads the provider from configuration</li>
+    </ol>
+
+    <h3>13.1 RemoteWebDriver with a vendor block</h3>
+<pre><code>WebDriver driver = new RemoteWebDriver(
+        URI.create("https://hub.lambdatest.com/wd/hub").toURL(),
+        options);     // options holds "LT:Options" with username and accessKey</code></pre>
+    <p><b>How it works.</b> This is what the program does. The credentials travel inside the capabilities.</p>
+    <p><b>Use it when</b> you want the clearest code. It is the form in every vendor's current documentation.</p>
+    <p><b>Watch out.</b> The capabilities now contain the key. Never log them without masking.</p>
+
+    <h3>13.2 The user and key inside the URL</h3>
+<pre><code>String url = "https://" + user + ":" + key + "@hub-cloud.browserstack.com/wd/hub";
+WebDriver driver = new RemoteWebDriver(URI.create(url).toURL(), options);</code></pre>
+    <p><b>How it works.</b> Selenium reads the user info from the URL and sends it as a login header. The vendor block then needs no user name or key.</p>
+    <p><b>Use it when</b> an older project already does it, or a vendor example uses it.</p>
+    <p><b>When not.</b> In new code, avoid it. Exceptions and logs print URLs (Section 7).</p>
+    <p><b>Watch out.</b> If the key contains special characters such as <code>@</code>, <code>/</code> or <code>:</code>, the URL breaks. Such characters must be encoded first with <code>URLEncoder.encode(key, StandardCharsets.UTF_8)</code>.</p>
+
+    <h3>13.3 RemoteWebDriver.builder() with a ClientConfig</h3>
+<pre><code>ClientConfig config = ClientConfig.defaultConfig()
+        .baseUrl(URI.create("https://ondemand.us-west-1.saucelabs.com/wd/hub").toURL())
+        .readTimeout(Duration.ofMinutes(5));          // wait longer for a slow session start
+
+WebDriver driver = RemoteWebDriver.builder()
+        .oneOf(options)                              // the capabilities, with sauce:options
+        .config(config)
+        .build();</code></pre>
+    <p><b>How it works.</b> <code>ClientConfig</code> holds the settings of Selenium's HTTP client. <code>baseUrl</code> is the hub URL. <code>readTimeout</code> is how long the client waits for one reply. The default is 3 minutes. The builder then sends the session request with that client. The builder also has <code>authenticateAs(new UsernameAndPassword(user, key))</code>, which sends the user and key as a login header without putting them in the URL.</p>
+    <p><b>Use it when</b> real devices or busy queues make session start slower than 3 minutes, or when you need a proxy or other client settings.</p>
+    <p><b>Watch out.</b> <code>build()</code> returns <code>WebDriver</code>, not <code>RemoteWebDriver</code>. Cast it when you need <code>getSessionId()</code>.</p>
+
+    <h3>13.4 The vendor SDK with a config file</h3>
+    <p>BrowserStack's Java SDK reads a file called <code>browserstack.yml</code> in the project folder. The file is written in <b>YAML</b>, a text format for settings. In YAML, <code>key: value</code> sets a value, indentation shows what belongs inside what, and a line that starts with <code>-</code> is one item of a list.</p>
+<pre><code>userName: ${BROWSERSTACK_USERNAME}
+accessKey: ${BROWSERSTACK_ACCESS_KEY}
+projectName: Shop
+buildName: shop-nightly
+platforms:
+  - os: Windows
+    osVersion: 11
+    browserName: Chrome
+    browserVersion: latest
+  - os: OS X
+    osVersion: Sonoma
+    browserName: Safari
+    browserVersion: latest
+parallelsPerPlatform: 2
+browserstackLocal: true</code></pre>
+    <p><b>How it works.</b> <code>${BROWSERSTACK_USERNAME}</code> tells the SDK to read the value from that environment variable. <code>platforms</code> is a list of two browser setups. The SDK runs your tests on each of them. <code>parallelsPerPlatform: 2</code> runs two at a time per platform. <code>browserstackLocal: true</code> makes the SDK start and stop BrowserStack Local for you. The SDK is added as a dependency and attached to the test run as a Java agent, a library that the JVM loads before your code. The exact setup is in the vendor's guide.</p>
+    <p><b>Use it when</b> your team uses one vendor for a long time and wants the least code.</p>
+    <p><b>When not.</b> When you need to switch vendors, or when you want to understand and control every step.</p>
+    <p><b>Watch out.</b> The SDK changes sessions behind your back. When something looks wrong, read the SDK's own log file first.</p>
+
+    <h3>13.5 A factory that reads the provider from configuration</h3>
+    <p>This is the framework way. A setting such as <code>-Dgrid=sauce</code> decides where the test runs, and the test code never changes. Section 17 shows the full class.</p>
+<pre><code class="bash">mvn test -Dgrid=local                     # your own Grid
+mvn test -Dgrid=browserstack -Dbrowser=safari</code></pre>
+    <p><code>-Dgrid=local</code> sets a Java <b>system property</b> called <code>grid</code>. Java code reads it with <code>System.getProperty("grid")</code>. Chapter 12.4 covers configuration in full.</p>
+    <p><b>Use it when</b> the same suite must run on more than one grid. That is nearly always true in real projects.</p>
+    <p><b>Watch out.</b> Keep a default of <code>local</code>, so a developer who forgets the setting does not use the paid account.</p>
+  </section>
+
+  <section><h2>14. Reporting results and working with files</h2>
+    <h3>14.1 Name the session</h3>
+    <p>Put the test name into the vendor block before the session starts. In TestNG, a <code>@BeforeMethod</code> method can receive the test method as a <code>java.lang.reflect.Method</code> parameter. Then <code>method.getName()</code> gives the name, for example <code>loginWorks</code>. Put the CI build number into the build name.</p>
+
+    <h3>14.2 Mark the session passed or failed</h3>
+    <p>The vendor only sees browser commands, so it cannot know your assertion result. You tell it with <code>executeScript</code> after the test.</p>
+<pre><code>JavascriptExecutor js = (JavascriptExecutor) driver;
+
+// BrowserStack
+js.executeScript("browserstack_executor: {\"action\": \"setSessionStatus\", "
+        + "\"arguments\": {\"status\": \"failed\", \"reason\": \"Total was 0.00\"}}");
+
+// Sauce Labs
+js.executeScript("sauce:job-result=failed");
+
+// LambdaTest
+js.executeScript("lambda-status=failed");</code></pre>
+    <p><b>These strings are not JavaScript.</b> The vendor reads every <code>executeScript</code> request before it reaches the browser. When the text starts with its special prefix, the vendor handles it and does not send it to the browser. On a local Grid or local driver, the browser would get the text and fail with a JavaScript syntax error. That is why the program in Section 10 skips the call for <code>LOCAL</code>.</p>
+    <p><code>\"</code> inside a Java string is a double quote character. The BrowserStack text is JSON, so it needs real double quotes inside the Java string.</p>
+    <p><b>Call it before <code>quit()</code>.</b> After <code>quit()</code> the session is gone, and the call fails with <code>NoSuchSessionException</code>.</p>
+    <p><b>Another way.</b> Each vendor also has a REST API. A <b>REST API</b> is a set of web addresses that programs call over HTTP to read or change data. You can set the status with the session id after the test. The script way is simpler, because it needs no extra HTTP client.</p>
+
+    <h3>14.3 Screenshots</h3>
+    <p><code>RemoteWebDriver</code> implements <code>TakesScreenshot</code>, so <code>((TakesScreenshot) driver).getScreenshotAs(OutputType.FILE)</code> works on a cloud grid (Chapter 6.6). The image is taken on the vendor's machine and sent back to you as text in the reply. Your report can include it next to the link to the vendor's video.</p>
+    <p>Some features need the <code>Augmenter</code> class on a remote driver, for example Chrome DevTools access (Chapter 10.4). <code>new Augmenter().augment(driver)</code> returns a driver that also implements those extra interfaces, if the remote end supports them. Vendors differ in which of these features they allow.</p>
+
+    <h3>14.4 Uploading a file</h3>
+    <p>To upload, a test types a file path into an <code>&lt;input type="file"&gt;</code> (Chapter 5.7). On a cloud grid, that path is on your machine, but the browser is on the vendor's machine. The file is not there.</p>
+<pre><code>((RemoteWebDriver) driver).setFileDetector(new LocalFileDetector());
+driver.findElement(By.id("upload")).sendKeys("/home/ci/data/invoice.pdf");</code></pre>
+    <p><code>LocalFileDetector</code> checks whether the typed text is a file on your machine. If it is, Selenium zips the file and sends it to the remote end first. Then it types the remote path. A <code>RemoteWebDriver</code> does not do this by default, so set it once, right after the driver is created.</p>
+
+    <h3>14.5 Downloads</h3>
+    <p>A downloaded file lands on the vendor's machine, not on yours. Your Java code cannot open it with <code>Files.readAllBytes</code>. Vendors offer their own ways to fetch it. Often the better test is to check the download link and fetch the file with an HTTP client in Java (Chapter 5.7).</p>
+  </section>
+
+  <section><h2>15. Real situations at work</h2>
+    <h3>15.1 "Run the checkout tests on Safari before release"</h3>
+    <p>Your team has a Docker Grid with Chrome and Firefox. Product wants Safari coverage. You add a <code>browserstack</code> option to the factory, with <code>browserName</code> <code>safari</code> and the macOS version. Then you run the checkout group on it in a nightly job. The daily pull request checks stay on the fast Docker Grid.</p>
+
+    <h3>15.2 The suite got slower after moving to the cloud</h3>
+    <p>A suite that took 12 minutes on a local Grid takes 40 in the cloud. You check three things, in order.</p>
+    <ol>
+      <li>Is the thread count higher than the parallel limit? Then sessions are waiting in the queue. Look at the "queued" time on the dashboard.</li>
+      <li>Is the region far away? Pick the region nearest to your CI machines.</li>
+      <li>Does the code send many needless commands, for example <code>getText()</code> inside nested loops, or <code>Thread.sleep</code>? Each one now costs a round trip over the internet.</li>
+    </ol>
+
+    <h3>15.3 Two pipelines broke each other's tunnels</h3>
+    <p>Two CI jobs started at the same time. Both started BrowserStack Local without an identifier. When the first job finished and stopped its tunnel, the second job's sessions suddenly could not reach the app. The fix is a tunnel name per job, such as <code>build-${BUILD_NUMBER}</code>, used both in the tunnel command and in the capabilities.</p>
+
+    <h3>15.4 Sessions die in the middle of a test</h3>
+    <p>A test creates test data with a slow database call between two browser steps. The call takes two minutes. The vendor closes the idle session after 90 seconds, and the next command fails with <code>NoSuchSessionException</code>. Create the data before the session starts, or raise the idle timeout key within the vendor's maximum.</p>
+
+    <h3>15.5 The dashboard shows every test as passed</h3>
+    <p>Nobody sends the status, so every session that called <code>quit()</code> looks fine. A manager looks at the dashboard and thinks the release is green. You add a TestNG listener that sends the status from the test result before <code>quit()</code> (Section 17).</p>
+
+    <h3>15.6 The access key appeared in a public log</h3>
+    <p>A debug line printed the capabilities, and the CI log was readable by the whole company. You rotate the key at once, update the CI secret, and add masking to the logging code. Rotate means create a new key and switch off the old one.</p>
+  </section>
+
+  <section><h2>16. Exceptions and failures</h2>
+    <p>Cloud failures fall into two groups. Some happen when the session is created. Others happen during the test. The vendor's wording changes over time, so read the whole message, not only the exception name.</p>
+    <h3>When the session is created</h3>
+    <table>
+      <tr><th>What you see</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>SessionNotCreatedException</code> with <code>Response code 401</code> and an authentication message</td><td>Wrong user name or key, a wrong key spelling such as <code>username</code> on BrowserStack, or the wrong Sauce region</td><td>Check the environment variables, the key names and the hub URL region</td></tr>
+      <tr><td><code>SessionNotCreatedException</code> with <code>Possible causes are invalid address of the remote server ... Connection refused</code></td><td>Nothing answers at the URL: a typo, a wrong port or a blocked network</td><td>Check the URL. From the CI machine, check that the vendor host can be reached through the company proxy</td></tr>
+      <tr><td><code>SessionNotCreatedException</code> saying the platform, browser or version is not supported</td><td>A combination the vendor does not offer, or a misspelled system name. On your own Grid: <code>No nodes support the capabilities in the request</code></td><td>Copy the values from the vendor's capability generator</td></tr>
+      <tr><td><code>SessionNotCreatedException</code> that mentions the parallel limit or the queue</td><td>More sessions than the plan allows, and the queue is full or timed out</td><td>Set the thread count to the parallel limit. Check whether another team is using the same account</td></tr>
+      <tr><td><code>SessionNotCreatedException</code> that mentions the tunnel</td><td>The capabilities ask for a tunnel name that is not running</td><td>Start the tunnel first, wait for its ready message, and use the same name in both places</td></tr>
+      <tr><td><code>SessionNotCreatedException</code> or an error that says the HTTP request timed out</td><td>The session took longer to start than the client's read timeout</td><td>Raise <code>readTimeout</code> in <code>ClientConfig</code> (Section 13.3)</td></tr>
+    </table>
+    <p>The program in Section 10 shows two of these with real messages. A grid that cannot serve the request gives <code>Response code 500</code> and <code>No nodes support the capabilities in the request</code>. A URL with no server gives <code>Connection refused</code>.</p>
+    <p><b>How to read the 401 case.</b> Selenium's message starts with <code>Could not start a new session. Response code 401. Message:</code> followed by the vendor's text. HTTP status 401 means "not authorized". So the request reached the vendor, and the problem is the login, not the network.</p>
+    <h3>During the test</h3>
+    <table>
+      <tr><th>What you see</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>NoSuchSessionException</code></td><td>The vendor closed the session: idle timeout, maximum length reached, or a call after <code>quit()</code></td><td>Remove long pauses between commands, keep tests short, and send the status before <code>quit()</code></td></tr>
+      <tr><td><code>NoSuchElementException</code> or <code>TimeoutException</code> on the first element, and the video shows "This site can't be reached"</td><td>The app is internal and no tunnel was used, or the tunnel is down</td><td>Use the tunnel keys and start the tunnel</td></tr>
+      <tr><td><code>JavascriptException</code> with a syntax error when you mark the status</td><td>The vendor status string was sent to a local driver or local Grid</td><td>Send it only when the provider is a cloud vendor</td></tr>
+      <tr><td><code>InvalidArgumentException</code> on <code>sendKeys</code> of a file path</td><td>The file is on your machine, not on the remote one</td><td>Set <code>LocalFileDetector</code></td></tr>
+      <tr><td>Random <code>TimeoutException</code> that never happen locally</td><td>Commands and page loads are slower over the internet and the tunnel</td><td>Use explicit waits with enough time, and pick the nearest region</td></tr>
+    </table>
+    <p><b>First step for any cloud failure.</b> Open the session on the dashboard. The video and the command list show what the browser really did. Print the session id in your test log, so you can find the right video in seconds.</p>
+  </section>
+
+  <section><h2>17. Cloud grids in a framework</h2>
+    <p>In a framework, one class creates every driver. Tests never call <code>new RemoteWebDriver</code> themselves. The class below reads the grid from a system property and keeps one driver per thread.</p>
+<pre><code>public final class DriverFactory {
+    private static final ThreadLocal&lt;WebDriver&gt; DRIVER = new ThreadLocal&lt;&gt;();
+
+    public static WebDriver start(String testName) {
+        String grid = System.getProperty("grid", "local");          // default: free local Grid
+        String build = System.getProperty("build", "dev-" + System.getProperty("user.name"));
+        ChromeOptions options = new ChromeOptions();
+        URL url = switch (grid) {
+            case "local" -&gt; {
+                options.addArguments("--headless=new");
+                yield toUrl(System.getProperty("gridUrl", "http://localhost:4444"));
+            }
+            case "sauce" -&gt; {
+                options.setPlatformName("Windows 11");
+                options.setBrowserVersion("latest");
+                options.setCapability("sauce:options", Map.of(
+                        "username", required("SAUCE_USERNAME"),
+                        "accessKey", required("SAUCE_ACCESS_KEY"),
+                        "build", build,
+                        "name", testName));
+                yield toUrl("https://ondemand.us-west-1.saucelabs.com/wd/hub");
+            }
+            default -&gt; throw new IllegalArgumentException("Unknown grid: " + grid);
+        };
+        RemoteWebDriver driver = new RemoteWebDriver(url, options);
+        driver.setFileDetector(new LocalFileDetector());              // uploads work remotely
+        System.out.println("Session " + driver.getSessionId() + " on " + grid);
+        DRIVER.set(driver);
+        return driver;
+    }
+
+    public static WebDriver get() { return DRIVER.get(); }
+
+    public static void stop(boolean passed) {
+        WebDriver driver = DRIVER.get();
+        if (driver == null) return;
+        try {
+            if ("sauce".equals(System.getProperty("grid"))) {
+                ((JavascriptExecutor) driver).executeScript("sauce:job-result=" + (passed ? "passed" : "failed"));
+            }
+        } finally {
+            driver.quit();
+            DRIVER.remove();
+        }
+    }
+
+    private static String required(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) throw new IllegalStateException("Missing env var " + name);
+        return value;
+    }
+
+    private static URL toUrl(String text) {
+        try { return URI.create(text).toURL(); }
+        catch (MalformedURLException e) { throw new IllegalArgumentException(text, e); }
+    }
+}</code></pre>
+    <p><b>The parts of this class, one by one.</b></p>
+    <ul>
+      <li><b>ThreadLocal.</b> A <code>ThreadLocal</code> gives each thread its own copy of a variable. When TestNG runs tests in parallel threads, each thread gets its own driver, and no test can use another test's browser (Chapter 15.4).</li>
+      <li><b>System.getProperty("grid", "local").</b> It reads the <code>-Dgrid=...</code> value. The second argument is the default. So the paid account is used only when someone asks for it.</li>
+      <li><b>yield.</b> Inside a switch expression, a branch with a block in braces uses <code>yield</code> to give back its value. Here each branch sets its options and yields its URL.</li>
+      <li><b>Map.of(...).</b> It builds a small map that cannot be changed later. It refuses <code>null</code> values, which is fine here, because <code>required</code> never returns <code>null</code>.</li>
+      <li><b>required(...).</b> It stops the run at once with a clear message when a secret is missing.</li>
+      <li><b>The session id line.</b> It links the test log to the vendor video.</li>
+      <li><b>stop(passed).</b> It sends the status first and quits in <code>finally</code>, so the browser closes even if the status call fails. <code>DRIVER.remove()</code> clears the thread's copy, so the next test on that thread starts clean.</li>
+      <li><b>MalformedURLException.</b> <code>toURL()</code> can throw this checked exception. The helper turns it into an unchecked one, so callers do not need <code>try</code> and <code>catch</code>.</li>
+    </ul>
+    <p>Adding BrowserStack or LambdaTest means one more <code>case</code> with its URL and block. Nothing else changes.</p>
+    <p><b>The TestNG side.</b> A base test class starts and stops the driver around each test. <code>ITestResult</code> is TestNG's object that describes the test that just ran.</p>
+<pre><code>public abstract class BaseTest {
+    @BeforeMethod
+    public void startDriver(Method method) {
+        DriverFactory.start(method.getName());                     // the test name for the dashboard
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void stopDriver(ITestResult result) {
+        DriverFactory.stop(result.isSuccess());                    // status, then quit
+    }
+}</code></pre>
+    <p><code>alwaysRun = true</code> makes TestNG run this method even when the test or an earlier setup step failed. Without it, a failed test could leave its cloud session open until the idle timeout, holding a paid slot.</p>
+    <p><b>Thread count.</b> In <code>testng.xml</code>, <code>&lt;suite name="Shop" parallel="methods" thread-count="5"&gt;</code> runs up to 5 tests at once. <code>testng.xml</code> is TestNG's XML settings file. XML is a text format made of tags in angle brackets. Set <code>thread-count</code> to your parallel limit, or pass it from the build so each grid can use its own number.</p>
+  </section>
+
+  <section><h2>18. Common mistakes</h2>
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>The access key written in the code or in a committed config file</td><td>Anyone with the repository can use your paid account</td><td>Read it from an environment variable or the CI secrets store</td></tr>
+      <tr><td>Logging capabilities or the hub URL with the key inside</td><td>The key leaks into logs and reports</td><td>Mask <code>accessKey</code> before logging, and keep the key out of the URL</td></tr>
+      <tr><td>Old flat keys such as <code>name</code> or <code>browserstack.local</code> mixed with a vendor block</td><td>Settings are ignored without any error</td><td>Put every vendor key inside the vendor block</td></tr>
+      <tr><td>Wrong block name or key case, such as <code>lt:options</code> or <code>username</code> on BrowserStack</td><td>The block or key is ignored, often followed by a 401</td><td>Copy names from the vendor's capability generator</td></tr>
+      <tr><td>Thread count higher than the parallel limit</td><td>Sessions queue, the run gets slower, and some requests time out</td><td>Set the thread count to the limit</td></tr>
+      <tr><td>Testing an internal app without a tunnel</td><td>"This site can't be reached", then <code>NoSuchElementException</code></td><td>Start the tunnel and add the tunnel keys</td></tr>
+      <tr><td>One unnamed tunnel shared by parallel CI jobs</td><td>Sessions lose the app when another job stops its tunnel</td><td>Use one named tunnel per job</td></tr>
+      <tr><td>No status call</td><td>The dashboard shows failed tests as passed</td><td>Send the vendor status before <code>quit()</code></td></tr>
+      <tr><td>Status call sent to a local driver</td><td><code>JavascriptException</code> with a syntax error</td><td>Send it only for cloud providers</td></tr>
+      <tr><td>Long pauses or <code>Thread.sleep</code> between commands</td><td>Idle timeout, then <code>NoSuchSessionException</code></td><td>Prepare data before the session, and use explicit waits</td></tr>
+      <tr><td>No <code>LocalFileDetector</code></td><td>File uploads fail on the remote browser</td><td>Set it right after creating the driver</td></tr>
+      <tr><td><code>quit()</code> not in an <code>@AfterMethod(alwaysRun = true)</code> or <code>finally</code></td><td>Failed tests leave sessions open, and they hold paid slots</td><td>Always quit in cleanup code that always runs</td></tr>
+      <tr><td>The default grid is the cloud</td><td>Every local run uses paid minutes and slots</td><td>Make <code>local</code> the default</td></tr>
+    </table>
+  </section>
+
+  <section><h2>19. Rules to remember</h2>
+    <ol>
+      <li>A cloud grid is a remote Selenium Grid, so the test code stays the same and only the hub URL, the vendor block and maybe a tunnel change.</li>
+      <li>Standard keys such as <code>browserName</code>, <code>browserVersion</code> and <code>platformName</code> go at the top level, and every vendor key goes inside one block with a colon in its name.</li>
+      <li>Copy key names from the vendor's capability generator, because names are case-sensitive and wrong names are ignored without an error.</li>
+      <li>Read user names and access keys from environment variables or CI secrets, and mask them in every log.</li>
+      <li>An app that is not on the public internet needs a tunnel, the tunnel must be running before the first session starts, and each CI job should use its own tunnel name.</li>
+      <li>Set the number of parallel threads to the parallel limit of your plan, and remember that the limit is shared by everyone on the account.</li>
+      <li>Avoid long pauses between commands, because the vendor closes idle sessions, usually after about 90 seconds.</li>
+      <li>Send the pass or fail status to the vendor before <code>quit()</code>, and only when the provider is a cloud vendor.</li>
+      <li>Set <code>LocalFileDetector</code> on every <code>RemoteWebDriver</code> that uploads files.</li>
+      <li>Keep all grid choices in one driver factory, with the free local grid as the default.</li>
+    </ol>
+  </section>
+
+  <section><h2>20. Interview questions</h2>
+    <p><b>Q1. What is a cloud grid, and how is it different from your own Selenium Grid?</b><br>It is a Selenium Grid that a vendor runs on the internet. I connect with the same <code>RemoteWebDriver</code> code. The vendor gives me many systems, browser versions, Safari, real devices, and a video and log for every session. In return, every command is slower, internal apps need a tunnel, and the number of parallel sessions is limited by the plan.</p>
+    <p><b>Q2. What changes in the code when you move from a local Grid to BrowserStack?</b><br>Only the driver setup. The hub URL changes to BrowserStack's, and I add a <code>bstack:options</code> block with the user name, access key, operating system and names. If the app is internal, I add <code>local: true</code> and a <code>localIdentifier</code>, and start BrowserStack Local. The tests do not change.</p>
+    <p><b>Q3. Why do vendor settings go inside a block such as <code>sauce:options</code>?</b><br>The W3C standard allows only a fixed list of keys without a colon. Any other key must contain a colon and a prefix that names its owner. Drivers ignore prefixed keys they do not own, and they must reject unknown keys without a colon. So each vendor puts all its settings into one prefixed key.</p>
+    <p><b>Q4. What is a tunnel, and when do you need one?</b><br>It is a vendor program I run inside my network. It opens an encrypted connection out to the vendor. The cloud browser's requests for my internal sites come back through it, and it fetches the pages from inside the network. I need it when the app is on <code>localhost</code>, an internal address, or behind a firewall.</p>
+    <p><b>Q5. Two pipelines run at the same time and one of them suddenly cannot reach the app. What is wrong?</b><br>Most likely both use the account's default, unnamed tunnel, and one pipeline stopped it. I give each job its own tunnel name, such as the build number, in both the tunnel command and the capabilities.</p>
+    <p><b>Q6. Your plan allows 5 parallel sessions. What thread count do you use?</b><br>Five, or less if other teams share the account. Extra threads only wait in the vendor's queue, make the run slower, and can fail with <code>SessionNotCreatedException</code> when the queue limit is reached.</p>
+    <p><b>Q7. How do you keep the access key safe?</b><br>I read it from an environment variable. In CI it comes from the secrets store, which also hides it in the log. I never put it in code, in committed config files or in the URL, and I mask it when I log capabilities. If it leaks, I create a new key at once.</p>
+    <p><b>Q8. How does the vendor know whether a test passed?</b><br>It does not know by itself. I send a special string through <code>executeScript</code> before <code>quit()</code>: <code>sauce:job-result=passed</code>, <code>lambda-status=passed</code>, or the <code>browserstack_executor</code> command with <code>setSessionStatus</code>. The vendor intercepts it. It is not real JavaScript, so I send it only on cloud runs.</p>
+    <p><b>Q9. A session fails with NoSuchSessionException in the middle of a test. What do you check?</b><br>First the idle timeout. If my code did something long between two browser commands, such as a slow database call or a sleep, the vendor closed the session. I also check the maximum session length and whether something called <code>quit()</code> too early. The dashboard shows why the session ended.</p>
+    <p><b>Q10. Session creation fails with "Response code 401". What does it tell you?</b><br>The request reached the vendor, so the network and URL are fine. The login failed. I check the environment variables, the key spelling in the block, such as <code>userName</code> on BrowserStack, and for Sauce Labs the region in the hub URL.</p>
+    <p><b>Q11. What does "Connection refused" in SessionNotCreatedException mean?</b><br>No server answered at the hub URL. The request never reached a grid. It is a wrong URL or port, or a network block such as a company proxy. It is not a capabilities problem.</p>
+    <p><b>Q12. How do you upload a file in a test that runs on a cloud grid?</b><br>I set <code>LocalFileDetector</code> on the <code>RemoteWebDriver</code>. Then <code>sendKeys</code> with a local path makes Selenium send the file to the remote machine first. Without it, the remote browser looks for the path on its own disk and fails.</p>
+    <p><b>Q13. The suite takes three times longer in the cloud. How do you investigate?</b><br>I check queue time on the dashboard, which points to too many threads. I check the region distance. Then I look for chatty code, such as many <code>getText()</code> calls in loops or <code>Thread.sleep</code>, because every command is now an internet round trip.</p>
+    <p><b>Q14. How do you design the framework to run on a local Grid, Docker or any cloud vendor?</b><br>One driver factory reads a <code>grid</code> setting, with <code>local</code> as the default. Each grid is one branch that sets the URL and its vendor block. The driver lives in a <code>ThreadLocal</code>. A base test starts it with the test name and stops it in <code>@AfterMethod(alwaysRun = true)</code>, sending the status first.</p>
+    <p><b>Q15. When would you not use a cloud grid?</b><br>For the fast checks on every pull request, when Chrome on Linux is enough. A Docker Grid in our own network is faster and has no per-slot cost. I keep the cloud for Safari, Windows-only cases, old versions, real devices and a nightly cross-browser run.</p>
+    <p><b>Q16. You asked for "latest" Chrome. How do you prove which version ran?</b><br>I read <code>getCapabilities().getBrowserVersion()</code> from the driver after the session starts and write it to the test log. The returned capabilities show what the remote end really started, not what I asked for.</p>
+    <p><b>Q17. What is the difference between using the vendor SDK and plain RemoteWebDriver?</b><br>With plain <code>RemoteWebDriver</code>, my factory builds the capabilities, my CI script runs the tunnel and my listener sends the status. The SDK does those parts from a config file such as <code>browserstack.yml</code>. The SDK needs less code. The plain way keeps me independent of one vendor and makes every step visible.</p>
+    <p><b>Q18. The tests open http://localhost:3000 and fail only on the cloud grid. Why?</b><br>For the cloud browser, <code>localhost</code> is the vendor's own machine. My app is not there. I need a tunnel, and I prefer to open the app by a host name that the tunnel machine can resolve, because not every vendor and browser sends <code>localhost</code> through the tunnel.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

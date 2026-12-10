@@ -1423,10 +1423,11 @@ const TOPICS = [
     section: "S15. Grid, Docker & Parallel at Scale",
     order: 5,
     title: "15.5 Cloud Grids: BrowserStack, Sauce Labs, LambdaTest — Capabilities Pattern, Tunnels, Local Testing, Limits",
-    file: "",
+    file: "selenium-cloud-grids.html",
     summary: "Connecting to cloud grids with vendor options, tunnels for internal apps, parallel limits and cost.",
     keywords: "browserstack, sauce labs, lambdatest, bstack:options, sauce:options, tunnel, local testing",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
