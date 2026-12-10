@@ -1454,10 +1454,11 @@ const TOPICS = [
     section: "S16. CI/CD for UI Automation",
     order: 3,
     title: "16.3 Jenkins: Jenkinsfile Stages, Parameters, Docker Agents, Parallel Stages, junit/HTML Publishers, Allure, Notifications, Cron",
-    file: "",
+    file: "selenium-jenkins.html",
     summary: "Declarative pipeline for the same project, parameterised browser/env, publishing reports, Slack and email.",
     keywords: "jenkins, jenkinsfile, declarative pipeline, parameters, docker agent, parallel stages, junit publisher, allure plugin, cron",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",

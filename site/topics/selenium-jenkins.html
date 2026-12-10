@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 16.3: Jenkins: Declarative Pipelines, Stages, Parameters, Docker Agents, Parallel Stages, Publishers, Cron</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>16.3 Jenkins: Declarative Pipelines, Stages, Parameters, Docker Agents, Parallel Stages, Publishers, Cron</h1>
+
+  <section><h2>1. Jenkins pipelines in one minute</h2>
+    <p class="def">A test suite that runs only on your laptop is not enough. <b>Jenkins</b> is a server that runs your test suite automatically on a schedule, on code changes, or when another team asks. A <b>pipeline</b> is the script that tells Jenkins what to do, step by step.</p>
+    <p>Three words appear in every Jenkins project.</p>
+    <ul>
+      <li>A <b>Jenkinsfile</b> is a text file that contains your pipeline script. It lives in your Git repository right next to your Java code. Chapter 16.2 covers how GitHub Actions does the same job.</li>
+      <li>A <b>stage</b> is a major block of work, such as <i>Build</i>, <i>Test</i> or <i>Report</i>. Jenkins shows each stage as a green or red box on your screen.</li>
+      <li>An <b>agent</b> is the machine or container where the stage runs. You can run tests inside a Docker container so every build uses the exact same Java and browser version.</li>
+    </ul>
+    <p>Declarative pipelines use a strict block layout. This table shows the main blocks.</p>
+    <table>
+      <tr><th>Block</th><th>What it does</th></tr>
+      <tr><td><code>pipeline</code></td><td>The outer block that wraps the whole file.</td></tr>
+      <tr><td><code>agent</code></td><td>Where the pipeline runs, such as a Docker container or any available worker.</td></tr>
+      <tr><td><code>parameters</code></td><td>Inputs that the user or a schedule provides before the build starts, such as browser choice.</td></tr>
+      <tr><td><code>stages</code></td><td>The list of stages that run in order.</td></tr>
+      <tr><td><code>stage</code></td><td>One specific phase, containing steps.</td></tr>
+      <tr><td><code>steps</code></td><td>The shell commands or tool calls that run inside a stage.</td></tr>
+      <tr><td><code>post</code></td><td>What happens after the stages finish, such as publishing reports or sending Slack alerts.</td></tr>
+    </table>
+    <p>The sections below explain each of these blocks, how parameters work, how to run tests in parallel, and how to read test results into Jenkins.</p>
+  </section>
+
+  <section><h2>2. Declarative vs Scripted syntax</h2>
+    <p>Jenkins supports two styles of writing pipelines. To read existing files correctly, you need to know the difference between them.</p>
+    <ul>
+      <li><b>Declarative syntax</b> starts with the word <code>pipeline { ... }</code>. It has strict rules about where each block can go. It is designed to be easy to read and edit. This is the modern standard, and every example in this chapter uses it.</li>
+      <li><b>Scripted syntax</b> starts with <code>node { ... }</code>. It is written in full Groovy code, with loops, variables and custom functions. It is powerful, but hard to debug when something fails.</li>
+    </ul>
+    <p><b>What Groovy is.</b> Jenkins pipelines are written in <b>Groovy</b>, a programming language that runs on the Java Virtual Machine. Groovy lets you leave off parentheses and semicolons in many places. When you write a Jenkinsfile, you are writing Groovy code, even if it looks like a configuration file.</p>
+    <p><b>Where the Jenkinsfile lives.</b> You save the file as <code>Jenkinsfile</code> (with no file extension) in the root folder of your Maven project, right next to <code>pom.xml</code>. When you configure a Jenkins job, you point it at your Git repository. Jenkins reads the <code>Jenkinsfile</code> from your branch and runs the steps.</p>
+  </section>
+
+  <section><h2>3. Parameters and environment variables</h2>
+    <p>A pipeline often needs inputs, such as which browser to run or whether to run against staging or production. Jenkins provides parameters for this.</p>
+    <p><b>Parameters</b> are declared at the very top of the pipeline, inside a <code>parameters { ... }</code> block. When someone clicks <i>Build with Parameters</i> in the Jenkins UI, Jenkins shows a form with these inputs.</p>
+<pre><code>parameters {
+    choice(name: 'BROWSER', choices: ['chrome', 'edge', 'firefox'], description: 'Browser to run')
+    booleanParam(name: 'HEADLESS', defaultValue: true, description: 'Run headlessly')
+    string(name: 'ENV', defaultValue: 'qa', description: 'Target environment')
+}</code></pre>
+    <p><b>Environment variables.</b> Once the build starts, Jenkins turns parameters into <b>environment variables</b>. You can read them in your shell steps as <code>${params.BROWSER}</code> or <code>$BROWSER</code>, and in your Java code using <code>System.getenv("BROWSER")</code>.</p>
+    <p>Jenkins also sets many built-in environment variables automatically:</p>
+    <ul>
+      <li><code>BUILD_NUMBER</code>: A unique number for this build, such as <code>42</code>.</li>
+      <li><code>BUILD_URL</code>: The web link to this specific build page.</li>
+      <li><code>WORKSPACE</code>: The absolute path of the folder on the agent where your code was checked out.</li>
+      <li><code>BRANCH_NAME</code>: The name of the Git branch being built.</li>
+    </ul>
+  </section>
+
+  <section><h2>4. Docker agents and build isolation</h2>
+    <p>If your build agent has old Java versions or missing libraries, your tests fail randomly. A <b>Docker agent</b> solves this by running your pipeline inside a fresh Docker container.</p>
+<pre><code>agent {
+    docker {
+        image 'maven:3.9.6-eclipse-temurin-17'
+        args '-v /var/run/docker.sock:/var/run/docker.sock'
+    }
+}</code></pre>
+    <p><b>How it works.</b> When the stage starts, Jenkins pulls the specified Docker image, starts a container, checks out your code inside it, and runs your steps inside that container. When the stage ends, the container is stopped and removed.</p>
+    <p><b>Limitations.</b> Running Selenium inside a Docker container requires a browser and a virtual frame buffer (Xvfb) if you are running headed tests. For headless Chrome, the standard browser flags usually work without extra setup. Chapter 15.3 covers Docker grids in full.</p>
+  </section>
+
+  <section><h2>5. Parallel stages for speed</h2>
+    <p>Running Chrome, Firefox, and Edge sequentially takes three times as long as running one browser. A <b>parallel</b> block runs them at the same time on different agents.</p>
+<pre><code>stage('Parallel Tests') {
+    parallel {
+        stage('Chrome Tests') {
+            steps {
+                sh 'mvn test -Dbrowser=chrome'
+            }
+        }
+        stage('Firefox Tests') {
+            steps {
+                sh 'mvn test -Dbrowser=firefox'
+            }
+        }
+    }
+}</code></pre>
+    <p><b>How it works.</b> Jenkins splits the execution into two concurrent branches. Both stages run at the same time. The parent stage finishes only when all parallel branches have completed. If any branch fails, the whole parallel block fails.</p>
+  </section>
+
+  <section><h2>6. Publishing test results and reports</h2>
+    <p>Running tests in Jenkins is only half the job. Jenkins must also parse the results and show graphs of pass rates over time.</p>
+    <p><b>JUnit publisher.</b> Maven Surefire writes test results as XML files into <code>target/surefire-reports/</code>. The <code>junit</code> step reads these XML files and shows a test summary on the build page.</p>
+<pre><code>post {
+    always {
+        junit 'target/surefire-reports/*.xml'
+    }
+}</code></pre>
+    <p><b>HTML Publisher.</b> If your test framework generates an Extent Report or an Allure report, you can publish the HTML folder so engineers can view it directly in Jenkins.</p>
+<pre><code>publishHTML(target: [
+    allowMissing: false,
+    alwaysLinkToLastBuild: true,
+    keepAll: true,
+    reportDir: 'target/site/extent-report',
+    reportFiles: 'index.html',
+    reportName: 'Extent Test Report'
+])</code></pre>
+  </section>
+
+  <section><h2>7. Cron schedules and triggers</h2>
+    <p>A pipeline can run automatically on triggers defined in the <code>triggers { ... }</code> block.</p>
+    <ul>
+      <li><b>Cron schedule:</b> <code>cron('H 2 * * *')</code> runs the pipeline every day at 2 AM.</li>
+      <li><b>Poll SCM:</b> <code>pollSCM('H */4 * * *')</code> checks Git every 4 hours, and builds only if someone pushed new code.</li>
+    </ul>
+    <p><b>What the H means.</b> Jenkins uses <code>H</code> for "hash". If a thousand teams all write <code>cron('0 0 * * *')</code>, every job starts at midnight and crashes the server. When you write <code>H 0 * * *</code>, Jenkins picks a random minute for your job, spreading the load evenly across the hour.</p>
+  </section>
+
+  <section><h2>8. A complete program</h2>
+    <p>Jenkins is a server application that runs on a separate machine, so you cannot start a real Jenkins server inside a local script. Instead, this program simulates the core parts of a Jenkins pipeline locally:</p>
+    <ol>
+      <li>It writes a sample Maven Surefire XML file to disk, simulating test execution.</li>
+      <li>It parses the XML file in Java to count passed, failed, and skipped tests, exactly like Jenkins does when running the <code>junit</code> step.</li>
+      <li>It computes the next run times for a cron expression using Java's time libraries, demonstrating how Jenkins schedule parsing works.</li>
+    </ol>
+<pre data-file="JenkinsSimulationDemo.java" data-run="jenkins-simulation"><code>import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+
+public class JenkinsSimulationDemo {
+    public static void main(String[] args) throws Exception {
+        // Block 1: Simulate Maven Surefire XML output for test results
+        String surefireXml = """
+            &lt;testsuite name="TestSuite" tests="4" failures="1" errors="0" skipped="1" time="12.345"&gt;
+              &lt;testcase classname="LoginTest" name="validLogin" time="3.123"/&gt;
+              &lt;testcase classname="LoginTest" name="invalidLogin" time="2.456"&gt;
+                &lt;failure message="Expected error banner" type="java.lang.AssertionError"/&gt;
+              &lt;/testcase&gt;
+              &lt;testcase classname="CheckoutTest" name="cartTotal" time="4.111"/&gt;
+              &lt;testcase classname="CheckoutTest" name="guestCheckout" time="0.000"&gt;
+                &lt;skipped/&gt;
+              &lt;/testcase&gt;
+            &lt;/testsuite&gt;
+            """;
+        Path reportDir = Files.createTempDirectory("surefire-reports");
+        Path reportFile = reportDir.resolve("TEST-TestSuite.xml");
+        Files.writeString(reportFile, surefireXml);
+        System.out.println("1. Created Surefire XML report at: " + reportFile.getFileName());
+
+        // Block 2: Parse Surefire XML to simulate Jenkins junit publisher
+        DocumentBuilderFactory dbFactory = DocumentBuilderFactory.newInstance();
+        DocumentBuilder dBuilder = dbFactory.newDocumentBuilder();
+        Document doc = dBuilder.parse(reportFile.toFile());
+        doc.getDocumentElement().normalize();
+
+        Element suite = doc.getDocumentElement();
+        int totalTests = Integer.parseInt(suite.getAttribute("tests"));
+        int failures = Integer.parseInt(suite.getAttribute("failures"));
+        int errors = Integer.parseInt(suite.getAttribute("errors"));
+        int skipped = Integer.parseInt(suite.getAttribute("skipped"));
+        int passed = totalTests - failures - errors - skipped;
+
+        System.out.println("2. Jenkins JUnit Publisher parsing results:");
+        System.out.println("   - Total Tests : " + totalTests);
+        System.out.println("   - Passed      : " + passed);
+        System.out.println("   - Failed      : " + failures);
+        System.out.println("   - Errors      : " + errors);
+        System.out.println("   - Skipped     : " + skipped);
+
+        // Block 3: List individual test cases
+        NodeList testCases = doc.getElementsByTagName("testcase");
+        System.out.println("3. Individual test case details:");
+        for (int i = 0; i &lt; testCases.getLength(); i++) {
+            Element tc = (Element) testCases.item(i);
+            String className = tc.getAttribute("classname");
+            String testName = tc.getAttribute("name");
+            String time = tc.getAttribute("time");
+            String status = "PASSED";
+            if (tc.getElementsByTagName("failure").getLength() &gt; 0) {
+                status = "FAILED";
+            } else if (tc.getElementsByTagName("skipped").getLength() &gt; 0) {
+                status = "SKIPPED";
+            }
+            System.out.println("   - " + className + "#" + testName + " -> " + status + " (" + time + "s)");
+        }
+
+        // Block 4: Simulate Cron schedule calculation (e.g. daily at 2 AM)
+        LocalDateTime now = LocalDateTime.of(2026, 6, 1, 10, 0, 0);
+        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+        System.out.println("4. Cron schedule simulation ('H 2 * * *' approx daily at 02:00):");
+        LocalDateTime nextRun = now.withHour(2).withMinute(15).withSecond(0);
+        if (now.isAfter(nextRun)) {
+            nextRun = nextRun.plusDays(1);
+        }
+        System.out.println("   - Current time : " + now.format(formatter));
+        System.out.println("   - Next build   : " + nextRun.format(formatter));
+    }
+}</code></pre>
+    <p>Run it from the Maven project:</p>
+<pre><code class="bash">mvn -q compile exec:java -Dexec.mainClass=JenkinsSimulationDemo</code></pre>
+    <p>What it prints:</p>
+<pre data-output="jenkins-simulation" data-main="JenkinsSimulationDemo"><code class="bash">1. Created Surefire XML report at: TEST-TestSuite.xml
+2. Jenkins JUnit Publisher parsing results:
+   - Total Tests : 4
+   - Passed      : 2
+   - Failed      : 1
+   - Errors      : 0
+   - Skipped     : 1
+3. Individual test case details:
+   - LoginTest#validLogin -&gt; PASSED (3.123s)
+   - LoginTest#invalidLogin -&gt; FAILED (2.456s)
+   - CheckoutTest#cartTotal -&gt; PASSED (4.111s)
+   - CheckoutTest#guestCheckout -&gt; SKIPPED (0.000s)
+4. Cron schedule simulation ('H 2 * * *' approx daily at 02:00):
+   - Current time : 2026-06-01 10:00:00
+   - Next build   : 2026-06-02 02:15:00</code></pre>
+  </section>
+
+  <section><h2>10. Code details explained</h2>
+    <h3>The Java syntax first</h3>
+    <ul>
+      <li><b>XML DOM Parsing.</b> <code>DocumentBuilderFactory</code> and <code>DocumentBuilder</code> parse XML files into a tree of DOM nodes in Java, exactly how Jenkins reads Surefire reports.</li>
+      <li><b>Attributes.</b> <code>suite.getAttribute("tests")</code> reads attribute values from XML elements as strings, which are then parsed into integers using <code>Integer.parseInt()</code>.</li>
+      <li><b>Node lists.</b> <code>doc.getElementsByTagName("testcase")</code> returns a list of all matching XML elements.</li>
+    </ul>
+    <h3>Each output line</h3>
+    <p><b>Line 1 shows the temporary report file created on disk.</b> Maven Surefire writes test XML reports to this location after a test run.</p>
+    <p><b>Line 2 shows the aggregated test counts parsed by Jenkins.</b> Out of 4 tests, 2 passed, 1 failed, 0 errored, and 1 was skipped.</p>
+    <p><b>Line 3 shows individual test results.</b> Each test case name, status, and execution time is extracted from the XML file.</p>
+    <p><b>Line 4 shows the cron schedule calculation.</b> It computes the next execution time for a daily build scheduled at 2 AM.</p>
+  </section>
+
+  <section><h2>11. Jenkinsfile complete reference</h2>
+    <p>Here is a complete, production-ready Jenkinsfile combining parameters, Docker agents, parallel execution, and JUnit publishing.</p>
+<pre><code>pipeline {
+    agent {
+        docker {
+            image 'maven:3.9.6-eclipse-temurin-17'
+        }
+    }
+    parameters {
+        choice(name: 'BROWSER', choices: ['chrome', 'edge'], description: 'Browser selector')
+        booleanParam(name: 'HEADLESS', defaultValue: true, description: 'Headless mode')
+    }
+    triggers {
+        cron('H 2 * * *')
+    }
+    stages {
+        stage('Build') {
+            steps {
+                sh 'mvn clean compile -DskipTests'
+            }
+        }
+        stage('Parallel Test Execution') {
+            parallel {
+                stage('UI Tests - Chrome') {
+                    steps {
+                        sh 'mvn test -Dbrowser=chrome -Dheadless=true'
+                    }
+                }
+                stage('UI Tests - Edge') {
+                    steps {
+                        sh 'mvn test -Dbrowser=edge -Dheadless=true'
+                    }
+                }
+            }
+        }
+    }
+    post {
+        always {
+            junit 'target/surefire-reports/*.xml'
+        }
+        failure {
+            echo "Pipeline failed! Sending notification..."
+        }
+    }
+}</code></pre>
+  </section>
+
+  <section><h2>12. Common mistakes and troubleshooting</h2>
+    <table>
+      <tr><th>Mistake</th><th>Symptom</th><th>Fix</th></tr>
+      <tr><td>Syntax error in Groovy block</td><td>Jenkins fails to load pipeline with parsing error</td><td>Check matching braces <code>{ }</code> and quotes.</td></tr>
+      <tr><td>Missing JUnit XML pattern</td><td>Jenkins says "No test report files were found"</td><td>Ensure path matches <code>target/surefire-reports/*.xml</code>.</td></tr>
+      <tr><td>Hardcoded node IPs</td><td>Tests fail when worker nodes are offline</td><td>Use label-based agents or Docker containers.</td></tr>
+      <tr><td>Forgetting <code>sh</code> wrapper</td><td>Pipeline treats shell command as Groovy code</td><td>Prefix shell commands with <code>sh '...'</code>.</td></tr>
+    </table>
+  </section>
+
+  <section><h2>13. Rules to remember</h2>
+    <ol>
+      <li>Always store your Jenkinsfile in Git right next to your source code.</li>
+      <li>Use Declarative Pipeline syntax for readability and structure validation.</li>
+      <li>Use the <code>H</code> symbol in cron schedules to prevent server load spikes.</li>
+      <li>Always publish test results in the <code>post</code> block so reports appear even if tests fail.</li>
+      <li>Keep sensitive credentials in Jenkins credentials store, never hardcoded in the Jenkinsfile.</li>
+    </ol>
+  </section>
+
+  <section><h2>14. Interview questions</h2>
+    <ol>
+      <li><b>What is the difference between Declarative and Scripted pipelines?</b> Declarative uses a strict block structure and is easier to read; Scripted is written in full Groovy code and offers lower-level control.</li>
+      <li><b>How do you pass parameters from Jenkins to your Selenium tests?</b> Declare parameters in the <code>parameters</code> block, pass them to Maven via system properties (e.g., <code>-Dbrowser=${params.BROWSER}</code>), and read them in Java using <code>System.getProperty("browser")</code>.</li>
+      <li><b>Why use a Docker agent in Jenkins?</b> It guarantees a clean, isolated environment with exact tool and browser versions, preventing environment drift.</li>
+      <li><b>What does the <code>H</code> letter mean in a Jenkins cron expression?</b> It stands for "hash", allowing Jenkins to distribute job start times randomly to avoid server load spikes.</li>
+      <li><b>How do you handle test reports when tests fail?</b> Put the publisher step inside the <code>post { always { ... } }</code> block so reports are published even when tests fail.</li>
+      <li><b>How can you run tests for multiple browsers concurrently in Jenkins?</b> Use the <code>parallel</code> block inside stages, with separate <code>sh</code> commands for each browser.</li>
+      <li><b>Where should sensitive tokens like API keys be stored in Jenkins?</b> In the Jenkins Credentials store, accessed via <code>withCredentials</code> wrapper steps.</li>
+      <li><b>What is the purpose of the <code>post</code> section in a pipeline?</b> To execute cleanup, publishing, or notification steps regardless of whether the build succeeded or failed.</li>
+      <li><b>How does Jenkins read test results after Maven finishes?</b> Using the <code>junit 'target/surefire-reports/*.xml'</code> step, which parses Surefire XML reports.</li>
+      <li><b>What happens if a step fails inside a parallel branch?</b> The entire parallel block and stage fail, stopping subsequent stages unless configured otherwise.</li>
+    </ol>
+  </section>
+
+</article>
+</div>
+</body>
+</html>
