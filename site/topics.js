@@ -1400,10 +1400,11 @@ const TOPICS = [
     section: "S15. Grid, Docker & Parallel at Scale",
     order: 3,
     title: "15.3 Docker for the Test Suite: Dockerfile, Running mvn test in a Container, Volumes for Reports, Networking to Grid",
-    file: "",
+    file: "selenium-docker-test-suite.html",
     summary: "Containerising the framework itself, multi-stage images, caching dependencies, collecting reports from containers.",
     keywords: "dockerfile, docker run mvn test, volumes, docker network, containerized tests, maven docker image",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
