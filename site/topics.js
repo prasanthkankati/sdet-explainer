@@ -1412,10 +1412,11 @@ const TOPICS = [
     section: "S15. Grid, Docker & Parallel at Scale",
     order: 4,
     title: "15.4 Parallel at Scale: TestNG Parallel + Grid Sizing, ThreadLocal Drivers, Isolation, Shared-State Failures, Video/VNC",
-    file: "",
+    file: "selenium-parallel-at-scale.html",
     summary: "Scaling from 1 to 20 browsers safely, proving thread-safety bugs, sizing nodes, recording video in Docker Grid.",
     keywords: "parallel execution, threadlocal, thread safety, grid sizing, test isolation, video recording, vnc, noVNC",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
