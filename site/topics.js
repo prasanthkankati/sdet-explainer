@@ -1509,10 +1509,11 @@ const TOPICS = [
     section: "S17. Automation Strategy & Hybrid",
     order: 2,
     title: "17.2 API + UI Hybrid: REST Assured for Login/Seed/Cleanup, Token Injection, DB Verification, When to Skip UI",
-    file: "",
+    file: "selenium-api-ui-hybrid.html",
     summary: "Faster, stabler suites by doing setup through APIs and verifying through the database.",
     keywords: "rest assured, api setup, token injection, cookie login, jdbc verification, hybrid framework",
-    status: "planned"
+    status: "done",
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
