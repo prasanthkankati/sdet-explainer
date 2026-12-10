@@ -129,6 +129,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.9.50** | 2026-12-09 | Selenium 17.1 Published | 17.1 What to Automate written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-what-to-automate.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.51** | 2026-12-09 | Selenium 16.5 Published | 16.5 Pipeline with Docker Grid written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-pipeline-docker-grid.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.9.52** | 2026-12-09 | Selenium 17.2 Published | 17.2 API + UI Hybrid written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-api-ui-hybrid.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.9.53** | 2026-12-09 | Selenium 17.3 Published | 17.3 Cucumber BDD with Selenium written in the 5.1 depth standard (basics to advanced, readability first), one program run for real, four-agent review applied. | `site/topics/selenium-cucumber-bdd.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

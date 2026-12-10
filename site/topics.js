@@ -1524,7 +1524,7 @@ const TOPICS = [
     summary: "A complete Cucumber-TestNG setup and an honest view of when BDD adds value.",
     keywords: "cucumber, gherkin, feature file, step definitions, hooks, cucumber runner, datatable, cucumber parallel, cucumber reports",
     status: "done",
-    date: "2026-12-10"
+    date: "2026-12-09"
   },
   {
     track: "Selenium",
