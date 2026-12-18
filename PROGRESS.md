@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.10.1`)
+﻿# Progress Tracker (Current Version: `v5.10.2`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-12-18 (`v5.10.2`):** Published **TestNG Cheat Sheet** (`site/topics/testng-cheatsheet.html`, 40 cards covering T1–T5) as first TestNG doctree entry with top-right "Cheat sheet" button; four-agent review (beginner reader, understanding checker, thinker, practical SDET) applied.
 - **2026-12-18 (`v5.10.1`):** Published **Playwright Cheat Sheet** (`site/topics/playwright-cheatsheet.html`, 18 cards covering published P1 chapters) as first Playwright doctree entry with top-right "Cheat sheet" button; four-agent review (beginner reader, understanding checker, thinker, practical SDET) applied.
 - **2026-12-18 (`v5.10.0`):** Added **Cheat Book** feature (Codecademy-style two-column cards, section jump pills, chapter labels, live filter box, navbar "Cheat sheet" button) and published **Java Cheat Sheet** (`site/topics/java-cheatsheet.html`, 109 cards covering J1–J6): plain-JDK snippets verified on JDK 27, four-agent review (beginner reader, understanding checker, thinker, practical SDET) applied. Also added `.tag.TestNG` colour token.
 - **2026-12-09 (`v5.9.55`):** Published **Selenium 17.4 Cross-browser, Responsive, Visual & Accessibility** in the 5.1 depth standard: one program run for real, four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.

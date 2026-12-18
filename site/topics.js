@@ -1555,6 +1555,18 @@ const TOPICS = [
 // ==================== TRACK 4: TESTNG (T1 - T5) ====================
   {
     track: "TestNG",
+    section: "Cheat Book",
+    order: 1,
+    title: "TestNG Cheat Sheet (all chapters)",
+    file: "testng-cheatsheet.html",
+    kind: "cheatsheet",
+    summary: "The whole TestNG track on one page: lifecycle annotations, testng.xml, assertions, DataProvider, Parameters, parallel runs, groups and listeners.",
+    keywords: "cheat sheet, cheatsheet, cheat book, quick reference, TestNG, testng.xml, DataProvider, SoftAssert, IRetryAnalyzer, ITestListener",
+    status: "done",
+    date: "2026-12-18"
+  },
+  {
+    track: "TestNG",
     section: "T1. Architecture & Lifecycle",
     order: 1,
     title: "1.1 Overview, Test Runner & Full 10-Annotation Lifecycle",
