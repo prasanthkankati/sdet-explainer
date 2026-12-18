@@ -541,6 +541,19 @@ const TOPICS = [
 
   // ==================== TRACK 3: SELENIUM — UI AUTOMATION (S1 - S17) ====================
 // Selenium (every component, every way) · Framework engineering · Build & run · Grid/Docker · CI/CD · Strategy
+  // Cheat book: first entry of the track. kind "cheatsheet" also drives the navbar "Cheat sheet" button.
+  {
+    track: "Selenium",
+    section: "Cheat Book",
+    order: 1,
+    title: "Selenium Cheat Sheet (all chapters)",
+    file: "selenium-cheatsheet.html",
+    kind: "cheatsheet",
+    summary: "Every Selenium concept from all 92 published chapters (S1 to S17; 16.6 planned) on one page: protocol, setup, drivers, locators, waits, Actions, JS, BiDi/CDP, POM, framework, Git, Maven/Gradle, Grid, Docker, CI/CD, BDD and hybrid tests.",
+    keywords: "cheat sheet, cheatsheet, cheat book, quick reference, selenium, webdriver, locators, xpath, css, waits, actions, pom, grid, docker, ci cd, cucumber",
+    status: "done",
+    date: "2026-12-18"
+  },
 
   {
     track: "Selenium",
