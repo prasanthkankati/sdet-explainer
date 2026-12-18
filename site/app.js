@@ -79,6 +79,58 @@
     initGlossary();
     initVolumeScroller();
     initMobileDrawerEvents();
+    initCheatFilter();
+  }
+
+  // Cheat book pages: filter box that hides the cards (and empty chapters/sections) that do not match
+  function initCheatFilter() {
+    const input = document.getElementById("cs-filter-input");
+    const book = document.querySelector("article.cheatbook");
+    if (!input || !book) return;
+    const countEl = document.getElementById("cs-filter-count");
+    const emptyEl = document.getElementById("cs-empty");
+    const sections = Array.from(book.querySelectorAll("section.cs-section")).map(sec => {
+      // Group the cards of a section under the chapter label that precedes them
+      const groups = [];
+      let current = null;
+      Array.from(sec.children).forEach(el => {
+        if (el.classList.contains("cs-chapter")) {
+          current = { label: el, cards: [] };
+          groups.push(current);
+        } else if (el.classList.contains("cs-card")) {
+          if (!current) { current = { label: null, cards: [] }; groups.push(current); }
+          current.cards.push({ el, text: (el.textContent + " " + (current.label ? current.label.textContent : "")).toLowerCase() });
+        }
+      });
+      return { el: sec, groups };
+    });
+    const total = sections.reduce((n, s) => n + s.groups.reduce((m, g) => m + g.cards.length, 0), 0);
+
+    const apply = () => {
+      const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let shown = 0;
+      sections.forEach(s => {
+        let secShown = 0;
+        s.groups.forEach(g => {
+          let groupShown = 0;
+          g.cards.forEach(c => {
+            const ok = words.every(w => c.text.includes(w));
+            c.el.hidden = !ok;
+            if (ok) groupShown++;
+          });
+          if (g.label) g.label.hidden = groupShown === 0;
+          secShown += groupShown;
+        });
+        s.el.hidden = secShown === 0;
+        shown += secShown;
+      });
+      if (countEl) countEl.textContent = words.length ? `${shown} of ${total} cards` : "";
+      if (emptyEl) emptyEl.hidden = shown !== 0;
+    };
+    input.addEventListener("input", apply);
+    input.addEventListener("keydown", e => {
+      if (e.key === "Escape" && input.value) { input.value = ""; apply(); e.stopPropagation(); }
+    });
   }
 
   // Convert any residual **bold** or `code` in article HTML into proper <b> and <code> tags
@@ -174,6 +226,12 @@
     }
 
     const navTracks = ["Manual", "Java", "Selenium", "TestNG", "TypeScript", "Playwright", "Interview"];
+    // Cheat book of the current track (topics.js entry with kind "cheatsheet"), shown as a navbar button
+    const cheatTopic = TOPICS.find(t => t.track === currentTrack && t.kind === "cheatsheet" && t.file);
+    const cheatBtnHtml = cheatTopic ? `
+        <a href="${cheatTopic.file}" class="icon-btn se-cheat-btn ${cheatTopic.file === currentFile ? "active" : ""}" id="nav-cheat-btn" title="${esc(currentTrack)} cheat sheet: every concept on one page" ${cheatTopic.file === currentFile ? 'aria-current="page"' : ""}>
+          <span class="cheat-long">Cheat sheet</span><span class="cheat-short" aria-hidden="true">Cheat</span>
+        </a>` : "";
     navbar.innerHTML = `
       <div class="se-navbar-left">
         <button class="se-mob-tree-btn" type="button" id="se-mob-tree-btn" aria-label="Toggle Documentation Tree" title="Toggle Documentation Tree">&#9776;</button>
@@ -192,7 +250,7 @@
           `).join("")}
         </ul>
       </div>
-      <div class="se-navbar-right">
+      <div class="se-navbar-right">${cheatBtnHtml}
         <button class="icon-btn theme-toggle nav-theme-toggle" type="button" id="nav-theme-btn" aria-label="Toggle Light/Dark Theme">
           ${createThemeToggleSvg()}
         </button>

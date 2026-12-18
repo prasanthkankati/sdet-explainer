@@ -1,8 +1,8 @@
-﻿# Progress Tracker (Current Version: `v5.9.55`)
+﻿# Progress Tracker (Current Version: `v5.10.0`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
-## Selenium / UI Automation Track: 93 of 93 Published (27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
+## Selenium / UI Automation Track: 92 of 93 Published (16.6 Planned; 27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
 Full plan: Selenium every component every way (S1–S11), Framework design & code quality (S12–S13), Build & run (S14), Grid/Docker/parallel (S15), CI/CD (S16), Strategy & hybrid (S17). All 93 chapters are listed in `site/topics.js` (25 `done`, 68 `planned`, shown greyed in the doctree). Existing 25 pages are mapped to the new numbering and will be republished in the story format (commented program + Code details explained + all-the-ways sections).
 - **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 ✓ · 1.3 ✓ · 1.4 ✓ · 1.5 ✓ — all in story format + 30-Q banks
 - **S2 Project Setup & Structure (6):** 2.1 ✓ · 2.2 ✓ · 2.3 ✓ · 2.4 ✓ · 2.5 ✓ · 2.6 ✓ — all in story format + 30-Q banks
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-12-18 (`v5.10.0`):** Added **Cheat Book** feature (Codecademy-style two-column cards, section jump pills, chapter labels, live filter box, navbar "Cheat sheet" button) and published **Java Cheat Sheet** (`site/topics/java-cheatsheet.html`, 109 cards covering J1–J6): plain-JDK snippets verified on JDK 27, four-agent review (beginner reader, understanding checker, thinker, practical SDET) applied. Also added `.tag.TestNG` colour token.
 - **2026-12-09 (`v5.9.55`):** Published **Selenium 17.4 Cross-browser, Responsive, Visual & Accessibility** in the 5.1 depth standard: one program run for real, four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-12-09 (`v5.9.54`):** Published **Selenium 16.4 GitLab CI & Azure Pipelines Equivalents** in the 5.1 depth standard: one program run for real, four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.
 - **2026-12-09 (`v5.9.53`):** Published **Selenium 17.3 Cucumber BDD with Selenium** in the 5.1 depth standard: one program run for real, four-agent review (beginner reader, understanding check, thinker, practical SDET) applied.

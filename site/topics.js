@@ -182,6 +182,19 @@ const TOPICS = [
   },
 
   // ==================== TRACK 2: JAVA (J1 - J6) ====================
+  // Cheat book: first entry of the track. kind "cheatsheet" also drives the navbar "Cheat sheet" button.
+  {
+    track: "Java",
+    section: "Cheat Book",
+    order: 1,
+    title: "Java Cheat Sheet (all chapters)",
+    file: "java-cheatsheet.html",
+    kind: "cheatsheet",
+    summary: "Every Java concept of the track on one page: a short explanation and a small code example per concept, with real results.",
+    keywords: "cheat sheet, cheatsheet, cheat book, quick reference, revision, syntax, important methods",
+    status: "done",
+    date: "2026-12-18"
+  },
   {
     track: "Java",
     section: "J1. JVM Architecture & Memory Internals",
