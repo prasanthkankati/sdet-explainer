@@ -15,6 +15,19 @@ const TRACKS = [
 // Complete Zero-to-Hero Syllabus across all 6 Tracks
 const TOPICS = [
   // ==================== TRACK 1: MANUAL TESTING (M1 - M5) ====================
+  // Cheat book: first entry of the track. kind "cheatsheet" also drives the navbar "Cheat sheet" button.
+  {
+    track: "Manual",
+    section: "Cheat Book",
+    order: 1,
+    title: "Manual Testing Cheat Sheet (all chapters)",
+    file: "manual-cheatsheet.html",
+    kind: "cheatsheet",
+    summary: "Every Manual Testing concept of the track on one page: SDLC, STLC, test levels, test types, EP/BVA, decision tables, defects, Agile and Scrum.",
+    keywords: "cheat sheet, cheatsheet, cheat book, quick reference, SDLC, STLC, BVA, EP, bug lifecycle, severity, priority, Scrum, Kanban",
+    status: "done",
+    date: "2026-12-18"
+  },
   {
     track: "Manual",
     section: "M1. SDLC, STLC & Testing Fundamentals",
