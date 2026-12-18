@@ -1699,6 +1699,18 @@ const TOPICS = [
   // ==================== TRACK 5: PLAYWRIGHT (P1 - P4) ====================
   {
     track: "Playwright",
+    section: "Cheat Book",
+    order: 1,
+    title: "Playwright Cheat Sheet (published chapters)",
+    file: "playwright-cheatsheet.html",
+    kind: "cheatsheet",
+    summary: "All published Playwright chapters (P1) on one page: setup, CLI, TypeScript, async/await, fixtures and web-first assertions.",
+    keywords: "cheat sheet, cheatsheet, cheat book, quick reference, Playwright, fixtures, async await, web-first assertions",
+    status: "done",
+    date: "2026-12-18"
+  },
+  {
+    track: "Playwright",
     section: "P1. Installation, Setup & Environment",
     order: 1,
     title: "1.1 Playwright Introduction, Key Features, TS vs JS & Setup",
