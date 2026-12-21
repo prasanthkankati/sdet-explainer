@@ -2164,6 +2164,17 @@ const TOPICS = [
   {
     track: "Interview",
     section: "I-SEL5. Selenium: Element Interaction Q&A",
+    order: 2,
+    title: "S5.2 Q&A: Click (30 Questions)",
+    file: "interview-sel-5-2-qa.html",
+    summary: "Five tiers on click, mechanisms, failure modes and practical Selenium testing.",
+    keywords: "selenium interview, S5.2, click, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL5. Selenium: Element Interaction Q&A",
     order: 5,
     title: "S5.5 Q&A: Dropdowns (30 Questions)",
     file: "interview-sel-5-5-qa.html",
