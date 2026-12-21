@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.10.12`)
+﻿# Progress Tracker (Current Version: `v5.10.13`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -65,6 +65,7 @@ The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fun
 ---
 
 ## Feature & Build Version Log
+- **2026-12-21 (`v5.10.13`):** JavaScript 1.1 Execution Context, Scope, Closures & Arrays. Exact JavaScript demo ran in GJS; 34 displayed lines matched.
 - **2026-12-21 (`v5.10.12`):** Correct Playwright setup and its interview bank. Four reviews applied. Corrected protocol and transport, browser coverage, isolation, and runner defaults. Existing code listings unchanged.
 - **2026-12-21 (`v5.10.11`):** Corrected homepage counters to describe pages rather than chapters and stopped promising one bank per chapter. Repaired the Selenium 3.7 interview bank's next link to 4.1.
 - **2026-12-21 (`v5.10.10`):** Added the local **Selenium 6.5 Cookies & Web Storage** bank (30 questions, five tiers). Applied four review perspectives and checked both directions of navigation.

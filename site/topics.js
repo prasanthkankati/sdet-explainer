@@ -1709,10 +1709,11 @@ const TOPICS = [
     section: "TS1. JavaScript Core & Asynchronous Event Loop",
     order: 1,
     title: "1.1 JS Execution Context, Scope, Closures & Array Methods",
-    file: "",
+    file: "javascript-execution-scope-closures-arrays.html",
     summary: "var vs let vs const, hoisting, closures, destructuring, and map / filter / reduce / find.",
     keywords: "let, const, hoisting, closure, map, filter, reduce, destructuring, === vs ==",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   },
   {
     track: "TypeScript",
