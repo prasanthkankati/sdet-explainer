@@ -1720,10 +1720,11 @@ const TOPICS = [
     section: "TS1. JavaScript Core & Asynchronous Event Loop",
     order: 2,
     title: "1.2 Event Loop, Promises & async / await in Automation",
-    file: "",
+    file: "javascript-event-loop-promises-async.html",
     summary: "Call stack, microtask queue, Promise states (pending/fulfilled/rejected), Promise.all, and why missing await breaks Playwright tests.",
     keywords: "event loop, Promise, async, await, microtask, try catch",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   },
   {
     track: "TypeScript",

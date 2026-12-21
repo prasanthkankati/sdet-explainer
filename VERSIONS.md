@@ -146,6 +146,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.11** | 2026-12-21 | Coverage Copy and Navigation | Report pages instead of chapters when the counters include banks and cheat sheets. Describe current question-bank coverage honestly and fix the Selenium 3.7 bank's next link. | `site/index.html`, `site/app.js`, `site/topics/interview-sel-3-7-qa.html`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.12** | 2026-12-21 | Correct Playwright setup and its interview bank | Four reviews applied. Corrected protocol and transport, browser coverage, isolation, and runner defaults. Existing code listings unchanged. | `site/topics/playwright-setup-installation.html`, `site/topics/interview-p1-1-qa.html`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.13** | 2026-12-21 | JavaScript 1.1 Execution Context, Scope, Closures & Arrays | Exact JavaScript demo ran in GJS; 34 displayed lines matched. | `site/topics/javascript-execution-scope-closures-arrays.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.10.14** | 2026-12-21 | JavaScript 1.2 Event Loop, Promises & async/await | Exact JavaScript demo ran in GJS; nine displayed lines matched. | `site/topics/javascript-event-loop-promises-async.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

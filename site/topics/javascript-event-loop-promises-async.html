@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Learn how JavaScript schedules work, how promises and await report results, and how to avoid timing bugs in automation tests.">
+<title>1.2 Event Loop, Promises &amp; async / await in Automation — SDET Explainer</title>
+<link rel="stylesheet" href="../style.css?v=5.10.14">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag TypeScript">TypeScript / JavaScript</span>
+  <h1>1.2 Event Loop, Promises &amp; async / await in Automation</h1>
+
+  <section id="one-minute"><h2>1. Event loop and promises in one minute</h2>
+    <p class="def">Some work finishes now. Other work gives you a result later. The event loop helps decide when JavaScript runs code for that later work. A promise lets your code receive the result or the reason the work failed.</p>
+    <p><code>async</code> marks a function that returns a promise. A function is a block of code you can call. Inside it, <code>await</code> pauses that function at one line. Other code can still run. When the result is ready, the function can continue. If the operation fails, <code>await</code> throws the reason at that line. Throwing interrupts normal execution and passes control to an error handler if there is one.</p>
+    <p>This matters in a test. If the test starts saving a form but does not wait for the save or check its result, the test may pass before the form has saved. A fast run can hide that mistake. A slow run can expose it.</p>
+  </section>
+
+  <section id="stack-and-host"><h2>2. What runs now, and who schedules the rest?</h2>
+    <h3>Running a function</h3>
+    <p>The <b>call stack</b> records the function calls that are active right now. When one function calls another, the new call goes on top. When that call returns or exits with an error, its entry is removed. The caller can then continue or receive the error.</p>
+    <p><b>Synchronous</b> code runs now on that stack. <b>Asynchronous</b> work can start now and finish later. A <b>thread</b> is one flow of execution. A <b>callback</b> is a function you give to another part of the program to call. Some callbacks are called immediately. Timer callbacks run later. On one thread, a callback scheduled to run later does not interrupt the synchronous code already running.</p>
+    <h3>The JavaScript engine and its host</h3>
+    <p>The <b>engine</b> executes the language. Promises and <code>async</code>/<code>await</code> are part of that language. The <b>host</b> is the environment that runs the engine and provides facilities such as timers. An <b>API</b> is a set of functions or controls that code can use. The event loop uses host scheduling rules to let ready work run.</p>
+    <p>A browser host provides a live page and its <b>Document Object Model</b> (<b>DOM</b>), the tree of objects that represents the page. Node.js is a host that runs JavaScript outside the page. It provides facilities such as reading files. Node does not have a browser DOM by default. Both hosts can handle work outside the current JavaScript stack. Neither interrupts a synchronous computation on that stack to run a callback scheduled for later.</p>
+    <h3>How browser JavaScript reads and changes the DOM</h3>
+    <p>For tree basics, see the Selenium <b>Finding Elements</b> material on locators and page elements. In browser code, <code>document</code> represents the current page. <code>document.querySelector('#status')</code> uses a CSS selector, a pattern for finding an element. <code>#status</code> matches an element with the ID <code>status</code>. The call returns the first match in page order or <code>null</code> when there is no match. Check for <code>null</code> before using the result.</p>
+    <p>If <code>status</code> holds the element, reading <code>status.textContent</code> gets its text without changing the page. Assigning <code>status.textContent = 'Saved'</code> replaces its contents with that text. Changing the DOM is called <b>mutation</b>. That assignment does not perform a save. In a test, changing the text before checking it would let your own code make the check pass.</p>
+    <p>A Playwright test usually runs in Node. The application code and its DOM live in the browser. A test action can send a command to the browser and receive its result as a promise in Node. Waiting for that promise does not empty the browser's queues or prove that the page is idle. It waits for the result that the action reports.</p>
+  </section>
+
+  <section id="tasks-and-promises"><h2>3. Tasks, microtasks and promise results</h2>
+    <h3>What a promise holds</h3>
+    <p>A <code>Promise</code> is a JavaScript object that represents an outcome. It is <b>pending</b> while no outcome is available. It can become <b>fulfilled</b> with a value or <b>rejected</b> with a reason. Fulfilled and rejected both mean <b>settled</b>. A settled promise cannot change its outcome. A promise can stay pending if the operation never reports an outcome.</p>
+    <p>Most automation code receives a promise from an existing API. You can create one with <code>new Promise(executor)</code> when adapting a callback API. The <b>constructor</b> creates the promise and immediately calls the function you pass in. That function is the <b>executor</b>. It receives two functions: <code>resolve</code> and <code>reject</code>.</p>
+    <p><code>resolve(value)</code> fulfills the promise with a plain value such as a string. If you resolve it with another promise, the outer promise follows the inner one's outcome. An object with a callable <code>then</code> method is a <b>thenable</b>; it can also supply the outcome. <b>Resolved</b> means the promise's fate has been set. It does not mean settled: the outer promise can be resolved to an inner promise that is still pending.</p>
+    <p><code>reject(reason)</code> rejects the promise with that reason. Only the first call to either function takes effect. A synchronous throw from the executor also rejects the promise if neither function has already been called. Work does not wait for someone to <code>await</code> the promise before it starts.</p>
+    <h3>How a handler becomes ready</h3>
+    <p><code>p.then(onValue, onFailure)</code> registers functions for a promise named <code>p</code> and returns a <em>new</em> promise. A <b>handler</b> is a function that receives an outcome. A <b>promise reaction job</b> is a piece of scheduled work that delivers the outcome to the matching handler or carries it forward if the handler is missing. A <b>queue</b> is an ordered list of work waiting to run.</p>
+    <ol>
+      <li>If <code>p</code> is pending, calling <code>.then()</code> registers what to do later. It does not put that handler in the ready queue yet. When <code>p</code> settles, the matching job is queued.</li>
+      <li>If <code>p</code> has already settled, calling <code>.then()</code> queues the matching job right away. The handler still does not run inside the call to <code>.then()</code>.</li>
+    </ol>
+    <p>If the handler returns a plain value, the new promise fulfills with it. If it returns a promise or another thenable, the new promise follows that outcome. A throw rejects the new promise. If you omit the matching handler, the original outcome passes through.</p>
+    <p><code>p.catch(onFailure)</code> handles rejection and returns a new promise. A plain return value fulfills it. That includes <code>undefined</code>, the value used when a function returns no result. A throw rejects it. If the handler returns a promise, the new promise follows that promise even if it is still pending or already rejected.</p>
+    <p><code>p.finally(cleanup)</code> runs a cleanup function after either outcome. It passes neither the value nor the reason to cleanup. If cleanup returns a promise, the chain waits for it. If cleanup succeeds, the chain forwards the original outcome. If cleanup throws or returns a rejected promise, that failure replaces the original outcome. This method is different from the <code>try ... finally</code> statement in the program below. That statement runs a block as control leaves <code>try</code> or <code>catch</code>.</p>
+    <h3>Two kinds of scheduled work in a browser</h3>
+    <p>A <b>task</b> is a unit of work the browser selects to run. Running a timer callback and delivering user input are examples. A <b>microtask</b> is work the browser runs at a <b>microtask checkpoint</b>. A promise reaction job is one example. After a task, the browser performs a checkpoint when no JavaScript is still executing. The browser can also perform one after returning from a callback that leaves the JavaScript stack empty. Do not assume every event listener gets its own checkpoint. For example, if code sends an event synchronously, the call that sends it is still on the stack when a listener returns.</p>
+    <p>At a checkpoint, the browser runs queued microtasks in the order they were added. If one adds another microtask, the browser also runs it before finishing the checkpoint. The browser may then update what is drawn on screen. It does not have to draw after every task. It can also choose among several task queues, so do not assume every event and timer goes into one global list in arrival order.</p>
+    <h3>What <code>async</code> and <code>await</code> change</h3>
+    <p>Calling an <code>async</code> function starts its body immediately. It runs until it reaches an <code>await</code>, returns, or throws. The caller gets a promise. Returning a plain value fulfills it. Returning a promise makes the function's promise follow it. An uncaught throw in the body rejects the function's promise, even before the first <code>await</code>.</p>
+    <p><code>await</code> first evaluates the expression on its right. Then it pauses the current function. The part that resumes is called a <b>continuation</b>. It runs later as a promise job. That is true even for an already fulfilled promise or a plain value such as <code>await 42</code>. Fulfillment supplies the value. Rejection throws the reason at the <code>await</code> line. If evaluating the expression itself throws, the error occurs before the function pauses. Use <code>await</code> inside an <code>async</code> function or at the top level of a supported JavaScript module. A <b>module</b> is a unit loaded under JavaScript's module rules. A regular script is not a module.</p>
+  </section>
+
+  <section id="program"><h2>4. A complete program</h2>
+    <p>This program prints the order of one synchronous block and several promise jobs. It uses a fixed string instead of a real save. It catches one deliberate failure so you can see that cleanup still runs. It has no dependencies beyond a JavaScript host. It does not use a browser page, test runner, timer or network request.</p>
+    <ol>
+      <li>Save the block as <code>event-loop-demo.js</code>. Open a terminal in the directory where you saved it.</li>
+      <li>Run <code>gjs --version</code> to check for GJS, the JavaScript host used here. The verified version is 1.88.1. Run <code>gjs event-loop-demo.js</code> to reproduce the capture below.</li>
+      <li>If GJS is unavailable, check for an already installed Node.js with <code>node --version</code>, then try <code>node event-loop-demo.js</code>. Another option is to paste the block into a fresh browser developer-tools Console, the panel for running JavaScript and reading its messages. These alternatives were not verified here. A browser console may display the value of the pasted expression separately. That is not one of the program's messages.</li>
+    </ol>
+    <p><code>console.log</code> writes a message. <code>console.error</code> reports an error. <code>const</code> creates a name you cannot reassign. <code>function (status) { ... }</code> defines an unnamed callback with one input, <code>status</code>. With text, <code>+</code> joins values into one string. <code>===</code> compares values without changing their types. <code>new Error("write failed")</code> creates an error with that message. <code>Promise.reject</code> creates a rejected promise with the supplied reason.</p>
+    <p>The <code>try</code> block runs code that can fail. <code>catch</code> receives the failure and <code>finally</code> runs on exit. <code>[checked, verification]</code> is an array, an ordered list of the two promises. <code>Promise.all</code> fulfills with their values in list order if both fulfill. Numbering starts at zero: <code>results[0]</code> reads the first value and <code>results[1]</code> reads the second.</p>
+<pre data-file="event-loop-demo.js"><code id="demo-source">console.log("1 script start");
+
+// The executor runs now and fulfills ready with a string.
+const ready = new Promise(function (resolve) {
+  console.log("2 executor");
+  resolve("Saved");
+});
+
+// This handler runs later. Its return value fulfills checked.
+const checked = ready.then(function (status) {
+  console.log("5 then: " + status);
+  return status === "Saved";
+});
+
+async function verifySave() {
+  console.log("3 async start");
+  const status = await ready;
+  console.log("6 after await: " + status);
+
+  // Reject on purpose so we can see the failure and cleanup paths.
+  try {
+    await Promise.reject(new Error("write failed"));
+  } catch (error) {
+    console.log("7 caught: " + error.name + ": " + error.message);
+  } finally {
+    console.log("8 cleanup");
+  }
+  return status;
+}
+
+const verification = verifySave();
+console.log("4 script end");
+
+// Observe both results.
+Promise.all([checked, verification])
+  .then(function (results) {
+    console.log("9 result: " + results[0] + ", " + results[1]);
+  })
+  .catch(function (error) {
+    // Demo only: logging does not mark a process or test as failed.
+    console.error("Unexpected demo failure:", error);
+  });</code></pre>
+    <h3>What it prints</h3>
+    <p>The exact block above was run with <code>gjs event-loop-demo.js</code> on GJS 1.88.1. Only GJS's console prefixes and timestamps are omitted below. The run verifies the order of the promise jobs in this program. It does not verify timer order, browser rendering, Node scheduling or Playwright behavior.</p>
+<pre><code id="demo-output">1 script start
+2 executor
+3 async start
+4 script end
+5 then: Saved
+6 after await: Saved
+7 caught: Error: write failed
+8 cleanup
+9 result: true, Saved</code></pre>
+  </section>
+
+  <section id="code-details"><h2>5. Code details explained</h2>
+    <ol>
+      <li><b>Messages 1 and 2:</b> The script logs its start. The constructor calls the executor right away. The executor calls <code>resolve("Saved")</code>, so <code>ready</code> is already fulfilled when the constructor returns.</li>
+      <li><b>Messages 3 and 4:</b> Calling <code>.then()</code> on <code>ready</code> queues the handler because <code>ready</code> is fulfilled. The later call to <code>verifySave()</code> logs message 3 immediately. Its first <code>await</code> queues its continuation after that handler. The function pauses. The caller logs message 4 before either queued job runs.</li>
+      <li><b>Messages 5 and 6:</b> The handler runs first because its job was queued first. <code>status === "Saved"</code> returns <code>true</code>, which fulfills <code>checked</code>. Then <code>verifySave</code> resumes and receives <code>Saved</code>.</li>
+      <li><b>Messages 7 and 8:</b> The second <code>await</code> pauses even though its promise is already rejected. On resumption it throws the <code>Error</code> into the <code>catch</code> block. <code>error.name</code> is <code>Error</code>; <code>error.message</code> is <code>write failed</code>. <code>finally</code> then runs. The handler does not rethrow, so the function continues and returns <code>Saved</code>.</li>
+      <li><b>Message 9:</b> The function's return fulfills <code>verification</code>. With both inputs fulfilled, <code>Promise.all</code> provides <code>true</code> and <code>Saved</code> in input order. Its <code>.then()</code> handler prints the pair. If something unexpected rejects the chain, the last <code>.catch()</code> logs it. That is not a test failure signal.</li>
+    </ol>
+    <p>The numbers are not a count of every job. Some jobs help settle <code>Promise.all</code> without printing. The visible order shows that the handler and continuation did not run during the initial script. It also shows that this handler ran before this continuation.</p>
+  </section>
+
+  <section id="host-order"><h2>6. Browser and Node order: microtasks versus timers</h2>
+    <p>This section describes host rules. None of the timer or rendering examples is a result of the GJS run.</p>
+    <table>
+      <caption>Scheduling rules that matter in tests</caption>
+      <thead><tr><th scope="col">Topic</th><th scope="col">Browser</th><th scope="col">Node.js</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Regular work</th><td>Selects a task from host task queues.</td><td>Runs callbacks in different parts of its event loop, called phases.</td></tr>
+        <tr><th scope="row">Microtasks</th><td>Runs promise reactions and callbacks added with <code>queueMicrotask</code> at checkpoints.</td><td>Uses one microtask queue for those two kinds of work. Also has a separate <code>process.nextTick</code> queue.</td></tr>
+        <tr><th scope="row">Timers</th><td>When the delay has elapsed, the host can queue the timer task. Browser timer rules can add delay.</td><td>When the delay has elapsed, the callback can run when Node processes timers. It can run late.</td></tr>
+        <tr><th scope="row">Drawing the page</th><td>Can draw when there is a rendering opportunity.</td><td>No DOM or page drawing in the test process by default.</td></tr>
+      </tbody>
+    </table>
+    <p><b>Regular work:</b> Browser task selection is not a description of Node's phases. Node handles different kinds of work in different phases, such as timers and input/output callbacks. Input/output means work such as reading a file or receiving network data.</p>
+    <p><b>Microtasks:</b> <code>queueMicrotask(fn)</code> is a browser and Node API. Here <code>fn</code> is a function. The API queues it directly and does not return a promise. Promise reactions use the same microtask queue. Compare when each job was queued. A reaction for a pending promise is not queued just because you attached a handler.</p>
+    <p>Node also has <code>process.nextTick(fn)</code>. This Node-only API uses its own queue. At the end of ordinary top-level CommonJS code or an ordinary callback, Node processes that queue before the promise microtask queue. CommonJS is Node's older module format; a <code>.cjs</code> file uses it. A <code>.mjs</code> file uses the JavaScript standard's ES module format. Node evaluates top-level ES module code through the microtask queue, so do not apply the CommonJS ordering rule there.</p>
+    <p><b>Timers:</b> <code>setTimeout(fn, delay)</code> arranges to call <code>fn</code> later. The delay is in milliseconds. It is a minimum scheduling threshold, not a guarantee of when the callback runs. A busy stack or a backlog can postpone it. A browser can raise minimum delays for repeated nested timers and slow timers in background tabs. Node treats a zero delay as a one-millisecond delay. <code>clearTimeout(id)</code> cancels a timer that has not started. The <code>id</code> is the handle returned by <code>setTimeout</code>, which identifies that particular timer. It cannot undo a callback that already ran.</p>
+    <p><b>Drawing:</b> The browser can change the DOM without drawing a new frame yet. A loop that keeps queuing microtasks can delay drawing, input and timers. <code>Promise.resolve()</code> creates a promise fulfilled with <code>undefined</code>. <code>await Promise.resolve()</code> queues a continuation as a microtask. It does not guarantee that the host will draw or run a timer before that continuation.</p>
+    <h3>How to reason about a zero-delay timer</h3>
+    <ol>
+      <li>In one ordinary script, suppose you call <code>setTimeout(timerCallback, 0)</code> and then <code>Promise.resolve().then(promiseCallback)</code>. The names stand for functions you already defined.</li>
+      <li>The timer call returns without running <code>timerCallback</code>. The <code>.then()</code> call queues <code>promiseCallback</code> because the promise is fulfilled. The rest of the current synchronous code runs first.</li>
+      <li>The queued promise handler runs before that timer callback in this simple browser or Node case. If the promise instead settles from a later network result, the timer can run before the handler has even been queued.</li>
+    </ol>
+    <p>Node also has <code>setImmediate(fn)</code>. It schedules a callback for the <b>check phase</b>, the phase assigned to these callbacks. Do not use the registration order of <code>setTimeout(fn, 0)</code> and <code>setImmediate(fn)</code> at file start to infer which runs first. The calling context and Node's scheduling rules matter. Neither API waits for an application condition.</p>
+  </section>
+
+  <section id="ways-to-wait"><h2>7. Ways to wait for one or many operations</h2>
+    <p>Choose what success means first. The forms below are one <code>await</code>, a returned promise or chain, sequential waits, and four promise combinators. A <b>combinator</b> takes a list of inputs and returns one promise for the combined outcome. These short fragments illustrate patterns, not additional runnable programs.</p>
+    <p>The function names are placeholders for operations in your project. <code>save</code>, <code>verify</code>, <code>readA</code>, <code>readB</code>, <code>closeA</code> and <code>closeB</code> return promises. <code>check</code> receives the save result and can return a plain value or a promise. <code>work</code> and <code>deadline</code> are already-created promises.</p>
+    <table>
+      <caption>Choose the form by the result your test needs</caption>
+      <thead><tr><th scope="col">Form</th><th scope="col">Result or failure</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">One await</th><td><code>const result = await save();</code> Get one value or throw its failure.</td></tr>
+        <tr><th scope="row">Return or chain</th><td><code>return save().then(check);</code> Let the caller receive the whole chain's outcome.</td></tr>
+        <tr><th scope="row">Sequential</th><td><code>await save(); await verify();</code> Do not start verification until the save fulfills.</td></tr>
+        <tr><th scope="row"><code>Promise.all</code></th><td><code>await Promise.all([readA(), readB()]);</code> Require all successes; reject on the first observed rejection.</td></tr>
+        <tr><th scope="row"><code>Promise.allSettled</code></th><td><code>await Promise.allSettled([closeA(), closeB()]);</code> Collect every success or failure.</td></tr>
+        <tr><th scope="row"><code>Promise.race</code></th><td><code>await Promise.race([work, deadline]);</code> Use the first settlement, successful or not.</td></tr>
+        <tr><th scope="row"><code>Promise.any</code></th><td><code>await Promise.any([readA(), readB()]);</code> Use the first success, or reject if all reject.</td></tr>
+      </tbody>
+    </table>
+    <ol>
+      <li><b>One await:</b> Use it when the current function needs the value or must handle the failure. It waits for the given expression, not for all the work an API might have started. Awaiting a helper that returns no promise does not wait for work it forgot to return.</li>
+      <li><b>Return or chain:</b> Use it when the caller should handle the result or failure. If <code>check</code> starts an asynchronous check, it must return that check's promise. Returning <code>save()</code> alone is enough when the helper has no extra work.</li>
+      <li><b>Sequential:</b> Use it when <code>verify()</code> depends on <code>save()</code> or both would change the same state. A failed save prevents verification from starting. For a list, <code>for...of</code> visits each item in order. Put the <code>await</code> in the loop body to finish one operation before starting the next.</li>
+      <li><b><code>all</code>:</b> Use it for independent work when every result is required. The calls in the array start the work; <code>all</code> does not. Values come back in input order, not completion order. If one rejects, the other work already started can keep running. Do not close a shared resource while that work still uses it.</li>
+      <li><b><code>allSettled</code>:</b> Use it when every attempt must finish, such as two independent cleanup operations. Each result has <code>status</code> equal to <code>"fulfilled"</code> with a <code>value</code>, or <code>"rejected"</code> with a <code>reason</code>. Results stay in input order. Inspect every status and report cleanup failures. Simply awaiting this aggregate can leave the test green after a cleanup rejection. A member that never settles keeps the aggregate pending.</li>
+      <li><b><code>race</code>:</b> Use it when the first outcome should decide what the caller sees. A deadline can reject after a timer. Racing it does not stop the work. Clear the losing timer if work finishes first. If the deadline wins, use cancellation only if the work API supports it.</li>
+      <li><b><code>any</code>:</b> Use it only when inputs are valid substitutes and one success is enough. A quick rejection does not win. If every input rejects, the aggregate rejects with <code>AggregateError</code>. That error holds individual reasons in its <code>errors</code> list. Avoid this form if any single failure must fail the test.</li>
+    </ol>
+    <p><b>Empty input:</b> <code>all([])</code> and <code>allSettled([])</code> fulfill with an empty array. <code>any([])</code> rejects with an <code>AggregateError</code> whose <code>errors</code> list is empty. <code>race([])</code> stays pending. If filtering test data must leave at least one check, assert that the list is nonempty before combining the checks. Otherwise <code>all</code> can succeed without checking anything, or an empty <code>race</code> can leave the test waiting until an outer timeout.</p>
+    <p>Starting several operations before waiting lets their waiting time overlap. That is <b>concurrency</b>. It does not make their JavaScript handlers run at the same instant on one thread. For large lists, limit how many operations you start at once. None of the combinators cancels its other inputs on its own.</p>
+  </section>
+
+  <section id="error-paths"><h2>8. Error paths and floating promises</h2>
+    <table>
+      <caption>Where the failure goes and how to observe it</caption>
+      <thead><tr><th scope="col">What happened</th><th scope="col">What you see</th><th scope="col">What to do</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">A regular function throws inside <code>try</code>.</th><td>That <code>catch</code> receives the error on the current stack.</td><td>Handle the expected error or let it fail the test.</td></tr>
+        <tr><th scope="row">An awaited promise rejects inside <code>try</code>.</th><td>The reason is thrown at <code>await</code>. The program shows <code>Error: write failed</code>.</td><td>Catch it only to check it, recover, or add useful context and rethrow.</td></tr>
+        <tr><th scope="row">A <code>.then()</code> handler throws.</th><td>The promise returned by that <code>.then()</code> rejects.</td><td>Await or return the chain, or attach a rejection handler to it.</td></tr>
+        <tr><th scope="row">A plain timer or <code>queueMicrotask</code> callback throws.</th><td>The host reports an uncaught error unless the callback handles it. The scheduling API does not return a promise.</td><td>Handle it in the callback or explicitly reject a promise that the caller observes.</td></tr>
+        <tr><th scope="row">A promise rejects without a handler.</th><td>The host can report an unhandled rejection. Wording and consequences depend on the host.</td><td>Await it, return it, or give it an owner that handles its failure.</td></tr>
+      </tbody>
+    </table>
+    <p><b>Regular throw versus rejection:</b> <code>try { save(); } catch (error) { /* handle */ }</code> can catch a throw that occurs while calling a regular function. It does not observe a rejection from a returned promise, even if that promise is already rejected. Use <code>await save()</code> inside <code>try</code> or give the returned promise to a caller that handles it. Inside an <code>async</code> helper, <code>return save()</code> passes the rejection to the caller. Use <code>return await save()</code> inside <code>try</code> if the helper's own <code>catch</code> must handle it or its <code>finally</code> must wait before cleaning up.</p>
+    <p><b>Handler throw:</b> <code>p.then(check, onFailure)</code> sends <code>p</code>'s rejection to <code>onFailure</code>. It does not send a throw from <code>check</code> to that same handler. Use <code>p.then(check).catch(onFailure)</code> to handle either failure. If the failure should fail the test, rethrow it or let it propagate. Logging and returning no value instead turns the rejection into fulfillment with <code>undefined</code>.</p>
+    <p><b>Callback throw:</b> A <code>try</code> around <code>setTimeout</code> catches a synchronous registration error, not a throw in the later callback. An <code>async</code> callback is different: its throw rejects the promise it returns, but the timer API ignores that promise. If you adapt a callback API with <code>new Promise</code>, use a regular executor. Call <code>reject(error)</code> from the later failure path. The constructor does not observe the promise returned by an <code>async</code> executor, so that executor can reject while the outer promise remains pending.</p>
+    <p><b>Unhandled rejection:</b> A browser can report <code>unhandledrejection</code> for the page. Node can report <code>unhandledRejection</code> and can terminate the process depending on its version, settings and handlers. These are diagnostics, not a way to attach failure to the right test. Reject with an <code>Error</code> object rather than a bare string so diagnostic tools can show where the error was created.</p>
+    <h3>Recognize a floating promise</h3>
+    <p>A <b>floating promise</b> is one you start and leave unobserved. These two alternatives assume <code>save()</code> returns a promise:</p>
+    <ul>
+      <li><b>Wrong:</b> <code>async function saveForm() { save(); }</code> discards the save promise. Even <code>await saveForm()</code> can finish before the save. The rejection can arrive after the test ends.</li>
+      <li><b>Right:</b> <code>async function saveForm() { await save(); }</code> makes the helper wait and report failure to its caller. Use <code>return save();</code> instead if the caller also needs the value and the helper has no local failure handling or cleanup. In both cases the test must await or return <code>saveForm()</code>.</li>
+    </ul>
+    <p><code>items.forEach(async function (item) { await check(item); })</code> calls the function for each item in the list but discards the promises. <code>forEach</code> returns <code>undefined</code>. Awaiting that return value does not wait for the checks. Use a sequential <code>for...of</code> loop. For independent checks, <code>items.map(check)</code> collects the promise returned for each item in a new array. Pass that array to <code>Promise.all</code> and await it.</p>
+    <p>Work that should outlive a function still needs an owner. Give that owner a rejection handler and a plan for cleanup or shutdown. The <code>void</code> operator discards the value of an expression. Writing <code>void save()</code> does not wait, cancel, or catch anything. Do not use it to hide a required test step.</p>
+  </section>
+
+  <section id="framework"><h2>9. Use these rules in an automation framework</h2>
+    <p>These unverified fragments belong inside an existing Playwright Test test or cleanup function. <code>page</code> is the handle the test uses to control a browser tab. <code>expect</code> is Playwright Test's assertion helper. An <b>assertion</b> is a check that can fail a test. The <b>test runner</b> calls the test and records the result from its returned promise.</p>
+    <ol>
+      <li><b>Wait in dependency order.</b> In <code>await page.getByRole('button', { name: 'Save' }).click();</code>, <code>getByRole</code> identifies a button by its role and the name exposed to assistive tools. It returns a <b>locator</b>, a description of how to find the element. <code>click()</code> waits for conditions such as the button being visible and enabled, then clicks. A finished click is not proof of a finished save. <code>await expect(page.getByRole('status')).toHaveText('Saved');</code> retries until the expected text appears or the assertion times out. Use this alone only if the test starts from a known state in which the status does not already say <code>Saved</code> and no other operation can set it. Otherwise change the field to a value unique to this test and check that exact value after reloading the page. A matching old status does not prove the current save worked.</li>
+      <li><b>Register a one-time event wait before triggering it.</b> If clicking a button can start a download, call <code>page.waitForEvent('download')</code> first. For example, <code>const [download] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), saveButton.click()]);</code> assumes <code>saveButton</code> is a locator. The calls run left to right, so the event wait starts first. <code>const [download]</code> assigns the first result, a Playwright download object, to <code>download</code>. The limit here is 5,000 milliseconds. If the click fails, the event wait may still last until its timeout or the page closes. The event tells you the download started. To check completion and contents, <code>await download.saveAs(path)</code> waits for completion and saves to the test-owned file path you supply. Then read that file and check its expected contents.</li>
+      <li><b>Return what the runner must observe.</b> Await or return the whole chain, such as <code>return save().then(check);</code>. Let unexpected rejection reach the runner rather than using the demo's log-only catch. If an assertion fails after the test ends, check for a missing <code>await</code> or <code>return</code> in the test and in each helper. In TypeScript suites, type-aware lint rules can flag these patterns before a run. The <code>@typescript-eslint/no-floating-promises</code> rule flags unhandled promise expressions. <code>@typescript-eslint/no-misused-promises</code> flags cases such as an async callback passed to an API that discards the result. These checks use TypeScript's type information; they do not replace checking that helpers return the right promise.</li>
+      <li><b>Handle cleanup failures without hiding the test failure.</b> A cleanup hook is a function the runner calls after a test to release resources. For two independent resources, <code>const outcomes = await Promise.allSettled([closeA(), closeB()]);</code> waits for both. For each outcome whose <code>status</code> is <code>'rejected'</code>, record its <code>reason</code> and which resource failed to close. If the test passed, report cleanup failure through the runner so the run is not green. If the test already failed, keep that original failure and use separate cleanup diagnostics if the runner supports them. If closing A requires B to stay open, close A before B. Decide how B should be closed if A fails, rather than letting a rejected wait skip B by accident.</li>
+      <li><b>Diagnose the host and the operation.</b> For an intermittent failure, log when a step starts and when its promise settles. Keep Node test logs separate from page logs. Use the runner's trace, a record of actions and timing, to find an early check, missed event or unfinished operation that overlapped cleanup. Reproduce by varying the dependency's timing under test conditions rather than adding an arbitrary delay.</li>
+    </ol>
+    <p>A <b>fixed sleep</b> waits for time, not for a condition. Use a wait on the result you need, with a timeout that bounds how long a failure takes to surface.</p>
+  </section>
+
+  <section id="mistakes"><h2>10. Common mistakes</h2>
+    <ul>
+      <li><b>Assuming every promise handler runs before every timer.</b> Compare when each becomes runnable. A promise awaiting a later result can still be pending when the timer fires.</li>
+      <li><b>Using <code>await setTimeout(fn, 100)</code> as a delay.</b> The regular timer API returns a handle, not a promise for completion. Awaiting the handle does not wait for the callback. For a deliberate delay, use a promise-based timer such as Node's <code>node:timers/promises</code> API or a promise that resolves from the timer callback. Neither waits for a page condition.</li>
+      <li><b>Attaching a catch but not returning its chain.</b> The missing return can still let the caller finish too early. A catch that logs and returns no value also hides rejection from callers.</li>
+      <li><b>Using <code>Promise.all</code> for two dependent page actions.</b> Do not run a click and its dependent result check as independent actions. Start a concurrent wait when it must listen for a future event or when both operations are truly independent.</li>
+      <li><b>Waiting for one microtask and assuming the application is done.</b> More jobs may be queued after yours. The page may also need a response or another chance to draw. Assert the condition that matters.</li>
+    </ul>
+  </section>
+
+  <section id="rules"><h2>11. Rules to remember</h2>
+    <ol>
+      <li>Finish the current synchronous work before running queued jobs on that thread.</li>
+      <li>Read queue order from when each job was added, not from when its promise was created.</li>
+      <li><code>await</code> pauses the current function, not the host.</li>
+      <li>Make required work visible to the runner through an awaited or returned promise.</li>
+      <li>Check a result tied to this action. A timeout bounds a wait; it does not prove success or cancel underlying work on its own.</li>
+    </ol>
+  </section>
+
+  <section id="interview"><h2>12. Interview questions</h2>
+    <p><b>Q1. Is pending the same as rejected?</b><br>No. Pending means there is no settled result. Rejected means the promise is settled with a failure reason. A promise resolved to another pending promise can still be pending.</p>
+    <p><b>Q2. Why does the program log the executor before the async start, but the <code>.then()</code> handler after script end?</b><br>The constructor calls the executor immediately. The <code>.then()</code> handler is queued because <code>ready</code> is already fulfilled. The script logs its end before that job runs.</p>
+    <p><b>Q3. What does <code>await</code> pause?</b><br>It pauses the current async function at that line. It does not block the thread or the entire test process while it waits.</p>
+    <p><b>Q4. In one ordinary browser or Node script, a zero-delay timer is scheduled before a handler on an already fulfilled promise. Which callback runs first?</b><br>The promise handler runs first in this case. It is already queued as a microtask. The timer callback needs a later turn. A handler for a still-pending promise might not be queued yet.</p>
+    <p><b>Q5. Can a test's Node <code>await</code> tell you when the browser has drawn the page?</b><br>Not on its own. It tells you when that Node promise delivers its result. The browser schedules drawing separately. If a visual state matters, check the visual state itself.</p>
+    <p><b>Q6. Why did a <code>try</code>/<code>catch</code> around an async call miss a rejection?</b><br>The code did not await the returned promise inside the <code>try</code>. The rejection belongs to that promise, not to the caller's synchronous stack.</p>
+    <p><b>Q7. The runner says the test passed, then the logs show an assertion error. What would you inspect?</b><br>Check whether the async assertion was awaited. Follow the return values through each helper. Look for an ignored <code>forEach</code> callback result or promise chain.</p>
+    <p><b>Q8. One input to <code>Promise.all</code> rejects. Has the other stopped?</b><br>No. The combined promise rejects, but the other operation can keep running. Make sure it finishes or use supported cancellation before closing a resource it still uses.</p>
+    <p><b>Q9. What should you do if clicking a button can trigger a download immediately?</b><br>Register a bounded download wait before clicking. Observe both promises and capture the download object if you need to verify the completed file.</p>
+    <p><b>Q10. The status already said <code>Saved</code>. The test clicks Save again and the text assertion passes. What did it prove?</b><br>Only that the text matched. The status could be left over from the earlier save. Start from a known state that cannot show that stale success, or save a unique value and assert that exact value after reloading. A fixed sleep does not fix the stale result.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.14"></script>
+</body>
+</html>
