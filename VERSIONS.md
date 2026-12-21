@@ -140,6 +140,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.5** | 2026-12-21 | Selenium 16.6 & Companion Bank | Completes the 93-chapter Selenium syllabus locally. Adds a Java gate demo with nine verified outcomes and a 30-question bank. Four review perspectives applied to each page. | `site/topics/selenium-quality-gates-observability.html`, `site/topics/interview-sel-16-6-qa.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.6** | 2026-12-21 | Selenium 5.1 Interview Bank | Reviewed 30-question bank for Finding Elements; linked from the chapter and indexed. | `site/topics/interview-sel-5-1-qa.html`, `site/topics/selenium-finding-elements.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.7** | 2026-12-21 | Selenium 5.5 Interview Bank | Reviewed 30-question bank for Dropdowns; linked from the chapter and indexed. | `site/topics/interview-sel-5-5-qa.html`, `site/topics/selenium-dropdowns-all-ways.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.10.8** | 2026-12-21 | Selenium 5.6 Interview Bank | Reviewed 30-question bank for Checkboxes, Radios, Toggles, Sliders & Date Pickers; linked from the chapter and indexed. | `site/topics/interview-sel-5-6-qa.html`, `site/topics/selenium-checkbox-radio-slider-datepicker.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

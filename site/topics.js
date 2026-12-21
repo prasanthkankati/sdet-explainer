@@ -2134,6 +2134,17 @@ const TOPICS = [
   },
   {
     track: "Interview",
+    section: "I-SEL5. Selenium: Element Interaction Q&A",
+    order: 6,
+    title: "S5.6 Q&A: Checkboxes, Radios, Toggles, Sliders & Date Pickers (30 Questions)",
+    file: "interview-sel-5-6-qa.html",
+    summary: "30 interview questions in five tiers about checkboxes, radios, toggles, sliders & date pickers, including practical SDET scenarios and troubleshooting.",
+    keywords: "selenium interview, checkboxes, radios, toggles, sliders & date pickers, S5.6, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
     section: "I-SEL16. Selenium: CI/CD for UI Automation Q&A",
     order: 6,
     title: "S16.6 Q&A: Quality Gates & Observability (30 Questions)",
