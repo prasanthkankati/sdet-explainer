@@ -1808,6 +1808,17 @@ const TOPICS = [
   },
   {
     track: "Playwright",
+    section: "P2. Architecture, BrowserContext & Auto-Waiting Locators",
+    order: 3,
+    title: "2.3 Web Actions, Frames, Dialogs & New Pages",
+    file: "playwright-web-actions-browser-contexts.html",
+    summary: "Choose and verify browser actions across documents, uploads, downloads, dialogs and tabs.",
+    keywords: "click, fill, hover, drag, upload, download, frame, dialog, popup",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Playwright",
     section: "P3. Assertions, Fixtures, Network Mocking & Trace Viewer",
     order: 1,
     title: "3.1 Web-First Assertions, Custom Fixtures (test.extend) & storageState",

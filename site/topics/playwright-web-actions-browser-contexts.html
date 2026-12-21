@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Learn Playwright web actions and browser events with one local TypeScript test, from click and fill to downloads, frames, and popups.">
+<title>2.3 Web Actions, Frames, Dialogs &amp; New Pages — SDET Explainer</title>
+<link rel="stylesheet" href="../style.css?v=5.10.25">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Playwright">Playwright</span>
+  <h1>2.3 Web Actions, Frames, Dialogs &amp; New Pages</h1>
+  <p class="def"><b>Verification:</b> Static checks only. The exact Playwright browser lab was not executed.</p>
+  <p class="meta">SDET Explainer · TypeScript with Playwright Test</p>
+  <nav aria-label="On this page"><ul>
+    <li><a href="#basics">Pages, locators, and waits</a></li>
+    <li><a href="#program">The complete local lab</a></li>
+    <li><a href="#actions">Click, fill, select, hover, and drag</a></li>
+    <li><a href="#files">Upload and download</a></li>
+    <li><a href="#boundaries">Frames, dialogs, tabs, and popups</a></li>
+    <li><a href="#failures">Failures and fixes</a></li>
+    <li><a href="#interview">Interview questions</a></li>
+  </ul></nav>
+
+  <section id="one-minute"><h2>1. Web actions in one minute</h2>
+    <p class="def">A web action is something your test asks a web page to do. Your test then checks what changed. For example, it clicks Save and checks that the page shows the name it saved.</p>
+    <p><b>Playwright</b> is a tool that controls a browser from code. This chapter uses TypeScript: JavaScript with optional type information that tools can check. You only need basic Java to read the program. Start with these four groups:</p>
+    <ol>
+      <li><b>Change the current page:</b> Click a control, fill a field, pick an option, move the pointer over a control, or drag an item onto a target.</li>
+      <li><b>Work with files:</b> Attach a file to a page or save a file the browser downloads.</li>
+      <li><b>Work inside the page:</b> Find an element in a frame, which is a separate document embedded in the current page.</li>
+      <li><b>Handle something the action opens:</b> Answer a browser message box, or capture the new tab or window before trying to use it.</li>
+    </ol>
+    <p>Optional background: <a href="playwright-setup-installation.html">P1.1: Playwright setup</a> covers installation. <a href="playwright-scripting-basics-first-test.html">P1.2: Your first Playwright test</a> covers awaited actions, the built-in page fixture, and assertions that retry. Follow this chapter's exact lab versions even if the setup chapter uses a different example.</p>
+    <p>This is P2.4 in the expanded syllabus. The current site catalog groups locators and actionability under P2.2; the expanded syllabus splits them across P2.1–P2.3. The catalog groups custom fixtures under P3.1; the expanded syllabus places them in P4.2. Those companion entries are not published. The locator, waiting, and fixture basics you need are explained here.</p>
+  </section>
+
+  <section id="basics"><h2>2. Pages, locators, and three different waits</h2>
+    <p>A <b>browser</b> runs web pages. Start with three boundaries:</p>
+    <ul>
+      <li><b><code>BrowserContext</code>: which session?</b> A context owns its browsing data. A fresh context starts without the cookies or browser storage from another context, unless you load saved state on purpose. Cookies are small records the browser keeps for a site.</li>
+      <li><b><code>Page</code>: which tab or window?</b> A page controls one tab or window inside a context. Tabs in the same context can use the same cookies when their cookie rules allow it. Tabs from the same origin in that context can share <code>localStorage</code>, storage that can outlast a tab. <code>sessionStorage</code> is scoped to the tab and origin. An opener can supply an initial copy to a new tab, but changes in one tab do not update the other tab's copy. Two URLs have the same <b>origin</b> when their scheme (such as <code>http</code>), host (the server name or address), and port (the connection number) match. A new tab is not a fresh login session. Whether it starts signed in depends on where the app stores sign-in state.</li>
+      <li><b><code>FrameLocator</code>: which document inside a page?</b> A frame is an embedded document. A frame locator starts an element search inside that document. The frame is not a second Playwright page and does not start a new browser context.</li>
+    </ul>
+    <p>A page loads a document written in <b>HTML</b>. The browser represents that document as a tree called the <b>DOM</b>, short for Document Object Model. A button, a field, and a heading are elements in that tree. JavaScript running in the page can change the tree when a user acts.</p>
+    <p>A <code>Locator</code> holds instructions for finding an element. It looks up the element again when used. It is not the element itself. <code>getByRole('button', { name: 'Save order', exact: true })</code> finds a button with that exact name. A <b>role</b> says what a control is, and the <b>accessible name</b> says what it is called when the browser describes it to assistive tools. In this lab a button gets its name from its text. A text field gets its name from its HTML label. <code>getByLabel()</code> finds a control by that label. A <b>CSS selector</b> is an expression for matching elements; <code>locator('#saved')</code> finds the element with the HTML attribute <code>id="saved"</code>. The lab uses IDs for its own result areas. An action that needs one element cannot choose between two matching buttons; narrow the locator to the right part of the page.</p>
+    <h3>Read this TypeScript if you know Java</h3>
+    <ul>
+      <li><code>import</code> brings in names from a package or a built-in Node.js module. <code>const</code> prevents assigning a different value to that variable. It does not make the referenced object immutable.</li>
+      <li><code>{ name: 'Save order', exact: true }</code> is an object containing named options. <code>{ page, url, dir }</code> on the left of an assignment pulls those named fields out of an object. <code>[download]</code> pulls out the first item from an array. Pulling values out this way is called destructuring.</li>
+      <li><code>async</code> marks a function whose result is a <code>Promise</code>. A promise represents work that may finish later. <code>Promise.all()</code> takes an array of promises. It succeeds with their results in input order when all succeed, or rejects if any one fails. <code>await</code> pauses the current function until that promise succeeds or fails; it does not stop the browser. <code>() =&gt; …</code> defines a function. A test step receives a function and calls it to run the step. A callback is a function passed to other code to call later, such as when a promise finishes.</li>
+      <li><code>type Page</code> is imported for type checking, not as a value used at runtime. <code>url: string</code> says that <code>url</code> must hold text. <code>undefined</code> means a value is missing; <code>a ?? b</code> uses <code>b</code> if <code>a</code> is <code>null</code> or <code>undefined</code>. Backticks form a string that can span lines; <code>${…}</code> inserts a value into it.</li>
+    </ul>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Wait</th><th>Question it answers</th><th>Lab example</th></tr></thead>
+      <tbody>
+        <tr><td>Actionability</td><td>Can the action run on this element now?</td><td><code>save.click()</code></td></tr>
+        <tr><td>Result assertion</td><td>Did the page reach the expected state?</td><td><code>await expect(status).toHaveText('…')</code></td></tr>
+        <tr><td>Event waiter</td><td>Did the browser report the one-time occurrence we expect?</td><td><code>page.waitForEvent('download')</code></td></tr>
+      </tbody>
+    </table></div>
+    <p><b>Actionability</b> means that an element meets the conditions for that action. For instance, a click waits for the button to be visible and for its position to settle. It also checks that the button is enabled and that a pointer at the click point would hit it, not a covering element. It does not prove that clicking saved the order.</p>
+    <p>An <b>assertion</b> is a check that fails the test if the result is wrong. A locator assertion such as <code>toHaveText()</code> reads the latest state repeatedly until it matches or its own time limit expires. A value assertion such as <code>expect(values).toEqual(['express'])</code> compares the value already returned. It does not fetch a new value. Use the first for page state that can change; use the second for a completed response or a value you already collected.</p>
+    <p>An <b>event</b> is a notification, such as “a download started.” Register a waiter before triggering it. Waiting only after the click risks missing a fast event. Waiting for the event to finish before starting the click reverses the dependency: the event cannot happen because the click has not run.</p>
+    <p>For a link that downloads a file, <code>const pending = page.waitForEvent('download')</code> starts listening without waiting for the result. Pair it with the triggering click: <code>const [download] = await Promise.all([pending, link.click()])</code>. The join waits for both the event and the action, and reports a failure from either. A blocking dialog needs one more step: attach its answer to the waiter with <code>.then(...)</code>, which runs a function as soon as the promise succeeds and returns a new promise. In the lab this new promise finishes with the captured dialog details only after the function answers the dialog. Otherwise the click can be waiting for the dialog to close while the test waits for the click.</p>
+  </section>
+
+  <section id="program"><h2>3. A complete program: one local lab</h2>
+    <p>A <b>fixture</b> gives a test known starting conditions and cleans them up afterward. This program creates a small local website, one fresh browser context, and a unique temporary directory. The main document, frame, tab, popup, and download all come from the same local server. The test does not use a public website, a remote login, or an external file. The fixture server listens only on <code>127.0.0.1</code>, the address for this machine.</p>
+    <p>Use a new directory outside the site repository. You need Node.js 22 (the program that runs JavaScript outside a browser), npm (the tool that installs JavaScript packages), Playwright Test 1.56.1, and its matching Chromium browser. From a terminal in that directory, prepare it with the following commands in an environment with approved package and browser access. Skip installation where these exact dependencies are already available. Check that <code>node --version</code> reports version 22 before proceeding.</p>
+<pre><code>node --version
+npm init -y
+npm install -D --save-exact @playwright/test@1.56.1
+npx playwright install chromium</code></pre>
+    <p><code>npm init -y</code> creates <code>package.json</code>, the project's package settings file, with defaults. <code>-D</code> records the test runner as a development dependency. <code>--save-exact</code> saves <code>1.56.1</code>, not a range that could select a later version. Keep <code>package-lock.json</code>, which records the resolved package versions. On later installs with that lockfile, use <code>npm ci --include=dev</code> to install the locked packages, including the runner.</p>
+    <p>The npm package is the runner and browser-control library. The Chromium executable is a separate install. After installing the local package, <code>npx playwright --version</code> should report <code>1.56.1</code>. Use <code>npx playwright install --dry-run chromium</code> to see the browser builds and locations this runner expects, then compare them with <code>npx playwright install --list</code>. Include the Chromium headless shell, which the default headless run uses. A different system Chrome or a browser cached for another Playwright version is not proof that this lab can launch.</p>
+    <p>If launch reports missing Linux shared libraries, use your team's approved image with the required libraries or ask your administrator to approve <code>npx playwright install-deps chromium</code> on a supported Linux host. This installs operating-system packages and may require administrator access. It does not replace the separate browser installation. Resolve runner, browser, and library setup before diagnosing a locator failure.</p>
+    <p>Save the entire block below as <code>web-actions.spec.ts</code> in that directory. The <code>.spec.ts</code> ending identifies a TypeScript test file. Run <code>npx playwright test web-actions.spec.ts --workers=1</code> there. Playwright Test runs it in Chromium without opening a visible browser window by default. It transforms the TypeScript for execution; that is not the same as running a full TypeScript type check. The machine must support Chromium and allow local socket binding. <code>--workers=1</code> uses one test worker, a process that runs test code.</p>
+    <p>Most application tests use <code>test('…', async ({ page }) =&gt; …)</code>. Playwright Test supplies that page in an isolated context and cleans up both. Here, <code>{ lab }</code> supplies a page, a URL, and a directory together. The custom fixture creates its own context to make that setup explicit in one file. It also owns the cleanup. Use the runner-managed page for ordinary application tests, especially if the project sets browser context options.</p>
+    <p><strong>Where to start reading:</strong> Find <code>test('local web actions and browser events', …)</code> and follow the seven named steps. Above it, <code>main</code> and <code>frame</code> contain the app's HTML and JavaScript. Those <code>&lt;script&gt;</code> blocks run in the browser. The surrounding TypeScript runs in Node.js, where <code>createServer()</code> serves the lab and <code>base.extend()</code> sets it up and cleans it up. The import <code>test as base</code> renames the original runner function locally. <code>5_000</code> is just 5000 with a digit separator. <code>new Promise&lt;void&gt;((resolve, reject) =&gt; …)</code> wraps Node's startup notification: call <code>resolve()</code> when the server is ready, or <code>reject(error)</code> if it cannot start. <code>void</code> means success has no return value.</p>
+<pre data-file="web-actions.spec.ts"><code>import { expect, test as base, type Page } from '@playwright/test';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const ms = 5_000;
+const receipt = 'order=42\nstatus=ready\n';
+const uploadText = 'Disk sample';
+const main = `&lt;!doctype html&gt;
+&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="utf-8"&gt;&lt;title&gt;Web actions lab&lt;/title&gt;
+&lt;style&gt;
+  body { font: 1rem system-ui; max-width: 46rem; margin: 1rem auto; }
+  #drag, #drop { display: inline-block; padding: 1rem; border: 1px solid; }
+  iframe { display: block; width: 22rem; height: 9rem; }
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;h1&gt;Web actions lab&lt;/h1&gt;
+&lt;label&gt;Order name &lt;input id="name"&gt;&lt;/label&gt;
+&lt;button id="save"&gt;Save order&lt;/button&gt;&lt;p id="saved"&gt;Not saved&lt;/p&gt;
+&lt;label&gt;Shipping &lt;select id="ship"&gt;
+  &lt;option value="standard"&gt;Standard delivery&lt;/option&gt;
+  &lt;option value="express"&gt;Express delivery&lt;/option&gt;
+&lt;/select&gt;&lt;/label&gt;&lt;p id="shipping"&gt;Shipping: standard&lt;/p&gt;
+&lt;label&gt;Extras &lt;select id="extras" multiple&gt;
+  &lt;option value="gift-wrap"&gt;Gift wrap&lt;/option&gt;
+  &lt;option value="tracking"&gt;Tracking&lt;/option&gt;
+&lt;/select&gt;&lt;/label&gt;
+&lt;button id="more"&gt;More actions&lt;/button&gt;
+&lt;button id="archive" hidden&gt;Archive&lt;/button&gt;&lt;p id="archived"&gt;Not archived&lt;/p&gt;
+&lt;div id="drag" draggable="true"&gt;Order card&lt;/div&gt;
+&lt;div id="drop"&gt;Ready lane&lt;/div&gt;&lt;p id="dropped"&gt;Nothing dropped&lt;/p&gt;
+&lt;label&gt;Attachment &lt;input id="file" type="file"&gt;&lt;/label&gt;
+&lt;button id="choose"&gt;Browse for attachment&lt;/button&gt;&lt;p id="uploaded"&gt;No attachment&lt;/p&gt;
+&lt;p&gt;&lt;a href="/receipt"&gt;Download receipt&lt;/a&gt;&lt;/p&gt;
+&lt;iframe title="Order details" src="/frame"&gt;&lt;/iframe&gt;
+&lt;button id="note"&gt;Enter note&lt;/button&gt;&lt;p id="noted"&gt;No note&lt;/p&gt;
+&lt;button id="cancel"&gt;Confirm shipment&lt;/button&gt;&lt;p id="confirmed"&gt;Not confirmed&lt;/p&gt;
+&lt;p&gt;&lt;a href="/tab" target="_blank" rel="noopener"&gt;Open invoice tab&lt;/a&gt;&lt;/p&gt;
+&lt;button id="popup"&gt;Open help popup&lt;/button&gt;
+&lt;script&gt;
+  const byId = id =&gt; document.getElementById(id);
+  const show = (id, text) =&gt; { byId(id).textContent = text; };
+  byId('save').onclick = () =&gt; show('saved', 'Saved: ' + byId('name').value);
+  byId('ship').onchange = event =&gt; show('shipping', 'Shipping: ' + event.target.value);
+  byId('more').onmouseenter = () =&gt; { byId('archive').hidden = false; };
+  byId('archive').onclick = () =&gt; show('archived', 'Archived');
+  byId('drag').ondragstart = event =&gt; {
+    event.dataTransfer.setData('text/plain', 'order-42');
+  };
+  byId('drop').ondragover = event =&gt; event.preventDefault();
+  byId('drop').ondrop = event =&gt; {
+    event.preventDefault();
+    show('dropped', 'Ready: ' + event.dataTransfer.getData('text/plain'));
+  };
+  byId('choose').onclick = () =&gt; byId('file').click();
+  byId('file').onchange = async event =&gt; {
+    const file = event.target.files[0];
+    show('uploaded', file ? file.name + ': ' + await file.text() : 'No attachment');
+  };
+  byId('note').onclick = () =&gt; {
+    const note = prompt('Order note?', 'Draft');
+    show('noted', note === null ? 'Note canceled' : 'Note: ' + note);
+  };
+  byId('cancel').onclick = () =&gt; {
+    show('confirmed', confirm('Ship this order?') ? 'Shipment confirmed' : 'Shipment canceled');
+  };
+  byId('popup').onclick = () =&gt; window.open('/help', '_blank', 'width=460,height=340');
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;`;
+
+const frame = `&lt;!doctype html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="utf-8"&gt;
+&lt;title&gt;Order details&lt;/title&gt;&lt;/head&gt;&lt;body&gt;&lt;h1&gt;Order details&lt;/h1&gt;
+&lt;button id="approve"&gt;Approve details&lt;/button&gt;&lt;p id="approval"&gt;Pending&lt;/p&gt;
+&lt;script&gt;
+  document.getElementById('approve').onclick = () =&gt; {
+    document.getElementById('approval').textContent = 'Details approved';
+  };
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;`;
+
+function heading(text: string) {
+  return `&lt;!doctype html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="utf-8"&gt;
+    &lt;title&gt;${text}&lt;/title&gt;&lt;/head&gt;&lt;body&gt;&lt;h1&gt;${text}&lt;/h1&gt;&lt;/body&gt;&lt;/html&gt;`;
+}
+
+const test = base.extend&lt;{ lab: { page: Page; url: string; dir: string } }&gt;({
+  lab: async ({ browser }, use) =&gt; {
+    const dir = await mkdtemp(join(tmpdir(), 'pw-web-actions-'));
+    const server = createServer((request, response) =&gt; {
+      if (request.url === '/receipt') {
+        response.writeHead(200, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="receipt.txt"',
+        });
+        response.end(receipt);
+        return;
+      }
+      const pages = new Map([
+        ['/', main], ['/frame', frame],
+        ['/tab', heading('Invoice tab')], ['/help', heading('Order help')],
+      ]);
+      const html = pages.get(request.url ?? '');
+      response.writeHead(html === undefined ? 404 : 200, {
+        'Content-Type': 'text/html; charset=utf-8',
+      });
+      response.end(html ?? 'Not found');
+    });
+
+    try {
+      // Listen only on this machine. Port 0 lets the OS choose a free port.
+      await new Promise&lt;void&gt;((resolve, reject) =&gt; {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () =&gt; {
+          server.off('error', reject);
+          resolve();
+        });
+      });
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('No TCP address');
+      const url = `http://127.0.0.1:${address.port}`;
+      const context = await browser.newContext({ acceptDownloads: true });
+      try {
+        context.setDefaultTimeout(ms);
+        const page = await context.newPage();
+        await use({ page, url, dir });
+      } finally {
+        await context.close();
+      }
+    } finally {
+      try {
+        if (server.listening) {
+          await new Promise&lt;void&gt;((resolve, reject) =&gt; {
+            server.close(error =&gt; error ? reject(error) : resolve());
+          });
+        }
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  },
+});
+
+test.use({ browserName: 'chromium' });
+test.describe.configure({ timeout: 90_000 });
+
+test('local web actions and browser events', async ({ lab }) =&gt; {
+  const { page, url, dir } = lab;
+  const context = page.context();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+
+  await test.step('Fill, click, and select', async () =&gt; {
+    const field = page.getByRole('textbox', { name: 'Order name' });
+    await field.fill('Order 42');
+    await expect(field).toHaveValue('Order 42');
+    const save = page.getByRole('button', { name: 'Save order', exact: true });
+    await save.click({ trial: true });
+    await expect(page.locator('#saved')).toHaveText('Not saved');
+    await save.click({ button: 'left', timeout: ms });
+    await expect(page.locator('#saved')).toHaveText('Saved: Order 42');
+
+    const shipping = page.getByLabel('Shipping');
+    const values = await shipping.selectOption({ label: 'Express delivery' });
+    expect(values).toEqual(['express']);
+    await expect(shipping).toHaveValue('express');
+    await expect(page.locator('#shipping')).toHaveText('Shipping: express');
+
+    const extras = page.getByLabel('Extras', { exact: true });
+    await extras.selectOption(['tracking', 'gift-wrap']);
+    await expect(extras).toHaveValues(['gift-wrap', 'tracking']);
+  });
+
+  await test.step('Hover and drag', async () =&gt; {
+    const archive = page.getByRole('button', { name: 'Archive', exact: true });
+    await expect(page.locator('#archive')).toHaveCount(1);
+    await expect(page.locator('#archive')).toBeHidden();
+    await page.getByRole('button', { name: 'More actions' }).hover();
+    await expect(archive).toBeVisible();
+    await archive.click();
+    await expect(page.locator('#archived')).toHaveText('Archived');
+
+    await page.locator('#drag').dragTo(page.locator('#drop'), {
+      sourcePosition: { x: 10, y: 10 }, targetPosition: { x: 10, y: 10 },
+    });
+    await expect(page.locator('#dropped')).toHaveText('Ready: order-42');
+  });
+
+  await test.step('Attach from disk and via the file chooser', async () =&gt; {
+    const input = page.getByLabel('Attachment', { exact: true });
+    const source = join(dir, 'upload.txt');
+    await writeFile(source, uploadText, 'utf8');
+    await input.setInputFiles(source);
+    const status = page.locator('#uploaded');
+    await expect(status).toHaveText('upload.txt: Disk sample');
+    await input.setInputFiles([]);
+    await expect(status).toHaveText('No attachment');
+
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: ms }),
+      page.getByRole('button', { name: 'Browse for attachment' }).click(),
+    ]);
+    expect(chooser.isMultiple()).toBe(false);
+    await chooser.setFiles({
+      name: 'memory.txt', mimeType: 'text/plain', buffer: Buffer.from('Memory sample'),
+    });
+    await expect(status).toHaveText('memory.txt: Memory sample');
+  });
+
+  await test.step('Download and inspect the saved file', async () =&gt; {
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: ms }),
+      page.getByRole('link', { name: 'Download receipt' }).click(),
+    ]);
+    expect(download.suggestedFilename()).toBe('receipt.txt');
+    expect(await download.failure()).toBeNull();
+    const target = join(dir, 'saved-receipt.txt');
+    await download.saveAs(target);
+    expect(await readFile(target, 'utf8')).toBe(receipt);
+  });
+
+  await test.step('Act within a frame', async () =&gt; {
+    const details = page.frameLocator('iframe[title="Order details"]');
+    await expect(details.locator('#approval')).toHaveText('Pending');
+    await details.getByRole('button', { name: 'Approve details' }).click();
+    await expect(details.locator('#approval')).toHaveText('Details approved');
+    await expect(page.getByRole('heading', { name: 'Web actions lab' })).toBeVisible();
+  });
+
+  await test.step('Answer a prompt and dismiss a confirmation', async () =&gt; {
+    const [promptInfo] = await Promise.all([
+      page.waitForEvent('dialog', { timeout: ms }).then(async dialog =&gt; {
+        const info = [dialog.type(), dialog.message(), dialog.defaultValue()];
+        await dialog.accept('Pack separately');
+        return info;
+      }),
+      page.getByRole('button', { name: 'Enter note' }).click(),
+    ]);
+    expect(promptInfo).toEqual(['prompt', 'Order note?', 'Draft']);
+    await expect(page.locator('#noted')).toHaveText('Note: Pack separately');
+
+    const [confirmInfo] = await Promise.all([
+      page.waitForEvent('dialog', { timeout: ms }).then(async dialog =&gt; {
+        const info = [dialog.type(), dialog.message()];
+        await dialog.dismiss();
+        return info;
+      }),
+      page.getByRole('button', { name: 'Confirm shipment' }).click(),
+    ]);
+    expect(confirmInfo).toEqual(['confirm', 'Ship this order?']);
+    await expect(page.locator('#confirmed')).toHaveText('Shipment canceled');
+  });
+
+  await test.step('Capture a new tab and an opener-specific popup', async () =&gt; {
+    const originalURL = page.url();
+    const [tab] = await Promise.all([
+      context.waitForEvent('page', { timeout: ms }),
+      page.getByRole('link', { name: 'Open invoice tab' }).click(),
+    ]);
+    try {
+      await expect(tab).toHaveURL(url + '/tab');
+      await expect(tab.getByRole('heading', { name: 'Invoice tab' })).toBeVisible();
+      await expect(page).toHaveURL(originalURL);
+    } finally {
+      await tab.close();
+    }
+
+    const [popup] = await Promise.all([
+      page.waitForEvent('popup', { timeout: ms }),
+      page.getByRole('button', { name: 'Open help popup' }).click(),
+    ]);
+    try {
+      expect(await popup.opener()).toBe(page);
+      await expect(popup).toHaveURL(url + '/help');
+      await expect(popup.getByRole('heading', { name: 'Order help' })).toBeVisible();
+      await expect(page).toHaveURL(originalURL);
+    } finally {
+      await popup.close();
+    }
+    expect(context.pages()).toEqual([page]);
+  });
+});
+</code></pre>
+    <h3>Expected results — not observed output</h3>
+    <p><strong>Run status: not run in the drafting environment.</strong> The exact Node.js/Playwright/Chromium toolchain was not available. The previously reported download was blocked; provisioning was not retried. The strings below come from the test assertions, not from a runner log. Passing assertions do not print these strings; look for the test result in the runner summary.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Step</th><th>What must be true to pass</th></tr></thead>
+      <tbody>
+        <tr><td>Fill, click, select</td><td>Field contains <code>Order 42</code>. Trial click leaves <code>Not saved</code>; real click yields <code>Saved: Order 42</code>. Selection returns <code>['express']</code>, the control value is <code>express</code>, and the page shows <code>Shipping: express</code>. Extras are supplied in reverse order, but the selected values are checked in document order: <code>['gift-wrap', 'tracking']</code>.</td></tr>
+        <tr><td>Hover and drag</td><td>Archive starts hidden, becomes visible on hover, and can be clicked to produce <code>Archived</code>. The drop handler displays <code>Ready: order-42</code>.</td></tr>
+        <tr><td>Attach</td><td>Page reads the named disk file, reports no attachment after clearing, then reads the in-memory file chosen with the single-file chooser.</td></tr>
+        <tr><td>Download</td><td>Suggested name is <code>receipt.txt</code>. No download failure is reported. The explicit saved copy contains <code>order=42</code> and <code>status=ready</code>, in that order with a newline after each.</td></tr>
+        <tr><td>Frame</td><td>The embedded document changes its status from <code>Pending</code> to <code>Details approved</code>. The outer page heading remains visible and is still found through <code>page</code>.</td></tr>
+        <tr><td>Dialogs</td><td>Prompt type, message, and default text match; custom text appears in the page. Dismissing the confirmation leads to <code>Shipment canceled</code>.</td></tr>
+        <tr><td>Tab and popup</td><td>Each acquired page reaches the expected URL and heading. The help popup has the expected opener. The original page keeps its URL after each child opens. Only the original page remains after both close; the page count checks cleanup, not navigation.</td></tr>
+      </tbody>
+    </table></div>
+    <p>Before treating these results as observed, run the lab on the pinned Chromium build. Check the native drop, the disk upload → clear → chooser selection sequence, and both new-page event paths. These depend on browser behavior, not just on the shape of the code.</p>
+  </section>
+
+  <section id="code-details"><h2>4. Code details explained</h2>
+    <ol>
+      <li><b>Build the site in the same file.</b> <code>createServer</code> serves documents over HTTP, the protocol a browser uses to request a page. The request URL determines which response to send. A <code>404</code> response means no route matched. For <code>/receipt</code>, the <code>Content-Disposition: attachment</code> response header tells the browser to offer a file rather than show the text as a page. The server runs during the test and is not a separate program to start.</li>
+      <li><b>Isolate the run.</b> <code>mkdtemp()</code> makes a uniquely named directory under the system's temporary directory. Binding to port <code>0</code> lets the system choose a free port, avoiding collisions when runs overlap. A <b>port</b> is the numbered endpoint where the program accepts connections. <code>server.address()</code> reports the selected port. <code>base.extend&lt;…&gt;</code> adds the named <code>lab</code> fixture to the test runner. The test gets its <code>page</code>, <code>url</code>, and <code>dir</code> from that fixture.</li>
+      <li><b>Enter and leave the fixture.</b> The built-in <code>browser</code> fixture supplies the browser. <code>browser.newContext()</code> creates a new session inside it. The lab owns this context, so it closes it; the runner owns the browser. <code>await use(...)</code> hands the setup to the test and holds the fixture open while the test runs. The <code>finally</code> blocks attempt cleanup even when setup or a check fails. They close the context before the server, then remove the disk upload and saved download by deleting only the lab's unique directory. Context closure also handles child pages left open and Playwright's own temporary downloads. A forced process kill can interrupt cleanup.</li>
+      <li><b>Begin once the document is parsed.</b> <code>page.goto()</code> starts navigation, which means loading a URL. The option <code>waitUntil: 'domcontentloaded'</code> waits for the document-parsed event, not for every resource or for app data. The frame and tab checks wait on their own result. <code>test.step()</code> names a group of actions and checks so a report can point to the first failing group.</li>
+      <li><b>Use separate time limits.</b> The context sets a 5,000 ms default for page actions, including <code>goto()</code> unless a more specific navigation limit is set. Event waits pass 5,000 ms explicitly. <code>test.describe.configure({ timeout: 90_000 })</code> sets the test timeout before the test starts, so it covers fixture setup and the body. The runner gives teardown its own budget. A web-first assertion has its own timeout (5,000 ms by default in Playwright Test). Raising an action timeout does not change assertion timeouts or explain why a result is missing.</li>
+      <li><b>Pair a waiter with its trigger.</b> JavaScript evaluates the entries in <code>Promise.all([waiterCall(), actionCall()])</code> from left to right before calling <code>Promise.all</code>. The waiter is installed before the action starts. <code>await</code> then joins both results, so failure in either one fails the step. Results come back in input order, not completion order. <code>const [download]</code> takes the first result; the click has no useful return value here. If one promise rejects, <code>Promise.all</code> does not cancel the other; bounded waits and context cleanup still matter.</li>
+    </ol>
+  </section>
+
+  <section id="actions"><h2>5. Click, fill, select, hover, and drag</h2>
+    <p>The table lists the checks for normal calls in this chapter. A single target still has to resolve correctly. <b>Stable</b> means the element has the same bounding box on at least two consecutive animation frames. The bounding box is the rectangle the browser uses for the element's position and size. <b>Receives events</b> means a pointer at the action point can hit the intended target. A visible button can fail that check if a loading overlay covers it.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Action</th><th>Waits for</th><th>Does not establish</th></tr></thead>
+      <tbody>
+        <tr><td><code>click()</code></td><td>Visible, stable, receives events, enabled</td><td>The application saved or navigated to the right place.</td></tr>
+        <tr><td><code>fill()</code></td><td>Visible, enabled, editable</td><td>Behavior that requires separate keystrokes.</td></tr>
+        <tr><td><code>selectOption()</code></td><td>Visible, enabled, and the requested options are present</td><td>A custom menu supports native selection or the app used the value.</td></tr>
+        <tr><td><code>hover()</code> and <code>dragTo()</code></td><td>Visible, stable, receives events</td><td>The menu opened or the application accepted the drop.</td></tr>
+        <tr><td><code>setInputFiles()</code></td><td>Resolves the file input; no visibility, stability, pointer, enabled, or editable check in the actionability table</td><td>The file reached a server.</td></tr>
+      </tbody>
+    </table></div>
+    <p>A click models a pointer action on a control. Fill instead writes to an editable control. Select uses the browser's native list and waits for matching options. Hover and drag involve pointer positions, so an overlay can block them even though the intended element is visible. Setting files changes the chosen files without interacting with the operating system's picker.</p>
+    <h3>Click: pointer button, key state, coordinates, and trial</h3>
+    <p><code>click({ button: 'left' })</code> uses the normal left mouse button. That is also the default. <code>'right'</code> is useful when the application handles a context-menu action. <code>'middle'</code> requests a middle-button click and may open a link in another page. <code>clickCount</code> sets the click count, normally <code>1</code>. Prefer <code>dblclick()</code> when double-click is the behavior under test. Its sequence can also trigger single-click handlers. <code>delay</code> is the number of milliseconds between pointer press and release, not a wait for app readiness. <code>modifiers</code> accepts keys such as <code>['Shift']</code> or <code>['ControlOrMeta']</code> (Control on Windows/Linux, Meta on macOS). <code>position: { x, y }</code> measures from the top-left corner of the element's padding box, the box inside its border. Without a position, use Playwright's chosen visible point.</p>
+    <p><code>trial: true</code> performs readiness checks but skips the click. If modifiers are supplied, Playwright can still press them during a trial, so do not treat trial as a guarantee of no keyboard side effects. The lab supplies no modifiers and checks that Save did not change the page. <code>force: true</code> skips normal checks such as whether the click point receives events; it does not guarantee that the expected element gets the event. Start by checking the overlay, state, or locator, not by forcing the click. A per-call <code>timeout</code> is a maximum wait in milliseconds. <code>timeout: 0</code> removes the action's own limit, not the test runner's limit.</p>
+    <h3>Fill: set a value or send real key sequences</h3>
+    <p><code>fill('Order 42')</code> replaces the previous text. It focuses the target and triggers an <code>input</code> event, which app code can use to react to text changes. Use it for compatible <code>input</code> controls, <code>textarea</code> (a multiline field), or an element with <code>contenteditable</code> (the user can edit its content). Use <code>fill('')</code> or <code>clear()</code> to empty a field. An input whose type is date needs its required value format, such as <code>2026-12-21</code>, not whatever format the UI displays. A checkbox is not a text field; use <code>check()</code> or <code>setChecked()</code>.</p>
+    <p>Some applications listen to keyboard events for each character. For that behavior use <code>pressSequentially('Order 42', { delay: 25 })</code> if the timing is relevant, or <code>press('Enter')</code> for one key or a key combination. Typing sequentially does not replace existing text unless you clear or select it first. <code>fill()</code> supports <code>force</code> and <code>timeout</code>, not pointer coordinates or key timing, and forcing it does not make an unsupported control valid. Assert what the user sees next, not that a keyboard action returned.</p>
+    <h3>Select: native control, one choice or many</h3>
+    <p><code>selectOption()</code> operates on a native HTML <code>&lt;select&gt;</code>. An option has a label the user sees and a value the app can read. In order, you can choose by value, by label, by zero-based index, or by a handle to a specific option element. A handle points at a particular DOM element; prefer values or labels because a handle can outlive the element after a page update.</p>
+    <ol>
+      <li><b>Value:</b> <code>selectOption({ value: 'express' })</code> targets the machine-facing key. The short string form <code>selectOption('express')</code> matches a value or label; use the object if the distinction matters.</li>
+      <li><b>Label:</b> <code>selectOption({ label: 'Express delivery' })</code> names the user-facing choice. The lab checks the returned value <code>express</code>, not the label.</li>
+      <li><b>Index:</b> <code>selectOption({ index: 1 })</code> selects the second option. Use an index only if order is part of the contract. Inserting a new option can change what this call selects.</li>
+      <li><b>Specific option element:</b> the method accepts an <code>ElementHandle</code> for an option. Use the native select locator for the action; do not pass a locator as the option argument. For example, <code>const option = await shipping.locator('option[value="express"]').elementHandle()</code> acquires a handle and <code>await shipping.selectOption(option)</code> uses it. The handle can go stale if the page replaces the option, so a unique value is usually more reliable.</li>
+    </ol>
+    <p>The return type is <code>Promise&lt;string[]&gt;</code>: after <code>await</code> you have an array of selected values. With a single-select, only the first matching option is selected. With <code>&lt;select multiple&gt;</code>, pass an array to select several options. The Extras control lists Gift wrap before Tracking in its HTML. The lab passes <code>['tracking', 'gift-wrap']</code>, then checks <code>await expect(extras).toHaveValues(['gift-wrap', 'tracking'])</code>. That assertion compares selected values in DOM order, not the order in the selection request. An empty array clears selection; don't assume that matches the user interaction your test needs. Playwright dispatches <code>input</code> and <code>change</code> after selecting. The lab tests the return, the field value, and the app's response to the change. If the visible menu is built from a button and a list of custom elements, open the button and click the option by its actual role or text. <code>force</code> does not convert a custom widget into a native select; <code>timeout</code> limits the action wait.</p>
+    <h3>Hover: reveal, then check or act</h3>
+    <p><code>hover()</code> scrolls the element into view if needed and moves the mouse pointer to it. It does not click. In the lab that movement causes <code>mouseenter</code>, an event fired when the pointer enters the button. The page removes the hidden state from Archive. The test first counts one element with the Archive ID, then checks that element is hidden. The count matters because <code>toBeHidden()</code> can also pass when nothing matches. The role locator finds the button once it becomes available to users. Then a separate click and assertion prove that the revealed control works. <code>hover()</code> supports <code>position</code>, <code>modifiers</code>, <code>trial</code>, <code>force</code>, and <code>timeout</code>. Reserve exact positions for parts of a control with different behavior. A touch-only flow should test its touch interaction instead of assuming hover exists.</p>
+    <h3>Drag: source, destination, and committed result</h3>
+    <p><code>source.dragTo(target)</code> takes a target locator, not raw screen coordinates. It moves to the source, presses the pointer, moves to the target, and releases. <code>sourcePosition</code> and <code>targetPosition</code> are optional element-relative points. The test uses <code>{ x: 10, y: 10 }</code> inside each box; omit these options when any visible point will do. <code>force</code>, <code>trial</code>, and <code>timeout</code> address checks and timing, not whether your app accepts a drop.</p>
+    <p>This is native HTML dragging. <code>draggable="true"</code> makes the source draggable. The page writes the item ID into <code>DataTransfer</code>, the browser's drag data object. The target cancels the default <code>dragover</code> behavior with <code>preventDefault()</code> so the browser can deliver a <code>drop</code> there. The result includes the item ID, proving the intended data reached the target. A custom drag widget may instead track pointer movement itself. If <code>dragTo()</code> is too coarse, control the pointer directly. The following fragment is an alternative to the drag call, not an extra step in the program. Start over the source, find the target's center with <code>boundingBox()</code>, and always release the button. The coordinates are relative to the main page's viewport, its visible area. Keep both elements in view; mouse coordinates do not auto-scroll a target into view. For native drag-and-drop, send a second move over the target so browsers that require it deliver <code>dragover</code>; <code>steps</code> alone only divides the move into intermediate points.</p>
+<pre><code>const source = page.locator('#drag');
+const target = page.locator('#drop');
+await source.hover();
+const box = await target.boundingBox();
+if (!box) throw new Error('Drop target is not visible');
+const x = box.x + box.width / 2;
+const y = box.y + box.height / 2;
+await page.mouse.down();
+try {
+  await page.mouse.move(x, y, { steps: 8 });
+  await page.mouse.move(x, y);
+} finally {
+  await page.mouse.up();
+}
+await expect(page.locator('#dropped')).toHaveText('Ready: order-42');</code></pre>
+    <p>A synthetic <code>dispatchEvent()</code> tests event-handling code, not the real pointer path.</p>
+  </section>
+
+  <section id="files"><h2>6. Upload and download</h2>
+    <h3>Attach via the input or take control of the chooser</h3>
+    <p><code>setInputFiles()</code> supplies a file to a browser <code>&lt;input type="file"&gt;</code>. It accepts disk paths, file payloads in memory, arrays of either supported form, or an empty array to clear. A relative path is read from the process's working directory. The lab constructs an absolute path so the result does not depend on the directory from which the command ran. A memory payload describes its <code>name</code>, its <code>mimeType</code> (a label such as <code>text/plain</code> that describes the content type), and a <code>buffer</code> (raw file bytes). An input must allow <code>multiple</code> for several separate files. A directory-enabled input uses <code>webkitdirectory</code>; give it one directory path rather than a list of files. Test server-side limits and validation separately; setting files isn't proof that a server accepted the type or size.</p>
+    <p>Use the direct input when you can reliably locate it, even if it is visually hidden. <code>setInputFiles(files, { timeout: 5000 })</code> can set an action limit; it does not take pointer coordinates or require a real click on the input. If clicking Browse creates the input on demand or the chooser wiring is what you need to test, wait for <code>'filechooser'</code> on that page and then click Browse. The event returns a <code>FileChooser</code>. Call <code>isMultiple()</code> to inspect its mode or <code>element()</code> to get the associated input handle. Call <code>setFiles()</code> to supply paths or payloads. Playwright does not need to type into an operating-system window.</p>
+    <p>Here the page reads the first chosen file using <code>File.text()</code>. That promise takes time to finish, so the test waits for the exact displayed name and contents. Clearing between the two paths proves the second result is not stale. No file is sent to the test server. In a product upload, submit the form or wait for the app's upload step and assert a server-backed result such as an attachment record that survives reload.</p>
+    <h3>Download: event, completion, file content</h3>
+    <p><code>acceptDownloads: true</code> allows the fresh context to retain downloads for inspection. The <code>'download'</code> event returns a <code>Download</code> as the transfer begins. <code>suggestedFilename()</code> provides the browser's suggestion, influenced by the response header or by the link's <code>download</code> attribute. It is not a path and not proof of completion. The lab checks it separately and uses its own fixed filename for saving.</p>
+    <p><code>failure()</code> waits for termination and returns <code>null</code> on success or a failure string otherwise. <code>saveAs(path)</code> waits for completion if needed and copies the file to a destination you control. <code>path()</code> exposes the browser's temporary file path on a local connection but throws on a remote connection or if the download failed or was canceled; prefer <code>saveAs()</code> when the test needs its own readable copy. Closing the context removes Playwright-managed downloads, not your <code>saveAs()</code> copy. The lab reads that copy in UTF-8, the text encoding used by the fixture, compares all characters including the line endings, and removes the copy in teardown. A real PDF or spreadsheet should be checked using an appropriate file parser, not text comparison by extension.</p>
+  </section>
+
+  <section id="boundaries"><h2>7. Frames, dialogs, tabs, and popups</h2>
+    <h3>Frames: choose the document first</h3>
+    <p>An HTML <code>&lt;iframe&gt;</code> is an element in the outer document that embeds another document. Choosing the iframe element is not the same as looking inside it. <code>page.frameLocator('iframe[title="Order details"]')</code> returns a <code>FrameLocator</code>, which starts subsequent searches inside the matching frame. The selector matches the outer element whose title is <code>Order details</code>. The inner button and status live in the frame's own DOM. The test does not switch the whole driver into that document. A normal <code>page.getByRole()</code> still starts in the top document.</p>
+    <p>If the button is inside a frame within another frame, chain it: <code>page.frameLocator('#outer').frameLocator('#inner').getByRole('button', { name: 'Save' })</code>. An iframe locator can also be converted with <code>page.locator('iframe[title="Order details"]').contentFrame()</code>. Frame locators are strict: if two frames match, refine the selector; don't guess at an index. <code>page.frame({ name: 'billing' })</code> instead searches known frames and returns a <code>Frame</code> or <code>null</code>, useful when you need a specific frame object, for example to inspect its URL with <code>frame.url()</code> after checking for <code>null</code>. The frame name is not its HTML <code>title</code>; the lab sets a title, not a name. Playwright can target a frame from a different origin (a different scheme, host, or port), even when the parent document's JavaScript cannot read that frame's DOM. A frame can detach if the app removes it. Prefer a frame locator for actions across rerenders and keep checks scoped to the correct document.</p>
+    <h3>Dialogs: capture information and unblock the page</h3>
+    <p>A native dialog is a browser-managed box that blocks script execution in the page until answered. It is not a DOM element. Playwright recognizes four types:</p>
+    <ol>
+      <li><code>alert</code> shows a message. <code>dialog.accept()</code> acknowledges it; there is no meaningful negative answer to an alert.</li>
+      <li><code>confirm</code> asks a yes-or-no question. <code>accept()</code> yields <code>true</code> to the page script; <code>dismiss()</code> yields <code>false</code>.</li>
+      <li><code>prompt</code> asks for text. <code>defaultValue()</code> reads the initial text. Use <code>accept('Pack separately')</code> to send a new answer. Dismissing returns <code>null</code> to the script, which is not the same as accepting empty text.</li>
+      <li><code>beforeunload</code> is the browser's leave-page confirmation. Test it with a preinstalled dialog listener and, when closing with <code>page.close({ runBeforeUnload: true })</code>, account for the fact that the method does not wait for the page to close. Acceptance allows the departure; dismissal keeps the page. The browser may require user interaction before it shows the confirmation.</li>
+    </ol>
+    <p>With no page or context dialog listener, Playwright dismisses unhandled alerts, confirms, and prompts. It accepts an unhandled <code>beforeunload</code> dialog so navigation or closure can proceed. If your code listens at either scope, it must answer. The lab attaches <code>.then(async dialog =&gt; …)</code> to the already registered waiter, so it can answer while the click is still in progress. It records type and message before answering and makes assertions afterward. Placing a throwing assertion before <code>accept()</code> or <code>dismiss()</code> can leave the page blocked. Don't wait for both click and raw dialog promises and only then attempt to answer; the click can still be waiting for the modal to clear. A persistent <code>page.on('dialog', handler)</code> sees later dialogs too; remove it with <code>page.off('dialog', handler)</code> using the same function you registered. A one-shot waiter suits one expected dialog. If the product renders a DOM modal, often with role <code>dialog</code>, use normal locators and click its buttons instead.</p>
+    <h3>New pages: choose the scope of the event</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Intent</th><th>API</th><th>Limit</th></tr></thead>
+      <tbody>
+        <tr><td>Test creates a page</td><td><code>await context.newPage()</code></td><td>Returns a new blank page; no separate event waiter needed to capture it.</td></tr>
+        <tr><td>App creates a new page anywhere in this session</td><td><code>context.waitForEvent('page')</code></td><td>May see a different new page if other actions create tabs in the same context.</td></tr>
+        <tr><td>Known source page opens a child</td><td><code>page.waitForEvent('popup')</code></td><td>Only sees new pages opened by that source; not every page in the context.</td></tr>
+        <tr><td>App navigates the same tab</td><td><code>await expect(page).toHaveURL(expected)</code></td><td>Same <code>Page</code>; there is no new-page event to wait for.</td></tr>
+      </tbody>
+    </table></div>
+    <p><code>newPage()</code> is useful when setup intentionally needs a second tab, not when testing whether a link opens one. The invoice link uses <code>target="_blank"</code> to request a new browsing destination and <code>rel="noopener"</code> so the opened page cannot use a JavaScript opener reference. The lab waits at context scope to acquire that page. The Help button calls <code>window.open()</code> with window-size features. The lab uses the source page's event and checks the returned page's <code>opener()</code>. Both tabs and windows use the same Playwright <code>Page</code> type. A child that emits a source page's <code>popup</code> event also emits the context's <code>page</code> event; the two events do not imply two children. The browser ultimately decides the visual presentation.</p>
+    <p>An event identifies the new page; it does not prove the right document is ready. Check its URL and a stable heading, as this test does. If the original page should stay put, save its URL with <code>page.url()</code> before the trigger and assert it again after checking the child. For an app that can change screens without changing URL, assert a meaningful original-screen state too. If the current page navigates instead of opening a child, check the current URL or screen state. Playwright does not require a global “switch tab” call: use the returned child to act there and the original <code>page</code> to act on the original. Do not use <code>context.pages()[1]</code> to infer ownership or correctness. If one trigger can open two pages from the same source, filtering by source alone is not enough. Isolate the desired trigger or use a distinct application signal, then verify the destination. Do not filter on an immediate URL if the new page can start at <code>about:blank</code> and navigate later. Close each captured child when finished and let context cleanup cover failures before a handle comes back.</p>
+  </section>
+
+  <section id="failures"><h2>8. Failures: read the first useful error</h2>
+    <p>In the terminal report, find the failed test, then read the error and the highlighted line inside the named <code>test.step()</code>. For a report that groups steps under the test, run with <code>--reporter=html</code>, then use <code>npx playwright show-report</code> and open the failed test's details. Expand the first failed step to see its action or assertion. A failed step stops this test before later steps run. If no step started, check fixture setup and the initial navigation first.</p>
+    <p>These are diagnostic patterns, not captured output. Exact call logs vary with the browser, version, locator, and option values.</p>
+    <dl>
+      <dt>Missing or blocked element: <code>TimeoutError</code></dt>
+      <dd>Playwright call logs can show a timeout such as <code>locator.click: Timeout 5000ms exceeded.</code> A log about another element intercepting pointer events points to a covering element. A log showing no match often points to the wrong name, wrong page, or wrong frame. Fix the target or wait for the legitimate loading state to end. Do not hide it with a force click.</dd>
+      <dt>Two targets: strict mode violation</dt>
+      <dd>For a single-target action the call log includes <code>strict mode violation</code> and the matching elements. Scope the locator to the intended form, row, or frame and use its correct name. A longer timeout does not resolve ambiguity. Use <code>first()</code> only when being first is itself a requirement.</dd>
+      <dt>Wrong kind of control: Playwright action error</dt>
+      <dd><code>selectOption()</code> on a custom control can report <code>Element is not a &lt;select&gt; element</code>. Open the actual widget and interact with its option elements. Likewise, attaching files to the Browse button rather than the file input targets the wrong element. Use the input or the chooser returned by the event.</dd>
+      <dt>Event did not arrive: <code>TimeoutError</code></dt>
+      <dd>A wait can report <code>Timeout 5000ms exceeded while waiting for event "popup"</code>. Verify the call was registered before the action, the action itself ran, the correct page or context owns the event, and the app did not navigate in place or block a popup. Also check for the click's own failure, since either side of the pair can fail first.</dd>
+      <dt>Assertion failure after the action completed</dt>
+      <dd>A locator assertion reports the expected and received values and its call log. A value assertion on the saved file reports a mismatch immediately. Read the first failed assertion: a correct attachment name does not prove its bytes; a visible frame button does not prove its handler ran; a child page event does not prove the route is correct.</dd>
+      <dt>Download or local environment failure</dt>
+      <dd>A non-null <code>download.failure()</code> means the transfer ended unsuccessfully. An <code>ENOENT</code> from Node means a file or directory was not found. Check whether the save completed and whether the path is correct. <code>EADDRINUSE</code> means a port is already bound, which is why the lab requests a free port. A missing browser executable is a setup problem, not a test or locator failure. Use the approved runtime, browser installation, and local permissions before diagnosing app behavior.</dd>
+    </dl>
+  </section>
+
+  <section id="framework"><h2>9. Use these patterns in a test suite</h2>
+    <p>This lab puts all actions in one test so the code is easy to copy. In an application suite, split independent behaviors into separate tests. Keep a context per test, use fixtures for lifecycle and temporary files, and avoid sharing a page across parallel tests. A <b>page object</b> is a class or module that owns a screen's locators and interactions. Its methods can keep the event waiter next to its triggering click and return the <code>Download</code> or child <code>Page</code>. The test can then decide what artifact or outcome proves the user requirement. For example, a receipt method should not swallow a failed wait and return an empty object.</p>
+    <p>Prefer the runner-managed <code>context</code> and <code>page</code> in a product suite. Pass the fixture URL and temporary directory separately if the test needs them. A direct <code>browser.newContext()</code> call does not automatically inherit the test project's context settings in its <code>use</code> block. Examples are <code>baseURL</code> (the starting URL for resolving relative paths), <code>storageState</code> (saved browser data used to restore state), and <code>viewport</code> (the page's visible width and height). A manual context is useful when a scenario needs two independent users, but pass the context settings that scenario needs explicitly and close each context you create.</p>
+    <p>Browser isolation does not isolate a shared application server or database. Parallel sign-out tests should not reuse an account if sign-out can revoke that account's other sessions. Parallel edit tests should create separate records. Delete only the records your test owns and make cleanup safe to repeat: if the record is already gone after a failed attempt, treat it as cleaned up.</p>
+    <p>Reproduce failures on the browser where they occur. Keep the source control's name and step label in the failure report. A Playwright trace is a recording of actions and page snapshots that can show which element was clicked and what changed. In an approved environment, run <code>npx playwright test web-actions.spec.ts --trace on</code>. The default results directory is <code>test-results</code>. Find the test’s <code>trace.zip</code> there and use <code>npx playwright show-trace path/to/trace.zip</code> with the actual path to open Trace Viewer. For the broader workflow, see the planned P5 companion, Debugging, Reporting, Parallelism &amp; CI/CD. It is not required to collect the trace here. Do not attach user files, personal data, or session secrets to shared reports.</p>
+  </section>
+
+  <section id="mistakes"><h2>10. Common mistakes</h2>
+    <ul>
+      <li><b>Waiting after the click.</b> Register a one-time event waiter before the action. A later wait cannot recover a missed event.</li>
+      <li><b>Using an arbitrary sleep.</b> A fixed delay is neither a readiness check nor a result check. Wait for the expected event or state instead.</li>
+      <li><b>Equating a browser action with business success.</b> The pointer may move or a file may be selected without an order changing or an upload completing. Assert the final effect.</li>
+      <li><b>Choosing the wrong document.</b> Locate through the frame for an embedded document; use the captured page for a new browsing destination.</li>
+      <li><b>Keeping an unanswered dialog or a stale listener.</b> Answer immediately and remove persistent listeners after their expected flow.</li>
+      <li><b>Keeping one shared download filename.</b> Use per-run directories. Explicitly remove saved copies, not just the browser-owned original.</li>
+    </ul>
+  </section>
+
+  <section id="rules"><h2>11. Rules to remember</h2>
+    <ol>
+      <li>Resolve one intended control in the intended document.</li>
+      <li>Choose the action that matches what the user does. Treat trial, force, and pointer coordinates as explicit choices.</li>
+      <li>Register browser event waiters first. For a native dialog, attach the response before triggering it.</li>
+      <li>Assert the result that proves the requirement. A returned value, event, and application state answer different questions.</li>
+      <li>Close what the test created and remove the files it saved. Keep the scope of the failure clear in the report.</li>
+    </ol>
+  </section>
+
+  <section id="interview"><h2>12. Interview questions</h2>
+    <dl>
+      <dt>1. A click passes, but the order did not save. Is the click check broken?</dt>
+      <dd>No. Actionability checks that the click can happen. The test needs a separate check that the order was saved, using the relevant screen or a persisted order record.</dd>
+      <dt>2. A button is visible, but click repeatedly times out. What do you inspect before forcing it?</dt>
+      <dd>Read the call log to see whether it is moving, disabled, or covered at the action point. For a real loading overlay, wait for the app's ready state. For a permanent overlay, investigate the product rather than masking it.</dd>
+      <dt>3. An input's search does not run with <code>fill()</code>, but does when you type. Why?</dt>
+      <dd>Fill changes the value and fires an input event, but does not reproduce each key event. If the app tests key events, use <code>pressSequentially()</code> or the specific key it expects, then assert results. Verify whether the difference is intended.</dd>
+      <dt>4. Native selection returns <code>['express']</code>, but the delivery summary remains Standard. What failed?</dt>
+      <dd>The selection succeeded at the control; its downstream effect did not. Check the summary assertion and the app's response to the change. Do not treat the returned values as the business result.</dd>
+      <dt>5. A dragged card moves visually and snaps back. What do you assert?</dt>
+      <dd>Check that the specific card is in the target list or that the move persisted. Investigate whether the destination accepts the item and receives a drop. Movement alone is not success.</dd>
+      <dt>6. The application builds the upload input only when Browse is clicked. How do you prevent a race?</dt>
+      <dd>Register the page's file chooser waiter before clicking Browse. Use the returned chooser to supply the file, then check the app's result. Do not automate the operating system's picker.</dd>
+      <dt>7. A receipt filename is correct, but sometimes the file is empty. What should change?</dt>
+      <dd>Wait for transfer completion with <code>failure()</code> or <code>saveAs()</code>, then validate the saved contents. Keep the destination unique and independent of browser temporary files.</dd>
+      <dt>8. Two frames have a Save button. Why does changing to a different tab not help?</dt>
+      <dd>Those two controls are in separate documents inside the same tab. Select the intended iframe first, with a unique frame locator. Pick the Save button inside it and verify the result in that document.</dd>
+      <dt>9. Why can a dialog test hang even with the waiter installed before the click?</dt>
+      <dd>The dialog stops the page until answered. If the test awaits the blocked click before answering, it can deadlock until a timeout. Attach the answer to the waiter immediately; assert captured values after responding.</dd>
+      <dt>10. Two tabs open from different source pages. How do you capture just the help page?</dt>
+      <dd>Register the popup waiter on the known opener before triggering Help. Check the returned page's URL and heading. A context-wide page waiter can see the other tab first.</dd>
+      <dt>11. How do you keep browser data and files isolated when CI runs tests in parallel?</dt>
+      <dd>Give each test a context and a unique directory. Let the OS choose the fixture port, close child pages and the context, and remove only that test's files. Do not use a shared tab or static output path. A new context does not isolate shared server data. Use separate accounts or records when tests can interfere, and make cleanup safe to repeat after a failure.</dd>
+      <dt>12. Which check in this lab would you change for a real server upload?</dt>
+      <dd>Keep the file-selection check if the UI promises it. Add a check after submission for server acceptance and a persisted attachment. Reading a local file back in the browser does not prove an upload crossed the network.</dd>
+    </dl>
+  </section>
+</article>
+</div>
+<script src="../app.js?v=5.10.25"></script>
+</body>
+</html>

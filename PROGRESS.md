@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.10.24`)
+﻿# Progress Tracker (Current Version: `v5.10.25`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -67,6 +67,7 @@ The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fun
 ---
 
 ## Feature & Build Version Log
+- **2026-12-21 (`v5.10.25`):** 2.3 Web Actions, Frames, Dialogs & New Pages. Four reviews applied. The exact Playwright browser lab was not executed.
 - **2026-12-21 (`v5.10.24`):** 3.1 Node.js, npm & Test Tooling. Four reviews applied. Node and npm lab steps were not executed.
 - **2026-12-21 (`v5.10.23`):** Playwright 3.2 API Testing, Routing & Trace Viewer. Static checks and local CI gate shell status cases. The browser/API program, traces and CI workflow were not run.
 - **2026-12-21 (`v5.10.22`):** Playwright 3.1 Assertions, Fixtures & Storage State. Static checks only. The browser programs were not run.
