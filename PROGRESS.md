@@ -1,8 +1,8 @@
-﻿# Progress Tracker (Current Version: `v5.10.8`)
+﻿# Progress Tracker (Current Version: `v5.10.9`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
-## Selenium / UI Automation Track: 93 of 93 Chapters Complete Locally; 31 Linked Question Banks
+## Selenium / UI Automation Track: 93 of 93 Chapters Complete Locally; 32 Linked Question Banks
 The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fundamentals to CI/CD and hybrid automation. Linked banks cover S1–S4, selected S5–S6 chapters, and 16.6; the remaining banks are separate work. The existing Cheat Sheet covers 92 chapters and does not yet have a 16.6 card.
 - **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 ✓ · 1.3 ✓ · 1.4 ✓ · 1.5 ✓ — all in story format + 30-Q banks
 - **S2 Project Setup & Structure (6):** 2.1 ✓ · 2.2 ✓ · 2.3 ✓ · 2.4 ✓ · 2.5 ✓ · 2.6 ✓ — all in story format + 30-Q banks
@@ -65,6 +65,7 @@ The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fun
 ---
 
 ## Feature & Build Version Log
+- **2026-12-21 (`v5.10.9`):** Added the local **Selenium 6.2 Windows & Tabs** bank (30 questions, five tiers). Applied four review perspectives and checked both directions of navigation.
 - **2026-12-21 (`v5.10.8`):** Added the local **Selenium 5.6 Checkboxes, Radios, Toggles, Sliders & Date Pickers** bank (30 questions, five tiers). Applied four review perspectives and checked both directions of navigation.
 - **2026-12-21 (`v5.10.7`):** Added the local **Selenium 5.5 Dropdowns** bank (30 questions, five tiers). Applied four review perspectives and checked both directions of navigation.
 - **2026-12-21 (`v5.10.6`):** Added the local **Selenium 5.1 Finding Elements** bank (30 questions, five tiers). Applied four review perspectives and checked both directions of navigation.

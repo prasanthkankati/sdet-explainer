@@ -2145,6 +2145,17 @@ const TOPICS = [
   },
   {
     track: "Interview",
+    section: "I-SEL6. Selenium: Browser Interaction Q&A",
+    order: 2,
+    title: "S6.2 Q&A: Windows & Tabs (30 Questions)",
+    file: "interview-sel-6-2-qa.html",
+    summary: "30 interview questions in five tiers about windows & tabs, including practical SDET scenarios and troubleshooting.",
+    keywords: "selenium interview, windows & tabs, S6.2, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
     section: "I-SEL16. Selenium: CI/CD for UI Automation Q&A",
     order: 6,
     title: "S16.6 Q&A: Quality Gates & Observability (30 Questions)",
