@@ -142,6 +142,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.7** | 2026-12-21 | Selenium 5.5 Interview Bank | Reviewed 30-question bank for Dropdowns; linked from the chapter and indexed. | `site/topics/interview-sel-5-5-qa.html`, `site/topics/selenium-dropdowns-all-ways.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.8** | 2026-12-21 | Selenium 5.6 Interview Bank | Reviewed 30-question bank for Checkboxes, Radios, Toggles, Sliders & Date Pickers; linked from the chapter and indexed. | `site/topics/interview-sel-5-6-qa.html`, `site/topics/selenium-checkbox-radio-slider-datepicker.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.9** | 2026-12-21 | Selenium 6.2 Interview Bank | Reviewed 30-question bank for Windows & Tabs; linked from the chapter and indexed. | `site/topics/interview-sel-6-2-qa.html`, `site/topics/selenium-windows-tabs-all-ways.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.10.10** | 2026-12-21 | Selenium 6.5 Interview Bank | Reviewed 30-question bank for Cookies & Web Storage; linked from the chapter and indexed. | `site/topics/interview-sel-6-5-qa.html`, `site/topics/selenium-cookies-web-storage.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

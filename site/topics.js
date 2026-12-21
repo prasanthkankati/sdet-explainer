@@ -2156,6 +2156,17 @@ const TOPICS = [
   },
   {
     track: "Interview",
+    section: "I-SEL6. Selenium: Browser Interaction Q&A",
+    order: 5,
+    title: "S6.5 Q&A: Cookies & Web Storage (30 Questions)",
+    file: "interview-sel-6-5-qa.html",
+    summary: "30 interview questions in five tiers about cookies & web storage, including practical SDET scenarios and troubleshooting.",
+    keywords: "selenium interview, cookies & web storage, S6.5, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
     section: "I-SEL16. Selenium: CI/CD for UI Automation Q&A",
     order: 6,
     title: "S16.6 Q&A: Quality Gates & Observability (30 Questions)",
