@@ -2263,6 +2263,17 @@ const TOPICS = [
   {
     track: "Interview",
     section: "I-SEL6. Selenium: Browser Interaction Q&A",
+    order: 4,
+    title: "S6.4 Q&A: Alerts (30 Questions)",
+    file: "interview-sel-6-4-qa.html",
+    summary: "Five tiers on alerts, mechanisms, failure modes and practical Selenium testing.",
+    keywords: "selenium interview, S6.4, alerts, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL6. Selenium: Browser Interaction Q&A",
     order: 5,
     title: "S6.5 Q&A: Cookies & Web Storage (30 Questions)",
     file: "interview-sel-6-5-qa.html",
