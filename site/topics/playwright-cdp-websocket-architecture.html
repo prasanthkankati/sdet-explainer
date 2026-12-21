@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Follow the messages in Playwright and Selenium, then test browser-session isolation and locator behavior on a local fixture.">
+<title>2.1 Playwright CDP/WebSocket Architecture vs Selenium W3C HTTP &mdash; SDET Explainer.</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Playwright">Playwright</span>
+  <h1>2.1 Playwright CDP/WebSocket Architecture vs Selenium W3C HTTP</h1>
+  <p class="def"><b>Verification:</b> Static checks only. The browser program and connection examples were not run.</p>
+
+  <section id="one-minute"><h2>1. Browser control in one minute</h2>
+    <p class="def">A browser test tells a browser what to do and checks what happens. Playwright and Selenium are tools that let test code control a browser. The test and browser usually run in separate processes. A process is a running program with its own memory.</p>
+    <p>A <b>protocol</b> defines what commands, replies and events mean. An <b>event</b> is a notice that something happened, such as a tab opening. A <b>transport</b> is how messages travel. A <b>pipe</b> carries bytes between processes on one machine. A <b>WebSocket</b> is a connection on which either side can send a message without waiting for a request. It commonly runs over TCP. A <b>TCP connection</b> delivers bytes in order between two programs. <b>HTTP</b> defines requests and responses. Several HTTP requests can reuse a connection.</p>
+    <p>A browser <b>engine</b> runs and displays web pages. Playwright supports browser builds from three families: Chromium, Firefox and WebKit. Chromium is the browser project behind Chrome; Firefox is Mozilla's browser; WebKit is the engine used by Safari. Playwright's WebKit build is not the installed Safari app. <b>Chrome DevTools Protocol (CDP)</b> lets tools inspect and control Chromium. It is not the protocol for Playwright's Firefox or WebKit integrations.</p>
+    <p><b>Classic W3C WebDriver</b> is a browser-control standard published by the World Wide Web Consortium. Selenium uses it to send HTTP requests to a <b>driver</b>, the program that carries out commands for a browser. A <b>session</b> is a set of commands for one running test-controlled browser environment. A <b>session ID</b> identifies that session. An <b>element ID</b> identifies a particular page element within it, such as a specific button. An <b>HTTP method</b>, such as <code>POST</code>, tells the receiver what kind of operation is being requested; the URL path identifies the command and its target.</p>
+    <h3>Which two components talk to each other?</h3>
+    <p>An <b>endpoint</b> is a connection address. <b>Node.js</b> runs JavaScript outside the browser. The arrows below show which programs talk. They separate the links instead of treating all browser traffic as one connection.</p>
+    <table>
+      <thead><tr><th scope="col">Path</th><th scope="col">Endpoints and message flow</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Local Playwright (Chromium)</th><td>Test &rarr; Playwright JavaScript API in the local Node.js process &harr; Chromium (CDP over a process pipe in a typical managed launch).</td></tr>
+        <tr><th scope="row">Playwright server</th><td>Test client &harr; Playwright server (Playwright protocol over WebSocket); server &harr; browser (engine-specific; typically CDP over a pipe for its locally launched Chromium).</td></tr>
+        <tr><th scope="row">Chromium debugging connection</th><td>Test &rarr; local Playwright code &harr; existing Chromium (CDP over WebSocket; optional HTTP address lookup first).</td></tr>
+        <tr><th scope="row">Classic Selenium</th><td>Test client &harr; WebDriver server (W3C WebDriver commands over HTTP); driver &harr; browser (browser-specific protocol and transport).</td></tr>
+      </tbody>
+    </table>
+    <p><b>Local:</b> The test calls a JavaScript function. The library handles the browser pipe. Firefox and WebKit use separate integrations, not CDP.</p>
+    <p><b>Playwright server:</b> A client connects to the server's address. That WebSocket carries Playwright messages, even when the server uses CDP for the next link.</p>
+    <p><b>Chromium debugging:</b> Here the WebSocket ends at Chromium. CDP is the message protocol. HTTP discovery, if used, only finds the WebSocket address.</p>
+    <p><b>Selenium:</b> The WebDriver HTTP request ends at the server, not at the page. How the driver then talks to the browser is not determined by that HTTP request.</p>
+  </section>
+
+  <section id="objects"><h2>2. Browser, context, page and locator</h2>
+    <ol>
+      <li><b><code>Browser</code>:</b> Playwright's object for one launched or connected browser instance. The instance can use several operating-system processes. Close the instance when your work is done if your code owns it.</li>
+      <li><b><code>BrowserContext</code>:</b> a separate browser session inside that instance. <code>browser.newContext()</code> creates a fresh context without a saved browser profile. A <b>profile</b> is a set of saved browser state and settings. A <b>cookie</b> is a name and value the browser stores and can send with matching site requests. <code>localStorage</code> stores strings that site JavaScript can read later. A new context starts without these values unless you supply saved state. Creating a new context usually costs less than restarting the browser, but the API promises no fixed time.</li>
+      <li><b><code>Page</code>:</b> an object for a tab or popup window. Tabs in one context share applicable cookies and can read the same <code>localStorage</code> if they are from the same <b>origin</b>. An origin is the URL's scheme, host and port. The scheme is how to access the resource, the host names the machine, and the port identifies a service on it. Cookies have their own matching rules; they are not keyed by port like <code>localStorage</code> is. Separate contexts do not share this state by default. They do not isolate the application's database. Two tests that use the same account can still change the same server records.</li>
+      <li><b><code>Locator</code>:</b> a rule for finding a page element, such as a button. The <b>DOM</b> (Document Object Model) is the browser's live representation of the page. The locator checks the current DOM when you use it. It does not keep a reference to one node. A click needs exactly one match; rejecting multiple matches is called <b>strictness</b>.</li>
+    </ol>
+    <p><code>getByRole('button', { name: 'Save', exact: true })</code> describes a control by its <b>role</b> (what it does) and <b>accessible name</b> (the label computed for software such as a screen reader). With <code>exact: true</code>, <code>Save draft</code> is not a match for <code>Save</code>. The braces hold named options. In the fixture the text inside each button supplies its name.</p>
+  </section>
+
+  <section id="program"><h2>3. A complete program: share the browser, not the session</h2>
+    <p>The example uses a <b>fixture</b>: a page made by the test, not a real site. In <code>http://127.0.0.1:17321/fixture</code>, <code>http</code> is the scheme, <code>127.0.0.1</code> is the host, and <code>17321</code> is the port. The host is a <b>loopback</b> address, which means this machine. Playwright supplies the page directly through request routing; no service needs to listen at that port. The code never forwards a routed request and uses only a browser it launches.</p>
+    <p>Use Node.js 22 LTS for this setup. LTS means long-term support. In an empty directory separate from your application, open a terminal and run the commands below. The first two check that Node.js and <code>npm</code> are installed. The first install writes a fixed Playwright version and a dependency lockfile. <code>npm</code> installs packages. <code>npx</code> here runs the installer from the installed Playwright package. Run the install commands only in an environment authorized to fetch packages and browser builds. Skip downloads if the matching package and browser are already provisioned.</p>
+    <pre><code>node --version
+npm --version
+npm init -y
+npm install --save-exact playwright@1.57.0
+npx playwright install chromium</code></pre>
+    <p>The version is a setup pin, not an execution claim. On a supported Linux runner missing browser system libraries, use <code>npx playwright install --with-deps chromium</code> with approved system-package permissions, or use an approved Playwright runner image matching the package version. To try another engine, install <code>firefox</code> or <code>webkit</code> instead of <code>chromium</code>.</p>
+    <p>Save the full listing as <code>browser-architecture.cjs</code> in that directory. The <code>.cjs</code> extension selects CommonJS, the Node.js format that uses <code>require()</code> to load modules. Run <code>node browser-architecture.cjs</code>. For another installed engine, run <code>node browser-architecture.cjs firefox</code> or <code>node browser-architecture.cjs webkit</code>. The browser is <b>headless</b> by default: it runs without a visible window.</p>
+    <p>An <code>async</code> function can use <code>await</code> to pause until an operation succeeds or throws. An assertion checks a condition and throws if it fails. The program checks same-context state sharing, isolation in both directions, strictness when there are two matches, and reuse of a locator after a button is replaced. The optional Chromium branch issues a read-only CDP command. It does not identify the transport, attach to a debugging endpoint, use Selenium, or compare test speed.</p>
+<pre data-file="browser-architecture.cjs"><code>const assert = require('node:assert/strict');
+const { chromium, firefox, webkit } = require('playwright');
+
+const url = 'http://127.0.0.1:17321/fixture';
+const html = `&lt;!doctype html&gt;
+&lt;button id="save" data-version="old"&gt;Save&lt;/button&gt;
+&lt;button id="replace"&gt;Replace control&lt;/button&gt;
+&lt;p id="result"&gt;Not saved&lt;/p&gt;
+&lt;script&gt;
+  let writes = 0;
+  const byId = id =&gt; document.getElementById(id);
+  const record = who =&gt; () =&gt; {
+    byId('result').textContent = who + ':' + ++writes;
+  };
+  byId('save').onclick = record('original');
+  byId('replace').onclick = () =&gt; {
+    const next = document.createElement('button');
+    next.id = 'save';
+    next.dataset.version = 'new';
+    next.textContent = 'Save';
+    next.onclick = record('replacement');
+    byId('save').replaceWith(next);
+  };
+&lt;/script&gt;`;
+
+async function open(context) {
+  const page = await context.newPage();
+  await page.goto(url);
+  return page;
+}
+
+function readState(page) {
+  return page.evaluate(() =&gt; [document.cookie, localStorage.getItem('team')]);
+}
+
+function writeState(page, value) {
+  return page.evaluate(value =&gt; {
+    document.cookie = 'demo=' + value + '; Path=/';
+    localStorage.setItem('team', value);
+  }, value);
+}
+
+async function withBrowser(engine, check) {
+  const browser = await engine.launch();
+  const contexts = [];
+  let failed = false;
+  const cleanupErrors = [];
+  async function newContext() {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    contexts.push(context);
+    await context.route('**/*', route =&gt; {
+      const request = route.request();
+      if (request.url() === url &amp;&amp; request.method() === 'GET') {
+        return route.fulfill({ status: 200, contentType: 'text/html', body: html });
+      }
+      return route.abort();
+    });
+    return context;
+  }
+  try {
+    await check(browser, newContext);
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    for (const context of contexts.reverse()) {
+      try { await context.close(); } catch (error) { cleanupErrors.push(error); }
+    }
+    try { await browser.close(); } catch (error) { cleanupErrors.push(error); }
+    if (cleanupErrors.length) {
+      const error = new AggregateError(cleanupErrors, 'Browser cleanup failed');
+      if (failed) console.error(error);
+      else throw error;
+    }
+  }
+}
+
+async function main() {
+  const name = process.argv[2] ?? 'chromium';
+  const engines = new Map([
+    ['chromium', chromium], ['firefox', firefox], ['webkit', webkit],
+  ]);
+  if (!engines.has(name)) throw new Error('Choose chromium, firefox or webkit');
+
+  await withBrowser(engines.get(name), async (browser, newContext) =&gt; {
+    console.log(`Node ${process.version}; Playwright ${require('playwright/package.json').version}; ${name} ${browser.version()}`);
+    const a = await newContext();
+    const first = await open(a);
+    assert.deepEqual(await readState(first), ['', null]);
+    await writeState(first, 'alpha');
+    const second = await open(a);
+    assert.deepEqual(await readState(second), ['demo=alpha', 'alpha']);
+
+    const b = await newContext();
+    const third = await open(b);
+    assert.deepEqual(await readState(third), ['', null]);
+    await writeState(third, 'beta');
+    assert.deepEqual(await readState(third), ['demo=beta', 'beta']);
+    assert.deepEqual(await readState(second), ['demo=alpha', 'alpha']);
+    console.log('Same origin: tabs in A share state; writing in B leaves A unchanged.');
+
+    const save = first.getByRole('button', { name: 'Save', exact: true });
+    const result = first.locator('#result');
+    assert.equal(await save.getAttribute('data-version'), 'old');
+    assert.equal(await result.textContent(), 'Not saved');
+    await save.click();
+    assert.equal(await result.textContent(), 'original:1');
+
+    // A second actionable button matches the same rule and could write too.
+    await first.evaluate(() =&gt; {
+      const duplicate = document.createElement('button');
+      duplicate.id = 'duplicate';
+      duplicate.textContent = 'Save';
+      duplicate.onclick = () =&gt; { document.getElementById('result').textContent = 'duplicate clicked'; };
+      document.body.append(duplicate);
+    });
+    assert.equal(await save.count(), 2);
+    await assert.rejects(() =&gt; save.click({ timeout: 5000 }), /strict mode violation/);
+    assert.equal(await result.textContent(), 'original:1');
+    await first.evaluate(() =&gt; document.getElementById('duplicate').remove());
+    console.log('Two Save buttons: the click was rejected and the result did not change.');
+
+    await first.getByRole('button', { name: 'Replace control', exact: true }).click();
+    assert.equal(await save.getAttribute('data-version'), 'new');
+    assert.equal(await result.textContent(), 'original:1');
+    await save.click();
+    assert.equal(await result.textContent(), 'replacement:2');
+    console.log('The same locator clicked the original and then the replacement.');
+
+    if (name === 'chromium') {
+      const session = await browser.newBrowserCDPSession();
+      const version = await session.send('Browser.getVersion');
+      assert.ok(version.protocolVersion);
+      await session.detach();
+      console.log('Chromium CDP protocol version:', version.protocolVersion);
+    }
+  });
+}
+
+main().catch(error =&gt; {
+  console.error(error);
+  process.exitCode = 1;
+});</code></pre>
+    <h3>What it prints</h3>
+    <p>Not run in the drafting environment: Node.js and npm were not available on the checked path. No engine produced output. The assertions describe the intended checks; they are not observed results. The connection paths and HTTP examples below are explanatory, not captured traffic.</p>
+  </section>
+
+  <section id="code-details"><h2>4. Code details explained</h2>
+    <ol>
+      <li><b>Choose the browser.</b> The braces in <code>const { chromium, firefox, webkit } = ...</code> extract three named objects from the package. This is called destructuring. <code>process.argv[2]</code> is the first argument after the filename. <code>?? 'chromium'</code> supplies the default when the argument is missing. A <code>Map</code> pairs each allowed name with the object whose <code>launch()</code> method starts that browser.</li>
+      <li><b>Serve only the fixture.</b> <code>context.route()</code> installs a handler for page requests. <code>**/*</code> is a glob, or wildcard pattern, that matches all request URLs. The handler uses <code>fulfill()</code> to answer only the fixture's exact <code>GET</code> request. <code>GET</code> asks for a resource and <code>200</code> means success. <code>abort()</code> cancels other routed requests. A service worker is a browser script that can handle requests before routing sees them. The context blocks service worker registration. Request routing here is for the fixture, not a substitute for runner-level network isolation.</li>
+      <li><b>Keep the origin fixed.</b> <code>page.goto()</code> navigates to the fixture URL. <code>page.evaluate()</code> runs its function in the tab, where <code>document</code> is the live page and <code>localStorage</code> belongs to that origin. Ordinary Node.js code has no page <code>document</code>. The final <code>value</code> argument passes a string from Node into the page. <code>deepEqual()</code> checks the array contents. A missing cookie reads as an empty string here, and a missing storage key reads as <code>null</code>. The program reads back B's own write, then confirms it did not overwrite A's values.</li>
+      <li><b>Make wrong clicks observable.</b> <code>#result</code> is a CSS selector for the element with the HTML ID <code>result</code>. <code>textContent()</code> reads its text. Both the original and replacement button have handlers, and each successful click changes the text and increments the counter. <code>getAttribute()</code> reads the <code>data-version</code> marker; <code>dataset.version</code> sets that marker in the fixture. Both buttons match the same role and name, so the saved locator is unchanged. The label and count show which handler ran and how many times.</li>
+      <li><b>Check rejection, not just a count.</b> <code>count()</code> allows multiple matches. A click does not. <code>assert.rejects()</code> requires the click to fail with the expected diagnostic text, rather than any exception. The duplicate can write its own result, so the unchanged text checks that neither click handler ran during the rejected action. The handlers update the DOM before returning. For a delayed product outcome, use an assertion that retries until the expected state appears or its own time limit expires.</li>
+      <li><b>Read CDP metadata and close owned resources.</b> <code>newBrowserCDPSession()</code> exposes browser-level Chromium commands. <code>send()</code> requests <code>Browser.getVersion</code> and waits for the reply. Its protocol version does not prove which transport carried it. <code>detach()</code> disconnects the diagnostic session. If that branch throws, cleanup still closes the owned browser. The <code>finally</code> block attempts every context close and the browser close independently. It reports cleanup errors together in an <code>AggregateError</code> without replacing an earlier test error. <code>process.exitCode = 1</code> tells the terminal or test runner that the program failed.</li>
+    </ol>
+  </section>
+
+  <section id="connection-paths"><h2>5. Connection paths and command flow</h2>
+    <p>Choose among <b>(1)</b> a browser you launch locally, <b>(2)</b> a Playwright server your test harness owns, <b>(3)</b> an existing Chromium instance with debugging enabled, and <b>(4)</b> classic Selenium WebDriver. Only the first is exercised by the complete program.</p>
+    <ol>
+      <li><b>Local launch.</b> <code>await chromium.launch()</code> starts a browser managed by Playwright. It does not require a separately running WebSocket server. Choose it when the runner can install the matching build and should own the browser's lifetime.</li>
+      <li><b>Playwright server.</b> Use <code>chromium.connect()</code> when the harness starts the browser in a separate process and the client needs Playwright's native features. Match the client and server's major and minor Playwright versions; use the same full version for this example. It is extra setup if one process can own the browser. Keep the connection address private: it grants control of the browser.</li>
+      <li><b>Chromium debugging connection.</b> <code>chromium.connectOverCDP()</code> expects an existing Chromium instance with a debugging listener. A normal managed launch does not give you such an address. This mode is Chromium-only and has lower fidelity than a Playwright connection: not every Playwright feature works the same. Use it only for a dedicated, authorized test instance with a disposable profile. This chapter does not open a CDP listener or demonstrate attaching to an address.</li>
+      <li><b>Classic Selenium.</b> Choose it when your test environment needs the WebDriver standard or an existing Selenium Grid, which runs browser sessions on behalf of client tests. The browser-specific driver performs the operations. Selenium also supports <b>WebDriver BiDi</b> where the browser and driver implement it. BiDi means bidirectional: the client can subscribe to events and get notices over a WebSocket. BiDi is not CDP and does not make classic WebDriver itself a WebSocket protocol.</li>
+    </ol>
+    <h3>Two local processes: what each side owns</h3>
+    <p>This optional walkthrough was not run here. It uses two terminals on one machine, one browser you create, and an HTML heading supplied by the test. In both terminals, start <code>node</code> from the example directory without a filename. That opens an interactive JavaScript prompt where you can type one line at a time. Terminal A owns the Playwright server. It binds the server to loopback and prints the address. Do not share the address or bind to another interface.</p>
+    <pre data-check="repl"><code>const { chromium } = require('playwright');
+const server = await chromium.launchServer({ host: '127.0.0.1' });
+console.log(server.wsEndpoint());</code></pre>
+    <p>Leave A open. In B, enter <code>.editor</code> at the Node prompt to enter multiple lines. Paste the block below, replacing <code>PASTE_ADDRESS_HERE</code> with the exact address printed by A. Press Ctrl+D to run the block. The code checks that the address is a WebSocket on the same machine before it connects. B creates a fresh browser context and calls <code>setContent()</code> to supply the test HTML without visiting a site. The paired <code>try</code> and <code>finally</code> blocks attempt cleanup even if the heading operation fails.</p>
+    <pre data-check="repl"><code>const { chromium } = require('playwright');
+await (async () =&gt; {
+  const endpoint = new URL('PASTE_ADDRESS_HERE');
+  if (endpoint.protocol !== 'ws:' || endpoint.hostname !== '127.0.0.1') {
+    throw new Error('Expected your own loopback Playwright server');
+  }
+  const connected = await chromium.connect(endpoint.href);
+  try {
+    const context = await connected.newContext();
+    try {
+      const page = await context.newPage();
+      await page.setContent('&lt;h1&gt;Owned local fixture&lt;/h1&gt;');
+      console.log(await page.getByRole('heading').textContent());
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await connected.close();
+  }
+})();</code></pre>
+    <p>B closes its context and disconnects its client. After B finishes or fails, go back to A and enter <code>await server.close()</code> to shut down the browser. Enter <code>.exit</code> in each terminal to leave the prompts. This is a Playwright WebSocket, not a CDP debugging listener.</p>
+    <h3>Why an attached browser may already have state</h3>
+    <p><code>browser.contexts()</code> lists the contexts visible to the client. <code>context.pages()</code> lists each context's existing tabs. They may include a default context with the profile's cookies and storage. The first context is not a fresh test session, and the first tab is not necessarily yours. In a fixture harness with an already obtained, test-owned <code>Browser</code>, prefer <code>await browser.newContext()</code> when supported, then <code>await context.newPage()</code> and load the fixture there. Close that context in <code>finally</code>. If the test must use a pre-created fixture tab, select it using an exact fixture URL plus a uniqueness check, not an array index. Leave tabs and contexts you did not create alone. The launcher owns the instance shutdown; follow the harness's documented client teardown contract.</p>
+    <h3>Follow a classic WebDriver click</h3>
+    <p>The HTTP sequence is illustrative. It needs a running WebDriver server, such as ChromeDriver for a compatible Chrome build. A normal Selenium binding manages these requests. First <code>POST /session</code> asks for a browser session with the requested settings. After navigating to a fixture containing <code>&lt;button id="save"&gt;Save&lt;/button&gt;</code>, find the element by sending the request below. Substitute the session ID returned by the server for <code>{sessionId}</code>. The body uses JSON, a text format for structured values. The CSS selector <code>#save</code> matches the HTML ID <code>save</code>.</p>
+    <pre><code>POST /session/{sessionId}/element
+Content-Type: application/json
+
+{"using":"css selector","value":"#save"}</code></pre>
+    <p>The reply contains the element's remote reference. Send <code>POST /session/{sessionId}/element/{elementId}/click</code> with an empty JSON object (<code>{}</code>), substituting that reference for <code>{elementId}</code>. The driver acts on that node, not on a fresh search for <code>#save</code>. When finished, the client can end its session with <code>DELETE /session/{sessionId}</code>. A separate request for each command does not mean a new TCP connection each time.</p>
+    <p><b>Debug the failed link first.</b> If launch or connect fails, check browser provisioning or the intended server, connection address and client/server versions. If the session works but a click fails, check the action log for the locator, number of matches, and whether the button was visible, stable, enabled and able to receive input. These checks are Playwright's <b>actionability</b> rules. A WebSocket does not implement those rules or guarantee better performance. If the click succeeds but the expected result never appears, investigate the application and the result assertion separately.</p>
+  </section>
+
+  <section id="comparison"><h2>6. Locator versus WebElement</h2>
+    <table>
+      <thead><tr><th scope="col">Question</th><th scope="col">Playwright Locator</th><th scope="col">Selenium WebElement</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">What is stored?</th><td>A query bound to a page or a frame.</td><td>A remote reference to a specific node in a session.</td></tr>
+        <tr><th scope="row">What if the node is replaced?</th><td>The next operation resolves the query again.</td><td>The reference can become stale.</td></tr>
+        <tr><th scope="row">What if two nodes match?</th><td>A single-target action rejects ambiguity.</td><td><code>findElement</code> returns the first match in search order.</td></tr>
+      </tbody>
+    </table>
+    <p><b>Stored value:</b> A frame is an embedded document. A locator describes what to find within its page or frame. A Selenium <code>WebElement</code> already identifies one node. It is not a copy of the node's text or attributes.</p>
+    <p><b>Replacement:</b> Selenium Java can report <code>StaleElementReferenceException</code> when a node is detached or its document is no longer active. Store a <code>By</code> object, Selenium's description of a search rule, and locate again when appropriate. Re-finding is not atomic with the next click. If a write may already have happened, check the product outcome before repeating it. A fresh Playwright lookup can also find the wrong element if the rule is too broad.</p>
+    <p><b>Multiple matches:</b> Playwright's <code>count()</code> counts matches and <code>click()</code> expects one. Selenium's <code>findElements</code> returns all matches so you can check for uniqueness instead of relying on the first match. Narrow the search to the right component, such as an order row that contains a unique order number.</p>
+  </section>
+
+  <section id="failures"><h2>7. Failures and what to fix</h2>
+    <table>
+      <thead><tr><th scope="col">Failure or diagnostic</th><th scope="col">When and why</th><th scope="col">Fix</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><code>strict mode violation</code> (Playwright <code>Error</code>)</th><td>One operation needs a single target but found more than one.</td><td>Read the listed matches and narrow by exact name or enclosing component.</td></tr>
+        <tr><th scope="row"><code>TimeoutError</code>, for example <code>Timeout 5000ms exceeded</code></th><td>An action with a time limit cannot finish before it expires. For example, the one matching button stays disabled.</td><td>Check the action log and the product condition that should enable the button. Do not raise the limit before finding out what it is waiting for.</td></tr>
+        <tr><th scope="row"><code>Executable doesn't exist</code></th><td>The matching browser executable is missing.</td><td>Provision that browser for the pinned Playwright package.</td></tr>
+        <tr><th scope="row"><code>Host system is missing dependencies to run browsers</code> or a missing shared-library message</th><td>The browser binary is present, but required operating-system libraries are missing.</td><td>Provision Linux dependencies through the supported installer or use a supported runner image.</td></tr>
+        <tr><th scope="row"><code>StaleElementReferenceException</code> (Selenium Java)</th><td>The stored element no longer points to a node in the active document.</td><td>Wait for the current page state and locate by selector again. Verify the outcome separately before repeating a write.</td></tr>
+      </tbody>
+    </table>
+    <p>Ambiguity is not a slow click. Waiting longer will not pick the right row. A timeout concerns a specific operation; first check which call failed. Missing executables and missing libraries both fail before the page runs, but each needs different provisioning. Staleness concerns a node's lifetime, not necessarily the connection. These are diagnostic names and message fragments, not captured output from the lab.</p>
+  </section>
+
+  <section id="framework"><h2>8. In an SDET framework</h2>
+    <p>Playwright Test is the JavaScript test runner for Playwright. A test-runner fixture is a resource the runner creates and releases for a test or a group of tests. The built-in <code>browser</code> fixture is normally reused within a <b>worker</b>, an independent process executing tests. The built-in <code>context</code> and <code>page</code> fixtures are fresh per test by default. Use two pages in one context for a same-user popup. Use two contexts for separate user roles. Give those roles separate accounts and test-owned records when server data could collide.</p>
+    <p>In <b>continuous integration</b> (CI), an automated runner checks each change. Save <code>package.json</code> and <code>package-lock.json</code> with the test project. In CI, <code>npm ci</code> installs the versions in the lockfile instead of resolving new ones. Then provision the matching browser binaries and Linux libraries, or use a runner image that already includes them for the same Playwright version.</p>
+    <pre><code>npm ci
+npx playwright install --with-deps chromium
+node browser-architecture.cjs chromium</code></pre>
+    <p>Run these as dependent steps: stop if a setup step fails. For a multi-engine job, install and run each selected engine. Record the versions and the engines actually exercised. Use raw CDP only for Chromium-specific diagnostics. Pick a remote Playwright connection when your team owns the server and needs native features. Keep Selenium where an approved grid or target browser requires it. Compare runtime and failure rates on your own runner before choosing a framework.</p>
+  </section>
+
+  <section id="mistakes"><h2>9. Common mistakes</h2>
+    <ul>
+      <li>Calling every WebSocket connection CDP. Identify both endpoints and the protocol on that link.</li>
+      <li>Using one context for unrelated tests. Clearing one cookie does not clear all browser state.</li>
+      <li>Assuming the first context of an attached browser is new. It may contain someone else's test state.</li>
+      <li>Treating a successful click as proof of a successful save. Check a result specific to the record the test owns.</li>
+      <li>Using a CDP version response as proof of a transport or a speed claim. Those require separate observation and measurement.</li>
+    </ul>
+  </section>
+
+  <section id="rules"><h2>10. Rules to remember</h2>
+    <ol>
+      <li>Separate the command protocol from the transport that carries it.</li>
+      <li>Reuse the browser when useful. Isolate browser state with contexts and server state with accounts or records.</li>
+      <li>Choose locators that still identify exactly one intended element after the page updates.</li>
+      <li>Close the resources your test creates. Assign shutdown of the browser to its owner.</li>
+    </ol>
+  </section>
+
+  <section id="interview"><h2>11. Interview questions</h2>
+    <ol>
+      <li><b>Does a local Playwright run need a WebSocket address?</b> No. A typical managed Chromium launch uses a process pipe for CDP.</li>
+      <li><b>Does a Playwright WebSocket always carry CDP?</b> No. <code>connect()</code> sends Playwright messages to a Playwright server. <code>connectOverCDP()</code> uses Chromium's CDP.</li>
+      <li><b>Can classic WebDriver reuse a network connection?</b> Yes. HTTP requests and responses do not require a new TCP connection per command.</li>
+      <li><b>How can a Selenium client receive events?</b> Use WebDriver BiDi subscriptions where the browser and driver support the events you need.</li>
+      <li><b>How would you test two users reading the same order?</b> Give each user a context and an account. Create a test-owned order and make it available to both through the product's intended access rules.</li>
+      <li><b>Why did a previously working locator start failing after a second Save button appeared?</b> A click needs one target. Scope the rule to the desired row or component. Do not silently take the first match.</li>
+      <li><b>What changes if a DOM update replaces a found button?</b> A Selenium <code>WebElement</code> may be stale. A Playwright locator searches the current document again, but its rule must still be specific enough.</li>
+      <li><b>Why might the suite fail only when it attaches to an already-used browser?</b> An existing context can retain cookies, storage and tabs. Create and clean up a separate context where supported. The browser launcher owns the instance and should perform its shutdown.</li>
+      <li><b>When should a Chromium-only diagnostic be a separate check?</b> When it measures something specific to Chromium. Keep ordinary user behavior checks portable across the browsers you support.</li>
+    </ol>
+  </section>
+</article>
+</div>
+<script src="../topics.js?v=5.9.1"></script>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

@@ -1778,10 +1778,11 @@ const TOPICS = [
     section: "P2. Architecture, BrowserContext & Auto-Waiting Locators",
     order: 1,
     title: "2.1 Playwright CDP/WebSocket Architecture vs Selenium W3C HTTP",
-    file: "",
+    file: "playwright-cdp-websocket-architecture.html",
     summary: "Persistent bidirectional pipe vs HTTP requests, Browser vs BrowserContext (ms isolation) vs Page, and Locator recipe vs WebElement.",
     keywords: "Playwright architecture, WebSocket, BrowserContext, Page, Locator vs WebElement, strict mode",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   },
   {
     track: "Playwright",
