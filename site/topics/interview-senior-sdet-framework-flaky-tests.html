@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<meta name="description" content="Senior SDET interview scenarios: design a test framework, diagnose CI flakes, write a Selenium wait and isolate parallel tests.">
+<title>2.1 6+ Years Senior SDET Framework &amp; Flaky-Test Scenarios</title>
+<link rel="stylesheet" href="../style.css?v=5.10.4">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>2.1 6+ Years Senior SDET Framework &amp; Flaky-Test Scenarios</h1>
+  <section><h2>1. Senior SDET scenarios in one minute</h2>
+    <p class="def">A strong answer shows what you would test, where you would test it, and how you would find out why it failed.</p>
+    <p>An <b>SDET</b> is a software development engineer in test. A test <b>framework</b> is the shared code and rules that let a team write, run and diagnose tests consistently. A <b>flake</b> is an inconsistent result across runs meant to be equivalent. The cause can be a test, its environment or an intermittent product defect.</p>
+    <p>A <b>test layer</b> is the part of the system a check exercises. You can check a small piece of logic, a running service or the experience in a browser. A <b>timeout</b> limits how long an operation should wait. A <b>retry</b> repeats a failed operation or test. A passing retry does not tell you why the first attempt failed.</p>
+    <ol><li>Choose the smallest test layer that can prove what matters.</li><li>Specify who prepares the test, performs the checks, saves evidence and cleans up.</li><li>Diagnose the first failure before increasing a timeout or adding a retry.</li><li>Verify the fix under the same conditions, including tests running at the same time.</li></ol>
+    <p>Use one checkout example throughout. An approved submission should create exactly one order. The buyer should see that order's receipt, not an old confirmation. Submitting again could create a second order.</p>
+  </section>
+  <section><h2>2. Whiteboard the framework around the risk</h2>
+    <p>Ask what the buyer must see, how to identify the submitted order independently of the receipt, and which browsers matter. Then choose among three layers: unit, service and browser.</p>
+    <p>A <b>unit test</b> checks a small piece of logic in isolation. A <b>service test</b> calls an application programming interface (API), a documented way to send requests and read responses. A <b>browser test</b> checks what a user can do and see.</p>
+    <table>
+      <tr><th scope="col">Layer</th><th scope="col">Prove here</th><th scope="col">What it does not prove</th></tr>
+      <tr><td>Unit</td><td>Totals, discounts and rounding.</td><td>That the receipt displays in the browser.</td></tr>
+      <tr><td>Service</td><td>Approval and decline; one stored order after resending the same request key. A request key identifies one logical submission. It prevents a second order only if the service explicitly guarantees that behavior.</td><td>That the buyer sees the right order.</td></tr>
+      <tr><td>Browser</td><td>One critical submit-and-confirm flow, plus other risks specific to the browser.</td><td>That there is just one stored order, unless the test also checks the service.</td></tr>
+    </table>
+    <p><b>Unit:</b> check rounding on small inputs rather than creating a browser order for every calculation. <b>Service:</b> verify stored effects as well as responses. Use the service's documented request-key rules before testing repeated submissions. <b>Browser:</b> an approved test API can prepare the cart, but it must not create the completed order when the browser submit is what you want to test.</p>
+    <h3>Use one independent identifier from setup to assertion</h3>
+    <ol>
+      <li>Give the test cart a fresh <b>submission token</b>. This is a unique value used to connect observations to one submission. In this contract the application includes it when submitting the cart, stores it on the order and exposes the same value on the receipt row. The token is not an order ID and does not, by itself, prevent duplicate orders.</li>
+      <li>Submit once in the browser. Query an independent order read API for all stored orders for that token. If the API becomes up to date after a delay, repeat the safe read up to a fixed limit until the contract signals completion. Assert exactly one result and take its server-generated order ID. A read that finds one row too early only proves what was present at that instant. Use a completion guarantee, or separately test duplicate prevention at service level if the read offers no such guarantee.</li>
+      <li>Find the receipt row by token. Check that it is visible and confirmed. Assert that the buyer-visible text is exactly <code>Order &lt;order ID&gt; confirmed</code> for the ID returned by the independent read. Taking the expected ID from that same receipt would let a wrong receipt agree with itself.</li>
+    </ol>
+    <p>Two receipt rows for one token are a rendering or lookup-scope failure. Two stored orders for one token are a service failure, even if the page shows only one row. Neither check replaces the other.</p>
+    <h3>Draw ownership, not just folders</h3>
+    <p>A <b>test runner</b> starts tests and manages setup and cleanup. A <b>fixture</b> prepares what a test needs, such as a new cart. A <b>driver</b> is the Selenium client object that controls one browser session. A <b>session</b> is one automation connection with its own browser state. A <b>page object</b> names browser actions and observations and hides how it finds elements. An <b>API client</b> sends service requests and reads their replies.</p>
+    <p><b>Run-scoped files</b> are files stored under a unique run identifier. Give each test attempt its own location within that run. <b>Teardown</b> is the cleanup after an attempt, including one that failed during setup.</p>
+    <pre><code>Test runner → per-test setup → driver + test account + cart
+Test case → checkout page object → driver → browser
+Test case → API client → service (setup and independent checks)
+Test failure → evidence collector → run and attempt folders
+Test teardown → capture evidence → quit session → remove acquired test data</code></pre>
+    <p>Let the runner own resource lifetimes. Give the page object an existing driver rather than letting it start a session. The page object can return receipt text. The test decides whether that text and the stored order satisfy the business rule. Keep environment selection out of the page object.</p>
+    <p>Start with one repository and a small shared library. Publish the library separately only when multiple teams need it and can agree on which changes are compatible. Avoid one parent test class that owns credentials, all pages, database access and every wait.</p>
+    <p>Run fast tests and a critical browser set on every proposed change. Run a broader set on a schedule or on release candidates. A <b>release gate</b> is a required check that can block release. State which failures block release and which risks are not checked on every change.</p>
+  </section>
+  <section><h2>3. A complete program: match a receipt and isolate a worker</h2>
+    <p>Install or select a Java Development Kit (JDK) 17 or newer. A JDK includes both the Java compiler and launcher. Save the entire listing as <code>SeniorCheckoutInterview.java</code>. Open a terminal in the folder containing that file and run:</p>
+    <pre><code>java -version
+javac -version
+java SeniorCheckoutInterview.java</code></pre>
+    <p>If either version command is missing or shows an older version, put the chosen JDK's <code>bin</code> folder on your command search path and check again. Running <code>java</code> with a source filename compiles the file in memory and runs it. No Selenium, browser, server or external dependency is needed for this program.</p>
+    <ul>
+      <li>A <code>record</code> stores named values and provides methods to read them. An observation is one read of the current state. Each <b>poll</b> takes one new observation.</li>
+      <li>A <b>lambda</b> is a short function expression. In <code>() -&gt; value</code>, the empty parentheses mean no inputs. A <code>Supplier</code> provides a value on demand. A <code>switch</code> expression with arrow branches uses just the value from the matching branch.</li>
+      <li>A <code>Runnable</code> is a task without a return value. A <code>Callable</code> returns a value and can throw an exception. An <b>executor</b> assigns submitted tasks to threads. A <code>ThreadLocal</code> holds a separate value on each thread.</li>
+    </ul>
+    <p>Receipt polling has a fixed attempt count and no delay. The worker exercise uses real time: both workers have five seconds to reach their meeting point. A barrier timeout means they did not meet in time. Check machine load or the earlier worker error before blaming the receipt logic.</p>
+<pre data-file="SeniorCheckoutInterview.java"><code>import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+
+public class SeniorCheckoutInterview {
+    record Receipt(String token, boolean visible, String state, String text) {}
+    record StoredOrder(String token, String orderId) {}
+    record Read(String reason, String text) {}
+
+    // A simulated redraw, not a Selenium exception.
+    static final class Replaced extends RuntimeException {}
+
+    static Read inspect(List&lt;Receipt&gt; rows, String token) {
+        Receipt match = null;
+        for (Receipt row : rows) {
+            if (!token.equals(row.token())) continue;
+            if (match != null) throw new IllegalStateException("duplicate receipt for " + token);
+            match = row;
+        }
+        if (match == null) return new Read(rows.isEmpty() ? "no rows" : "other tokens only", null);
+        if (!match.visible()) return new Read("matching row hidden", null);
+        if (!"CONFIRMED".equals(match.state())) return new Read("matching row not confirmed", null);
+        if (match.text().isBlank()) return new Read("confirmed row has no visible text", null);
+        return new Read("confirmed row has visible text", match.text());
+    }
+
+    // No real-time deadline or delay in this model.
+    static String waitFor(Supplier&lt;List&lt;Receipt&gt;&gt; read, String token, int attempts) {
+        String last = "no polls";
+        for (int i = 1; i &lt;= attempts; i++) {
+            Read observation;
+            try {
+                observation = inspect(read.get(), token);
+            } catch (Replaced e) {
+                observation = new Read("redraw invalidated the read", null);
+            }
+            last = observation.reason();
+            System.out.println("poll " + i + ": " + last);
+            if (observation.text() != null) return observation.text();
+        }
+        throw new IllegalStateException("not ready for " + token + "; last: " + last);
+    }
+
+    static String onlyOrderId(List&lt;StoredOrder&gt; orders, String token) {
+        var matches = orders.stream().filter(order -&gt; token.equals(order.token())).toList();
+        if (matches.size() != 1) throw new IllegalStateException("stored order count: " + matches.size());
+        return matches.get(0).orderId();
+    }
+
+    static void verifyText(String actual, String orderId) {
+        String expected = "Order " + orderId + " confirmed";
+        if (!expected.equals(actual)) throw new AssertionError("wrong buyer-visible receipt text");
+    }
+
+    static final ThreadLocal&lt;String&gt; SESSION = new ThreadLocal&lt;&gt;();
+
+    static Callable&lt;String&gt; invocation(String id, boolean breakSetup) {
+        return () -&gt; {
+            if (SESSION.get() != null) throw new AssertionError("previous invocation leaked a session");
+            SESSION.set(id);
+            try {
+                if (breakSetup) throw new IllegalStateException("setup failed after acquisition");
+                return "invocation uses " + SESSION.get();
+            } finally {
+                SESSION.remove();
+            }
+        };
+    }
+
+    static String overlap(String id, CyclicBarrier bothSet) throws Exception {
+        SESSION.set(id);
+        try {
+            bothSet.await(5, TimeUnit.SECONDS);
+            return SESSION.get();
+        } finally {
+            SESSION.remove();
+        }
+    }
+
+    static void expectFailure(Class&lt;? extends Throwable&gt; type, String message, Runnable check) {
+        try {
+            check.run();
+        } catch (IllegalStateException | AssertionError e) {
+            if (e.getClass() != type || !message.equals(e.getMessage())) throw e;
+            System.out.println("rejected: " + message);
+            return;
+        }
+        throw new AssertionError("expected failure: " + message);
+    }
+
+    public static void main(String[] args) throws Exception {
+        String token = "checkout-B";
+        Receipt old = new Receipt("checkout-A", true, "CONFIRMED", "Order O-40 confirmed");
+        Receipt pending = new Receipt(token, true, "PENDING", "Order O-41 confirmed");
+        Receipt hidden = new Receipt(token, false, "CONFIRMED", "Order O-41 confirmed");
+        Receipt blank = new Receipt(token, true, "CONFIRMED", " ");
+        Receipt wrong = new Receipt(token, true, "CONFIRMED", "Order O-40 confirmed");
+        Receipt current = new Receipt(token, true, "CONFIRMED", "Order O-41 confirmed");
+        var stored = List.of(new StoredOrder("checkout-A", "O-40"), new StoredOrder(token, "O-41"));
+        String expectedId = onlyOrderId(stored, token);
+        int[] reads = {0};
+        String text = waitFor(() -&gt; switch (++reads[0]) {
+            case 1 -&gt; List.of(old);
+            case 2 -&gt; throw new Replaced();
+            case 3 -&gt; List.of(old, pending);
+            case 4 -&gt; List.of(hidden);
+            case 5 -&gt; List.of(blank);
+            case 6 -&gt; List.of(old, current);
+            default -&gt; throw new AssertionError("extra read");
+        }, token, 6);
+        verifyText(text, expectedId);
+        if (reads[0] != 6) throw new AssertionError("wrong acceptance point");
+        System.out.println("buyer sees: " + text);
+
+        expectFailure(IllegalStateException.class, "not ready for checkout-B; last: other tokens only",
+                () -&gt; waitFor(() -&gt; List.of(old), token, 2));
+        expectFailure(IllegalStateException.class, "not ready for checkout-B; last: confirmed row has no visible text",
+                () -&gt; waitFor(() -&gt; List.of(blank), token, 1));
+        expectFailure(AssertionError.class, "wrong buyer-visible receipt text",
+                () -&gt; verifyText(waitFor(() -&gt; List.of(wrong), token, 1), expectedId));
+        int[] duplicateReads = {0};
+        expectFailure(IllegalStateException.class, "duplicate receipt for checkout-B",
+                () -&gt; waitFor(() -&gt; ++duplicateReads[0] == 1 ? List.of(current, hidden) : List.of(current), token, 2));
+        if (duplicateReads[0] != 1) throw new AssertionError("duplicate should fail on the first poll");
+        expectFailure(IllegalStateException.class, "stored order count: 0",
+                () -&gt; onlyOrderId(stored, "unknown-token"));
+        expectFailure(IllegalStateException.class, "stored order count: 2",
+                () -&gt; onlyOrderId(List.of(new StoredOrder(token, "O-41"), new StoredOrder(token, "O-42")), token));
+
+        var parallel = Executors.newFixedThreadPool(2);
+        var bothSet = new CyclicBarrier(2);
+        try {
+            var left = parallel.submit(() -&gt; overlap("left", bothSet));
+            var right = parallel.submit(() -&gt; overlap("right", bothSet));
+            if (!"left".equals(left.get()) || !"right".equals(right.get())) {
+                throw new AssertionError("concurrent invocations crossed sessions");
+            }
+            System.out.println("overlap: left and right each saw its own session");
+        } finally {
+            parallel.shutdownNow();
+        }
+
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            System.out.println(pool.submit(invocation("session-A", false)).get());
+            try {
+                pool.submit(invocation("failed-setup", true)).get();
+                throw new AssertionError("expected setup to fail");
+            } catch (java.util.concurrent.ExecutionException e) {
+                Throwable cause = e.getCause();
+                if (!(cause instanceof IllegalStateException)
+                        || !"setup failed after acquisition".equals(cause.getMessage())) throw e;
+                System.out.println("worker reported: " + cause.getMessage());
+            }
+            System.out.println(pool.submit(invocation("session-B", false)).get());
+        } finally {
+            pool.shutdown();
+        }
+    }
+}</code></pre>
+    <h3>What it prints</h3>
+    <p>Captured from <code>java SeniorCheckoutInterview.java</code> on OpenJDK 27.0.1. The same source also compiled with <code>javac --release 17</code>.</p>
+<pre data-output="SeniorCheckoutInterview.java"><code>poll 1: other tokens only
+poll 2: redraw invalidated the read
+poll 3: matching row not confirmed
+poll 4: matching row hidden
+poll 5: confirmed row has no visible text
+poll 6: confirmed row has visible text
+buyer sees: Order O-41 confirmed
+poll 1: other tokens only
+poll 2: other tokens only
+rejected: not ready for checkout-B; last: other tokens only
+poll 1: confirmed row has no visible text
+rejected: not ready for checkout-B; last: confirmed row has no visible text
+poll 1: confirmed row has visible text
+rejected: wrong buyer-visible receipt text
+rejected: duplicate receipt for checkout-B
+rejected: stored order count: 0
+rejected: stored order count: 2
+overlap: left and right each saw its own session
+invocation uses session-A
+worker reported: setup failed after acquisition
+invocation uses session-B</code></pre>
+    <p>This program checks a model of receipt readiness, stored-order counting and Java worker reuse. It does not prove checkout persistence, actual browser behavior, browser disposal or isolation of server-side data.</p>
+  </section>
+  <section><h2>4. Code details explained</h2>
+    <p><code>Receipt</code> stores the token, visibility, state and rendered text. <code>read.get()</code> gets a new list on each poll. The one-element array <code>reads</code> lets the function update the counter without reassigning the variable that holds the array.</p>
+    <ol>
+      <li>The first poll sees a confirmation for another token. The second represents an interrupted read during a redraw.</li>
+      <li>The next three polls reject a pending receipt even though its text looks right, a hidden confirmation, and a visible confirmation with no text.</li>
+      <li>The sixth poll is the first ready read. The test checks its text against the independently modeled stored order. <code>onlyOrderId</code> filters the list to the one token before it counts the results.</li>
+      <li>The negative checks prove that an old visible receipt for another token cannot end the wait, a blank confirmation runs out of attempts, and wrong nonblank text fails the assertion. A second row for the same token fails immediately even if hidden. Zero and two stored matches fail separately from the display checks.</li>
+    </ol>
+    <p><code>expectFailure</code> checks both the exact exception class and its message. A call that succeeds, throws the wrong error or fails for the wrong reason cannot pass the check. The model uses explicit exceptions rather than Java's optional <code>assert</code> keyword, so these checks run without any extra launcher flag.</p>
+    <p><code>CyclicBarrier</code> is a meeting point for a fixed number of threads. Each concurrent task sets its value before calling <code>await</code>. Neither reads its value back until both arrive. Calling <code>get()</code> on a submitted task's result waits for the task and wraps a task failure in <code>ExecutionException</code>. The single-thread executor keeps running after this captured failure. Its next task checks that no previous session value is visible on that worker. The <code>finally</code> block clears the value even when setup throws. It does not dispose of real browser resources.</p>
+  </section>
+  <section><h2>5. Diagnose a failure in continuous integration (CI)</h2>
+    <p><b>Continuous integration</b> is the automated build and test process that checks changes in a shared environment. Start with the first failed attempt, even if a later attempt passes.</p>
+    <ol>
+      <li><b>Preserve evidence.</b> Record the expected submission token, test and attempt IDs, build, worker, browser version, and the actual exception with its failing line. Save a permitted screenshot or trace before quitting. A trace is a time-ordered record of actions and observations. Redact customer data and secrets before persisting evidence. If raw evidence cannot be made safe, omit it.</li>
+      <li><b>Re-run under matching conditions.</b> Keep the browser version, window size, build, data setup and concurrency fixed. Try one worker as a separate experiment. Compare before and after a fix at the original worker count, and report first-attempt failures over total first attempts.</li>
+      <li><b>Change one cause at a time.</b> Compare the token submitted by the browser, the receipt and the independent order record. Measure session start delay separately from page wait time. Check for <b>resource saturation</b>: demand is at capacity and work queues or slows down. Use separate measurements for browser slots and the order service.</li>
+      <li><b>Make the release decision explicit.</b> Keep an intermittent product failure visible. If an unrelated flaky check must temporarily stop blocking releases, keep it running and assign an owner and a deadline for reinstating it. If it was the only critical checkout check, require a replacement before removing it from the gate.</li>
+    </ol>
+    <table>
+      <tr><th scope="col">Observed signal</th><th scope="col">Distinguish with evidence</th><th scope="col">First fix to try</th></tr>
+      <tr><td>The wrong receipt is visible</td><td>Compare the submission token and independently resolved order ID with the UI result.</td><td>Replace a generic confirmation check; fix the product if the buyer actually receives the wrong receipt.</td></tr>
+      <tr><td>Passes alone, fails with eight workers</td><td>Compare browser session IDs, data keys and queue delays.</td><td>Isolate overlapping data or sessions. Cap concurrency if capacity is the issue.</td></tr>
+      <tr><td>Submission timed out; an order exists for its token</td><td>Verify the stored order belongs to that attempt and check what the browser observed.</td><td>Reconcile the original result. Do not click again simply because the response was missed.</td></tr>
+    </table>
+    <p>The first row separates a weak check from wrong product behavior. The second separates state collisions from a system at capacity; either can happen with distinct worker names. The third is an uncertain write: it may already have taken effect. Absence in a delayed read does not establish that a retry is safe. Only replay under a documented rule that prevents a second effect.</p>
+  </section>
+  <section><h2>6. Built-in vs custom Selenium conditions</h2>
+    <p>Selenium is a browser automation library. A <b>locator</b> describes how to find an element on a page. An <b>explicit wait</b> repeats a check for one step. Selenium's <code>WebDriverWait</code> runs it with a time budget. <code>ExpectedCondition&lt;T&gt;</code> is the Java interface for a check that receives the driver; <code>T</code> stands for the type it returns, such as <code>String</code>. Return <code>null</code> to keep waiting for an object, or <code>false</code> to keep waiting for a Boolean. An <b>implicit wait</b> is a session-wide element lookup limit. Set it to zero for this example so individual lookups do not wait out their own separate budgets.</p>
+    <p>Choose from three options:</p>
+    <ol>
+      <li><b>Built-in check for one browser state:</b> use <code>wait.until(ExpectedConditions.visibilityOfElementLocated(statusLocator))</code> when seeing the element itself is the requirement. This does not confirm which order completed.</li>
+      <li><b>Custom check for several browser facts:</b> match the token, visibility, state and presence of text. Return a copy of the observed text rather than an element reference the browser can later invalidate.</li>
+      <li><b>Service read for a stored fact:</b> for example <code>onlyOrderId(orders, token)</code> in the model, where <code>orders</code> represents all orders from the independent read. A service may take time to expose a committed write. Wait on its documented completion signal, not on the UI. A service read does not prove what the buyer sees.</li>
+    </ol>
+    <h3>Custom condition on a page you create locally</h3>
+    <p>This is an unrun Selenium 4 fragment, not part of the Java program. To try it, save the following as <code>checkout-fixture.html</code> in your own test directory. It is a static stand-in for the page after submission. It never submits an order. Use a Java project that already has Selenium 4 (<code>org.seleniumhq.selenium:selenium-java</code>) and a compatible, locally provisioned browser and driver. Put the class in <code>ReceiptCheck.java</code>. Call <code>verifyFixture(driver, path)</code> from a test method with a fresh local driver session you own and a <code>Path</code> to your fixture. Close that session in teardown. No real checkout or external browser endpoint is needed.</p>
+    <p>For example, in a project already set up for Chrome, import <code>org.openqa.selenium.chrome.ChromeDriver</code> and <code>org.openqa.selenium.chrome.ChromeDriverService</code>. Create the service with <code>new ChromeDriverService.Builder().usingDriverExecutable(driverPath.toFile()).build()</code>, where <code>driverPath</code> points to your installed ChromeDriver executable. Pass the service to <code>new ChromeDriver(service)</code>. This starts a fresh local session using that executable and the installed Chrome browser. If the local pair is unavailable, skip the fragment and run the Java model instead. Only load the file you created.</p>
+    <p>The <code>data-*</code> attributes are named values on page elements. Here they store the submission token and the state. The text within each <code>p</code> element is what the buyer sees.</p>
+    <pre><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;&lt;meta charset="utf-8"&gt;&lt;title&gt;Local receipt fixture&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;
+&lt;main id="receipts"&gt;
+  &lt;p data-submission-token="checkout-A" data-state="CONFIRMED"&gt;Order O-40 confirmed&lt;/p&gt;
+  &lt;p data-submission-token="checkout-B" data-state="CONFIRMED"&gt;Order O-41 confirmed&lt;/p&gt;
+&lt;/main&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+    <p><code>By.cssSelector</code> builds a locator from a CSS element pattern. The pattern below selects direct children of <code>#receipts</code> with a token attribute. <code>findElements</code> returns all matches or an empty list. A <code>WebElement</code> is a reference to one matched element. <code>getDomAttribute</code> reads an attribute, <code>isDisplayed()</code> checks visibility, and <code>getText()</code> reads rendered text. A stale reference is one the browser can no longer use in the active document.</p>
+<pre><code>import java.nio.file.Path;
+import java.time.Duration;
+import org.openqa.selenium.By;
+import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.ExpectedCondition;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+final class ReceiptCheck {
+    // One field per wait; overwritten on each poll. No raw page text or IDs.
+    static final class LastObservation {
+        String status = "no polls";
+    }
+
+    static ExpectedCondition&lt;String&gt; confirmation(By rows, String token, LastObservation last) {
+        return driver -&gt; {
+            try {
+                var matches = driver.findElements(rows);
+                WebElement match = null;
+                for (WebElement row : matches) {
+                    if (!token.equals(row.getDomAttribute("data-submission-token"))) continue;
+                    if (match != null) throw new IllegalStateException("duplicate receipt for submission");
+                    match = row;
+                }
+                if (match == null) last.status = matches.isEmpty() ? "no rows" : "other tokens only";
+                else if (!match.isDisplayed()) last.status = "matching row hidden";
+                else if (!"CONFIRMED".equals(match.getDomAttribute("data-state"))) {
+                    last.status = "matching row not confirmed";
+                } else {
+                    String text = match.getText();
+                    last.status = text.isBlank() ? "confirmed row has no visible text" : "ready";
+                    if (!text.isBlank()) return text;
+                }
+                return null;
+            } catch (StaleElementReferenceException e) {
+                last.status = "redraw invalidated the read";
+                return null;
+            }
+        };
+    }
+
+    static void verifyFixture(WebDriver driver, Path ownFixture) {
+        driver.manage().timeouts().implicitlyWait(Duration.ZERO);
+        driver.get(ownFixture.toUri().toString());
+        By rows = By.cssSelector("#receipts &gt; [data-submission-token]");
+        String token = "checkout-B"; // Fixture input known before reading the page.
+        String orderId = "O-41";    // Stand-in for the independent order read.
+        var last = new LastObservation();
+        String text = new WebDriverWait(driver, Duration.ofSeconds(8))
+                .withMessage(() -&gt; "Receipt not ready; last observation: " + last.status)
+                .until(confirmation(rows, token, last));
+        if (!("Order " + orderId + " confirmed").equals(text)) {
+            throw new AssertionError("wrong buyer-visible receipt text");
+        }
+    }
+}</code></pre>
+    <p><code>Duration.ofSeconds(8)</code> sets the wait budget, not a fixed pause. A browser command already in progress can make elapsed time exceed that budget. The <code>withMessage</code> function reads the latest summary on timeout. It distinguishes a missing match from one that is not confirmed, without logging customer text. See <a href="#exceptions">Exceptions and failure evidence</a> for how to use that summary.</p>
+    <p>This page contract allows the text to be blank while loading, but any nonblank text on a visible confirmed row must already be final. A blank value keeps polling. Nonblank wrong text fails the test instead of being hidden by a later update. To try both negatives on your local copy, clear the second paragraph's text for the blank case, then replace it with <code>Order O-40 confirmed</code> for the wrong-text case. The Java model exercises both; these browser edits were not tested here.</p>
+    <p>Browser calls are not one combined operation. The page can update between the token, state and text reads even if the element reference never becomes stale. Require a final marker for a stable, complete receipt. If the product cannot promise that, obtain coherent fields in one page-side read where appropriate and verify the visual behavior separately. A fresh read still does not make a subsequent click atomic. Keep the wait read-only; it can run several times.</p>
+  </section>
+  <section id="exceptions"><h2>7. Exceptions and failure evidence</h2>
+    <p>Selenium's detail messages vary by browser and version. The browser fragment has no captured runtime messages. The Java model's exact messages are shown in its captured output.</p>
+    <table>
+      <tr><th scope="col">Signal</th><th scope="col">When and why</th><th scope="col">What to change</th></tr>
+      <tr><td><code>StaleElementReferenceException</code></td><td>The reference no longer points to an attached element in the active document.</td><td>Re-find on the next read. Check navigation or the selected frame if the entire document changed. A frame is an embedded page that Selenium can select separately.</td></tr>
+      <tr><td><code>org.openqa.selenium.TimeoutException</code></td><td><code>WebDriverWait</code> stopped without an acceptable result.</td><td>Use the last observation and independent order response to distinguish wrong token, pending state and missing text. Change the budget only if evidence and the product requirement justify it.</td></tr>
+      <tr><td><code>InvalidSelectorException</code></td><td>The browser cannot interpret the locator expression.</td><td>Fix the expression. Do not convert this into a missing-element result.</td></tr>
+      <tr><td><code>IllegalStateException</code></td><td>Two matching receipt rows broke the scope's one-row rule, or the backing query failed its one-order check in the model.</td><td>Investigate repeated rendering or a broad locator for the first case. Investigate order creation for the second. Do not select the first match and pass.</td></tr>
+      <tr><td><code>AssertionError</code></td><td>The row was ready but the displayed text did not match the independently expected text.</td><td>Compare the service ID and display. Fix the product or an incorrect test expectation, not the wait duration.</td></tr>
+    </table>
+    <p>A stale read may resolve on the next poll. A malformed selector cannot. The timeout describes the lack of a ready result, not the root cause. Duplicate rows and incorrect final text are test failures, not instructions to keep polling.</p>
+  </section>
+  <section><h2>8. Framework use: parallel execution and cleanup</h2>
+    <p>Parallel execution runs tests at the same time. A <b>worker</b> is a thread or process that runs tests. Pick the ownership model before choosing the worker count. The three choices here are passing a driver directly, letting the runner manage a per-test fixture, and using a thread-local slot in a runner that keeps all of an invocation's work on one thread.</p>
+    <table>
+      <tr><th scope="col">Choice</th><th scope="col">Use when</th><th scope="col">Watch for</th></tr>
+      <tr><td>Pass the driver</td><td>You want dependencies visible in each page object's constructor.</td><td>The caller owns creation and disposal.</td></tr>
+      <tr><td>Runner-managed fixture</td><td>The runner can create and dispose resources for each test invocation.</td><td>Do not share a session as though it were read-only data.</td></tr>
+      <tr><td>Thread-local driver reference</td><td>Existing runner code keeps setup, commands and teardown on one thread.</td><td>A reused worker can retain a previous value. A new thread does not inherit an ordinary <code>ThreadLocal</code> value.</td></tr>
+    </table>
+    <p>Passing the driver makes the dependency explicit. It can also be combined with a runner fixture: the runner owns the resource and passes it on. A thread-local slot is useful only for the same-thread pattern. Do not assume a driver follows a task sent to a background thread.</p>
+    <h3>TestNG teardown even when setup fails</h3>
+    <p>TestNG is a Java test runner. A method marked <code>@BeforeMethod</code> prepares each test invocation. Mark the teardown method <code>@AfterMethod(alwaysRun = true)</code> so failures and skips in earlier methods do not normally skip cleanup. Publish the invocation's resource holder before acquisition and record each resource as soon as it is acquired. If setup fails, clean up immediately and rethrow the original failure. The teardown hook then sees an empty slot and does nothing.</p>
+    <p>Here is the cleanup control flow as pseudocode, not a TestNG listing that was compiled or run. Each cleanup step is attempted even if an earlier step fails. <code>quit()</code> ends the browser session. <code>finally</code> runs when leaving its <code>try</code> block even if it throws. Clearing the slot is not the same as successfully ending the session.</p>
+    <pre><code>@BeforeMethod
+setUp:
+    put a fresh resource holder in the current thread's slot
+    try:
+        start a local session; record it in the holder
+        allocate a fixture cart; record its handle in the holder
+    on setup failure:
+        cleanup(holder, primary = setup failure)
+        rethrow the setup failure
+
+@AfterMethod(alwaysRun = true)
+tearDown(test result):
+    if the slot has a holder:
+        cleanup(holder, primary = test result's failure, if any)
+
+cleanup(holder, primary):
+    try:
+        if session acquired and primary exists: attempt permitted evidence capture
+        if session acquired: attempt quit()
+        if cart acquired: attempt fixture data removal
+    finally:
+        remove the current thread's slot
+    if primary exists: attach each cleanup error to it separately
+    otherwise: fail teardown if any cleanup step failed</code></pre>
+    <p>In that pseudocode, an <em>attempt</em> records the step's error without stopping later steps. In Java you can attach cleanup errors with <code>addSuppressed</code> so the primary exception remains the reported cause. Publish a failure of teardown as its own failure when there is no primary error. If a fixture operation throws before it returns a handle, that operation must clean up any internal partial acquisition itself.</p>
+    <p>Verify the real lifecycle in CI with a self-created fixture: after starting the local session, deliberately fail cart setup. Check that the original setup error remains visible, the acquired session was actually quit, and the next invocation on the same worker starts with no old reference. Inject a failure in evidence capture too; check that quit and data removal are still attempted. The Java program checks reference cleanup after failure, not browser disposal or TestNG hook behavior.</p>
+    <p>Use a unique account or a <b>namespace</b> (an identifying prefix or key) for each invocation, including retry attempts. Give each attempt distinct artifact paths. A static driver shared across tests remains unsafe even if its creation is locked: the tests still share tabs, cookies and page state. If a team uses Selenium Grid, which allocates browser sessions across machines, measure session slot usage and queue time. Increase workers in steps while tracking suite duration, first-attempt failures and service quotas.</p>
+  </section>
+  <section><h2>9. Common mistakes</h2>
+    <ul>
+      <li><b>Answering with tool names:</b> explain who owns each resource and how the first failure is diagnosed.</li>
+      <li><b>Taking the expected value from the result:</b> lookup metadata and visible text can agree on the wrong order. Use an independent order read keyed to the submission.</li>
+      <li><b>Making every result green after retries:</b> preserve the first result, and never repeat an uncertain write just to get a pass.</li>
+      <li><b>Capturing after teardown:</b> save permitted evidence while the session exists and do not let capture failure stop cleanup.</li>
+      <li><b>Choosing workers by CPU count alone:</b> session slots, shared services and data quotas may set a lower useful limit.</li>
+    </ul>
+  </section>
+  <section><h2>10. Rules to remember</h2>
+    <ul>
+      <li>Check each risk at the lowest layer that can prove it.</li>
+      <li>Match this submission and verify the exact buyer-visible result.</li>
+      <li>Count stored orders independently. Count matching rows to catch display duplicates.</li>
+      <li>Repeat safe reads, not uncertain writes. Diagnose the first failure.</li>
+      <li>Verify cleanup after both a successful invocation and failed setup, on the same reused worker.</li>
+    </ul>
+  </section>
+  <section><h2>11. Interview questions</h2>
+    <p><b>Q1. You inherit 900 browser tests and a 45-minute check on each change. What moves first?</b><br>Measure which checks repeat service or unit coverage and what they cost. Move calculation cases and API contracts down a layer. Keep the browser-specific risks and the critical checkout flow. Compare both coverage and time to first useful failure.</p>
+    <p><b>Q2. A receipt is visible, but the wait fails. Is eight seconds too short?</b><br>Read the latest observation and check the token, state and text readiness. Compare with the stored order. Extra time does not fix a different token or an incorrect expected value. If the correct result is consistently late, investigate the delay against the product target.</p>
+    <p><b>Q3. CI failures disappear when workers drop from eight to one. Is it a Selenium issue?</b><br>Compare session IDs, data keys and queue time. First isolate data with eight workers. Then measure performance with distinct sessions and records. Data collisions and capacity limits require different fixes.</p>
+    <p><b>Q4. Where should you handle a stale element error?</b><br>At the smallest bounded, repeatable read. Re-finding an element does not make the subsequent click indivisible from the check. If an order may have been submitted, reconcile its outcome before considering another write.</p>
+    <p><b>Q5. The dashboard says 100% passed after retries. What do you report?</b><br>Show first-attempt failures over first attempts, passes only on retry, and final failures. Group failures by symptom and owner. Keep checks that no longer block releases visible.</p>
+    <p><b>Q6. One receipt row is correct. Are you done?</b><br>Only for the display check. If the requirement is exactly one order, query the stored results for the same submission token and check the count. The page object exposes a browser observation; it does not decide what the service persisted.</p>
+    <p><b>Q7. Cart setup fails after the browser starts. How do you prove the worker can be reused?</b><br>Trigger that failure in a local fixture. Verify that the session ends, the setup error stays primary and the next test on the same thread sees no old session. Separately force evidence capture to fail and confirm it cannot skip cleanup.</p>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.4"></script>
+</body>
+</html>

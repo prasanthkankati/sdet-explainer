@@ -2755,10 +2755,11 @@ const TOPICS = [
     section: "I2. 6+ Years Senior Architecture & Coding Drills",
     order: 1,
     title: "2.1 6+ Years Senior SDET Framework & Flaky-Test Scenarios",
-    file: "",
+    file: "interview-senior-sdet-framework-flaky-tests.html",
     summary: "Enterprise framework whiteboard answers, diagnosing CI flakiness, custom ExpectedConditions, and parallel execution traps.",
     keywords: "6 years experience, framework architecture, flaky tests, senior SDET interview",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   },
   {
     track: "Interview",
