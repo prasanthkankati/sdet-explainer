@@ -2186,6 +2186,17 @@ const TOPICS = [
   {
     track: "Interview",
     section: "I-SEL5. Selenium: Element Interaction Q&A",
+    order: 4,
+    title: "S5.4 Q&A: Reading State (30 Questions)",
+    file: "interview-sel-5-4-qa.html",
+    summary: "Five tiers on reading state, mechanisms, failure modes and practical Selenium testing.",
+    keywords: "selenium interview, S5.4, reading state, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL5. Selenium: Element Interaction Q&A",
     order: 5,
     title: "S5.5 Q&A: Dropdowns (30 Questions)",
     file: "interview-sel-5-5-qa.html",
