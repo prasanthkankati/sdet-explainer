@@ -1811,10 +1811,11 @@ const TOPICS = [
     section: "P3. Assertions, Fixtures, Network Mocking & Trace Viewer",
     order: 2,
     title: "3.2 API Testing, Network Interception (page.route) & Trace Viewer",
-    file: "",
+    file: "playwright-api-network-trace-sharding.html",
     summary: "Mocking/modifying API responses with page.route(), APIRequestContext, Trace Viewer time-travel debugging, and CI sharding.",
     keywords: "page.route, network mocking, waitForResponse, Trace Viewer, sharding, playwright.config.ts",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   },
 
   // ==================== TRACK 6: INTERVIEW Q&A (SERIES-WISE SYLLABUS QUESTION BANK) ====================

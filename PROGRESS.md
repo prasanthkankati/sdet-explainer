@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.10.22`)
+﻿# Progress Tracker (Current Version: `v5.10.23`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -30,7 +30,9 @@ The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fun
 - **J5. Collections, Generics &amp; Streams (`5.1`&ndash;`5.6`):** `java-collections-hierarchy-generics.html`, `java-list-arraylist-linkedlist.html`, `java-set-hashset-linkedhashset-treeset.html`, `java-map-hashmap-internals.html`, `java-sorting-comparable-comparator-iterators.html`, `java-lambdas-streams-optional.html`
 - **J6. Exceptions, File I/O &amp; Multithreading (`6.1`&ndash;`6.4`):** `java-exception-hierarchy.html`, `java-try-catch-finally-resources.html`, `java-file-io-properties-json-poi.html`, `java-multithreading-threadlocal.html`
 
-## Next Up: TypeScript / JavaScript (`TS1`&ndash;`TS4`) &amp; Playwright (`P1`&ndash;`P5`)
+## JavaScript / TypeScript, Playwright &amp; Interview Pages
+- The original indexed backlog is complete locally: three JS/TS chapters, four added Playwright chapters, and four new rapid recall or interview practice pages. The newer Node/npm, Playwright web actions, and Playwright debugging/CI additions are separate work.
+- Both JavaScript programs ran in GJS. Exact Node, TypeScript compiler, and Playwright browser execution remain unverified where marked on the pages.
 
 ## Published Topic & Question Bank Pages (17 Pages Live &middot; 245 Interview Questions)
 
@@ -65,6 +67,7 @@ The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fun
 ---
 
 ## Feature & Build Version Log
+- **2026-12-21 (`v5.10.23`):** Playwright 3.2 API Testing, Routing & Trace Viewer. Static checks and local CI gate shell status cases. The browser/API program, traces and CI workflow were not run.
 - **2026-12-21 (`v5.10.22`):** Playwright 3.1 Assertions, Fixtures & Storage State. Static checks only. The browser programs were not run.
 - **2026-12-21 (`v5.10.21`):** Playwright 2.2 Locators & Actionability. Static checks only. The browser program was not run.
 - **2026-12-21 (`v5.10.20`):** Playwright 2.1 Browser Control Architecture. Static checks only. The browser program and connection examples were not run.

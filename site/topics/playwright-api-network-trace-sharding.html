@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Check a local API, control browser requests, read a Playwright trace, and split tests across CI jobs.">
+<title>3.2 API Testing, Network Interception (page.route) &amp; Trace Viewer &mdash; SDET Explainer.</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Playwright">Playwright</span>
+  <h1>3.2 API Testing, Network Interception (page.route) &amp; Trace Viewer</h1>
+  <p class="def"><b>Verification:</b> Static checks and local CI gate shell status cases. The browser/API program, traces and CI workflow were not run.</p>
+
+  <section id="one-minute">
+    <h2>1. API testing, network control &amp; traces in one minute</h2>
+    <p class="def">Check what the server sends, what the browser shows, and what happened when a check failed. These are three different checks.</p>
+    <p>A server is the program that answers requests. Our page has a <b>Load items</b> button. When you click it, the browser asks the server for a list. The server replies. The page uses the reply to display the items.</p>
+    <ol>
+      <li><b>Check the server directly.</b> Use Playwright Test's <code>request</code> fixture. A fixture is a value the test runner sets up and supplies to a test. This one sends requests without opening a browser tab.</li>
+      <li><b>Check the browser.</b> Click the button and check what the page shows. Use <code>page.waitForResponse()</code> to observe the particular reply that matters.</li>
+      <li><b>Control the browser reply.</b> Use <code>page.route()</code> before clicking. It pauses matching browser requests so your test can decide what happens to them.</li>
+      <li><b>Diagnose or split a run.</b> A trace is a recording from one test attempt. Trace Viewer opens that recording. A shard is one numbered portion of the test suite, the full set of tests you chose to run.</li>
+    </ol>
+    <p>Every browser exercise in this chapter uses a fixture you create on your own machine. Do not point the examples at a real service or reuse a personal browser session.</p>
+  </section>
+
+  <section id="http">
+    <h2>2. What the browser and server send</h2>
+    <p>An <b>API</b> defines what one program can ask another to do and what it can get back. This API uses <b>HTTP</b>, the rules for sending requests and replies. A request includes a method and a URL. The method says what the caller wants: <code>GET</code> asks for data. The URL is the address. Its scheme, such as <code>http</code>, says which protocol to use. Its host identifies the machine. Its port identifies the listener on that machine. Together those three parts form the <b>origin</b>. The path <code>/api/items</code> identifies where to send the request within the server.</p>
+    <p>A <b>response</b> is the reply. A status code summarizes the result: <code>200</code> is success, <code>404</code> is not found, and <code>503</code> means the service is unavailable. Headers are named pieces of extra information. <code>Content-Type</code> describes the format of the body, which contains the actual data. <code>application/json</code> identifies JSON, a text format for data. In <code>{"items":["Notebook"]}</code>, braces enclose an object and brackets enclose a list.</p>
+    <p>The page uses JavaScript's <code>fetch()</code> function to send its GET after the click. The page must still read the reply and update its display. A <b>mock</b> is a reply supplied by the test instead of the server.</p>
+  </section>
+
+  <section id="choose-check">
+    <h2>3. Which check should I write?</h2>
+    <table>
+      <thead><tr><th>Way</th><th>What it proves</th><th>What it does not prove</th></tr></thead>
+      <tbody>
+        <tr><td>Direct API check</td><td>The server returned the expected status and data for that caller.</td><td>The browser made a request or displayed the reply.</td></tr>
+        <tr><td>Real browser check</td><td>The action, request, reply and page display work together in this case.</td><td>The page handles other replies.</td></tr>
+        <tr><td>Browser check with a controlled reply or failure</td><td>The page handles the condition the test arranges.</td><td>The real server produces that condition.</td></tr>
+      </tbody>
+    </table>
+    <p>Use the direct check for a promise the server makes about its data. Use a real browser check for a critical action that depends on that promise. Use a controlled reply for conditions that are hard to arrange, such as an empty list, an unavailable service, or a request that never receives an HTTP reply.</p>
+  </section>
+
+  <section id="program">
+    <h2>4. A complete program: one page and its items API</h2>
+    <h3>Before you copy the files</h3>
+    <ol>
+      <li>Use Node.js 22, which runs JavaScript outside the browser. In a terminal, run <code>node --version</code> and <code>npm --version</code>. If either is missing, use an approved Node.js 22 installation that includes npm.</li>
+      <li>Create a fresh folder and a <code>tests</code> folder inside it. Enter the project folder, the one that will contain <code>package.json</code>. Copy the files into these locations:</li>
+    </ol>
+    <pre><code>playwright-items-lab/
+  package.json
+  playwright.config.ts
+  tests/
+    items-fixture.ts
+    items.api.spec.ts
+    items.browser.spec.ts</code></pre>
+    <p>Files ending in <code>.ts</code> use TypeScript, JavaScript with type annotations. Playwright transforms those files when it loads them. You do not need a separate build step, but running the tests does not check the types. A <code>.spec.ts</code> file contains tests for the runner to discover.</p>
+    <p>The runner must be allowed to listen and connect on <code>127.0.0.1</code>, the loopback address. Loopback traffic stays on the same machine. The lab does not require a shared test server. Package and browser installation do require access to approved downloads, unless already provisioned.</p>
+    <h3><code>package.json</code></h3>
+    <p>This file names the project and pins the Playwright Test package. npm installs the package; <code>npx</code> runs the installed command.</p>
+    <pre data-file="package.json"><code>{
+  "name": "playwright-items-lab",
+  "private": true,
+  "devDependencies": { "@playwright/test": "1.52.0" }
+}</code></pre>
+    <h3><code>playwright.config.ts</code></h3>
+    <p>A config supplies settings to the test runner. <code>defineConfig()</code> is Playwright's helper for writing these settings. Continuous integration (CI) runs checks automatically in jobs. <code>process.env.CI</code> reads an environment variable, a setting supplied from outside the Node program. Any nonempty string is treated as true here, even <code>false</code>. Leave it unset to use the local settings.</p>
+    <p>A worker is a separate process that runs tests. A retry is an extra attempt after a failure. <code>fullyParallel</code> allows independent tests within a file to run in different workers. The worker limit still applies. The <code>use</code> settings configure fixtures and evidence collection. A service worker is browser-run code that can answer a request on behalf of a site. Block service workers here so they do not hide a request from Playwright's routes.</p>
+    <p>A project groups tests with their settings. <code>testDir</code> names the folder to search. Each <code>testMatch</code> is a regular expression, a text pattern: <code>\.</code> matches a literal dot and <code>$</code> marks the end. That runs direct checks once and runs each browser case on Chromium and Firefox, two different browsers.</p>
+    <pre data-file="playwright.config.ts"><code>import { defineConfig } from '@playwright/test';
+
+export default defineConfig({
+  testDir: './tests',
+  fullyParallel: true,
+  workers: process.env.CI ? 2 : 1,
+  retries: process.env.CI ? 1 : 0,
+  use: {
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+    video: 'off',
+    serviceWorkers: 'block',
+  },
+  projects: [
+    { name: 'api', testMatch: /\.api\.spec\.ts$/ },
+    {
+      name: 'chromium',
+      testMatch: /\.browser\.spec\.ts$/,
+      use: { browserName: 'chromium' },
+    },
+    {
+      name: 'firefox',
+      testMatch: /\.browser\.spec\.ts$/,
+      use: { browserName: 'firefox' },
+    },
+  ],
+});</code></pre>
+    <h3><code>tests/items-fixture.ts</code></h3>
+    <p>Each test starts a small server with its own request counter. Port <code>0</code> asks the operating system to choose an available port. A fixed port is opt-in for the single-test archive exercise later.</p>
+    <ul>
+      <li><code>import { test as base }</code> gives the built-in test function a local name. <code>type Shop</code> describes an object with an <code>origin</code> string and an <code>itemHits()</code> function that returns a number. <code>base.extend&lt;{ shop: Shop }&gt;()</code> creates a test function that also supplies this fixture. The angle brackets describe its extra fixture to TypeScript.</li>
+      <li>A promise represents work that completes later. <code>async</code> marks a function that returns a promise. <code>await</code> pauses that function until the promise settles. <code>Promise&lt;void&gt;</code> means successful completion has no useful value. Call <code>resolve()</code> for success and <code>reject(error)</code> for failure.</li>
+      <li>The <code>use</code> parameter here is a function supplied by the runner, not the config option of the same name. <code>await use(value)</code> hands the fixture to its consumers and waits until they are done. The <code>finally</code> block then closes the server, including after normal test failures.</li>
+    </ul>
+    <pre data-file="tests/items-fixture.ts"><code>import { createServer } from 'node:http';
+import { test as base } from '@playwright/test';
+
+const html = `&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;&lt;meta charset="utf-8"&gt;&lt;title&gt;Items&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;
+  &lt;button type="button"&gt;Load items&lt;/button&gt;
+  &lt;p role="status"&gt;Not loaded&lt;/p&gt;
+  &lt;script&gt;
+    const statusArea = document.querySelector('[role="status"]');
+    document.querySelector('button').addEventListener('click', async () =&gt; {
+      try {
+        const reply = await fetch('/api/items');
+        if (!reply.ok) throw new Error('HTTP ' + reply.status);
+        const data = await reply.json();
+        statusArea.textContent = data.items.length
+          ? data.items.join(', ')
+          : 'No items';
+      } catch {
+        statusArea.textContent = 'Could not load items';
+      }
+    });
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;`;
+
+type Shop = { origin: string; itemHits: () =&gt; number };
+
+export const test = base.extend&lt;{ shop: Shop }&gt;({
+  shop: async ({}, use) =&gt; {
+    let hits = 0;
+    const server = createServer((incoming, outgoing) =&gt; {
+      if (incoming.method === 'GET' &amp;&amp; incoming.url === '/') {
+        outgoing.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        outgoing.end(html);
+      } else if (incoming.method === 'GET' &amp;&amp; incoming.url === '/api/items') {
+        hits += 1;
+        outgoing.writeHead(200, { 'Content-Type': 'application/json' });
+        outgoing.end(JSON.stringify({ items: ['Notebook'] }));
+      } else {
+        outgoing.writeHead(404, { 'Content-Type': 'application/json' });
+        outgoing.end(JSON.stringify({ error: 'Not found' }));
+      }
+    });
+
+    const port = process.env.ITEMS_HAR_FIXED_PORT === '1' ? 4173 : 0;
+    await new Promise&lt;void&gt;((resolve, reject) =&gt; {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', () =&gt; {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        throw new Error('Expected a listening TCP port');
+      }
+      await use({ origin: `http://127.0.0.1:${address.port}`, itemHits: () =&gt; hits });
+    } finally {
+      await new Promise&lt;void&gt;((resolve, reject) =&gt; {
+        server.close(error =&gt; error ? reject(error) : resolve());
+        server.closeAllConnections();
+      });
+    }
+  },
+});
+
+export { expect } from '@playwright/test';</code></pre>
+    <h3><code>tests/items.api.spec.ts</code></h3>
+    <p>The braces in <code>async ({ request, shop })</code> pull named fixtures out of the object passed by the runner. This is object destructuring. A template string uses backticks and inserts a value at <code>${...}</code>. <code>expect()</code> starts a check. <code>toBe()</code> checks a value such as a number, and <code>toEqual()</code> compares contents such as object fields and list entries.</p>
+    <pre data-file="tests/items.api.spec.ts"><code>import { test, expect } from './items-fixture';
+
+test('items API returns the real list and a missing path returns 404',
+  async ({ request, shop }) =&gt; {
+    const result = await request.get(`${shop.origin}/api/items`);
+    expect(result.status()).toBe(200);
+    expect(result.headers()['content-type']).toContain('application/json');
+    expect(await result.json()).toEqual({ items: ['Notebook'] });
+    expect(shop.itemHits()).toBe(1);
+
+    const missing = await request.get(`${shop.origin}/api/missing`);
+    expect(missing.status()).toBe(404);
+    expect(await missing.json()).toEqual({ error: 'Not found' });
+    expect(shop.itemHits()).toBe(1);
+  });</code></pre>
+    <h3><code>tests/items.browser.spec.ts</code></h3>
+    <p>A <code>Page</code> represents a browser tab. <code>getByRole()</code> describes an element by its purpose, such as a button, and can narrow it by its accessible name. The page also has a <code>status</code> role so assistive tools can identify its message area. <code>import type</code> brings in a TypeScript description, not a runtime value.</p>
+    <p>A predicate is a function that returns true for a match. The response predicate checks the exact URL and the method of the request that produced the reply. In <code>Promise.all([wait, click])</code>, the wait call starts before the click call. <code>Promise.all()</code> returns results in input order if both succeed. <code>[response]</code> takes the first result; this is array destructuring. If one promise rejects, it does not cancel the other. Both operations have their own five-second limit.</p>
+    <p>There are five browser cases: a real list, a supplied empty list, an edited real list, an HTTP <code>503</code>, and a stopped request with no reply. The last two show the same UI message but must pass different network checks.</p>
+    <pre data-file="tests/items.browser.spec.ts"><code>import { test, expect } from './items-fixture';
+import type { Page } from '@playwright/test';
+
+const stepTimeout = 5000;
+
+function clickLoadItems(page: Page) {
+  return page.getByRole('button', { name: 'Load items' }).click({ timeout: stepTimeout });
+}
+
+async function clickAndReadItemsResponse(page: Page, url: string) {
+  const [response] = await Promise.all([
+    page.waitForResponse(reply =&gt;
+      reply.url() === url &amp;&amp; reply.request().method() === 'GET',
+      { timeout: stepTimeout }),
+    clickLoadItems(page),
+  ]);
+  return response;
+}
+
+async function expectStatusText(page: Page, text: string) {
+  const status = page.getByRole('status');
+  await expect(status).toHaveText(text);
+  await expect(status).toBeVisible();
+}
+
+test('real browser response reaches the screen', async ({ page, shop }) =&gt; {
+  await page.goto(shop.origin);
+  const response = await clickAndReadItemsResponse(page, `${shop.origin}/api/items`);
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual({ items: ['Notebook'] });
+  await expectStatusText(page, 'Notebook');
+  expect(shop.itemHits()).toBe(1);
+});
+
+test('a supplied empty list does not reach the items endpoint', async ({ page, request, shop }) =&gt; {
+  const url = `${shop.origin}/api/items`;
+  await page.route(url, route =&gt; route.fulfill({ status: 200, json: { items: [] } }));
+  await page.goto(shop.origin);
+  const response = await clickAndReadItemsResponse(page, url);
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual({ items: [] });
+  await expectStatusText(page, 'No items');
+  expect(shop.itemHits()).toBe(0);
+
+  const direct = await request.get(url);
+  expect(direct.status()).toBe(200);
+  expect(await direct.json()).toEqual({ items: ['Notebook'] });
+  expect(shop.itemHits()).toBe(1);
+});
+
+test('fetch a real reply and change what the browser receives', async ({ page, shop }) =&gt; {
+  const url = `${shop.origin}/api/items`;
+  await page.route(url, async route =&gt; {
+    const upstream = await route.fetch({ maxRedirects: 0 });
+    if (upstream.status() !== 200) {
+      await route.fulfill({ response: upstream });
+      return;
+    }
+    const data = await upstream.json();
+    await route.fulfill({ status: 200, json: {
+      ...data,
+      items: [...data.items, 'Pencil'],
+    } });
+  });
+  await page.goto(shop.origin);
+  const response = await clickAndReadItemsResponse(page, url);
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toContain('application/json');
+  expect(await response.json()).toEqual({ items: ['Notebook', 'Pencil'] });
+  await expectStatusText(page, 'Notebook, Pencil');
+  expect(shop.itemHits()).toBe(1);
+});
+
+test('a supplied 503 is an HTTP reply, not a failed connection', async ({ page, shop }) =&gt; {
+  const url = `${shop.origin}/api/items`;
+  await page.route(url, route =&gt; route.fulfill({ status: 503, json: { error: 'Unavailable' } }));
+  await page.goto(shop.origin);
+  const [response, finished] = await Promise.all([
+    page.waitForResponse(reply =&gt;
+      reply.url() === url &amp;&amp; reply.request().method() === 'GET',
+      { timeout: stepTimeout }),
+    page.waitForEvent('requestfinished', {
+      predicate: sent =&gt; sent.url() === url &amp;&amp; sent.method() === 'GET',
+      timeout: stepTimeout,
+    }),
+    clickLoadItems(page),
+  ]);
+  expect(response.status()).toBe(503);
+  expect(await response.json()).toEqual({ error: 'Unavailable' });
+  expect(finished).toBe(response.request());
+  expect(finished.failure()).toBeNull();
+  await expectStatusText(page, 'Could not load items');
+  expect(shop.itemHits()).toBe(0);
+});
+
+test('a stopped request shows an error without an HTTP reply', async ({ page, shop }) =&gt; {
+  const url = `${shop.origin}/api/items`;
+  await page.route(url, route =&gt; route.abort());
+  await page.goto(shop.origin);
+  const [failed] = await Promise.all([
+    page.waitForEvent('requestfailed', {
+      predicate: sent =&gt; sent.url() === url &amp;&amp; sent.method() === 'GET',
+      timeout: stepTimeout,
+    }),
+    clickLoadItems(page),
+  ]);
+  expect(failed.failure()).not.toBeNull();
+  expect(await failed.response()).toBeNull();
+  await expectStatusText(page, 'Could not load items');
+  expect(shop.itemHits()).toBe(0);
+});</code></pre>
+    <h3>Run it</h3>
+    <pre><code class="bash">npm install
+npx playwright install chromium firefox
+npx playwright test</code></pre>
+    <p>On an approved Linux runner where you can install system packages, replace the browser install line with <code>npx playwright install --with-deps chromium firefox</code>. If the executable is missing, install the browser builds for the pinned Playwright version. If the executable exists but shared libraries are missing, provision the Linux system packages. If the fixture cannot start, read the listener error before adjusting timeouts: check that loopback listening is permitted and that the fixed-port option is unset for the normal run.</p>
+    <p>Keep the generated <code>package-lock.json</code>. It records the exact dependencies. Use <code>npm ci</code> for subsequent installs from that lockfile. The full test command selects all three projects, with one API case and five cases in each browser project. Playwright runs the browsers without a visible window by default.</p>
+    <h3>What it prints</h3>
+    <p><b>Not run:</b> Node.js, npm, npx and Playwright were not available on the verification command path. No browser projects, trace exercises or CI jobs were executed. The assertions describe expected results only; there is no captured terminal output. Before publication, run the exact files in all three projects and capture the real output and the Node, Playwright and browser versions.</p>
+  </section>
+
+  <section id="code-details">
+    <h2>5. Code details explained</h2>
+    <ol>
+      <li><b>Start an isolated server.</b> Node calls the function passed to <code>createServer()</code> for each incoming request. <code>writeHead()</code> sets the status and headers. <code>end()</code> sends the body and finishes the reply. <code>JSON.stringify()</code> turns an object into JSON text. The startup promise waits for the listening callback. <code>server.address()</code> gives the actual port. The fixture stops listening and closes remaining connections at teardown.</li>
+      <li><b>Read the items counter.</b> <code>hits</code> belongs to one fixture instance. <code>itemHits()</code> reads it when called. Only the fixture's <code>GET /api/items</code> handler increments it. Zero does not mean there was no server traffic; the browser still loaded the HTML from <code>/</code>.</li>
+      <li><b>Call the API directly.</b> The <code>request</code> fixture supplies an <code>APIRequestContext</code>, a client for HTTP requests. Its <code>get()</code> yields an <code>APIResponse</code>. <code>status()</code> reads the status number. <code>headers()</code> reads named metadata. <code>json()</code> parses the body. By default, the client returns a <code>404</code> response for the test to check rather than throwing for that status.</li>
+      <li><b>Send the request from the page.</b> <code>goto()</code> loads the HTML. Browser JavaScript listens for a button click. It uses <code>fetch('/api/items')</code> to call the same origin. <code>document.querySelector()</code> finds an element by its tag or attribute. <code>textContent</code> replaces its text. The browser's <code>reply.ok</code> is true for status codes 200 through 299. The code throws on <code>503</code>; a stopped request instead makes <code>fetch()</code> reject. The <code>catch</code> block handles either failure and sets the error message.</li>
+      <li><b>Observe a reply without waiting for its entire body.</b> <code>waitForResponse()</code> resolves when the matching status and headers arrive. It returns a browser <code>Response</code>, not the direct client's <code>APIResponse</code>. <code>await response.json()</code> waits for the body and parses it. <code>requestfinished</code> means the request finished downloading its reply; it can fire for a <code>503</code>. <code>requestfailed</code> signals a request that failed at the network level. In this lab, an intentional abort has no response, so <code>failed.response()</code> returns <code>null</code>.</li>
+      <li><b>Assert the UI separately.</b> The reply can arrive before the page updates. <code>toHaveText()</code> retries the text check until it passes or times out. It alone does not prove visibility, so <code>toBeVisible()</code> checks that too. <code>expect(shop.itemHits()).toBe(1)</code> checks an already read number once.</li>
+      <li><b>Replace the browser's reply.</b> <code>route.fetch()</code> performs a real GET while the browser request stays paused. <code>...data</code> copies the original object's fields. The next field replaces the list. <code>[...data.items, 'Pencil']</code> copies the list and appends one value. <code>fulfill()</code> completes the paused request. The changed branch supplies status and JSON without copying upstream headers. The read-only GET in this fixture does not change stored data.</li>
+    </ol>
+  </section>
+
+  <section id="clients">
+    <h2>6. Ways to send or observe a request</h2>
+    <p>Choose the built-in <code>request</code> fixture, a session's <code>page.request</code> or <code>context.request</code>, a new independent client, or a real browser action. A <code>BrowserContext</code> is an isolated browser session that can contain several tabs. A cookie is a value a client stores and may send back with later requests.</p>
+    <table>
+      <thead><tr><th>Way</th><th>Cookie store</th><th>Use it for</th></tr></thead>
+      <tbody>
+        <tr><td><code>request</code></td><td>Separate from the browser.</td><td>Direct API checks that do not use the current tab's session.</td></tr>
+        <tr><td><code>page.request</code> or <code>context.request</code></td><td>Shared with that browser context.</td><td>Direct calls with the browser session's current cookies.</td></tr>
+        <tr><td><code>playwright.request.newContext()</code></td><td>Independent.</td><td>A second API client with its own settings or identity.</td></tr>
+        <tr><td>Click or submit in the page</td><td>Uses the browser session.</td><td>The browser request and the resulting UI.</td></tr>
+      </tbody>
+    </table>
+    <p><b>Built-in fixture:</b> Use <code>await request.get(url)</code> for a read. <code>post()</code> submits data, <code>put()</code> replaces it, <code>patch()</code> changes part of it, and <code>delete()</code> removes a resource when the server supports that operation. For example, <code>await request.post(url, { data: { name: 'Notebook' } })</code> sends JSON. The lab supports only reads. Assert the exact status if <code>200</code>, <code>201</code> (created), and <code>204</code> (no content) mean different outcomes. <code>await expect(reply).toBeOK()</code> accepts any 2xx <code>APIResponse</code>. The runner disposes its built-in client.</p>
+    <p><b>Shared session:</b> Use <code>await page.request.get(url)</code> after the browser signs in if the API should use the session's current cookies. <code>context.request</code> is the same client for that tab's context. The client sends applicable cookies, and cookies returned by the server update the shared session. By contrast, configuring both a page and the separate <code>request</code> fixture from the same <code>storageState</code> snapshot can seed the same initial cookies, but later changes do not sync. Use a separate client or project setting with its own test identity when the direct call must not act as the browser user.</p>
+    <p><b>Independent client:</b> Ask for the built-in <code>playwright</code> fixture along with <code>shop</code>. Then use this fragment inside the test. <code>baseURL</code> supplies the origin for relative paths. <code>dispose()</code> releases resources, including stored response bodies:</p>
+    <pre><code>const client = await playwright.request.newContext({ baseURL: shop.origin });
+try {
+  const reply = await client.get('/api/items');
+  expect(reply.status()).toBe(200);
+} finally {
+  await client.dispose();
+}</code></pre>
+    <p><b>Browser action:</b> Use the click when testing the page itself. No direct API client runs the page's JavaScript or automatically copies a token from the page's local storage, a browser data store for that origin. Page and context routes do not intercept direct client calls. Direct clients are also not subject to the browser's rules for a page reading a response from another origin. A successful direct call is not proof that the browser can read that reply.</p>
+  </section>
+
+  <section id="routes">
+    <h2>7. Ways to handle a browser route</h2>
+    <p>A route pairs a URL match with a handler, a function Playwright calls for a matching browser request. The request stays paused until the handler completes it or passes it on. The choices are fulfill, fetch then fulfill, continue, fall back, abort, and replay recorded traffic.</p>
+    <table>
+      <thead><tr><th>Way</th><th>Does the items handler run?</th><th>Use it for</th></tr></thead>
+      <tbody>
+        <tr><td><code>fulfill()</code></td><td>No, unless the test calls it separately.</td><td>A fixed reply.</td></tr>
+        <tr><td><code>fetch()</code>, then <code>fulfill()</code></td><td>Yes, when fetching the fixture endpoint.</td><td>Editing a real reply.</td></tr>
+        <tr><td><code>continue()</code></td><td>Yes, when sending the original GET to the fixture.</td><td>Sending the request on, optionally modified.</td></tr>
+        <tr><td><code>fallback()</code></td><td>Depends on what the next handler does.</td><td>Combining handlers intentionally.</td></tr>
+        <tr><td><code>abort()</code></td><td>No.</td><td>A failed request instead of a reply.</td></tr>
+        <tr><td><code>routeFromHAR()</code></td><td>No for a replayed match.</td><td>Replaying recorded requests and replies.</td></tr>
+      </tbody>
+    </table>
+    <p>The fragments below assume the same local fixture. Except for the archive exercise, <code>url</code> means <code>`${shop.origin}/api/items`</code>. They are variations, not extra routes to stack on the main tests.</p>
+    <h3>1. Supply the whole reply</h3>
+    <p><code>route.fulfill({ status: 200, json: { items: [] } })</code> gives the page a reply without sending that GET to the fixture endpoint. The <code>json</code> option serializes the value and sets the JSON content type unless you supply one. Replace status and body with <code>503</code> and <code>{ error: 'Unavailable' }</code> for the HTTP error case. Use this for page behavior, not to prove a server feature exists.</p>
+    <h3>2. Read the real reply, then change it</h3>
+    <p><code>route.fetch()</code> returns an <code>APIResponse</code>. The program passes a non-200 reply through unchanged with <code>route.fulfill({ response: upstream })</code>. In the changed branch it supplies status and JSON only. Copying upstream headers blindly can give the new body the old <code>content-length</code>, compression (<code>content-encoding</code>), or transfer framing (<code>transfer-encoding</code>). If you must preserve selected metadata, copy only headers that still apply and let the new reply set its own body headers.</p>
+    <p>A redirect tells the client to use another URL. <code>route.fetch()</code> follows redirects by default. The lab sets <code>maxRedirects: 0</code> so this fetch cannot follow one. If a redirect is what you are testing, decide whether to observe that reply or fetch its destination. Do not send a redirected request to an external destination in this lab. Fetching an actual POST or DELETE can change server state <em>before</em> you edit the reply. The lab's GET only reads the list.</p>
+    <h3>3. Continue to the server</h3>
+    <pre><code>await page.route(url, route =&gt; route.continue({
+  headers: { ...route.request().headers(), 'x-test-run': 'items-lab' },
+}));</code></pre>
+    <p>This uses a harmless test header on the fixture request. <code>continue()</code> sends the request without invoking other matching handlers. It can change the method, body, URL or permitted headers, not the response. A replacement URL must use the same protocol; keep it on this fixture. Headers such as <code>Cookie</code> cannot be overridden this way. Use a test cookie in the context instead. Header overrides can travel with redirects, so do not add secrets.</p>
+    <h3>4. Give the next handler a turn</h3>
+    <pre><code>await page.route(url, route =&gt; route.fulfill({ json: { items: [] } }));
+await page.route(url, async route =&gt; {
+  if (route.request().method() === 'GET') {
+    await route.fallback();
+  } else {
+    await route.continue();
+  }
+});</code></pre>
+    <p>Within one scope, later matching registrations run first. The second handler above passes the GET to the earlier handler. A non-GET skips that handler and reaches the fixture. If no matching handler remains, <code>fallback()</code> lets the request proceed. Matchers still use the original request URL even if a handler changes it. Avoid overlapping routes unless the order is part of the test.</p>
+    <h3>5. Stop the request</h3>
+    <p><code>await route.abort()</code> stops the intercepted request without creating a reply. The lab waits for its matching <code>requestfailed</code> event and checks that the failed request has no response. By contrast, a <code>503</code> has status and a body and can finish downloading. Do not use a blanket abort when the page still needs to load.</p>
+    <h3>6. Replay recorded traffic</h3>
+    <p>A HAR (HTTP Archive) records HTTP requests and replies. This optional exercise records only the fixture's items GET. Replay matches URL and method, and the payload (request body) for POST. The normal test uses a different port each time, so use the fixed local URL below for both runs.</p>
+    <ol>
+      <li>From the project root in Bash, run <code>mkdir -p fixtures</code>. Use a free port 4173. Set up the following line at the start of the <b>real browser response reaches the screen</b> test, before <code>page.goto()</code>:</li>
+    </ol>
+    <pre><code>await page.routeFromHAR('fixtures/items.har', {
+  url: 'http://127.0.0.1:4173/api/items',
+  update: true,
+});</code></pre>
+    <p>Run only that test:</p>
+    <pre><code class="bash">ITEMS_HAR_FIXED_PORT=1 npx playwright test --project=chromium --workers=1 -g '^real browser response reaches the screen$'</code></pre>
+    <p>The endpoint is called during recording, so keep the hit assertion at one. The runner closes the context at teardown, which writes the archive. For replay, replace <code>update: true</code> with <code>notFound: 'abort'</code> and change the hit assertion in this test from one to zero. Run the same command again. The fixture server still starts in replay because it serves the HTML; only the items reply comes from the archive. Restore the test after the exercise. Unmatched requests within the route's filter abort by default; <code>fallback</code> is for intentionally passing them onward. Inspect archive contents before sharing, because headers and bodies can contain private data.</p>
+    <h3>Choose the scope and match precisely</h3>
+    <ul>
+      <li>Use a full URL when possible. A glob uses wildcards such as <code>**/api/items</code> and must match the whole URL. That pattern does not match a URL ending in <code>/api/items?limit=2</code>. A regular expression matches a text pattern; a URL predicate is a function that accepts a parsed URL and returns true or false. Compare both its <code>origin</code> and <code>pathname</code> (the path without the query) when needed. Check the method inside the handler if different methods share a URL.</li>
+      <li>Use <code>page.route()</code> for a tab and <code>context.route()</code> for a context. A context route can catch the first request of a new popup. A matching page route takes precedence. Register the route before the request can start.</li>
+      <li>A service worker can prevent the route from seeing a request it handles. This lab blocks service workers. Routing also disables the browser's HTTP cache, which normally stores reusable replies. Do not use routed tests to measure normal caching.</li>
+      <li>Simply returning from a matching handler leaves the request paused. Fresh test pages avoid route leakage. If reusing a page, <code>await page.unroute(pattern, handler)</code> removes a specified handler. <code>await page.unrouteAll({ behavior: 'wait' })</code> removes all page routes and waits for running handlers.</li>
+    </ul>
+  </section>
+
+  <section id="wait">
+    <h2>8. Wait for a response without missing it</h2>
+    <p>Start the wait first. Do not await it by itself before clicking: the click would not get a chance to send the request. Do not click before registering the wait either: the reply can arrive while the click is still running.</p>
+    <p>Match URL and method. If several requests could match, narrow the match with a value the test knows before clicking, such as a fixture item ID. Do not require status <code>200</code> in the predicate. A real <code>503</code> would then be ignored and reported as a timeout rather than as a status mismatch. Check the status and body after the event. Then check the screen. Avoid fixed sleeps or waiting for all network traffic to stop. Use <code>requestfailed</code> rather than a response wait when the action is meant to abort without a reply.</p>
+  </section>
+
+  <section id="trace">
+    <h2>9. Inspector, UI Mode, or Trace Viewer?</h2>
+    <table>
+      <thead><tr><th>Command</th><th>Tool</th><th>Use it when</th></tr></thead>
+      <tbody>
+        <tr><td><code>npx playwright test --debug</code></td><td>Inspector, a live debugger.</td><td>Pause or step through actions during a run.</td></tr>
+        <tr><td><code>npx playwright test --ui</code></td><td>UI Mode, an interactive runner.</td><td>Pick, watch, and rerun tests locally.</td></tr>
+        <tr><td><code>npx playwright show-trace path/to/trace.zip</code></td><td>Trace Viewer, a recording viewer.</td><td>Inspect a saved attempt without rerunning it.</td></tr>
+      </tbody>
+    </table>
+    <p>Use Inspector and UI Mode in a graphical session for these commands. Inspector can check a locator, the description Playwright uses to find an element. UI Mode lets you choose which tests to rerun. Trace Viewer shows evidence from a previous attempt; clicking a recorded action does not execute it again.</p>
+    <p><code>retain-on-failure</code> records attempts and keeps traces for failed ones. <code>on-first-retry</code> lowers recording overhead by recording only the first retry. It does not record the initial failure and cannot record a retry when retries are disabled. Use the following command to record the real browser case even if it passes. <code>-g</code> selects by test title pattern:</p>
+    <pre><code class="bash">npx playwright test --project=chromium -g 'real browser response' --trace on
+find test-results -type f -name trace.zip</code></pre>
+    <p>Copy the ZIP you want to keep out of <code>test-results</code> before another test run. The runner can clear that directory. Pass the saved ZIP's path to <code>npx playwright show-trace</code>.</p>
+    <ol>
+      <li>To practice with a failure, change just <code>expectStatusText(page, 'Notebook')</code> in the real browser case to <code>expectStatusText(page, 'Pencil')</code>. Keep the response assertion unchanged. Rerun the command above and save the resulting failure trace separately.</li>
+      <li>Open the ZIP. Select the failed text assertion and read the expected and received values in the error. Compare the available page snapshots, which record the page structure around actions. Look for the change from <code>Not loaded</code> to <code>Notebook</code>.</li>
+      <li>In Network, look for the <code>GET /api/items</code> response. Inspect the status and available body. A fulfilled route can appear here without a server hit. The fixture counter gives separate evidence about that endpoint. Use Console to look for browser errors when the page never updates.</li>
+      <li>Restore the original <code>Notebook</code> expectation. Rerun the real case to check that the deliberate failure is gone.</li>
+    </ol>
+    <p>A screenshot captures one moment. A video records the visible page over time; turn it on with <code>video: 'retain-on-failure'</code> if needed. A trace connects actions with captured page, network and console evidence. An API-only test has no page snapshots. Restrict access to traces and reports and limit how long they are kept. They can contain headers, bodies and screenshots.</p>
+  </section>
+
+  <section id="ci">
+    <h2>10. Projects, workers, retries &amp; CI sharding</h2>
+    <table>
+      <thead><tr><th>Setting</th><th>Question it answers</th><th>Lab example</th></tr></thead>
+      <tbody>
+        <tr><td>Projects</td><td>Which tests run with which settings?</td><td>Run API cases once, browser cases on Chromium and Firefox.</td></tr>
+        <tr><td>Workers</td><td>How many worker processes can run inside this invocation?</td><td>Up to two per CI job and one locally.</td></tr>
+        <tr><td>Retries</td><td>How many extra attempts can a failing test get?</td><td>One in CI and zero locally.</td></tr>
+        <tr><td>Shards</td><td>Which portion of the chosen suite runs in this invocation?</td><td><code>--shard=2/3</code> runs the second part of three.</td></tr>
+      </tbody>
+    </table>
+    <p>A browser project can run the same case again with a different browser. Workers receive only the work assigned to their invocation. When a test fails, Playwright discards that worker and starts a clean one as needed. A retry stays in the same shard. A case that fails and then passes is labeled flaky; a passing retry does not tell you why the first attempt failed.</p>
+    <p>By default, tests in different files can run in parallel, but tests within a file run in order. Without fully parallel mode, sharding generally distributes whole files. One large file can dominate a shard. <code>fullyParallel: true</code> allows test-level allocation for independent tests; groups that must run together can still stay together. Equal counts do not guarantee equal runtime.</p>
+    <p>Shard numbers start at one. Try a slice with <code>npx playwright test --shard=2/3</code>. It does not run the other two slices. In CI run each shard once with the same code, lockfile, project selection and total shard count. Three jobs with two workers each can use up to six test worker processes, in addition to other processes such as browsers.</p>
+    <h3>GitHub Actions: three shards, one report, one test gate</h3>
+    <p>To use this example, place the standalone lab at the root of a repository with GitHub Actions enabled. Include the generated dependency lockfile and save the workflow as <code>.github/workflows/playwright.yml</code>. YAML describes the jobs. <code>run: |</code> starts a multiline Bash script. <code>${{ ... }}</code> expressions are evaluated by Actions, whereas expressions such as <code>$index</code> are read by Bash. A matrix starts one job per index. A reporter writes result files; the blob reporter packages results and attachments into ZIPs. An artifact is a file a job saves for download or for another job.</p>
+    <pre data-file=".github/workflows/playwright.yml"><code>name: Playwright shards
+'on': [push, pull_request]
+
+jobs:
+  shard:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        index: [1, 2, 3]
+    env:
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium firefox
+      - run: npx playwright test --shard=${{ matrix.index }}/3 --reporter=blob
+      - name: Upload results even if tests failed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-${{ github.run_attempt }}-${{ matrix.index }}
+          path: blob-report/
+          if-no-files-found: error
+          retention-days: 7
+
+  report:
+    needs: shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: blob-${{ github.run_attempt }}-*
+          path: shard-artifacts
+      - name: Merge available reports and detect missing shards
+        id: merge
+        shell: bash
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          mkdir -p all-blobs
+          shopt -s nullglob
+          count=0
+          missing=0
+          for index in 1 2 3; do
+            files=("shard-artifacts/blob-$RUN_ATTEMPT-$index/"*.zip)
+            if (( ${#files[@]} == 0 )); then
+              echo "::warning::No blob report for shard $index/3"
+              missing=1
+              continue
+            fi
+            for zip in "${files[@]}"; do
+              cp "$zip" "all-blobs/${index}-${zip##*/}"
+              count=$((count + 1))
+            done
+          done
+          if (( count == 0 )); then exit 1; fi
+          npx playwright merge-reports --reporter=html all-blobs
+          if (( missing != 0 )); then exit 1; fi
+      - name: Upload merged HTML when generated
+        if: ${{ !cancelled() &amp;&amp; (steps.merge.outcome == 'success' || steps.merge.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-html-${{ github.run_attempt }}
+          path: playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  test-gate:
+    name: Playwright test gate
+    needs: shard
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require a successful shard matrix
+        shell: bash
+        env:
+          SHARD_RESULT: ${{ needs.shard.result }}
+        run: |
+          if [[ "$SHARD_RESULT" != success ]]; then
+            echo "Shard matrix did not succeed: $SHARD_RESULT"
+            exit 1
+          fi</code></pre>
+    <p><code>fail-fast: false</code> keeps one failed shard from cancelling the others. <code>!cancelled()</code> lets upload and report generation run after a test failure. It does not turn a failed shard into a passing shard. A setup failure or hard crash can leave no ZIP. The merge step fails for missing shards, but produces a partial report first if there are readable blobs. Rerun all jobs for a complete report on a new attempt, because the download filter excludes earlier attempts.</p>
+    <p>Artifact names include attempt and shard number to prevent collisions. Each shard's artifact downloads to a separate folder. Bash <code>nullglob</code> makes an unmatched ZIP pattern produce an empty list. <code>${zip##*/}</code> takes the filename; the copy prefixes it with the shard number. Merge the ZIPs with the same Playwright version used by the shards, not the rendered HTML folders. In the repository's <b>Actions</b> run, download <code>playwright-html-&lt;attempt&gt;</code> under <b>Artifacts</b> and extract it. From the installed lab, run <code>npx playwright show-report /path/to/extracted/report</code>, using the directory containing <code>index.html</code>.</p>
+    <p><b>Require the test check, not just the report.</b> Configure branch protection to require <b>Playwright test gate</b> (or all shard checks). The gate evaluates the matrix job result independently of report generation. A readable report can contain failing tests. This design keeps shard test failures fatal and rejects a matrix result other than <code>success</code> when the gate runs. If the workflow itself is cancelled, do not treat the absence of a completed required check as success.</p>
+  </section>
+
+  <section id="errors">
+    <h2>11. Exceptions and failure messages</h2>
+    <p>These are representative diagnostics, not captured lab output. Exact wording can change with the runtime or browser.</p>
+    <table>
+      <thead><tr><th>Signal</th><th>Why it happens</th><th>Fix</th></tr></thead>
+      <tbody>
+        <tr><td><code>TimeoutError</code>, such as <code>Timeout 5000ms exceeded while waiting for event "response"</code>.</td><td>The wait started late, the click did not send a request, or the predicate ignored the reply.</td><td>Start the wait before the click. Check the actual URL and method. Expect a failure event instead when no reply is possible.</td></tr>
+        <tr><td><code>locator.click: Timeout 5000ms exceeded</code>.</td><td>The click did not complete before its own deadline.</td><td>Check the action log and the button's state. Increasing the response wait does not fix the click.</td></tr>
+        <tr><td><code>expect(locator).toHaveText(expected) failed</code>.</td><td>The expected page text did not appear before the assertion deadline.</td><td>Check the reply, snapshots and locator. Do not increase a timeout to hide a wrong message.</td></tr>
+        <tr><td><code>apiRequestContext.get: 404 Not Found</code> with <code>failOnStatusCode: true</code>; otherwise a returned <code>404</code>.</td><td>The server produced a reply. The direct client throws for statuses outside 2xx and 3xx only when instructed to do so.</td><td>For a negative test, leave that option off and assert the exact status. If setup requires an exact success code, assert it too.</td></tr>
+        <tr><td><code>SyntaxError: Unexpected end of JSON input</code>.</td><td>The body parsed as JSON is empty or incomplete.</td><td>Check status and content type. Do not parse a <code>204</code> as JSON. Inspect safe response text for malformed JSON.</td></tr>
+        <tr><td><code>EADDRINUSE</code> on listen, or <code>ECONNREFUSED</code> on a direct call.</td><td>A fixed port is occupied, or the caller has no listener at the chosen address.</td><td>Use the default automatic port for the main lab. In the archive exercise free port 4173 or choose a different free port and update both the fixture and the archive URL for both steps. Wait for the listener and use the fixture's actual address.</td></tr>
+        <tr><td>The route did not run; there may be no exception.</td><td>Its scope or pattern is wrong, it was registered late, or the request came from a service worker or a direct client.</td><td>Check what sent the request. Match the right URL and register the route early.</td></tr>
+      </tbody>
+    </table>
+    <p>Start with the signal you actually saw. A timeout waiting for a response is not a rendering failure. A text failure can follow a correct response. A <code>404</code> has a response; a refused connection does not. If no route ran, first check whether the request was eligible for routing at all.</p>
+  </section>
+
+  <section id="framework">
+    <h2>12. Use it in a test framework</h2>
+    <ol>
+      <li>Use direct checks for the API contract: the statuses, headers and data the server promises. Add real browser cases for critical actions. Use narrow mocks for hard-to-arrange responses. Keep explicit which check proves which requirement.</li>
+      <li>Keep setup and cleanup in fixtures. A fresh browser context does not isolate shared server data. On an owned shared test system, assign unique test records to each attempt and make cleanup safe to retry.</li>
+      <li>Keep shared page actions with their locators. Do not hide a mock inside a helper used by a real integration test. Keep both the routes and their scope visible to the test reader.</li>
+      <li>Preserve failure evidence before increasing shard or worker count. Compare shard durations. Investigate flaky cases separately from clean passes. Use shard outcomes for the test gate and the report for diagnosis.</li>
+    </ol>
+  </section>
+
+  <section id="mistakes">
+    <h2>13. Common mistakes</h2>
+    <ul>
+      <li><b>Expect <code>request.get()</code> to go through a page route:</b> Trigger a browser action instead.</li>
+      <li><b>Click, then wait:</b> The reply can arrive before the click promise resolves.</li>
+      <li><b>Check only <code>200</code>:</b> Check the body and, for a UI requirement, the visible result.</li>
+      <li><b>Fetch without completing the route:</b> <code>fetch()</code> does not finish the paused browser request.</li>
+      <li><b>Copy all headers onto changed JSON:</b> Generate body headers for the new reply rather than carrying stale framing or encoding across.</li>
+      <li><b>Treat a <code>503</code> as proof of disconnect behavior:</b> Test the reply and the no-reply path separately.</li>
+      <li><b>Use the report job as the only test check:</b> A merged report can be readable even if cases failed.</li>
+    </ul>
+  </section>
+
+  <section id="rules">
+    <h2>14. Rules to remember</h2>
+    <ul>
+      <li>Direct tests check the server. Real browser tests check integration. Mocks check the page under a condition you choose.</li>
+      <li>Register routes and waits before triggering requests. Match precisely and check the response separately from the screen.</li>
+      <li>A fulfilled request is not evidence of a server hit. A zero hit count tells you only that the measured handler did not run.</li>
+      <li>A trace is evidence from an attempt. A project varies settings. Workers run tests, retries rerun failures, and shards split the selected suite.</li>
+    </ul>
+  </section>
+
+  <section id="interview">
+    <h2>15. Interview questions</h2>
+    <h3>1. The direct API check passes but the page stays empty. What do you check?</h3>
+    <p>Trigger the real action and inspect its browser request and reply. Check status and data before diagnosing the screen. A direct check does not exercise the page's session, browser rules, or display code.</p>
+    <h3>2. How do you prove the empty mock did not reach the items endpoint?</h3>
+    <p>Fulfill a narrow route without fetching. Assert the mocked reply and check the fixture counter before making a direct API call. The counter proves whether the measured <code>GET /api/items</code> handler ran, not whether all server traffic stopped.</p>
+    <h3>3. Can a test change server data when it edits a reply after <code>route.fetch()</code>?</h3>
+    <p>Editing the reply changes only what the browser receives. But the fetch sends a real request. Our GET reads the list; forwarding a POST or DELETE could change server state before you edit the reply.</p>
+    <h3>4. Why can a <code>503</code> turn into a test timeout even though the browser received it?</h3>
+    <p>A predicate that requires <code>200</code> ignores the <code>503</code>. Wait by URL and method, then assert the status. Do not expect <code>requestfailed</code> from a completed HTTP response solely because its status is an error.</p>
+    <h3>5. Which tool would you use for a one-off failure in CI?</h3>
+    <p>Open the saved trace for that attempt. Compare the reply with the visible state and the failed assertion. Inspector starts a new run and may not reproduce the same outcome.</p>
+    <h3>6. With three shards and two workers each, does every test run six times?</h3>
+    <p>No. A selected test instance goes to one shard and one worker runs that attempt. Projects can repeat a case intentionally. A retry can add another attempt in the same shard.</p>
+    <h3>7. Why did adding workers not rebalance sharding?</h3>
+    <p>Workers affect concurrency inside a shard, not assignment across shards. A long file can dominate file-level allocation. Consider independent files or fully parallel tests if they share no conflicting state. Measure duration, not only counts.</p>
+    <h3>8. The merge job passed but one shard failed. Should branch protection allow the change?</h3>
+    <p>No. A successful merge shows that the reports could be read, not that the tests passed. Require the shard checks or the separate test gate.</p>
+  </section>
+</article>
+</div>
+<script src="../topics.js?v=5.9.1"></script>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>
