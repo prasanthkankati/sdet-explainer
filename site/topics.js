@@ -2284,6 +2284,17 @@ const TOPICS = [
   },
   {
     track: "Interview",
+    section: "I-SEL6. Selenium: Browser Interaction Q&A",
+    order: 6,
+    title: "S6.6 Q&A: Screenshots & PDF (30 Questions)",
+    file: "interview-sel-6-6-qa.html",
+    summary: "Five tiers on screenshots & pdf, mechanisms, failure modes and practical Selenium testing.",
+    keywords: "selenium interview, S6.6, screenshots & pdf, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
     section: "I-SEL16. Selenium: CI/CD for UI Automation Q&A",
     order: 6,
     title: "S16.6 Q&A: Quality Gates & Observability (30 Questions)",
