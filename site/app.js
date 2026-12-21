@@ -723,7 +723,7 @@
         TestNG:     { name: "TestNG",        color: "var(--testng)", scope: "Lifecycle, annotations, suites, DataProvider, groups, parallel runs" },
         Playwright: { name: "Playwright",    color: "var(--pw)",     scope: "Setup, test runner, fixtures, locators, Page Object fixtures (TS)" },
         Manual:     { name: "Manual QA",     color: "var(--man)",    scope: "SDLC/STLC, test levels & types, design techniques, defects, Agile" },
-        Interview:  { name: "Interview Q&A", color: "var(--int)",    scope: "Tiered question banks, one per chapter, linked from the concept page" },
+        Interview:  { name: "Interview Q&A", color: "var(--int)",    scope: "Tiered question banks for selected chapters, plus interview practice" },
         TypeScript: { name: "TS / JS",       color: "var(--ts)",     scope: "Types, async/await, modules and tooling for automation code" }
       };
       const order = ["Java", "Selenium", "TestNG", "Playwright", "Manual", "Interview", "TypeScript"];
@@ -742,7 +742,7 @@
         if (live.length) liveTracks++;
         const first = live.length ? "topics/" + live[0].file : "#";
         const queued = live.length === 0;
-        const unit = tr === "Interview" ? "banks" : "chapters";
+        const unit = "pages";
         const idx = String(i + 1).padStart(2, "0");
         const meta = queued
           ? `<span class="hv-pill">Queued</span>`
