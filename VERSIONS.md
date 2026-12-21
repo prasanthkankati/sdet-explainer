@@ -144,6 +144,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.9** | 2026-12-21 | Selenium 6.2 Interview Bank | Reviewed 30-question bank for Windows & Tabs; linked from the chapter and indexed. | `site/topics/interview-sel-6-2-qa.html`, `site/topics/selenium-windows-tabs-all-ways.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.10** | 2026-12-21 | Selenium 6.5 Interview Bank | Reviewed 30-question bank for Cookies & Web Storage; linked from the chapter and indexed. | `site/topics/interview-sel-6-5-qa.html`, `site/topics/selenium-cookies-web-storage.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.11** | 2026-12-21 | Coverage Copy and Navigation | Report pages instead of chapters when the counters include banks and cheat sheets. Describe current question-bank coverage honestly and fix the Selenium 3.7 bank's next link. | `site/index.html`, `site/app.js`, `site/topics/interview-sel-3-7-qa.html`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.10.12** | 2026-12-21 | Correct Playwright setup and its interview bank | Four reviews applied. Corrected protocol and transport, browser coverage, isolation, and runner defaults. Existing code listings unchanged. | `site/topics/playwright-setup-installation.html`, `site/topics/interview-p1-1-qa.html`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
