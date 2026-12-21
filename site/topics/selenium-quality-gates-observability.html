@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0B0D10">
+<title>Selenium 16.6: Quality Gates &amp; Observability</title>
+<link rel="stylesheet" href="../style.css?v=5.10.4">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>16.6 Quality Gates &amp; Observability</h1>
+
+  <section><h2>1. Quality gates and observability in one minute</h2>
+    <p class="def">A quality gate is a rule that decides whether a change can move forward. Observability is the ability to tell what happened in a test run and investigate why.</p>
+    <p><b>Continuous integration (CI)</b> automatically checks changes to a project. For example, opening a pull request (a proposal to merge a change) can start a <b>pipeline</b>. A pipeline runs steps such as building, testing and releasing. A <b>job</b> is a named unit of work in that pipeline. A gate can stop a merge into the repository (where the code and its history live) or a deployment of a build (a prepared version of the application). The repository or deployment rules must explicitly require the gate. An allowed result does not override other required checks.</p>
+    <p>A failed checkout test and a broken browser machine may both stop the pipeline. They need different fixes. Keep the gate decision separate from the evidence that helps someone identify the cause.</p>
+  </section>
+
+  <section><h2>2. Start with the evidence, then choose the rules</h2>
+    <p>A <b>test case</b> checks one expected behavior. A <b>suite</b> is a group of test cases. An <b>attempt</b> is one execution of a case. A <b>retry</b> is another attempt after an earlier one did not pass. A suite may also be divided into <b>shards</b>, which are groups run by separate jobs.</p>
+    <p>Record a stable test ID for each case. Record every attempt, the browser, the test environment and the run ID. A run ID identifies one execution of the pipeline. A report must let you distinguish a case that passed, a case that failed, and a case that never ran. An <b>artifact</b> is a file saved from a job for later inspection, such as a test report, screenshot or log.</p>
+    <p>Use these four controls. A <b>blocking</b> case is required evidence for this gate; a case outside that lane is not. A <b>critical</b> case checks behavior that must not break, such as payment. A <b>threshold</b> is the limit that triggers a decision. Set quarantine membership in the plan before execution, then evaluate evidence, failures and duration.</p>
+    <ol>
+      <li><b>Evidence check:</b> Stop if required reports are missing, invalid or incomplete.</li>
+      <li><b>Failure threshold:</b> Stop if important checks or other required failures exceed the policy.</li>
+      <li><b>Quarantine:</b> Keep approved unstable tests running in a separate lane. A lane is a job or group of jobs with its own policy.</li>
+      <li><b>Duration budget:</b> Decide when a slow run should warn and when it should block.</li>
+    </ol>
+    <p>A <b>flaky test</b> can pass or fail without a relevant change. One retry pass is a signal to investigate, not proof that the test is faulty. The application, test code or environment may be responsible.</p>
+  </section>
+
+  <section><h2>3. A complete program</h2>
+    <p>This program tests the gate itself. It needs a Java Development Kit (JDK) 17 or newer, but no Selenium dependency or browser. Check with <code>java -version</code>. Save the code as <code>QualityGateDemo.java</code>, open a terminal in that directory, then run <code>java QualityGateDemo.java</code>. Java compiles and runs that file without a separate build step.</p>
+    <p>In this example, every planned blocking test must produce a usable result. Critical tests must pass on the first attempt. Other blocking tests are allowed no final failures. Recovery after a retry and failures in the separate quarantine lane remain visible. More than 300 seconds warns; more than 420 seconds blocks. These numbers are example policy, not Selenium defaults. The input already contains one usable outcome per reported case. The program checks those case IDs against the plan, but does not load CI reports or validate shards. A Java <code>record</code> groups values, and an <code>enum</code> names the only outcomes this example accepts.</p>
+<pre><code class="java">import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+public class QualityGateDemo {
+    // Each value describes one test case, not each separate attempt.
+    enum Outcome { FIRST_PASS, RETRY_PASS, FAIL }
+    record Check(String id, Outcome outcome) {}
+    record Run(Set&lt;String&gt; expected, List&lt;Check&gt; blocking,
+               List&lt;Check&gt; quarantine, long seconds) {}
+
+    static String decide(Run run) {
+        // Compare the report with the plan, not just with a count.
+        if (run.expected().isEmpty()) return "BLOCK: empty blocking plan";
+        Set&lt;String&gt; reported = new HashSet&lt;&gt;();
+        for (Check check : run.blocking()) {
+            if (!reported.add(check.id())) return "BLOCK: duplicate case: " + check.id();
+        }
+        if (!reported.equals(run.expected())) return "BLOCK: reported IDs differ from plan";
+
+        for (Check check : run.blocking()) {
+            // This demo's fixed policy makes checkout the only critical case.
+            if (check.id().equals("checkout") &amp;&amp; check.outcome() != Outcome.FIRST_PASS) {
+                return "BLOCK: critical case did not pass first: " + check.id();
+            }
+        }
+        long failures = run.blocking().stream()
+                .filter(c -&gt; c.outcome() == Outcome.FAIL).count();
+        if (failures &gt; 0) return "BLOCK: final failures=" + failures;
+        if (run.seconds() &gt; 420) return "BLOCK: duration exceeds 420 s";
+
+        long recoveries = run.blocking().stream()
+                .filter(c -&gt; c.outcome() == Outcome.RETRY_PASS).count();
+        long quarantined = run.quarantine().stream()
+                .filter(c -&gt; c.outcome() == Outcome.FAIL).count();
+        return "ALLOW: retry passes=" + recoveries
+                + ", quarantine failures=" + quarantined
+                + ", duration warning=" + (run.seconds() &gt; 300);
+    }
+
+    static void verify(String label, String expected, Run run) {
+        String actual = decide(run);
+        if (!expected.equals(actual)) {
+            throw new AssertionError(label + ": expected " + expected + "; got " + actual);
+        }
+        System.out.println(label + " | " + actual);
+    }
+
+    public static void main(String[] args) {
+        var checkout = new Check("checkout", Outcome.FIRST_PASS);
+        var search = new Check("search", Outcome.FIRST_PASS);
+        var searchRetry = new Check("search", Outcome.RETRY_PASS);
+        var searchFail = new Check("search", Outcome.FAIL);
+        var checkoutRetry = new Check("checkout", Outcome.RETRY_PASS);
+        var profile = new Check("profile", Outcome.FIRST_PASS);
+        var filters = new Check("filters", Outcome.FAIL);
+        Set&lt;String&gt; plan = Set.of("checkout", "search");
+        List&lt;Check&gt; empty = List.of();
+        var clean = List.of(checkout, search);
+
+        verify("clean at 300 s", "ALLOW: retry passes=0, quarantine failures=0, duration warning=false",
+                new Run(plan, clean, empty, 300));
+        verify("missing result", "BLOCK: reported IDs differ from plan",
+                new Run(plan, List.of(checkout), empty, 250));
+        verify("wrong case, same count", "BLOCK: reported IDs differ from plan",
+                new Run(plan, List.of(checkout, profile), empty, 250));
+        verify("duplicate result", "BLOCK: duplicate case: checkout",
+                new Run(plan, List.of(checkout, checkout), empty, 250));
+        verify("empty blocking plan", "BLOCK: empty blocking plan",
+                new Run(Set.of(), empty, empty, 250));
+        verify("critical retry", "BLOCK: critical case did not pass first: checkout",
+                new Run(plan, List.of(checkoutRetry, search), empty, 250));
+        verify("final failure", "BLOCK: final failures=1",
+                new Run(plan, List.of(checkout, searchFail), empty, 250));
+        verify("retry and quarantine at 420 s", "ALLOW: retry passes=1, quarantine failures=1, duration warning=true",
+                new Run(plan, List.of(checkout, searchRetry), List.of(filters), 420));
+        verify("over hard budget", "BLOCK: duration exceeds 420 s",
+                new Run(plan, clean, empty, 421));
+    }
+}
+</code></pre>
+    <p><b>What the gate simulation prints:</b></p>
+<pre><code class="text" id="demo-output">clean at 300 s | ALLOW: retry passes=0, quarantine failures=0, duration warning=false
+missing result | BLOCK: reported IDs differ from plan
+wrong case, same count | BLOCK: reported IDs differ from plan
+duplicate result | BLOCK: duplicate case: checkout
+empty blocking plan | BLOCK: empty blocking plan
+critical retry | BLOCK: critical case did not pass first: checkout
+final failure | BLOCK: final failures=1
+retry and quarantine at 420 s | ALLOW: retry passes=1, quarantine failures=1, duration warning=true
+over hard budget | BLOCK: duration exceeds 420 s</code></pre>
+  </section>
+
+  <section><h2>4. Code details explained</h2>
+    <ol>
+      <li><b>Represent one case once.</b> An <code>enum</code> names the allowed outcomes. A Java <code>record</code> groups fields. Java supplies a constructor to create the record and one method named after each field to read it. For example, <code>run.blocking()</code> returns the blocking checks. <code>var</code> tells Java to infer a local variable's type from the value assigned to it.</li>
+      <li><b>Reject incomplete evidence first.</b> A <code>List</code> holds ordered items. <code>List&lt;Check&gt;</code> holds checks. A <code>Set</code> holds unique items. <code>Set.of()</code> creates a set with fixed contents. <code>HashSet</code> starts empty here and allows additions. <code>add</code> returns false if an ID was already present. The <code>!</code> negates that result, so a duplicate immediately blocks the run. Set equality requires the same IDs, regardless of order. The wrong-case example has the right count but still blocks.</li>
+      <li><b>Apply the critical rule before counting other failures.</b> The enhanced <code>for</code> loop visits each blocking case. <code>&amp;&amp;</code> means both conditions must be true. A recovered checkout is still a block under this policy. For other cases, <code>filter(c -&gt; ...)</code> keeps cases whose final outcome is a failure, and <code>count()</code> counts them. The stream is a sequence of values processed by these operations. <code>c -&gt; ...</code> defines the condition, with <code>c</code> representing one case. An early <code>return</code> stops the example at the first reason. Keep metrics and all relevant findings separately in a real run, even when blocked.</li>
+      <li><b>Check wall-clock time.</b> Wall-clock time is elapsed time from the start to the end of the chosen job or suite window. The program checks a supplied duration. At exactly 420 seconds the hard limit does not fire because it uses <code>&gt;</code>, not <code>&gt;=</code>. The warning does fire because 420 is greater than 300.</li>
+      <li><b>Verify decisions explicitly.</b> <code>List.of</code> builds a list from the supplied items. In <code>new Run(plan, clean, empty, 300)</code>, the four values are the expected IDs, blocking results, quarantine results and seconds. <code>verify</code> compares the decision text with the expected decision. It throws <code>AssertionError</code> if they differ. It does not need the JVM's optional assertion flag.</li>
+    </ol>
+  </section>
+
+  <section><h2>5. Apply the four controls in a real pipeline</h2>
+    <ol>
+      <li><b>Evidence.</b> Start with the planned cases and browser combinations for this change. Require each planned blocking shard. Use a case instance key: stable test ID plus the planned browser and any distinct parameters or environment. Preserve the attempt number underneath that key. Before combining results, match the build revision, run ID, run attempt and shard against the plan. Store criticality and quarantine membership in the plan rather than trusting flags from reports. Treat missing, unexpectedly skipped and malformed results as a separate blocked state. An honest infrastructure block is more useful than a false green run.</li>
+      <li><b>Thresholds.</b> Use strict gates for required smoke checks. A smoke suite is a small set of checks for essential behavior. For an older suite with unresolved failures, use an approved, expiring baseline: a list of known failing case instances, not just a count. If <code>filters/Chrome</code> was approved but now passes, a new <code>search/Chrome</code> failure still blocks even though the total stayed at one. If using a rate, define it as final failed cases divided by executed required cases, evaluated only after checking coverage. Do not use a rate to excuse a single critical failure. Do not silently expand the baseline each time the suite fails.</li>
+      <li><b>Quarantine.</b> Give each quarantined case a tracked issue, an owner, a reason, an expiry date and a condition for return. Keep running it on a schedule or in a clearly labeled non-blocking job. Report final outcome and retry outcomes. Replace critical coverage before moving its only check out of the blocking lane. At expiry, require the owner to restore blocking coverage or obtain an explicit, time-limited renewal. Under this sample policy a missed quarantine report does not block an otherwise complete required lane. Mark it unavailable, alert the lane owner and review the reporting failure; do not count it as zero failures.</li>
+      <li><b>Duration.</b> For example, measure from the first blocking shard job start to the last blocking shard job finish using CI job timestamps. That window includes setup and report preparation inside those jobs, but excludes optional dashboards and quarantine. Track queue time, browser setup, test execution and report generation separately when diagnosing a slowdown. Queue time is the wait for a machine to start the job. For parallel shards, total elapsed duration comes from the actual start and finish times, not the sum of each shard's time. A CI timeout cancels work; it is not the same as a complete run exceeding its budget. Allow time between the test deadline and the CI deadline so uploads can finish when possible. Count incomplete runs and timeouts separately from duration percentiles.</li>
+    </ol>
+  </section>
+
+  <section><h2>6. Trends, notifications and ownership</h2>
+    <p>A <b>trend</b> shows how a measurement changes across comparable runs. Compare the same suite, browser and environment before drawing conclusions. A new suite with more browser combinations may take longer without any old test becoming slower.</p>
+    <table>
+      <thead><tr><th>Measurement</th><th>How to count it</th><th>Why it matters</th></tr></thead>
+      <tbody>
+        <tr><td>First-attempt pass rate</td><td>Cases passing on attempt one / cases with a valid first attempt</td><td>Shows stability before retries hide failures.</td></tr>
+        <tr><td>Final failure rate</td><td>Final failed required cases / executed required cases</td><td>Shows what remains failing after the retry policy.</td></tr>
+        <tr><td>Retry-recovery rate</td><td>Cases that failed then passed / cases that ran</td><td>Shows how much apparent success relies on retries.</td></tr>
+        <tr><td>p95 duration</td><td>Sort comparable run durations; take the value at the rounded-up 95% rank, starting at rank one</td><td>About 95% of observed runs finished at or below this value.</td></tr>
+        <tr><td>Quarantine backlog</td><td>Open quarantine entries, grouped by age and owner</td><td>Shows how much coverage is outside the blocking lane.</td></tr>
+      </tbody>
+    </table>
+    <p>The first two rates answer different questions. A final failure rate of zero can coexist with frequent first-attempt failures. Retry recovery estimates how common that pattern is. If you instead divide by retested cases, call it recovery <i>among retried cases</i>. For example, 10 required cases ran: 8 passed first, 1 passed on retry and 1 finally failed. First-pass rate is 8/10; final failure and retry recovery are each 1/10. Exclude quarantine from these required-lane counts. On an incomplete run, show executed versus planned separately. Always display denominators. An empty denominator means no rate, not zero. Show the run count beside a duration percentile because small samples can make it unstable. Use quarantine age to spot entries no one is fixing, even when the total stays flat.</p>
+    <p><b>Allure Report</b> turns test results and attachments into a browsable report. To see trends, keep history across comparable builds; generating a fresh report from only today's results does not give you a trend. For example, an Allure adapter for TestNG writes this run’s raw data to <code>allure-results</code>. An adapter connects the test runner to the report tool. With Allure Report 2, copy the previous report’s <code>history</code> directory to <code>allure-results/history</code> before generation. Persist history separately across CI workers; do not copy old raw case results into this run. In Allure Report 3, configure a persistent history file with <code>historyPath</code>. Keep branch and suite histories separate.</p>
+    <p><b>ReportPortal</b> groups uploaded results into launches. A launch represents one reported execution. A test-runner integration sends the results and any attempt metadata it supports. Check whether your integration preserves first and final attempts before trusting the trend. Keep stable identifiers and comparable launches for trends. Its analysis can help group familiar failures, but a grouping is not proof of root cause. Do not let a report service replace your required CI gate unless you have a defined policy for service outages and delayed imports.</p>
+    <p><b>Send actionable notifications.</b> A notification should state what blocked, link to the run and test evidence, and identify who acts next. Group repeated failures so one incident does not send dozens of alerts. Route product behavior failures to the owning feature team, test-code failures to the test owner, and browser-node or job failures to the automation infrastructure owner. If the cause is unknown, give first triage to a named on-call person.</p>
+  </section>
+
+  <section><h2>7. Failure modes and gate decisions</h2>
+    <table>
+      <thead><tr><th>What you see</th><th>Why it happens</th><th>What to do</th></tr></thead>
+      <tbody>
+        <tr><td><code>AssertionError</code> with <code>&lt;label&gt;: expected &lt;value&gt;; got &lt;value&gt;</code> in this demo</td><td>The gate decision differs from the test's expected text.</td><td>Check the supplied outcomes and expected policy; fix the logic if it violates the rule.</td></tr>
+        <tr><td><code>BLOCK: reported IDs differ from plan</code></td><td>A planned case was missing, an unexpected case appeared, or both. This is a returned decision, not a Java exception.</td><td>Inspect missing or overlapping job outputs. Compare the planned IDs with the actual IDs.</td></tr>
+        <tr><td>Required test was skipped</td><td>A setup failure, test filter or canceled shard may have prevented it from running.</td><td>Record the cause and block unless the test was explicitly excluded by the approved run plan.</td></tr>
+        <tr><td>Report upload fails after a test failure</td><td>The upload service may have failed, or the worker disappeared before uploading. A separate wrapper bug can also hide the original test exit code.</td><td>Preserve both signals. Attempt reporting even when tests fail. If evidence is absent, keep the required gate blocked.</td></tr>
+      </tbody>
+    </table>
+    <p>An <code>AssertionError</code> from the demo’s <code>verify()</code> method means its policy self-test needs investigation. An incomplete run means the gate lacks evidence. A normal failed gate is not a parser crash; it is a valid decision. Keep those categories separate in logs and notifications.</p>
+  </section>
+
+  <section><h2>8. Put it in a Selenium framework</h2>
+    <p>Selenium sends browser commands. A test runner such as TestNG executes test methods and records outcomes. Your pipeline decides what may move forward. Keep those jobs separate.</p>
+    <ol>
+      <li><b>Plan.</b> List the required case IDs, browser combinations and shards. Store which policy version applies to the run.</li>
+      <li><b>Run.</b> Execute the suite. Capture results and any diagnostics before closing the browser. Upload machine-readable results and the runner exit status in a step that runs after normal test failure. A runner exit code is the numeric status from the test process. A complete report after a normal test failure can still be evaluated. Block on unexplained crashes or cancellations even if the file appears to contain every case. Check for a recognized runner status and a finished, usable report before applying a failure allowance. Abrupt cancellation or worker loss can prevent collection.</li>
+      <li><b>Normalize.</b> Convert reports to a consistent outcome format. Attach case ID, browser and attempt number. Redact private data from screenshots, logs and test attachments where possible. Restrict artifact access and retention.</li>
+      <li><b>Decide.</b> Schedule a dedicated aggregate gate job once the shard jobs finish, including failed or skipped jobs. Do not make it depend on their success. Download the expected raw artifacts from this run, compare coverage with the plan, and block if required evidence is missing. Make the named gate job a required check for the exact revision. Do not use job conditions that skip this required job for protected changes. For example, GitHub Actions can report a skipped job as successful. Make the job explicitly fail on missing required evidence and test that a failed or skipped shard and an absent report prevent promotion. Adapt its decision to a process exit code: zero for allowed and nonzero for blocked. An exit code is the number a finished program returns to its caller. The demo prints decisions but does not set an exit code for each sample.</li>
+      <li><b>Publish evidence.</b> Save reports and send a link to the owner. Keep the gate status separate from optional dashboards. Make downstream merge or deployment wait for the required gate, not merely the artifact upload.</li>
+    </ol>
+    <p><b>Trace one hypothetical decision.</b> Build <code>rev-31</code>, run <code>R44</code>, expects <code>checkout/Chrome</code> on shard A and <code>search/Firefox</code> on shard B. A emits attempt 1 failed and attempt 2 passed. That is one recovered case, not two cases. Two records both labeled attempt 1 are a duplicate, not a retry. The runner must capture attempts as they happen, for example in a listener that receives attempt events. Retrying a changed checkout state can invalidate the result; start from fresh browser state and isolated test data. If B never uploads, the gate blocks for incomplete evidence. Link the artifact or job that shows what happened. A fresh browser session does not undo a server write. Use a supported test fixture to reset test data or use a new isolated cart before replaying a checkout. If a browser session still exists, capture a screenshot with the original stack trace. If Grid cannot start a session, use the shard and timestamp to find the job or Grid logs; no screenshot may exist.</p>
+    <p>To introduce a new gate, try it in report-only mode first. It reports what would block without replacing the current required gate. If your process allows an emergency override, record who approved it, the exact run and revision, the risk accepted and the expiry. Keep the original blocked decision visible.</p>
+  </section>
+
+  <section><h2>9. Common mistakes</h2>
+    <ul>
+      <li>Marking a run green because it produced no failure rows. Check that it ran the expected cases first.</li>
+      <li>Counting retries as separate cases or replacing the first attempt with the last one. Keep one case result and a list of attempts.</li>
+      <li>Allowing a low overall failure percentage to override a failed checkout or sign-in check. Evaluate critical checks separately.</li>
+      <li>Moving a test to quarantine so it stops running. A usable quarantine has continuing runs and a route back.</li>
+      <li>Adding shard times to enforce a wall-clock budget. Measure the actual elapsed interval.</li>
+      <li>Treating a retry pass as proof of a flaky test. Inspect the application, test and browser environment.</li>
+    </ul>
+  </section>
+
+  <section><h2>10. Rules to remember</h2>
+    <ol>
+      <li>Check that evidence is complete before counting failures.</li>
+      <li>Write down the exact threshold, denominator and boundary conditions.</li>
+      <li>Keep every attempt visible.</li>
+      <li>Quarantine with an owner and expiry. Do not lose critical coverage.</li>
+      <li>Make a named required job enforce the decision and route failures.</li>
+    </ol>
+  </section>
+
+  <section><h2>11. Interview questions</h2>
+    <p><a class="qa-chip" href="interview-sel-16-6-qa.html">Open the 30-question bank &rarr;</a></p>
+    <ol>
+      <li><b>A report shows zero failures. One shard never uploaded results. Can you deploy?</b> No. Treat the evidence as incomplete. Check the missing job and compare reported case IDs with the plan.</li>
+      <li><b>Checkout fails once and then passes. The final pass rate is 100%. Should the gate pass?</b> Under the demo policy, no. Checkout is critical and must pass on its first attempt. Keep the two attempts for triage.</li>
+      <li><b>An approved known failure disappears, but an unrelated check fails. Is the unchanged failure count enough to merge?</b> No. Compare case identities against the approved baseline. The new failure is outside it.</li>
+      <li><b>A gate job was skipped after a shard failed. Can deployment use an earlier run’s results?</b> No. Require a successful gate for this revision and validate the reports against its exact run, attempt and shard plan.</li>
+      <li><b>Two shards each ran for five minutes. Did the pipeline run for ten minutes?</b> Not necessarily. If they ran together, elapsed test time can be closer to five minutes. Job queueing, setup and reports may add time.</li>
+      <li><b>When can a quarantined case return?</b> Once the owner addresses the cause and meets the agreed recovery criterion, such as a chosen number of clean comparable runs without retries. Put it back under the blocking policy and close the tracking issue.</li>
+      <li><b>Your reporting dashboard went offline. Should that deployment always stop?</b> Not if the dashboard is optional and the required gate still has verified results. If the required evidence is only available through that service, mark the gate blocked for missing evidence.</li>
+    </ol>
+  </section>
+</article>
+</div>
+<script src="../app.js?v=5.10.4"></script>
+</body>
+</html>

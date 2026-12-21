@@ -1,9 +1,9 @@
-﻿# Progress Tracker (Current Version: `v5.10.4`)
+﻿# Progress Tracker (Current Version: `v5.10.5`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
-## Selenium / UI Automation Track: 92 of 93 Published (16.6 Planned; 27 Story-Format + 27 Question Banks) — Redesigned Syllabus (S1–S17)
-Full plan: Selenium every component every way (S1–S11), Framework design & code quality (S12–S13), Build & run (S14), Grid/Docker/parallel (S15), CI/CD (S16), Strategy & hybrid (S17). All 93 chapters are listed in `site/topics.js` (25 `done`, 68 `planned`, shown greyed in the doctree). Existing 25 pages are mapped to the new numbering and will be republished in the story format (commented program + Code details explained + all-the-ways sections).
+## Selenium / UI Automation Track: 93 of 93 Chapters Complete Locally; 28 Linked Question Banks
+The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fundamentals to CI/CD and hybrid automation. Linked banks cover S1–S4 and 16.6; the remaining banks are separate work. The existing Cheat Sheet covers 92 chapters and does not yet have a 16.6 card.
 - **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 ✓ · 1.3 ✓ · 1.4 ✓ · 1.5 ✓ — all in story format + 30-Q banks
 - **S2 Project Setup & Structure (6):** 2.1 ✓ · 2.2 ✓ · 2.3 ✓ · 2.4 ✓ · 2.5 ✓ · 2.6 ✓ — all in story format + 30-Q banks
 - **S3 Launching & Configuring the Driver (7):** 3.1–3.7 ✓ — all in story format + 30-Q banks
@@ -65,6 +65,7 @@ Full plan: Selenium every component every way (S1–S11), Framework design & cod
 ---
 
 ## Feature & Build Version Log
+- **2026-12-21 (`v5.10.5`):** Completed Selenium **16.6 Quality Gates & Observability** and its 30-question bank. Re-ran nine Java gate scenarios after review; applied the four review perspectives to both pages. All 93 Selenium concept chapters are now in the local index.
 - **2026-12-18 (`v5.10.4`):** Published **Selenium Cheat Sheet** (`site/topics/selenium-cheatsheet.html`, 591 cards across S1–S17 covering all 92 published chapters; 16.6 planned) as first Selenium doctree entry with top-right "Cheat sheet" button; four-agent reviews (beginner reader, understanding checker, thinker, practical SDET) applied across all 10 parts.
 - **2026-12-18 (`v5.10.3`):** Published **Manual Testing Cheat Sheet** (`site/topics/manual-cheatsheet.html`, 74 cards covering M1–M5) as first Manual doctree entry with top-right "Cheat sheet" button; four-agent review (beginner reader, understanding checker, thinker, practical SDET) applied.
 - **2026-12-18 (`v5.10.2`):** Published **TestNG Cheat Sheet** (`site/topics/testng-cheatsheet.html`, 40 cards covering T1–T5) as first TestNG doctree entry with top-right "Cheat sheet" button; four-agent review (beginner reader, understanding checker, thinker, practical SDET) applied.

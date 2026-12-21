@@ -546,10 +546,10 @@ const TOPICS = [
     track: "Selenium",
     section: "Cheat Book",
     order: 1,
-    title: "Selenium Cheat Sheet (all chapters)",
+    title: "Selenium Cheat Sheet (92 chapters)",
     file: "selenium-cheatsheet.html",
     kind: "cheatsheet",
-    summary: "Every Selenium concept from all 92 published chapters (S1 to S17; 16.6 planned) on one page: protocol, setup, drivers, locators, waits, Actions, JS, BiDi/CDP, POM, framework, Git, Maven/Gradle, Grid, Docker, CI/CD, BDD and hybrid tests.",
+    summary: "A quick reference for 92 Selenium chapters (S1 to S17; 16.6 is covered in its separate chapter): protocol, setup, drivers, locators, waits, Actions, JS, BiDi/CDP, POM, framework, Git, Maven/Gradle, Grid, Docker, CI/CD, BDD and hybrid tests.",
     keywords: "cheat sheet, cheatsheet, cheat book, quick reference, selenium, webdriver, locators, xpath, css, waits, actions, pom, grid, docker, ci cd, cucumber",
     status: "done",
     date: "2026-12-18"
@@ -1528,10 +1528,11 @@ const TOPICS = [
     section: "S16. CI/CD for UI Automation",
     order: 6,
     title: "16.6 Quality Gates & Observability: Fail Thresholds, Flaky Quarantine, Trends, Notifications, Duration Budgets, Ownership",
-    file: "",
-    summary: "Making the pipeline trustworthy: thresholds, quarantine lanes, Allure history and ReportPortal trends, alerting, who owns failures.",
+    file: "selenium-quality-gates-observability.html",
+    summary: "Require complete shard evidence, apply failure and duration budgets, quarantine unstable cases, and keep retry trends and failure ownership visible.",
     keywords: "quality gates, flaky quarantine, test trends, allure history, reportportal, notifications, test duration budget",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   },
   {
     track: "Selenium",
@@ -2108,6 +2109,17 @@ const TOPICS = [
     keywords: "selenium interview questions S4.9, hard cases & locator strategy",
     status: "done",
     date: "2026-11-25"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL16. Selenium: CI/CD for UI Automation Q&A",
+    order: 6,
+    title: "S16.6 Q&A: Quality Gates & Observability (30 Questions)",
+    file: "interview-sel-16-6-qa.html",
+    summary: "Five tiers on shard evidence, retries, quarantine, budgets, reporting trends, alerts, and gate enforcement.",
+    keywords: "selenium quality gates interview, observability, shard reports, quality gate, flaky tests",
+    status: "done",
+    date: "2026-12-21"
   },
   {
     track: "Interview",
