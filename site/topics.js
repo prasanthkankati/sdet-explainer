@@ -2744,10 +2744,11 @@ const TOPICS = [
     section: "I1. Rapid Recall Cheat Sheets (Why / Why Not)",
     order: 2,
     title: "1.2 Selenium, Playwright & Manual Testing Rapid Recall Sheet",
-    file: "",
+    file: "interview-testing-rapid-recall.html",
     summary: "One-page high-speed recall for Locators, Waits, Stale Elements, Parallel ThreadLocal, Selenium vs Playwright & Agile Scrum.",
     keywords: "Selenium interview questions, Playwright vs Selenium, Agile interview questions, cheat sheet",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   },
   {
     track: "Interview",
