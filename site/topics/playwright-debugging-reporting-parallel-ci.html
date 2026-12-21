@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Diagnose Playwright failures with Inspector and saved evidence, then run isolated browser projects and merge shard reports in CI.">
+<title>4.1 Debugging, Reporting, Parallelism &amp; CI — SDET Explainer</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Playwright">Playwright</span>
+  <h1>4.1 Debugging, Reporting, Parallelism &amp; CI</h1>
+  <p class="def"><b>Verification:</b> Static checks only. The exact browser suite and CI workflow were not executed.</p>
+
+  <section id="one-minute">
+    <h2>1. Playwright debugging and CI in one minute</h2>
+    <p class="def">When a check fails, find out what went wrong before changing the test. When many checks run together, make sure they do not change each other's results.</p>
+    <p>A <b>test runner</b> is the program that finds tests, runs them, and reports what happened. <b>Debugging</b> means finding the cause of a failure. <b>Evidence</b> is saved information from a specific run, such as an error message, a picture, or a record of what the test did. <b>Continuous integration (CI)</b> means a service runs checks on a code revision without someone running them by hand. The CI machine may be gone when you start investigating, so save evidence before the job ends.</p>
+    <ol>
+      <li>Run one test with <b>Inspector</b> to pause and step through it live.</li>
+      <li>Use <b>UI mode</b> to pick, rerun, and inspect tests in a window while you edit.</li>
+      <li>Open the saved <b>report and evidence</b> to investigate the exact attempt that failed.</li>
+      <li>Use <b>workers</b> (separate processes on one machine), <b>projects</b> (named test configurations), and <b>shards</b> (parts of a run assigned to separate jobs). Combine the reports after the jobs finish.</li>
+    </ol>
+    <p><b>Scope:</b> This chapter fills P5.1 and P5.2 in the Playwright syllabus. It uses traces to diagnose test and CI failures. P3.2, API Testing, Network Interception &amp; Trace Viewer, is a planned companion, not a prerequisite. This chapter does not teach how to send, intercept, or change network requests.</p>
+    <p><b>Optional background:</b> <a href="playwright-setup-installation.html">P1.1 covers installation</a> and <a href="playwright-scripting-basics-first-test.html">P1.2 covers awaited actions, fixtures, and assertions</a>. TS4.1, Node.js, npm &amp; Test Tooling, is further reading once published. The setup steps and lockfile notes below are enough for this lab.</p>
+  </section>
+
+  <section id="basics">
+    <h2>2. Read the failure before you rerun it</h2>
+    <p>A test usually prepares a page, performs an action, and checks the result. An <b>assertion</b> is that last check, such as “the page says Saved.” A <b>locator</b> describes how Playwright finds an element on the page. An action that uses a locator can fail before an assertion even runs. For example, Playwright may find the Save button but be unable to click it because another element covers it. A successful click followed by the text “Not saved” is a different failure.</p>
+    <p>An <b>attempt</b> is one execution of a test in a project. A <b>retry</b> is a fresh attempt after a failure. The first attempt is numbered 0 in <code>testInfo.retry</code>, a value the runner supplies to the test. Start with the failed attempt, not the final status of the test. A test that passes on retry is <b>flaky</b> in the runner's report. That classification tells you what happened, not why.</p>
+    <p>A <b>browser context</b> is an isolated browser session. The runner normally gives each test a new context and a <b>page</b>, which represents a browser tab. New contexts separate browser data such as cookies. They do not separate files on disk, database rows, or accounts on a shared server.</p>
+    <p>For a CI failure, record the code revision, test title and file, project, shard, and attempt number first. Then read the first failing action or assertion and its call log, which lists what Playwright tried. Keep that evidence before running again; the next run can replace output folders and may behave differently.</p>
+  </section>
+
+  <section id="program">
+    <h2>3. A complete program: one local page, three browser projects</h2>
+    <p>The page displays a fake note. The browser receives the page contents from a local file. It makes no application network requests and needs no web server, login, or real data. One test checks the save result. Two others check a fresh page. A separate setup test reads the file and looks for two strings before the browser projects start. Only the browser tests check whether the button and status work.</p>
+    <p>Node.js runs JavaScript outside the browser. TypeScript adds optional type syntax to JavaScript and uses the <code>.ts</code> extension. <code>npm</code> installs packages; <code>npx</code> runs a package command. A <b>package</b> is code installed under a name, such as <code>@playwright/test</code>. Here <code>package.json</code> asks npm for one exact version of that package.</p>
+    <ol>
+      <li>In a fresh directory outside the Explainer repo, save the five files below. Put <code>package.json</code>, <code>playwright.config.ts</code>, and <code>demo.html</code> at the top. Put <code>preflight.setup.ts</code> and <code>note.spec.ts</code> inside <code>tests/</code>. The config is the runner's settings file.</li>
+      <li>With Node.js 22 and approved installation access, run <code>npm install</code> from the directory containing <code>package.json</code>. It creates <code>package-lock.json</code>, which records the resolved versions of the runner and its dependencies. Keep that file for future installs. The npm package and the browser builds are separate: installing the package does not install the browsers.</li>
+      <li>Run <code>npx playwright install chromium firefox webkit</code> to install the matching browser builds. On an approved Linux host where system libraries are missing, use <code>npx playwright install --with-deps chromium firefox webkit</code> instead. Run the later test commands from the same directory. Do not reroute a blocked download.</li>
+    </ol>
+<pre data-file="package.json"><code>{
+  "name": "local-playwright-evidence-demo",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": { "@playwright/test": "1.56.1" }
+}</code></pre>
+    <p><code>import</code> brings named code into a file. <code>defineConfig</code> describes the run; <code>export default</code> makes its result the main value supplied by this file. Braces enclose an object with named settings such as <code>workers: 2</code>. Square brackets enclose a list. <code>??</code> supplies a fallback when a value is missing, not when the value is an empty string. <code>&amp;&amp;</code> requires both conditions, and <code>throw new Error(...)</code> stops configuration loading with the given message. An <b>environment variable</b> is a named value supplied from outside the program. <code>process.env</code> reads those values. <code>const</code> declares a name that is not reassigned. <code>===</code> tests equality without converting values; <code>!==</code> tests inequality. <code>condition ? first : second</code> selects one of two values.</p>
+    <ul>
+      <li><code>DEMO_CASE</code> chooses <code>clean</code>, <code>flaky</code>, or <code>broken</code>. An unset variable defaults to clean. The config throws an <code>Error</code> and stops loading if the value is blank or unknown. That prevents a misspelled failure case from looking green.</li>
+      <li><code>CI=true</code> reduces this run to one worker and enables <code>forbidOnly</code>. That setting fails a CI run if a test or group is marked <code>.only</code> for local focus. <code>PW_PARALLEL=0</code> keeps tests within the same file and project from running together in this example.</li>
+      <li><code>reporter</code> selects what writes the results. <code>line</code> writes to the terminal. <code>html</code> writes a report you can open in a browser. <code>PW_REPORT=blob</code> selects a compressed report for merging instead of HTML. The <code>use</code> settings select browser behavior and what evidence to capture. A <b>trace</b> is a record of steps and page state. A <b>screenshot</b> is one picture; a video records visible changes over time. These settings keep browser evidence from failed attempts.</li>
+      <li><code>projects</code> lists named configurations. <code>testMatch</code> selects test files by a filename pattern. A <b>preflight</b> is a check before the main work; here it checks the local source. <code>dependencies</code> names the projects that must pass first. Each browser project uses its own browser setting but selects the same test file.</li>
+    </ul>
+<pre data-file="playwright.config.ts"><code>import { defineConfig } from '@playwright/test';
+
+const demoCase = process.env.DEMO_CASE ?? 'clean';
+if (demoCase !== 'clean' &amp;&amp; demoCase !== 'flaky' &amp;&amp; demoCase !== 'broken') {
+  throw new Error('DEMO_CASE must be clean, flaky, or broken.');
+}
+
+const ci = process.env.CI === 'true';
+
+export default defineConfig({
+  testDir: './tests',
+  workers: ci ? 1 : 2,
+  fullyParallel: process.env.PW_PARALLEL !== '0',
+  retries: 1,
+  forbidOnly: ci,
+  reporter: process.env.PW_REPORT === 'blob'
+    ? [['line'], ['blob']]
+    : [['line'], ['html', { open: 'never' }]],
+  use: {
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+    video: 'retain-on-failure',
+  },
+  projects: [
+    { name: 'preflight', testMatch: '**/preflight.setup.ts' },
+    {
+      name: 'chromium', testMatch: '**/note.spec.ts',
+      dependencies: ['preflight'], use: { browserName: 'chromium' },
+    },
+    {
+      name: 'firefox', testMatch: '**/note.spec.ts',
+      dependencies: ['preflight'], use: { browserName: 'firefox' },
+    },
+    {
+      name: 'webkit', testMatch: '**/note.spec.ts',
+      dependencies: ['preflight'], use: { browserName: 'webkit' },
+    },
+  ],
+});</code></pre>
+    <p>HTML describes a page with tags such as <code>&lt;button&gt;</code>. The browser turns them into <b>elements</b> that its script can read and change using <code>document</code>. An <b>attribute</b> is a named value on an element. Here <code>id</code> names an element for the script, and <code>role="status"</code> identifies a status message to software that reads the page. <code>addEventListener</code> registers a function the browser calls on a click. <code>() =&gt; { ... }</code> is one way to write that function. The browser exposes the button's <code>data-demo-fail</code> attribute as <code>dataset.demoFail</code>. The script assigns the displayed text through <code>textContent</code> and writes a message to the browser console, the browser's record of messages.</p>
+<pre data-file="demo.html"><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+&lt;meta charset="utf-8"&gt;
+&lt;title&gt;Local note&lt;/title&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;h1&gt;Local note&lt;/h1&gt;
+&lt;button type="button" id="save" data-demo-fail="no"&gt;Save note&lt;/button&gt;
+&lt;p id="result" role="status"&gt;Ready&lt;/p&gt;
+&lt;script&gt;
+  const save = document.getElementById('save');
+  const result = document.getElementById('result');
+  save.addEventListener('click', () =&gt; {
+    const text = save.dataset.demoFail === 'yes' ? 'Not saved' : 'Saved';
+    result.textContent = text;
+    console.info('Local note status: ' + text);
+  });
+&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+    <p>Playwright loads the TypeScript configuration and tests without a separate compile command. <code>test(title, function)</code> registers a test and the work to run. <code>expect(value).toContain(text)</code> checks that a string contains the given text. <code>async</code> marks a function that can wait for work. Inside it, <code>await</code> waits for one operation to finish before the next line. <code>readFile</code> is a Node.js function that reads the file. <code>'utf8'</code> tells it how to decode the bytes into text. If it cannot read the file, <code>await</code> reports an error and the test stops.</p>
+<pre data-file="tests/preflight.setup.ts"><code>import { readFile } from 'node:fs/promises';
+import { expect, test } from '@playwright/test';
+
+test('local note source is available', async () =&gt; {
+  const html = await readFile('demo.html', 'utf8');
+  expect(html).toContain('data-demo-fail="no"');
+  expect(html).toContain('role="status"');
+});</code></pre>
+    <p><code>test.beforeEach</code> registers code to run before each test in this file, including each retry. <code>{ page }</code> takes the page out of the object the runner supplies. A supplied resource like <code>page</code> is called a <b>fixture</b>. <code>testInfo</code> gives information about the current test, including the retry number. <code>page.setContent</code> gives the browser the HTML and runs its script. <code>getByRole</code> finds an element by what it does and, for the button, the name a user can read. <code>await expect(...).toHaveText(...)</code> repeats the text check until it matches or the assertion runs out of time. That repeated check is not a test retry.</p>
+    <p><code>DEMO_CASE</code> controls the artificial failure. <code>clean</code> leaves the HTML alone; <code>flaky</code> changes it only for the first save attempt; <code>broken</code> changes it for every save attempt. The other two tests are <b>controls</b>: they check normal starting behavior unchanged by the flag. <code>||</code> means at least one condition must hold. <code>injectFailure</code> is true only for a save attempt the chosen case is meant to fail.</p>
+    <p>The worker exercise later sets <code>PW_TIMING=1</code>. When enabled, a small logging function prints a timestamp, the test title, the attempt, and <code>testInfo.workerIndex</code>. That index identifies a worker process within this invocation. <code>new Date().toISOString()</code> formats the current time in UTC. <code>test.afterEach</code> registers a function that normally runs after each attempt, including a failed assertion. Here it records the end of the measured interval. The empty <code>{}</code> is the first argument position for fixtures; this function needs only the second argument, <code>testInfo</code>. The <code>: string</code> and <code>: number</code> annotations say what kinds of arguments the logging function accepts. Backticks create a string that inserts the values inside <code>${...}</code>.</p>
+<pre data-file="tests/note.spec.ts"><code>import { readFile } from 'node:fs/promises';
+import { expect, test } from '@playwright/test';
+
+function logTiming(phase: string, title: string, worker: number, retry: number) {
+  if (process.env.PW_TIMING === '1') {
+    console.log(`${new Date().toISOString()} ${phase} worker=${worker} attempt=${retry} ${title}`);
+  }
+}
+
+test.beforeEach(async ({ page }, testInfo) =&gt; {
+  logTiming('start', testInfo.title, testInfo.workerIndex, testInfo.retry);
+  const html = await readFile('demo.html', 'utf8');
+  const demoCase = process.env.DEMO_CASE ?? 'clean';
+  // Change only the save test. Keep the two control tests independent.
+  const injectFailure = testInfo.title === 'save shows Saved' &amp;&amp;
+    (demoCase === 'broken' || (demoCase === 'flaky' &amp;&amp; testInfo.retry === 0));
+  await page.setContent(injectFailure
+    ? html.replace('data-demo-fail="no"', 'data-demo-fail="yes"')
+    : html);
+});
+
+test.afterEach(async ({}, testInfo) =&gt; {
+  logTiming('end', testInfo.title, testInfo.workerIndex, testInfo.retry);
+});
+
+test('save shows Saved', async ({ page }) =&gt; {
+  await page.getByRole('button', { name: 'Save note' }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved', { timeout: 1500 });
+});
+
+test('a fresh note shows Ready', async ({ page }) =&gt; {
+  await expect(page.getByRole('status')).toHaveText('Ready');
+});
+
+test('a fresh note has an enabled Save button', async ({ page }) =&gt; {
+  await expect(page.getByRole('button', { name: 'Save note' })).toBeEnabled();
+});</code></pre>
+    <h3>Run and compare</h3>
+    <p>Use Bash on Linux or macOS with the prerequisites installed. A leading <code>NAME=value</code> sets a variable for that one command. The commands set <code>DEMO_CASE</code>, <code>PW_PARALLEL</code> and <code>PW_REPORT</code> explicitly, so values inherited from your shell cannot change this comparison. If running a bare local command instead, use <code>unset DEMO_CASE PW_PARALLEL PW_REPORT</code> first. Use a fresh demo shell and directory to avoid custom output paths or stale evidence. <code>--project=chromium</code> selects the named browser project; <code>-g</code> filters by test title. Run one test command at a time. Immediately after each one, run <code>echo $?</code> to print its <b>exit code</b>: 0 means success and nonzero means failure. Then run <code>npx playwright show-report</code> and inspect the attempt. To compare later, copy the whole <code>playwright-report/</code> and <code>test-results/</code> directories into a new location per run before starting the next command.</p>
+<pre><code>DEMO_CASE=clean PW_PARALLEL=1 PW_REPORT=html npx playwright test
+DEMO_CASE=flaky PW_PARALLEL=1 PW_REPORT=html npx playwright test --project=chromium -g 'save shows Saved'
+DEMO_CASE=flaky PW_PARALLEL=1 PW_REPORT=html npx playwright test --project=chromium -g 'save shows Saved' --fail-on-flaky-tests
+DEMO_CASE=broken PW_PARALLEL=1 PW_REPORT=html npx playwright test --project=chromium -g 'save shows Saved'</code></pre>
+    <h3>What to verify (expected behavior, not captured output)</h3>
+    <p><b>Execution status:</b> The required Node.js/Playwright toolchain was not available on the drafting PATH and the official download returned HTTP 403 (access denied). No alternative download route was attempted. These runs, UI interactions, and CI jobs were not executed here. No test output or generated Playwright artifact is claimed.</p>
+    <p>To check the input guard, run <code>DEMO_CASE=flkay PW_PARALLEL=1 PW_REPORT=html npx playwright test</code>. Expect a nonzero exit and <code>DEMO_CASE must be clean, flaky, or broken.</code> before any tests run. An explicitly empty value, <code>DEMO_CASE=</code>, should behave the same way. Do not open a report from an earlier run for these config errors.</p>
+    <ul>
+      <li><b>Clean:</b> preflight should pass once in the unsharded run. Each of the three note tests should pass in each browser project. The HTML report should show a separate result for each project, identified by its project label.</li>
+      <li><b>Flaky:</b> the save assertion should find <code>Not saved</code> on attempt 0 and <code>Saved</code> on attempt 1. The runner should classify the test as flaky. Expect exit code 0 without <code>--fail-on-flaky-tests</code> and a nonzero code with it. In the report, find the trace for the first attempt, not the passing retry.</li>
+      <li><b>Broken:</b> both attempts should find <code>Not saved</code>. Expect a failing exit status and saved browser evidence for both failed attempts after normal cleanup.</li>
+    </ul>
+  </section>
+
+  <section id="code-details">
+    <h2>4. Code details explained: what actually runs</h2>
+    <ol>
+      <li>The runner reads the config and matches filenames with <code>testMatch</code>. The <code>**/</code> prefix lets the pattern match in nested directories. Only preflight selects <code>preflight.setup.ts</code>. Each browser project selects <code>note.spec.ts</code>. The name passed to <code>--project</code> is the config's <code>name</code>, not a browser executable name. The <code>-g</code> switch filters tests by a pattern matched against their full title.</li>
+      <li>Preflight reads the source file without opening a browser; it does not ask for <code>page</code>. Its checks verify two strings in the file. They do not prove that the UI works. Selecting a dependent test by name or file still brings its setup project into a normal run.</li>
+      <li>The runner gives each note test a fresh page in its own context. The setup function reads the same original file each time. Only the save test and only the chosen attempt get changed HTML. <code>replace</code> returns a modified string; it does not edit <code>demo.html</code>. The two control tests never rely on the save test running first.</li>
+      <li>The click changes the status immediately. The failing case leaves it at <code>Not saved</code>. The text assertion waits up to 1.5 seconds because a different application might update after a delay. This particular output never changes again, so increasing that time cannot fix the modeled failure. <code>toBeEnabled</code> checks that the fresh button is not disabled; it does not prove a save happened.</li>
+      <li>After an unexpected failure, Playwright discards the worker and starts a new one when work remains. A retry gets a new browser context and reruns the setup for that test. In this demo the first failure and later pass are intentionally controlled by <code>testInfo.retry</code>. Never put this kind of pass-on-retry logic in a real test.</li>
+    </ol>
+  </section>
+
+  <section id="debugging-tools">
+    <h2>5. Live debugging: Inspector and UI mode</h2>
+    <p>A <b>headed</b> browser opens a visible window. A <b>headless</b> browser runs without one. A <b>snapshot</b> records the browser's representation of the page at a point in time, not just pixels. A call log describes Playwright's actions and waits. The browser console records messages from the page and browser instead.</p>
+    <table>
+      <thead><tr><th>Tool</th><th>Use it when</th><th>What it cannot establish</th></tr></thead>
+      <tbody>
+        <tr><td>Inspector (<code>--debug</code>)</td><td>You want to stop a live run and see what the locator matches and why an action is waiting.</td><td>Whether the unchanged headless CI run behaves the same way.</td></tr>
+        <tr><td>UI mode (<code>--ui</code>)</td><td>You want to pick tests by title or project, watch source changes, and examine the steps of reruns.</td><td>What happened in a previous CI attempt unless you have that attempt's evidence.</td></tr>
+        <tr><td>Trace Viewer (<code>show-trace</code>)</td><td>You already have a trace and need to inspect that attempt without rerunning.</td><td>What happened outside what that recording captured.</td></tr>
+      </tbody>
+    </table>
+    <h3>Inspector: pause and inspect the real page</h3>
+<pre><code>DEMO_CASE=broken PW_PARALLEL=1 PW_REPORT=html npx playwright test --project=chromium -g 'save shows Saved' --debug</code></pre>
+    <p><code>--debug</code> enables Inspector through <code>PWDEBUG=1</code>, uses a headed browser, sets one worker and removes the overall test timeout for stepping. It also sets a one-failure stop limit. Do not assume a per-assertion limit such as the explicit 1.5-second assertion in this demo is removed. Step to the click, use the locator picker to highlight the button, and check the action log. Step to the assertion and inspect the visible status. If you need to stop at a later point, temporarily add <code>await page.pause();</code> before that action in this local test, use Inspector, and remove the line after investigation.</p>
+    <p>Pause changes timing; one worker removes overlap. If a failure disappears, rerun without <code>--debug</code> using the same project, worker count and data as CI. A successful debug run does not close the incident.</p>
+    <h3>UI mode: select and repeat without relaunching the runner</h3>
+<pre><code>DEMO_CASE=broken PW_PARALLEL=1 PW_REPORT=html npx playwright test --ui</code></pre>
+    <p>Show the <code>preflight</code> project in the project filters and run it yourself. UI mode does not automatically run setup projects in the normal dependency flow by default. Then select Chromium and run the save test. Select the click and assertion in the run history to inspect the recorded page before and after them. Use watch mode to rerun a test when its source changes. Restart UI mode if you want to change the environment variable set at launch. Keep UI mode local; do not expose the test UI as a general CI service.</p>
+    <p>In a normal run there is no live Inspector window. A report points back to recorded evidence. The next section explains how to read that evidence without changing the failing run at all.</p>
+  </section>
+
+  <section id="evidence">
+    <h2>6. Saved evidence: trace.zip, screenshots, videos and reports</h2>
+    <p>A <b>reporter</b> converts runner results into a format someone can read or another tool can merge. <code>line</code> gives progress and failures in the terminal. The <code>html</code> reporter writes a browsable report, normally in <code>playwright-report/</code>. Open it with <code>npx playwright show-report</code>. The per-test output under <code>test-results/</code> is separate. A <b>blob report</b> is a compressed report with run details and attachments for merging. It is not a <code>trace.zip</code>.</p>
+    <table>
+      <thead><tr><th>Evidence</th><th>Question it helps answer</th><th>Blind spot</th></tr></thead>
+      <tbody>
+        <tr><td>Trace archive (<code>trace.zip</code>)</td><td>Which step failed, what did it wait for, and what did the page and logs show around that step?</td><td>It is a recording, not a live browser or a complete record of the server.</td></tr>
+        <tr><td>Screenshot</td><td>What was visibly on the page when the picture was taken?</td><td>A single picture cannot tell you whether a message existed earlier.</td></tr>
+        <tr><td>Video</td><td>What move, flash or change appeared and disappeared before failure?</td><td>It cannot tell you the locator rule, assertion error or exact network request.</td></tr>
+      </tbody>
+    </table>
+    <p>The trace is a compressed file containing recorded actions and, when captured, snapshots of the page, console messages, network activity and source details. Opening a snapshot does not send the original click again. A screenshot is useful for a visible failure such as an overlay. A video is useful when that overlay is gone by the time the screenshot is taken. Record only the evidence needed. More recording can cost time, disk space and upload capacity.</p>
+    <ol>
+      <li>From the report open the exact failed attempt's trace. If you have only a downloaded archive, replace the quoted path in <code>npx playwright show-trace '/path/to/trace.zip'</code> with its local path. Use a matching Playwright version.</li>
+      <li>Read the failure and the action list. In this demo the click should finish. Compare its before and after snapshots if available. If the after snapshot does not show the change, inspect the page at the failing assertion and check the console. At the assertion, compare expected <code>Saved</code> with received <code>Not saved</code>. The console message is independent supporting evidence of what the handler did. The browser should show no save request because there is no server.</li>
+      <li>On a real test, correlate the selected action with the console and network activity. A request entry or status alone does not prove the save succeeded. For example, a success status with an error value in the response body is different from a click that never triggered an expected request. Confirm the page outcome and, if allowed, use the same request identifier to find the server's log entry. Absence in the trace means it was not recorded there, not proof that it never happened anywhere.</li>
+      <li>Compare attempts by test title, project and attempt number. For a missing trace, first check the recording policy, whether a retry ran, whether the page opened, and whether the worker, job or upload ended before evidence could be written.</li>
+    </ol>
+    <h3>Choose when to record and when to keep</h3>
+    <p><code>trace: 'retain-on-failure'</code> records attempts and keeps traces for failed attempts, including the failed first attempt of a test that passes on retry. <code>trace: 'on-first-retry'</code> records only the first retry. It reduces overhead but misses attempt 0, and gives no trace when retries are off. <code>trace: 'on'</code> keeps every attempt; use it for a short, focused comparison. <code>trace: 'off'</code> disables tracing. For a one-off comparison, <code>DEMO_CASE=flaky PW_PARALLEL=1 PW_REPORT=html npx playwright test --project=chromium -g 'save shows Saved' --trace on</code> should keep both the failed and the passing save traces.</p>
+    <p><code>screenshot: 'only-on-failure'</code> takes pictures for failed tests if a page is available. It does not take pictures after every action. <code>video: 'retain-on-failure'</code> records video during the attempt and keeps the failed attempt's file; a managed context normally closes at the end of the attempt so the runner can finish writing the video. For a context created by hand, close it normally before expecting its video to be complete. A browser launch failure or a killed job can leave none of these files. Preflight in this demo has no page for a picture or video.</p>
+  </section>
+
+  <section id="parallel">
+    <h2>7. Workers, retries, projects and order</h2>
+    <table>
+      <thead><tr><th>Setting</th><th>What it changes</th><th>What it does not change</th></tr></thead>
+      <tbody>
+        <tr><td><code>workers</code> or <code>--workers</code></td><td>Maximum number of test worker processes active in one runner invocation.</td><td>Which tests from the same file may run at once.</td></tr>
+        <tr><td><code>fullyParallel</code></td><td>Whether independent tests inside the same file can be scheduled separately as well as tests from different files.</td><td>The machine's worker limit.</td></tr>
+        <tr><td><code>projects</code></td><td>Which configurations the selected tests run under.</td><td>A fixed order among independent projects.</td></tr>
+        <tr><td><code>--shard</code></td><td>Which part of the selected work this invocation gets.</td><td>How many processes that invocation can run at once.</td></tr>
+      </tbody>
+    </table>
+    <h3>Workers decide capacity; fullyParallel decides what can overlap</h3>
+    <p>With the default <code>fullyParallel: false</code>, Playwright can run separate files concurrently, but tests inside the same file and project run in declaration order by default. One file with one selected project cannot fill two workers this way. With <code>fullyParallel: true</code>, those tests can run on different workers. With <code>--workers=1</code>, only one worker runs at a time even when the tests can be split into smaller units. Neither setting guarantees exact test start or finish timestamps.</p>
+<pre><code>DEMO_CASE=clean PW_REPORT=html PW_TIMING=1 PW_PARALLEL=0 npx playwright test --project=chromium --workers=2
+DEMO_CASE=clean PW_REPORT=html PW_TIMING=1 PW_PARALLEL=1 npx playwright test --project=chromium --workers=2
+DEMO_CASE=clean PW_REPORT=html PW_TIMING=1 PW_PARALLEL=1 npx playwright test --project=chromium --workers=1</code></pre>
+    <table>
+      <thead><tr><th>Run</th><th>Expected overlap among note tests in the same file</th></tr></thead>
+      <tbody>
+        <tr><td>Parallel off, two workers allowed</td><td>None. The file's tests run in order.</td></tr>
+        <tr><td>Parallel on, two workers allowed</td><td>Possible. Two workers may run different note tests at the same time.</td></tr>
+        <tr><td>Parallel on, one worker allowed</td><td>None. The tests can be scheduled separately, but only one worker runs at a time.</td></tr>
+      </tbody>
+    </table>
+    <p>After each command, open that run's HTML report before generating the next one. Read the captured standard output (the text printed by <code>console.log</code>) on each Chromium note test's result. Ignore preflight. Pair the <code>start</code> and <code>end</code> lines for each title and attempt. Pick the test that started later. If its start time is earlier than the other test's end time, the intervals overlap. Different worker IDs identify separate processes; different IDs alone do not show overlap. The worker banner shows scheduling capacity, not actual overlap, and report row order is not a timeline. A short run with no observed overlap does not prove parallel mode was off.</p>
+    <p>Compare which tests can overlap, not whether this tiny suite gets faster. A worker is a separate operating-system process, not a Java thread. One process cannot use another process's in-memory variables or page. Workers can be replaced after a failure, so a <code>beforeAll</code> function, which prepares a group of tests in a worker, may run again in another worker. Even one worker is not a promise of one process for the full run.</p>
+    <p>For one file or named group you can use <code>test.describe.configure({ mode: 'parallel' })</code> to allow independent tests to overlap, or <code>test.describe.configure({ mode: 'default' })</code> in a file or group to keep ordinary within-group sequencing when the project otherwise allows every test to run in parallel. A <code>serial</code> group is different: after an unexpected failure, later tests in that group are skipped and retries rerun the group together. Use one test for steps that must share a stateful scenario. Avoid using serial mode to conceal a dependency between tests that should run alone.</p>
+    <h3>Retry budgets and shared data</h3>
+    <p><code>retries: 1</code> permits two attempts in total. Use <code>--retries=0</code> when isolating the first failure. A retry can show whether a failure repeats; it cannot prove it is harmless. Keep flaky runs visible and assign an owner. Use <code>--fail-on-flaky-tests</code> if your CI must fail when a test passes only after retry. A new context does not roll back a database or remove a file left by attempt 0. Real tests should create isolated records or use cleanup that can safely run more than once. For unique names, include the CI run, shard, project, test identity, and attempt when the resource is attempt-specific.</p>
+      <p>For example, give each active worker slot its own test account for a write-heavy suite. Reserve an account using a key such as <code>run-482-attempt-1-shard-2-slot-0</code>. The first two numbers identify the CI run and its workflow attempt; the shard number identifies the job. The slot comes from <code>testInfo.parallelIndex</code>, a number from 0 through the worker cap minus one. Unlike <code>workerIndex</code>, it is reused by a replacement worker. Do not key accounts by slot alone: every shard can have slot 0. When a worker takes the slot, reset or revalidate the account before a retry uses it. Isolate each test's records even if the same slot reuses an account.</p>
+    <h3>Project dependencies are the order contract</h3>
+    <p>A <b>dependency</b> is a named project that must finish successfully before another project can start. Here preflight precedes each of Chromium, Firefox and WebKit. If preflight fails even after retry, those dependent tests do not run. To observe it, temporarily rename <code>demo.html</code> in the demo directory only, run <code>DEMO_CASE=clean PW_PARALLEL=1 PW_REPORT=html npx playwright test --project=chromium</code>, then restore the file. Use <code>--no-deps</code> only when you explicitly intend to skip required setup and have prepared its state yourself. Project array position, title prefixes and file order are not substitutes for <code>dependencies</code>.</p>
+    <p>Once preflight passes, the three browser projects can overlap within the shared worker cap. This is a <b>cross-browser matrix</b>: the same tests are evaluated under several browser configurations. Chromium here is not branded Chrome or Edge, and WebKit is not a guarantee of Safari or a real iPhone. Choose additional configurations according to what users actually run. A useful starting point is a short check in Chromium for fast feedback and a broader matrix before release. Keep tests identical unless the product has a documented browser difference; do not add a skip just to make a project green.</p>
+  </section>
+
+  <section id="ci">
+    <h2>8. Shards and CI: run separately, merge without hiding failures</h2>
+    <p>A CI <b>job</b> is a group of steps run on a machine. A job matrix creates one job per listed value. In this example the values 1 and 2 each run a shard of the same three browser projects; the browser projects are not multiplied by a separate browser job matrix. <code>--shard=1/2</code> means part one of two, with indices starting at 1. Each invocation needs the same revision, config and filters. Give each shard a separate working directory or machine so Playwright can manage its own output safely.</p>
+    <p>With <code>fullyParallel</code> enabled, eligible tests can be distributed at test level. With it off, whole file groups are assigned together for the ordinary default-mode tests. A single slow file can make one shard much slower. Splitting at test level balances counts, not necessarily runtime. A dependency may run in every shard that selects tests needing it. Keep setup repeatable and safe if multiple jobs do it at once. Estimate capacity: two active shards with one worker each can use up to two test workers across those jobs. Three browser projects do not triple that cap.</p>
+    <p>To check assignment without opening browsers, run the commands below separately and compare the primary test titles and project labels. This is a selection check, not an execution result. The setup project can appear in both lists. The last two commands turn off within-file parallelism; comparing them shows that the three tests in a browser project's default file group stay together.</p>
+<pre><code>DEMO_CASE=clean PW_REPORT=html PW_PARALLEL=1 npx playwright test --list --shard=1/2
+DEMO_CASE=clean PW_REPORT=html PW_PARALLEL=1 npx playwright test --list --shard=2/2
+DEMO_CASE=clean PW_REPORT=html PW_PARALLEL=0 npx playwright test --list --shard=1/2
+DEMO_CASE=clean PW_REPORT=html PW_PARALLEL=0 npx playwright test --list --shard=2/2</code></pre>
+    <h3>Practice the merge locally before trying CI</h3>
+    <p>From the demo root, paste this whole Bash block. It runs two shards in sequence, so it checks the report handoff, not simultaneous jobs. <code>mktemp -d</code> creates a new directory for this run. <code>PLAYWRIGHT_BLOB_OUTPUT_FILE</code> sets the archive path. <code>--output</code> sets the folder for per-test files. Each shard gets its own paths so the second shard cannot clear the first shard's evidence. The block in parentheses runs in a separate shell. <code>set -e</code> stops it on unhandled command failures. The <code>||</code> on each test command instead saves its failing exit code immediately so the next shard can run. The merge uses only the two checked archives. The final check keeps the overall result nonzero if either shard failed, even when the merge worked.</p>
+<pre><code>(
+  set -e
+  run_dir=$(mktemp -d "$PWD/pw-merge.XXXXXX")
+  mkdir "$run_dir/blobs"
+  printf 'Evidence directory: %s\n' "$run_dir"
+  status1=0
+  CI=true DEMO_CASE=flaky PW_PARALLEL=1 PW_REPORT=blob \
+    PLAYWRIGHT_BLOB_OUTPUT_FILE="$run_dir/shard-1/report-1.zip" \
+    npx playwright test --shard=1/2 --output="$run_dir/results-1" --fail-on-flaky-tests || status1=$?
+  printf 'Shard 1 exit: %s\n' "$status1"
+  status2=0
+  CI=true DEMO_CASE=flaky PW_PARALLEL=1 PW_REPORT=blob \
+    PLAYWRIGHT_BLOB_OUTPUT_FILE="$run_dir/shard-2/report-2.zip" \
+    npx playwright test --shard=2/2 --output="$run_dir/results-2" --fail-on-flaky-tests || status2=$?
+  printf 'Shard 2 exit: %s\n' "$status2"
+
+  for shard in 1 2; do
+    zip="$run_dir/shard-$shard/report-$shard.zip"
+    if [ ! -s "$zip" ]; then
+      printf 'Missing or empty blob for shard %s\n' "$shard" &gt;&amp;2
+      exit 1
+    fi
+    cp "$zip" "$run_dir/blobs/"
+  done
+  PLAYWRIGHT_HTML_OPEN=never PLAYWRIGHT_HTML_OUTPUT_DIR="$run_dir/html-report" \
+    npx playwright merge-reports --reporter=html "$run_dir/blobs"
+  printf 'Merged HTML: %s\n' "$run_dir/html-report"
+  [ "$status1" -eq 0 ] &amp;&amp; [ "$status2" -eq 0 ]
+)</code></pre>
+    <p>Expected: at least one shard reports a nonzero exit even though its save retry passes. A missing or empty <code>report-1.zip</code> or <code>report-2.zip</code> stops the merge. If the merge succeeds, pass the printed HTML directory to <code>npx playwright show-report '/path/to/html-report'</code>. Find <code>save shows Saved</code>, choose a browser project, and open the trace under the initial failed run, not Retry #1. The merged report can exist even when the final shell status is nonzero. This exercise was not run for this draft.</p>
+    <h3>Complete GitHub Actions example for the same program</h3>
+    <p>Use this in a separate, approved demo repository with the example files at its root, alongside the generated <code>package-lock.json</code>. <code>npm ci --include=dev</code> uses that lockfile and fails if it disagrees with <code>package.json</code>. The flag includes the runner in <code>devDependencies</code> even if the job otherwise omits development packages. Save the workflow under <code>.github/workflows/</code>, where GitHub Actions looks for workflow files. The workflow is optional and manual. Once it exists on the approved demo repository's default branch, use its Actions tab and choose <b>Run workflow</b>. Choose <code>clean</code> for a normal run, or <code>broken</code> or <code>flaky</code> to exercise the expected failed-shard upload and merge. The local page still does not call an external application. CI installs packages, browsers and Actions components through its normal approved access. The workflow is written in <b>YAML</b>, a text format where indentation marks nested settings. A CI <b>runner</b> here means the machine service that runs the workflow, not the Playwright program inside it.</p>
+    <p>First two jobs create separately named zip files. Then one job waits for both and builds the HTML. Finally you download the HTML bundle. <code>uses</code> runs a published Action, while <code>run</code> runs a shell command. GitHub replaces <code>${{ matrix.shard }}</code> with the current shard number. The <code>|</code> starts a multiline command; <code>[ ! -s ... ]</code> checks for a missing or empty file.</p>
+<pre data-file=".github/workflows/playwright.yml"><code>name: Local Playwright evidence demo
+on:
+  workflow_dispatch:
+    inputs:
+      demo_case:
+        description: Local note behavior
+        type: choice
+        default: clean
+        options: [clean, flaky, broken]
+permissions:
+  contents: read
+
+jobs:
+  shards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      CI: 'true'
+      PW_REPORT: blob
+      PW_PARALLEL: '1'
+      DEMO_CASE: ${{ inputs.demo_case }}
+      PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.shard }}.zip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --include=dev
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npx playwright test --shard=${{ matrix.shard }}/2 --fail-on-flaky-tests
+      - name: Upload this shard's blob report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pw-blob-${{ matrix.shard }}
+          path: blob-report/report-${{ matrix.shard }}.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  merge:
+    needs: shards
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PLAYWRIGHT_HTML_OPEN: never
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --include=dev
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pw-blob-*
+          path: all-blob-reports
+          merge-multiple: true
+      - name: Require both shards
+        run: |
+          for shard in 1 2; do
+            if [ ! -s "all-blob-reports/report-$shard.zip" ]; then
+              echo "Missing or empty blob for shard $shard"
+              exit 1
+            fi
+          done
+      - run: npx playwright merge-reports --reporter=html ./all-blob-reports
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pw-html-report
+          path: playwright-report/
+          if-no-files-found: error
+          retention-days: 3</code></pre>
+    <ol>
+      <li>Each shard installs the pinned package versions and the matching browsers. This example uses major-version action tags for readability; follow your CI policy on pinning actions to reviewed revisions. <code>forbidOnly</code> fails the Playwright CI run if it finds a focused test or group such as <code>test.only</code> or <code>test.describe.only</code>. It does not block the commit itself.</li>
+      <li><code>fail-fast: false</code> lets other shards finish even if one fails. The test step's exit code still fails its job. The <code>!cancelled()</code> condition allows upload after a test-step failure unless the job or workflow is cancelled. An <b>artifact</b> is a file or folder saved by CI. The upload <code>name</code> is its label in GitHub; the <code>path</code> tells GitHub which files to save. Each shard uses a distinct label and zip filename so downloads do not overwrite each other. For this example, start a new manual workflow run instead of rerunning jobs in the same run; immutable artifact names can collide with artifacts already uploaded by a previous attempt.</li>
+      <li><code>needs</code> waits for the shard jobs. The explicit condition allows the merge job to start even after shard failures, unless the workflow was cancelled. The shell loop refuses a missing or empty expected zip. The download can also fail before the loop. A damaged nonempty zip should fail the merge itself. Check the failing merge step and the affected shard's log. You can still inspect any surviving shard blobs. Two readable zips do not prove every test executed: a failed preflight may leave dependent tests unrun. Compare the expected title/project selection with the report's outcomes and inspect each shard's final job status.</li>
+      <li>The merge process reads saved results. It does not run tests or need browser installs. Download the whole <code>pw-html-report</code> folder, then use <code>npx playwright show-report /path/to/extracted-report</code> on an approved local machine. Keep the report's data files with its main HTML file. A successful merge does not turn a failed shard green. If you change runner operating systems or test roots between jobs, use a merge config with a consistent test directory and check that paths and attachments resolve.</li>
+    </ol>
+    <p>In the workflow's run summary, open the failing shard job to read its log. In the merged report, locate the test by title, project and attempt. For the artificial <code>flaky</code> case, a retry may pass but the shard should still fail because of <code>--fail-on-flaky-tests</code>. The clean and failure paths below assume normal runner completion and working uploads. They are expected, not observed.</p>
+    <table>
+      <thead><tr><th>Input</th><th>Shard jobs</th><th>Blob and merge checklist</th><th>What to inspect in HTML</th></tr></thead>
+      <tbody>
+        <tr><td><code>clean</code></td><td>Both pass.</td><td>Expect both nonempty blobs and a successful merge and HTML upload.</td><td>All selected note tests pass in each browser project.</td></tr>
+        <tr><td><code>flaky</code></td><td>Each shard with a save test fails the flaky-test gate; a shard with only controls can pass.</td><td>Expect both nonempty blobs and a successful merge and HTML upload.</td><td>Open the first failed save attempt and compare it with the passing retry.</td></tr>
+        <tr><td><code>broken</code></td><td>Each shard with a save test fails; a shard with only controls can pass.</td><td>Expect both nonempty blobs and a successful merge and HTML upload.</td><td>Both attempts of each save test fail; inspect their separate evidence.</td></tr>
+      </tbody>
+    </table>
+    <p><b>Incomplete run:</b> For a package or browser install failure, job timeout, or lost runner, start with the affected job's raw step logs and recorded termination reason. Check whether Playwright ever started and whether the upload step ran. The upload condition cannot recover a blob that was never finalized. Keep the completeness check failing for missing evidence. If sharing surviving artifacts, label them partial and name the missing shard.</p>
+    <p><b>Required checks:</b> This manual workflow does not protect pull requests. When adapting it for pull requests, require both shard checks or a separate required aggregate check that fails unless both expected shards are present and successful. Treat a cancelled, missing, or skipped expected shard as not successful. Do not make the HTML report job the only required check: it can succeed after a test failure.</p>
+    <p>For CI-only failures, first compare the same project and revision in a normal, non-interactive run. Check browser and operating-system versions, runner capacity, test data, and whether the CI job finished collecting files. Temporarily lower worker count with the same filters to test whether contention is involved. If that changes the outcome, investigate shared records, ports or machine load before increasing waits.</p>
+  </section>
+
+  <section id="failure-modes">
+    <h2>9. Common failure messages and what to fix</h2>
+    <table>
+      <thead><tr><th>When</th><th>Message or result to look for</th><th>Why and what to do</th></tr></thead>
+      <tbody>
+        <tr><td>The assertion never sees the expected text.</td><td>A failed <code>expect(locator).toHaveText</code> with expected <code>Saved</code>, received <code>Not saved</code> and the assertion's timeout.</td><td>The click ran but the page did not show the promised state. Inspect the action and console. In the demo, rerun with <code>DEMO_CASE=clean</code>. In an app, fix the state transition or correct a wrong expectation.</td></tr>
+        <tr><td>A click matches more than one button.</td><td><code>strict mode violation</code> in the action error.</td><td>The locator is ambiguous. Narrow it to the correct named region or button. Do not pick the first match unless first position is part of the requirement.</td></tr>
+        <tr><td>A click finds one button but an overlay covers it.</td><td><code>TimeoutError</code> for an action that reaches its own limit; the call log may say another element <code>intercepts pointer events</code>.</td><td>Inspect the action snapshot and fix when the overlay covers or releases the button. Do not force the click or raise the timeout without evidence. If the whole test runs out of time first, look for <code>Test timeout of ... exceeded</code>; that limit stops the test, unlike the assertion limit in the first row.</td></tr>
+        <tr><td>The selected demo case is blank or misspelled.</td><td><code>Error</code> with <code>DEMO_CASE must be clean, flaky, or broken.</code></td><td>The config refuses to start the run. Set an exact supported value or unset the variable to use clean.</td></tr>
+        <tr><td>Preflight cannot read the file.</td><td><code>ENOENT</code> and <code>no such file or directory</code> for <code>demo.html</code>.</td><td>The file or working directory is wrong. Restore the file or start from the example root. Retries cannot create a missing file.</td></tr>
+        <tr><td>The runner cannot launch the browser.</td><td><code>Executable doesn't exist</code> in the browser launch error, or a message naming a missing system library.</td><td>Install the matching browser build or the listed system dependency on the intended runner using the approved setup. A failure before page creation cannot yield a browser screenshot.</td></tr>
+        <tr><td>The merge cannot find one result.</td><td><code>Missing or empty blob for shard</code> from the example CI check.</td><td>The run or upload may have stopped early, or the name/path is wrong. Read that shard's job log. Do not waive the check to present an incomplete run as a full suite.</td></tr>
+      </tbody>
+    </table>
+    <p>These are identifying fragments, not captured logs; exact decoration and paths vary by version. For your failure report, copy the original error, first failing step, and the related project and attempt. Report what the evidence proves separately from your suspected cause.</p>
+  </section>
+
+  <section id="privacy">
+    <h2>10. Framework and team practice: protect evidence</h2>
+    <p>A trace may include page snapshots, typed input, source, console messages, and request or response data. Screenshots and videos may show names, addresses, account details, or one-time codes. Logs can contain tokens, which are values that grant access. An HTML report or a blob report can carry these files as attachments. Treat the whole bundle as sensitive, not just the main report page.</p>
+    <ol>
+      <li><b>Before capture:</b> use fake data and a dedicated test environment. Prefer short-lived, least-privilege test accounts when a login is needed. Do not record real credentials, production customer data, or persisted login state. For a sensitive flow, disable recording before running it unless capture has explicit approval and safe data controls. In a Playwright test file or group, use <code>test.use({ trace: 'off', screenshot: 'off', video: 'off' });</code> to turn off these three kinds of automatic capture. Terminal output and attachments added by the test can still leak data; review or disable those separately.</li>
+      <li><b>Before sharing:</b> inspect evidence locally in an approved environment. Share a minimal, reviewed summary or redacted extract. Masking a screenshot does not remove data from traces, video or logs. Prefer a new run with fake inputs over trying to clean a complete archive after capture.</li>
+      <li><b>In CI:</b> restrict report access and use short retention. Upload only intended paths, not the entire workspace. Avoid public issue trackers, public report links and external viewers for sensitive bundles. A short-lived artifact is still readable by anyone allowed to download it while it exists.</li>
+      <li><b>If a secret was captured:</b> stop sharing, restrict or remove the artifact through approved procedures, report the incident, and revoke or rotate the exposed credential. Deleting a report alone cannot undo downloads.</li>
+    </ol>
+  </section>
+
+  <section id="common-mistakes">
+    <h2>11. Common mistakes</h2>
+    <ul>
+      <li><b>“It passed in Inspector, so CI is wrong.”</b> Inspector changes timing and scheduling. Compare a normal rerun and the failed attempt.</li>
+      <li><b>“Two workers makes one file parallel.”</b> The cap does not change same-file scheduling. Check <code>fullyParallel</code> or the file's explicit mode.</li>
+      <li><b>“A fresh page erases the previous test's records.”</b> It isolates browser state, not external data. Give each test its own records or clean up safely.</li>
+      <li><b>“A merged report means every test ran.”</b> Check expected shard uploads and job status; a cancelled job might not have produced a complete blob.</li>
+    </ul>
+  </section>
+
+  <section id="rules">
+    <h2>12. Rules to remember</h2>
+    <ol>
+      <li>Start with the exact failed attempt. Use saved evidence before changing timing or configuration.</li>
+      <li>Set worker count for capacity, parallel mode for eligibility, and shard count for distribution.</li>
+      <li>Express setup order with project dependencies. Keep all other tests independently runnable.</li>
+      <li>Use retries to expose instability, not to accept it silently. Preserve the first failed attempt when that is the evidence you need.</li>
+      <li>Keep CI status and report generation separate. Protect attachments before they leave the machine.</li>
+    </ol>
+  </section>
+
+  <section id="interview">
+    <h2>13. Interview questions</h2>
+    <ol>
+      <li><b>The report says flaky, but the only trace you can find shows a pass. Explain it and propose a targeted change.</b> With <code>on-first-retry</code>, the trace is from attempt 1. Switch the affected test or a focused CI run to <code>retain-on-failure</code> to keep the original failed attempt. Use <code>on</code> for a short two-attempt comparison.</li>
+      <li><b>Two tests in one file use two different test accounts. Can setting two workers alone make them overlap?</b> No, not in default same-file mode. Make the tests independent, then allow tests in that file to run together and keep the worker cap above one. If they still collide, verify that the application does not share state through another resource such as a disk path.</li>
+      <li><b>The save test fails only on WebKit. Where do you start?</b> Compare the same revision and attempt across the WebKit and passing projects. Determine whether the click fails, or succeeds and the result differs. Inspect the first divergent step and its page state before adjusting actions or expectations. Reproduce in the matching engine before claiming a Safari bug.</li>
+      <li><b>An authentication setup project fails on shard 2. Why are its dependent tests missing?</b> A dependency must pass in the invocation that selects dependent work. A passing setup on shard 1 is not state shared with shard 2. Inspect shard 2's setup result, fix setup or data isolation, and keep the skipped coverage visible.</li>
+      <li><b>The CI workflow is red but a merged report was uploaded. Is that a bug?</b> No. A test result and a report-building result answer different questions. Inspect the report for the failed attempt, and let the original shard exit code continue to block the change. Check for missing shards if the report is incomplete.</li>
+      <li><b>It fails only with four workers and all attempts show different received text. What do you check before changing a timeout?</b> Look for shared account or record writes. Compare timestamps, test identities and record IDs across attempts. Measure with one and four workers using the same filters. A failure disappearing at one worker is a timing or contention lead, not proof of shared data. If records collide, isolate them and verify the fix at the original concurrency. A longer timeout cannot guarantee the right record was read.</li>
+      <li><b>Can you upload a video after masking the corresponding screenshot?</b> Not on that basis. The video, trace, report, and console may contain the same data. Reproduce with synthetic data or share a reviewed minimal extract under the project's access policy.</li>
+    </ol>
+  </section>
+</article>
+</div>
+<script src="../app.js?v=5.10.26"></script>
+</body>
+</html>

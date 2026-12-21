@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.10.25`)
+﻿# Progress Tracker (Current Version: `v5.10.26`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -31,7 +31,7 @@ The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fun
 - **J6. Exceptions, File I/O &amp; Multithreading (`6.1`&ndash;`6.4`):** `java-exception-hierarchy.html`, `java-try-catch-finally-resources.html`, `java-file-io-properties-json-poi.html`, `java-multithreading-threadlocal.html`
 
 ## JavaScript / TypeScript, Playwright &amp; Interview Pages
-- The original indexed backlog is complete locally: three JS/TS chapters, four added Playwright chapters, and four new rapid recall or interview practice pages. The newer Node/npm, Playwright web actions, and Playwright debugging/CI additions are separate work.
+- The original indexed backlog is complete locally: three JS/TS chapters, four added Playwright chapters, and four new rapid recall or interview practice pages. The three curriculum additions are also indexed: Node/npm tooling, Playwright web actions, and Playwright debugging/CI.
 - Both JavaScript programs ran in GJS. Exact Node, TypeScript compiler, and Playwright browser execution remain unverified where marked on the pages.
 
 ## Published Topic & Question Bank Pages (17 Pages Live &middot; 245 Interview Questions)
@@ -67,6 +67,7 @@ The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fun
 ---
 
 ## Feature & Build Version Log
+- **2026-12-21 (`v5.10.26`):** 4.1 Debugging, Reporting, Parallelism & CI. Four reviews applied. The exact browser suite and CI workflow were not executed.
 - **2026-12-21 (`v5.10.25`):** 2.3 Web Actions, Frames, Dialogs & New Pages. Four reviews applied. The exact Playwright browser lab was not executed.
 - **2026-12-21 (`v5.10.24`):** 3.1 Node.js, npm & Test Tooling. Four reviews applied. Node and npm lab steps were not executed.
 - **2026-12-21 (`v5.10.23`):** Playwright 3.2 API Testing, Routing & Trace Viewer. Static checks and local CI gate shell status cases. The browser/API program, traces and CI workflow were not run.

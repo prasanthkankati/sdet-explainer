@@ -1754,10 +1754,10 @@ const TOPICS = [
     track: "Playwright",
     section: "Cheat Book",
     order: 1,
-    title: "Playwright Cheat Sheet (published chapters)",
+    title: "Playwright Cheat Sheet (P1)",
     file: "playwright-cheatsheet.html",
     kind: "cheatsheet",
-    summary: "All published Playwright chapters (P1) on one page: setup, CLI, TypeScript, async/await, fixtures and web-first assertions.",
+    summary: "The two P1 Playwright setup chapters on one page: setup, CLI, TypeScript, async/await, fixtures and web-first assertions.",
     keywords: "cheat sheet, cheatsheet, cheat book, quick reference, Playwright, fixtures, async await, web-first assertions",
     status: "done",
     date: "2026-12-18"
@@ -1790,7 +1790,7 @@ const TOPICS = [
     order: 1,
     title: "2.1 Playwright CDP/WebSocket Architecture vs Selenium W3C HTTP",
     file: "playwright-cdp-websocket-architecture.html",
-    summary: "Persistent bidirectional pipe vs HTTP requests, Browser vs BrowserContext (ms isolation) vs Page, and Locator recipe vs WebElement.",
+    summary: "Separate protocol from transport, distinguish Browser, BrowserContext and Page, and compare Locator with WebElement.",
     keywords: "Playwright architecture, WebSocket, BrowserContext, Page, Locator vs WebElement, strict mode",
     status: "done",
     date: "2026-12-21"
@@ -1840,6 +1840,17 @@ const TOPICS = [
     date: "2026-12-21"
   },
 
+  {
+    track: "Playwright",
+    section: "P4. Debugging, Reporting, Parallelism & CI",
+    order: 1,
+    title: "4.1 Debugging, Reporting, Parallelism & CI",
+    file: "playwright-debugging-reporting-parallel-ci.html",
+    summary: "Use Inspector, traces, worker timing, browser projects and shards; separate evidence from required CI status.",
+    keywords: "Inspector, Trace Viewer, UI mode, retry, workers, fullyParallel, projects, sharding, CI",
+    status: "done",
+    date: "2026-12-21"
+  },
   // ==================== TRACK 6: INTERVIEW Q&A (SERIES-WISE SYLLABUS QUESTION BANK) ====================
   // ---- Interview: Selenium (UI Automation) new syllabus S1–S17 ----
   {

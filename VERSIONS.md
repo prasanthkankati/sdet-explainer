@@ -158,6 +158,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.23** | 2026-12-21 | Playwright 3.2 API Testing, Routing & Trace Viewer | Static checks and local CI gate shell status cases. The browser/API program, traces and CI workflow were not run. | `site/topics/playwright-api-network-trace-sharding.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.24** | 2026-12-21 | 3.1 Node.js, npm & Test Tooling | Four reviews applied. Node and npm lab steps were not executed. | `site/topics/javascript-node-npm-test-tooling.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.25** | 2026-12-21 | 2.3 Web Actions, Frames, Dialogs & New Pages | Four reviews applied. The exact Playwright browser lab was not executed. | `site/topics/playwright-web-actions-browser-contexts.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.10.26** | 2026-12-21 | 4.1 Debugging, Reporting, Parallelism & CI | Four reviews applied. The exact browser suite and CI workflow were not executed. | `site/topics/playwright-debugging-reporting-parallel-ci.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
