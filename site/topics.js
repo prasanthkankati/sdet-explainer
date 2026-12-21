@@ -1800,10 +1800,11 @@ const TOPICS = [
     section: "P3. Assertions, Fixtures, Network Mocking & Trace Viewer",
     order: 1,
     title: "3.1 Web-First Assertions, Custom Fixtures (test.extend) & storageState",
-    file: "",
+    file: "playwright-assertions-fixtures-storage-state.html",
     summary: "Auto-retrying expect(locator), POM with fixtures, and saving authentication state to bypass login UI.",
     keywords: "web-first assertions, expect, toBeVisible, fixtures, test.extend, storageState",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   },
   {
     track: "Playwright",

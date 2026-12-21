@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Check delayed browser results, build Playwright Test fixtures, and reuse local demo sign-in state in fresh contexts.">
+<title>3.1 Web-First Assertions, Custom Fixtures (test.extend) &amp; storageState &mdash; SDET Explainer.</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Playwright">Playwright</span>
+  <h1>3.1 Web-First Assertions, Custom Fixtures (test.extend) &amp; storageState</h1>
+  <p class="def"><b>Verification:</b> Static checks only. The browser programs were not run.</p>
+
+  <section id="one-minute"><h2>1. Assertions and fixtures in one minute</h2>
+    <p class="def">After clicking a button, check the result you want. If the page still shows the old result, let the test check again. Start each test in its own browser session, even when several tests should start signed in.</p>
+    <p>Playwright controls a browser. Playwright Test runs the tests. An <b>assertion</b> is a check that can fail a test. A <b>web-first assertion</b> checks the current browser result again if it does not match. A <b>fixture</b> is something the runner sets up for tests and, when needed, cleans up. Use <code>test.extend()</code> to add or replace fixtures. A <b>snapshot</b> is a copy of selected browser data at a point in time. Use <code>storageState</code> to capture that data and start a fresh session from it.</p>
+  </section>
+
+  <section id="basics"><h2>2. Separate the page, the check and the session</h2>
+    <p>A <code>Page</code> represents a browser tab. A <code>Locator</code> is a rule for finding elements in that tab. For example, <code>page.getByRole('status')</code> finds an element marked as a status message for assistive software. In <code>await expect(status).toHaveText('Ready')</code>, <code>expect</code> starts the check. <code>toHaveText</code> is the <b>matcher</b>: the method that defines what counts as success. It finds the current element and checks its current text again until it matches or the time limit expires.</p>
+    <p>A <code>Promise</code> represents the future result or failure of an operation. A function marked <code>async</code> returns a promise. <code>await</code> pauses that function until the promise finishes. Compare <code>expect(await status.textContent()).toBe('Ready')</code>. The read may wait for the element to exist, but it does not wait for the text to become Ready. The comparison checks the returned string once. A click also waits for conditions such as an enabled, reachable button. It does not know which result proves the click worked.</p>
+    <p>A <b>hard assertion</b> normally throws on failure and stops the test body. A <b>soft assertion</b> records a failure but lets the body continue. It still fails the test. Hard and soft describe what happens after failure, not whether the check retries.</p>
+    <p>A <code>BrowserContext</code> is an isolated browser session. Its tabs can share cookies and <code>localStorage</code>. A <b>cookie</b> is a stored value the browser can send with requests that meet its rules. <code>localStorage</code> stores text values per <b>origin</b>. An origin consists of the URL's scheme, host and port. In <code>http://127.0.0.1:17322/orders</code>, these are <code>http</code>, <code>127.0.0.1</code> (the local machine) and <code>17322</code>. <code>/orders</code> is a path, not part of the origin. A second tab is not a fresh context. Neither a context nor a snapshot copies the application's server records.</p>
+    <p>A <b>worker</b> is a separate process that runs tests. A fixture's <b>scope</b> says how long its value can be reused: one test attempt or one worker. A <b>hook</b> runs code before or after selected tests. A <b>page object</b> is a class that groups the locators and actions for a screen. A fixture can hand one to a test; the class does not decide how long the tab lives.</p>
+    <p>Here are the choices covered in this chapter:</p>
+    <ul>
+      <li><b>Checks:</b> browser matchers that retry, plain value matchers, soft assertions, <code>expect.poll()</code> for a fresh value, and <code>toPass()</code> for a block of checks.</li>
+      <li><b>Setup:</b> test fixtures, worker fixtures, hooks and page objects.</li>
+      <li><b>Starting state:</b> an object kept in memory, a file written by setup, or explicit empty state for a guest.</li>
+    </ul>
+  </section>
+
+  <section id="program"><h2>3. A complete program: signed in without sharing a tab</h2>
+    <ol>
+      <li>Use Node.js 22 and its <code>npm</code> command. Node.js runs JavaScript outside the browser. Check both versions with <code>node --version</code> and <code>npm --version</code>. If a command is missing, install Node.js through your approved tooling first.</li>
+      <li>Create an empty folder such as <code>orders-lab</code> and open a terminal there. Run the commands below in that folder. Keep the package in CommonJS mode: do not set <code>"type": "module"</code> in <code>package.json</code>. CommonJS is the module format that enables <code>require()</code> to load code in these files.</li>
+      <li>Install the pinned runner and its matching Chromium browser. <code>npm</code> installs packages; <code>npx</code> invokes the locally installed command after installation. Chromium runs headless by default, meaning no visible window.</li>
+    </ol>
+<pre><code>npm init -y
+npm install --save-dev --save-exact @playwright/test@1.55.0
+npx playwright --version
+npx playwright install chromium</code></pre>
+    <p>If the browser executable is missing, rerun the browser install command with the same Playwright package version. If Chromium is installed but Linux reports missing system libraries, use <code>npx playwright install --with-deps chromium</code> where system installs are authorized. Otherwise, use an approved runner with those dependencies already installed. No application server or real account is needed. Both URLs below are local fixture addresses that the test fulfills itself. The sign-in flag is fake and must not be used as authentication.</p>
+    <p>Before reading the files: <code>{ test: base, expect }</code> takes two properties from the imported module and gives <code>test</code> the local name <code>base</code>. This is <b>object destructuring</b>. Similarly, <code>async ({ browser }, use)</code> pulls the browser from the fixture inputs. A two-item array <code>[function, options]</code> marks the login fixture as worker-scoped. <code>await use(value)</code> hands the value to its consumers. Code after it runs when those consumers are finished. The login context closes <em>before</em> that handoff because consumers only need the saved data.</p>
+    <p>Read the dependency chain from left to right as “needs”:</p>
+<pre><code>orders → page and context → storageState → signedInState → browser</code></pre>
+    <p>The built-in <code>page</code> itself needs the built-in <code>context</code>. The runner creates and closes both per test. The dedicated login context is created by the worker fixture, so the fixture closes it itself. The guest group supplies empty state and skips the login dependency.</p>
+    <h3>File 1: orders-demo.js</h3>
+    <p>Save this support file next to the test. HTML <code>id</code> values label individual elements, and selectors beginning with <code>#</code> find those IDs. <code>role="status"</code> marks a status message; <code>aria-label</code> names the order list for assistive software. <code>hidden</code> hides the workspace until the demo flag is set. The app's timers schedule updates after the action; the tests do not sleep for those durations.</p>
+<pre data-file="orders-demo.js"><code>const { expect } = require('@playwright/test');
+const origin = 'http://127.0.0.1:17322';
+const signInUrl = `${origin}/sign-in`;
+const ordersUrl = `${origin}/orders`;
+
+const html = `&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;title&gt;Orders demo&lt;/title&gt;
+&lt;h1&gt;Guest workspace&lt;/h1&gt;
+&lt;button id="login"&gt;Sign in&lt;/button&gt;
+&lt;section id="workspace" hidden&gt;
+  &lt;p id="view"&gt;&lt;/p&gt;
+  &lt;button id="compact"&gt;Use compact view&lt;/button&gt;
+  &lt;button id="load"&gt;Load orders&lt;/button&gt;
+  &lt;p role="status"&gt;Not loaded&lt;/p&gt;
+  &lt;ul aria-label="Orders"&gt;&lt;/ul&gt;
+&lt;/section&gt;
+&lt;script&gt;
+  const find = selector =&gt; document.querySelector(selector);
+  const signedIn = location.pathname === '/orders' &amp;&amp;
+    localStorage.getItem('demo-user') === 'yes';
+  if (signedIn) {
+    find('h1').textContent = 'Orders workspace';
+    find('#login').hidden = true;
+    find('#workspace').hidden = false;
+    find('#view').textContent = localStorage.getItem('view') || 'Standard';
+  }
+  find('#login').onclick = () =&gt; {
+    localStorage.setItem('demo-user', 'yes');
+    location.assign('/orders');
+  };
+  find('#compact').onclick = () =&gt; {
+    window.setTimeout(() =&gt; {
+      localStorage.setItem('view', 'Compact');
+      find('#view').textContent = 'Compact';
+    }, 200);
+  };
+  find('#load').onclick = () =&gt; {
+    const status = find('[role=status]');
+    status.textContent = 'Loading';
+    window.setTimeout(() =&gt; {
+      find('ul').innerHTML = '&lt;li&gt;ORD-101&lt;/li&gt;&lt;li&gt;ORD-102&lt;/li&gt;';
+      status.textContent = 'Ready';
+    }, 350);
+  };
+&lt;/script&gt;
+&lt;/html&gt;`;
+
+// Supply only the two fixture documents. Never forward another request.
+async function serveDemo(context) {
+  await context.route('**/*', async route =&gt; {
+    const request = route.request();
+    if (request.method() === 'GET' &amp;&amp;
+        (request.url() === signInUrl || request.url() === ordersUrl)) {
+      await route.fulfill({ status: 200, contentType: 'text/html', body: html });
+    } else {
+      await route.abort();
+    }
+  });
+}
+
+async function expectSignedIn(page) {
+  await expect(page).toHaveURL(ordersUrl);
+  await expect(page.getByRole('heading', { name: 'Orders workspace' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Load orders' })).toBeVisible();
+}
+
+async function signIn(page) {
+  await page.goto(signInUrl);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expectSignedIn(page);
+}
+
+class OrdersPage {
+  constructor(page) {
+    this.page = page;
+    this.status = page.getByRole('status');
+    this.rows = page.getByRole('list', { name: 'Orders' }).getByRole('listitem');
+    this.view = page.locator('#view');
+  }
+  async open() { await this.page.goto(ordersUrl); }
+  async load() { await this.page.getByRole('button', { name: 'Load orders' }).click(); }
+  async compact() {
+    await this.page.getByRole('button', { name: 'Use compact view' }).click();
+  }
+}
+
+module.exports = { OrdersPage, expectSignedIn, ordersUrl, serveDemo, signIn };</code></pre>
+    <h3>File 2: orders-fixtures.spec.js</h3>
+    <p>Save the next block in the same folder. The <code>.spec.js</code> ending is one way the runner recognizes a test file. The first test checks the delayed result and tests state isolation within a single attempt. The second test retries a read-only block before waiting for a final status. The guest test does not depend on either signed-in test.</p>
+<pre data-file="orders-fixtures.spec.js"><code>const { test: base, expect } = require('@playwright/test');
+const { OrdersPage, expectSignedIn, ordersUrl, serveDemo, signIn } = require('./orders-demo');
+const expectedIds = ['ORD-101', 'ORD-102'];
+
+const test = base.extend({
+  signedInState: [async ({ browser }, use) =&gt; {
+    const login = await browser.newContext({ serviceWorkers: 'block' });
+    let startingState;
+    try {
+      await serveDemo(login);
+      await signIn(await login.newPage());
+      startingState = await login.storageState();
+    } finally {
+      await login.close();
+    }
+    await use(startingState);
+  }, { scope: 'worker' }],
+
+  storageState: async ({ signedInState }, use) =&gt; {
+    await use(signedInState);
+  },
+
+  orders: async ({ context, page }, use) =&gt; {
+    await serveDemo(context);
+    await use(new OrdersPage(page));
+  },
+});
+
+test.use({ serviceWorkers: 'block' });
+
+test('checks delayed orders and isolates a preference change', async ({ orders, browser, storageState }) =&gt; {
+  await orders.open();
+  await expectSignedIn(orders.page);
+  await expect(orders.view).toHaveText('Standard');
+  await expect(orders.status).toHaveText('Not loaded');
+  await expect(orders.rows).toHaveCount(0);
+
+  await orders.load();
+  await expect(orders.status).toHaveText('Ready');
+  await expect(orders.status).toBeVisible();
+  await expect(orders.rows).toHaveCount(2);
+  await expect(orders.rows).toHaveText(expectedIds);
+  await expect.soft(orders.page, 'orders title').toHaveTitle('Orders demo');
+  await expect.soft(orders.page, 'orders URL').toHaveURL(ordersUrl);
+  expect(test.info().errors, 'stop before changing the preference').toHaveLength(0);
+
+  await orders.compact();
+  await expect.poll(() =&gt; orders.page.evaluate(() =&gt; localStorage.getItem('view')),
+    { timeout: 5_000 }).toBe('Compact');
+  await orders.page.reload();
+  await expect(orders.view).toHaveText('Compact');
+
+  // Keep the changed context open. Start another from the same snapshot.
+  const secondContext = await browser.newContext({ storageState, serviceWorkers: 'block' });
+  try {
+    await serveDemo(secondContext);
+    const fresh = new OrdersPage(await secondContext.newPage());
+    await fresh.open();
+    await expectSignedIn(fresh.page);
+    await expect(fresh.view).toHaveText('Standard');
+    await expect(fresh.rows).toHaveCount(0);
+    expect(await orders.view.textContent()).toBe('Compact');
+    console.log('Checked ordered IDs; first context stayed Compact, second started Standard');
+  } finally {
+    await secondContext.close();
+  }
+});
+
+test('retries a read-only block while a new list fills', async ({ orders }) =&gt; {
+  await orders.open();
+  await expect(orders.rows).toHaveCount(0);
+  await orders.load();
+  let probes = 0;
+  await expect(async () =&gt; {
+    probes += 1;
+    const ids = await orders.rows.allTextContents();
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toBe('ORD-101');
+    expect(ids[1]).toBe('ORD-102');
+  }).toPass({ timeout: 5_000 });
+  await expect(orders.status).toHaveText('Ready');
+  console.log(`Order-list probes: ${probes}`);
+});
+
+test.describe('guest state', () =&gt; {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  test('does not inherit the signed-in state', async ({ orders }) =&gt; {
+    await orders.open();
+    await expect(orders.page.getByRole('heading', { name: 'Guest workspace' })).toBeVisible();
+    await expect(orders.page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+    await expect(orders.page.getByRole('button', { name: 'Load orders' })).toBeHidden();
+    expect(await orders.page.evaluate(() =&gt; localStorage.getItem('demo-user'))).toBe(null);
+    console.log('Checked guest controls and confirmed the sign-in flag was absent');
+  });
+});</code></pre>
+    <p>Run this command from <code>orders-lab</code>. <code>--workers=1</code> limits the runner to one test process at a time, not one test. <code>--reporter=line</code> selects a compact terminal reporter. To run just one case, append <code>-g "guest state"</code> or <code>-g "isolates a preference"</code> to the command. The main program creates no storage-state file.</p>
+<pre><code>npx playwright test orders-fixtures.spec.js --workers=1 --reporter=line</code></pre>
+    <h3>What it prints</h3>
+    <p id="main-validation">No captured output. The final listings were not run with Playwright Test: Node.js and npm were not available on the drafting environment's command path. The assertions and log statements describe intended checks, not observed results. The probe count is timing-dependent. A count greater than one shows a retry; one means the first read already saw the complete list.</p>
+  </section>
+
+  <section id="code-details"><h2>4. Code details explained</h2>
+    <p><code>context.route()</code> intercepts requests from this context. The pattern <code>**/*</code> matches across URL paths. <code>request.method()</code> identifies the request operation; <code>GET</code> asks to read a resource. <code>route.fulfill()</code> supplies the fixture document as a successful HTTP response. <code>route.abort()</code> cancels the other matched requests. The code does not forward them. <code>serviceWorkers: 'block'</code> prevents service workers, which are browser scripts that can otherwise handle requests before a route sees them.</p>
+    <p>The shared HTML is a backtick string. <code>${origin}</code> inserts the origin into a URL string. Inside the HTML, <code>document.querySelector()</code> reads the browser's document and <code>location.assign()</code> navigates the current tab. <code>page.evaluate()</code> runs the supplied function in the page, so it can read the page's <code>localStorage</code>; the Node.js test function cannot access that store directly. <code>module.exports</code> makes the helper names available to the test via <code>require('./orders-demo')</code>.</p>
+    <p>An <code>OrdersPage</code> stores locators, not copies of the elements. A locator can find the new elements after <code>reload()</code> reloads the tab. The tests own the checks, while the class owns the names for the operations. <code>toHaveText(expectedIds)</code> checks text and order for all matching rows; a swapped pair would still satisfy <code>toHaveCount(2)</code> but fail the text check.</p>
+    <p>The signed-in tests request <code>orders</code> by name. Playwright sets up its dependencies first. The <code>storageState</code> override supplies the saved object to the built-in context fixture. The guest block's <code>test.use()</code> replaces that option with empty arrays, so it does not need <code>signedInState</code>. A worker fixture cannot ask for the built-in <code>page</code>: that page has a shorter scope. In this program doing so would also form a dependency loop through <code>storageState</code>.</p>
+    <p><code>finally</code> runs cleanup even if an earlier check throws. The worker fixture uses it to close the login context. The isolation test uses it to close the second context it opened manually. Playwright still closes the built-in first context. The first context's Compact view survives a reload. The fresh context starts Standard from the unchanged snapshot while the first remains Compact. An independent later test could pass on a replacement worker; that would not prove this isolation property.</p>
+  </section>
+
+  <section id="assertions"><h2>5. Five assertion ways</h2>
+    <table><thead><tr><th>Way</th><th>What repeats?</th><th>Good fit</th></tr></thead><tbody>
+      <tr><td>Web-first</td><td>A check on a locator or page</td><td>Delayed visibility, text, counts, values, title or URL</td></tr>
+      <tr><td>Plain value</td><td>Nothing</td><td>A calculation or data already read</td></tr>
+      <tr><td>Soft</td><td>Depends on the matcher</td><td>Independent checks whose failures should all be recorded</td></tr>
+      <tr><td><code>expect.poll()</code></td><td>A function that reads a new value</td><td>One changing value without a built-in browser matcher</td></tr>
+      <tr><td><code>toPass()</code></td><td>A whole block of checks</td><td>Related read-only facts to verify together</td></tr>
+    </tbody></table>
+    <ol>
+      <li><b>Web-first:</b> <code>await expect(status).toHaveText('Ready')</code> checks the current text until it matches. It does not promise visibility; use <code>toBeVisible()</code> when the reader must see it. Visibility alone does not mean a button can be clicked. Use <code>toHaveValue()</code> for a field's current value, not its text. Use <code>toHaveTitle()</code> for the document title and <code>toHaveURL()</code> for the page address. A negative assertion such as <code>not.toBeVisible()</code> can pass before a loading indicator even appears. Prefer a positive completion signal.</li>
+      <li><b>Plain value:</b> <code>expect(total).toBe(15)</code> checks once using JavaScript's <code>Object.is</code> equality. Two equal numbers or strings match. Two separately created objects with the same fields are different objects. Use <code>toEqual()</code> when you want to compare their contents. Reading text before the assertion does not keep it up to date.</li>
+      <li><b>Soft:</b> <code>await expect.soft(page, 'title').toHaveTitle('Orders demo')</code> still retries the title check. On failure it records an error and allows the next line to run. <code>test.info().errors</code> lists recorded errors so far. Stop with a hard check before doing something that depends on the soft checks succeeding.</li>
+      <li><b>Poll:</b> <code>await expect.poll(readCount, { timeout: 2000 }).toBe(2)</code> calls the supplied read function again to get a fresh value. Do not pass a result you already read. The optional <code>intervals</code> list sets pauses between probes in milliseconds. Use a built-in browser matcher when one already expresses the requirement.</li>
+      <li><b>Block:</b> <code>await expect(checkBlock).toPass({ timeout: 2000 })</code> runs the supplied function again if it throws or its promise rejects. The lab reads one list snapshot per probe using <code>allTextContents()</code>. It checks both IDs from that same read. A failed check repeats the whole block, so keep clicks, saves and deletes outside it.</li>
+    </ol>
+    <p>The default test timeout is 30 seconds. It covers the test body, test fixture setup and <code>beforeEach</code>; teardown and <code>afterEach</code> share a separate budget of the same size. The default timeout for a retrying browser matcher is five seconds. Change it per call or in the runner's general <code>expect.timeout</code> setting. The outer deadline still applies. A runner retry starts the test again; a matcher retry only repeats the check inside the current attempt.</p>
+    <p><code>toPass()</code> does not inherit <code>expect.timeout</code>. Its default <code>0</code> adds no separate matcher deadline; it does not mean “run once.” The enclosing test can still time out. Set an inline <code>timeout</code> as in the lab, or set the dedicated <code>expect.toPass.timeout</code> in the runner configuration:</p>
+<pre><code>// Optional standalone playwright.config.js example. Merge these settings if you already have one.
+const { defineConfig } = require('@playwright/test');
+module.exports = defineConfig({
+  expect: { timeout: 5_000, toPass: { timeout: 2_000 } },
+});</code></pre>
+    <p>For a changing table, check a completion signal before asserting final data unless your check itself waits for that data. If order is not a requirement, locate each row by its exact ID and check its contents. A one-time <code>locator.all()</code> call gives the current matching locators, not proof that loading finished.</p>
+  </section>
+
+  <section id="scopes"><h2>6. Fixture scopes, hooks and page objects</h2>
+    <table><thead><tr><th>Tool</th><th>Lifetime</th><th>Good fit</th></tr></thead><tbody>
+      <tr><td>Test fixture</td><td>One test attempt, normally on demand</td><td>Fresh page object or test-owned data</td></tr>
+      <tr><td>Worker fixture</td><td>One worker with matching settings, normally on demand</td><td>Reusable read-only starting data</td></tr>
+      <tr><td>Hooks</td><td>Declaring group or file</td><td>Steps all relevant tests need</td></tr>
+      <tr><td>Page object</td><td>As long as the owning code keeps it</td><td>Locators and named actions</td></tr>
+    </tbody></table>
+    <p><b>Test fixture:</b> <code>orders: async ({ page }, use) =&gt; { await use(new OrdersPage(page)); }</code> supplies an object to each test that requests it. This short fragment assumes routing is already set up. If a fixture creates its own resource, put setup and handoff inside a <code>try</code> and release the acquired resource in <code>finally</code>. Cleanup after use is called <b>teardown</b>. A process kill can still prevent it.</p>
+    <p><b>Worker fixture:</b> Use <code>{ scope: 'worker' }</code> for something safe to share. The runner may start a replacement worker after a failure, so setup must be safe to repeat. Don't keep a mutable tab or account-wide data in a worker fixture just to save time. Add <code>auto: true</code> only when the fixture must run even without a named request.</p>
+    <p><b>Hooks:</b> <code>test.beforeEach(async ({ orders }) =&gt; { await orders.open(); })</code> opens the page before each test in its scope. <code>afterEach()</code> can clean up a common test-owned resource. <code>beforeAll()</code> runs in each worker where that group runs, not just once for the entire run. It cannot request the built-in <code>page</code> or <code>context</code>, which belong to individual attempts. For repeatable one-time setup, use a worker fixture as in the lab. If <code>beforeAll</code> needs a temporary tab, request <code>browser</code>, open a context manually and close it in <code>finally</code>. Pass data, not the tab, to later tests.</p>
+    <p><b>Page object:</b> <code>new OrdersPage(page)</code> wraps an existing tab. It does not own or close that tab. In TypeScript, which adds checked types to JavaScript, <code>base.extend&lt;TestFixtures, WorkerFixtures&gt;(...)</code> describes the two groups of fixture types for the compiler. These types do not change how long a fixture lives.</p>
+  </section>
+
+  <section id="state"><h2>7. Three starting-state choices</h2>
+    <ol>
+      <li><b>In memory:</b> <code>await context.storageState()</code> returns a JavaScript object. Supply it to <code>browser.newContext({ storageState: state })</code>, or to a built-in test context via a fixture override. Use this when one test or worker can own the snapshot. Don't mutate the snapshot object that other tests will use.</li>
+      <li><b>File:</b> <code>await context.storageState({ path: stateFile })</code> writes the snapshot to JSON, a text format for structured data. Use a setup project when separate workers or test groups need the same starting file. Don't depend on an ordinary test running first.</li>
+      <li><b>Empty:</b> <code>test.use({ storageState: { cookies: [], origins: [] } })</code> makes a group start without the signed-in snapshot. Use it to test what a guest can see or to test the sign-in flow itself.</li>
+    </ol>
+    <table><thead><tr><th>Data</th><th>Saved?</th><th>Important condition</th></tr></thead><tbody>
+      <tr><td>Cookies</td><td>Yes</td><td>Matching and expiry rules still apply.</td></tr>
+      <tr><td><code>localStorage</code></td><td>Yes</td><td>The test must visit the same origin.</td></tr>
+      <tr><td><b>IndexedDB</b>, a browser database for structured data</td><td>With <code>indexedDB: true</code> in Playwright 1.51 or later</td><td>Wait for needed writes before capture.</td></tr>
+      <tr><td><code>sessionStorage</code>, storage scoped to an origin and tab session</td><td>No</td><td>Use the authorized app sign-in flow if this store is required.</td></tr>
+      <tr><td>Tabs, browser cache and server records</td><td>No</td><td>Open the page and prepare test records separately.</td></tr>
+    </tbody></table>
+    <p>A restored cookie can be expired or rejected by the application. A changed port prevents access to the saved <code>localStorage</code> for the old origin. IndexedDB needs an opt-in at capture time; include it only if the app uses it. Even two tabs on the same origin do not share a single ongoing <code>sessionStorage</code> store. Restoring state does not reopen tabs, warm the page cache or recreate any order.</p>
+    <h3>Run the file-backed variant with the same local app</h3>
+    <p>Keep <code>orders-demo.js</code>. Add the four files below at the root of <code>orders-lab</code> after trying the main program. A <b>project</b> is a named group of tests with its own settings. <code>testMatch</code> selects test files by name; <code>dependencies</code> tells the runner to complete setup successfully before it runs the dependent project. Both projects block service workers. The configuration sets an absolute snapshot path built from <code>__dirname</code>, the folder containing the configuration. The setup file is also in that folder and builds the same absolute path.</p>
+<pre data-file="playwright.config.js"><code>const path = require('node:path');
+const { defineConfig } = require('@playwright/test');
+const stateFile = path.join(__dirname, 'playwright', '.auth', 'user.json');
+
+module.exports = defineConfig({
+  testDir: '.',
+  use: { browserName: 'chromium', serviceWorkers: 'block' },
+  projects: [
+    { name: 'setup', testMatch: '**/orders-auth.setup.js' },
+    {
+      name: 'signed-in',
+      testMatch: '**/orders-file.spec.js',
+      dependencies: ['setup'],
+      use: { storageState: stateFile },
+    },
+  ],
+});</code></pre>
+<pre data-file="orders-auth.setup.js"><code>const fs = require('node:fs/promises');
+const path = require('node:path');
+const { test } = require('@playwright/test');
+const { serveDemo, signIn } = require('./orders-demo');
+const stateFile = path.join(__dirname, 'playwright', '.auth', 'user.json');
+
+test('prepare local demo state', async ({ context, page }) =&gt; {
+  await serveDemo(context);
+  await signIn(page); // Checks the final URL and the signed-in-only control.
+  await fs.mkdir(path.dirname(stateFile), { recursive: true });
+  await context.storageState({ path: stateFile });
+});</code></pre>
+<pre data-file="orders-file.spec.js"><code>const { test } = require('@playwright/test');
+const { expectSignedIn, ordersUrl, serveDemo } = require('./orders-demo');
+
+test('restores local demo state in a fresh context', async ({ context, page }) =&gt; {
+  await serveDemo(context);
+  await page.goto(ordersUrl);
+  await expectSignedIn(page); // Does not sign in again.
+});</code></pre>
+<pre data-file=".gitignore"><code>/playwright/.auth/</code></pre>
+    <p><code>path.join()</code> builds a path using the system's separator. <code>path.dirname()</code> gets the parent folder. <code>fs.mkdir()</code> with <code>recursive: true</code> creates needed folders without failing if they already exist. <code>.gitignore</code> tells Git not to add new files under the snapshot folder. It does not remove files already tracked. Create it before generating state.</p>
+<pre><code>npx playwright test --project=signed-in --workers=1 --reporter=line</code></pre>
+    <p>The setup spec uses the original runner <code>test</code>, not the in-memory override, so its own context starts empty. The dependent spec uses the configured file to seed its own context. To rerun the main program after adding this configuration, move these file-backed variant files to another lab folder with its own installation, or temporarily rename <code>playwright.config.js</code> so the original command uses discovery defaults. The file-backed variant was not run in the drafting environment; no output is shown.</p>
+    <p>For an authorized test application, wait for the final signed-in URL and a control only signed-in users can see. The successful click or a redirect to an intermediate address does not establish readiness. Confirm that a fresh context reaches the expected screen from the restored snapshot without signing in again. This lab simulates those checks; it does not test real authentication. In real tests, treat snapshots as credentials. Don't log their contents, upload them with reports or use personal or production profiles. Discard them when no longer needed.</p>
+  </section>
+
+  <section id="failures"><h2>8. Failures and what to fix</h2>
+    <table><thead><tr><th>Diagnostic fragment</th><th>When and why</th><th>Fix</th></tr></thead><tbody>
+      <tr><td><code>expect(locator).toHaveText(expected) failed</code></td><td>The expected match was not found within the matcher budget.</td><td>Check the locator, the received text and the operation that should change it.</td></tr>
+      <tr><td><code>strict mode violation</code></td><td>A one-element operation found more than one match.</td><td>Narrow the locator inside a named row, or use a list matcher for an intentional list.</td></tr>
+      <tr><td><code>Test timeout of ... exceeded</code></td><td>The runner's test deadline expired.</td><td>Identify the slow action, fixture or check before raising the budget.</td></tr>
+      <tr><td><code>ENOENT</code> reading state</td><td>The operating system reports that the requested file or a parent directory does not exist.</td><td>Check the setup dependency and ensure the write path matches the read path.</td></tr>
+    </tbody></table>
+    <p>These are diagnostic fragments, not a captured run. A text mismatch calls for checking the result. A strictness problem calls for checking the target. Raising the matcher timeout does not give the test more time, and no matcher timeout can create a missing file. If the file exists but the page starts as a guest, verify the origin, the session's expiry, the storage type and the signal checked before capture. Do not print the snapshot to debug it.</p>
+  </section>
+
+  <section id="framework"><h2>9. In an SDET framework</h2>
+    <p>Keep fixture definitions in a shared module and import its extended <code>test</code> in files that need them. Keep expected results in the tests and page operations in page objects. Use distinct test identities when tests mutate account-wide settings. A sign-out that revokes a server session can break every context using that session, even if each context has its own tab and cookie store.</p>
+    <p><b>Continuous integration (CI)</b> runs checks automatically on changes. A <b>shard</b> is one portion of those checks run by a separate job. <code>parallelIndex</code> identifies a worker slot within a runner invocation, not across jobs. Shard 1 and shard 2 can both have a slot 0. Allocate identities using the CI run ID, the shard or project-job ID and the slot together, or lease identities from a shared account pool that grants each identity to one owner at a time. Use separate accounts per attempt if same-worker tests cannot safely share them.</p>
+    <p>Give each test attempt its own records. Record the IDs the attempt actually created and delete only those IDs. Make cleanup safe to retry if a record was already removed. For separate CI jobs, keep snapshots in each job's own private workspace; do not let concurrent setup overwrite a shared file. To reproduce dependencies in CI after committing the lab's package lockfile, use <code>npm ci</code> to install locked versions, then provision the matching browser and system libraries.</p>
+  </section>
+
+  <section id="mistakes"><h2>10. Common mistakes</h2>
+    <ul>
+      <li>Reading one string and expecting a plain comparison to retry. Check the locator or read a new value with each probe.</li>
+      <li>Putting a save inside <code>toPass()</code>. A later check failure could repeat the save.</li>
+      <li>Importing the original <code>test</code> in a file that requests custom fixtures. Import the extended version there.</li>
+      <li>Capturing state as soon as a sign-in click returns. Check the final route and signed-in-only UI first.</li>
+    </ul>
+  </section>
+
+  <section id="rules"><h2>11. Rules to remember</h2>
+    <ol>
+      <li>Wait for the user-facing outcome, not a guessed delay.</li>
+      <li>Use the smallest scope that matches the resource. Whoever opens a manual context closes it.</li>
+      <li>Share unchanged starting data, not an open tab.</li>
+      <li>Isolate server-side records as well as browser sessions.</li>
+    </ol>
+  </section>
+
+  <section id="interview"><h2>12. Interview questions</h2>
+    <ol>
+      <li><b>Why does <code>toBe</code> fail when the UI still says Loading?</b> It checks the given value once. A locator matcher can keep reading the changing UI.</li>
+      <li><b>Does a soft mismatch pass the test?</b> No. It records a failure but continues the body.</li>
+      <li><b>When would you choose <code>poll</code> over <code>toPass</code>?</b> Poll one changing value. Use <code>toPass</code> to repeat a related block of checks without repeating any writes.</li>
+      <li><b>Can a worker fixture or a <code>beforeAll</code> hook request the built-in page?</b> No. The page is test-scoped. Use the browser to create and close a temporary context if setup needs one.</li>
+      <li><b>A snapshot starts as a guest. What do you inspect?</b> Check the final route and signed-in control at capture time, the restored origin, expiry and the storage type.</li>
+      <li><b>Why can two isolated contexts change one another's orders?</b> Browser isolation does not isolate server records. Allocate separate records and, for account-wide changes, distinct identities.</li>
+      <li><b>Both CI shards used a different browser process. Why did both claim account 0?</b> Worker slot numbers are local to each run of the runner. Include the CI run and job or shard in the allocation key, or lease accounts centrally.</li>
+    </ol>
+  </section>
+</article>
+</div>
+<script src="../topics.js?v=5.9.1"></script>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>
