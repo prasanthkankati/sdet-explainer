@@ -151,6 +151,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.16** | 2026-12-21 | Selenium, Playwright & Manual Testing Rapid Recall | Exact Java program output reproduced; browser fragments were not run. | `site/topics/interview-testing-rapid-recall.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.17** | 2026-12-21 | Senior SDET Framework & Flaky-Test Scenarios | Exact Java model output reproduced; Selenium and TestNG fragments were not run. | `site/topics/interview-senior-sdet-framework-flaky-tests.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.18** | 2026-12-21 | 20 Java & TypeScript Coding Drills | Verified the 10 Java drills. The TypeScript compile and run are not yet verified. | `site/topics/interview-java-typescript-coding-drills.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.10.19** | 2026-12-21 | TypeScript 2.1 Types, Interfaces, Generics & tsconfig | Static checks only. The exact TypeScript build and Node run are not verified. | `site/topics/typescript-types-interfaces-generics-tsconfig.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

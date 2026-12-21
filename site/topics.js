@@ -1731,10 +1731,11 @@ const TOPICS = [
     section: "TS2. TypeScript Type System for Automation",
     order: 1,
     title: "2.1 Types, Interfaces, Union/Intersection, Generics & tsconfig",
-    file: "",
+    file: "typescript-types-interfaces-generics-tsconfig.html",
     summary: "Static typing for Page Objects and test data, interface vs type, generics Promise<T>, utility types, and tsconfig.json.",
     keywords: "TypeScript, interface, type, union, generics, readonly, Partial, Record, tsconfig",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   },
 
   // ==================== TRACK 5: PLAYWRIGHT (P1 - P4) ====================
