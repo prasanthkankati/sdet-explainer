@@ -147,6 +147,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.12** | 2026-12-21 | Correct Playwright setup and its interview bank | Four reviews applied. Corrected protocol and transport, browser coverage, isolation, and runner defaults. Existing code listings unchanged. | `site/topics/playwright-setup-installation.html`, `site/topics/interview-p1-1-qa.html`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.13** | 2026-12-21 | JavaScript 1.1 Execution Context, Scope, Closures & Arrays | Exact JavaScript demo ran in GJS; 34 displayed lines matched. | `site/topics/javascript-execution-scope-closures-arrays.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.14** | 2026-12-21 | JavaScript 1.2 Event Loop, Promises & async/await | Exact JavaScript demo ran in GJS; nine displayed lines matched. | `site/topics/javascript-event-loop-promises-async.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.10.15** | 2026-12-21 | Java & OOP Rapid Recall | Exact Java program output reproduced; 20 lines matched. | `site/topics/interview-java-oop-rapid-recall.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

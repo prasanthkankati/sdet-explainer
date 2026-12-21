@@ -2733,10 +2733,11 @@ const TOPICS = [
     section: "I1. Rapid Recall Cheat Sheets (Why / Why Not)",
     order: 1,
     title: "1.1 Java & OOP Rapid Recall Sheet (Why / Why Not)",
-    file: "",
+    file: "interview-java-oop-rapid-recall.html",
     summary: "One-page high-speed recall table for Modifiers, Constructors, Keywords, OOP Pillars, Collections, Strings & Exceptions.",
     keywords: "Java interview questions, why and why not, quick recall, one page cheat sheet",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   },
   {
     track: "Interview",
