@@ -2123,6 +2123,17 @@ const TOPICS = [
   },
   {
     track: "Interview",
+    section: "I-SEL5. Selenium: Element Interaction Q&A",
+    order: 5,
+    title: "S5.5 Q&A: Dropdowns (30 Questions)",
+    file: "interview-sel-5-5-qa.html",
+    summary: "30 interview questions in five tiers about dropdowns, including practical SDET scenarios and troubleshooting.",
+    keywords: "selenium interview, dropdowns, S5.5, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
     section: "I-SEL16. Selenium: CI/CD for UI Automation Q&A",
     order: 6,
     title: "S16.6 Q&A: Quality Gates & Observability (30 Questions)",
