@@ -2112,6 +2112,17 @@ const TOPICS = [
   },
   {
     track: "Interview",
+    section: "I-SEL5. Selenium: Element Interaction Q&A",
+    order: 1,
+    title: "S5.1 Q&A: Finding Elements (30 Questions)",
+    file: "interview-sel-5-1-qa.html",
+    summary: "30 interview questions in five tiers about finding elements, including practical SDET scenarios and troubleshooting.",
+    keywords: "selenium interview, finding elements, S5.1, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
     section: "I-SEL16. Selenium: CI/CD for UI Automation Q&A",
     order: 6,
     title: "S16.6 Q&A: Quality Gates & Observability (30 Questions)",
