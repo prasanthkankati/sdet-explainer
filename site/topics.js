@@ -2218,6 +2218,17 @@ const TOPICS = [
   },
   {
     track: "Interview",
+    section: "I-SEL5. Selenium: Element Interaction Q&A",
+    order: 7,
+    title: "S5.7 Q&A: File Upload & Download (30 Questions)",
+    file: "interview-sel-5-7-qa.html",
+    summary: "Five tiers on file upload & download, mechanisms, failure modes and practical Selenium testing.",
+    keywords: "selenium interview, S5.7, file upload & download, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
     section: "I-SEL6. Selenium: Browser Interaction Q&A",
     order: 2,
     title: "S6.2 Q&A: Windows & Tabs (30 Questions)",
