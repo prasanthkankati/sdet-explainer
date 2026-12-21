@@ -2230,6 +2230,17 @@ const TOPICS = [
   {
     track: "Interview",
     section: "I-SEL6. Selenium: Browser Interaction Q&A",
+    order: 1,
+    title: "S6.1 Q&A: Navigation (30 Questions)",
+    file: "interview-sel-6-1-qa.html",
+    summary: "Five tiers on navigation, mechanisms, failure modes and practical Selenium testing.",
+    keywords: "selenium interview, S6.1, navigation, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL6. Selenium: Browser Interaction Q&A",
     order: 2,
     title: "S6.2 Q&A: Windows & Tabs (30 Questions)",
     file: "interview-sel-6-2-qa.html",
