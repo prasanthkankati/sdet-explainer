@@ -2766,9 +2766,10 @@ const TOPICS = [
     section: "I2. 6+ Years Senior Architecture & Coding Drills",
     order: 2,
     title: "2.2 Top 20 Java & TypeScript Coding Programs for SDET Interviews",
-    file: "",
+    file: "interview-java-typescript-coding-drills.html",
     summary: "String reversal, char frequency with HashMap, duplicate removal, anagrams, second highest number, and stream table challenges.",
     keywords: "SDET coding questions, reverse string, character count HashMap, duplicates, anagram, streams coding",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   }
 ];

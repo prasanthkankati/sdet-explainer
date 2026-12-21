@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.10.17`)
+﻿# Progress Tracker (Current Version: `v5.10.18`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -65,6 +65,7 @@ The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fun
 ---
 
 ## Feature & Build Version Log
+- **2026-12-21 (`v5.10.18`):** 20 Java & TypeScript Coding Drills. Verified the 10 Java drills. The TypeScript compile and run are not yet verified.
 - **2026-12-21 (`v5.10.17`):** Senior SDET Framework & Flaky-Test Scenarios. Exact Java model output reproduced; Selenium and TestNG fragments were not run.
 - **2026-12-21 (`v5.10.16`):** Selenium, Playwright & Manual Testing Rapid Recall. Exact Java program output reproduced; browser fragments were not run.
 - **2026-12-21 (`v5.10.15`):** Java & OOP Rapid Recall. Exact Java program output reproduced; 20 lines matched.
