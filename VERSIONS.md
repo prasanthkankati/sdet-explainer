@@ -164,6 +164,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.29** | 2026-12-21 | Selenium 5.4 Reading State Interview Bank | 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed. | `site/topics/interview-sel-5-4-qa.html`, `site/topics/selenium-webdriver-elements-info.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.30** | 2026-12-21 | Selenium 5.7 File Upload & Download Interview Bank | 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed. | `site/topics/interview-sel-5-7-qa.html`, `site/topics/selenium-files-upload-download.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.31** | 2026-12-21 | Selenium 6.1 Navigation Interview Bank | 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed. | `site/topics/interview-sel-6-1-qa.html`, `site/topics/selenium-webdriver-navigation-windows.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.10.32** | 2026-12-21 | Selenium 6.3 Frames Interview Bank | 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed. | `site/topics/interview-sel-6-3-qa.html`, `site/topics/selenium-webdriver-frames-alerts-cookies.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 

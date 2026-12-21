@@ -2252,6 +2252,17 @@ const TOPICS = [
   {
     track: "Interview",
     section: "I-SEL6. Selenium: Browser Interaction Q&A",
+    order: 3,
+    title: "S6.3 Q&A: Frames (30 Questions)",
+    file: "interview-sel-6-3-qa.html",
+    summary: "Five tiers on frames, mechanisms, failure modes and practical Selenium testing.",
+    keywords: "selenium interview, S6.3, frames, webdriver java",
+    status: "done",
+    date: "2026-12-21"
+  },
+  {
+    track: "Interview",
+    section: "I-SEL6. Selenium: Browser Interaction Q&A",
     order: 5,
     title: "S6.5 Q&A: Cookies & Web Storage (30 Questions)",
     file: "interview-sel-6-5-qa.html",
