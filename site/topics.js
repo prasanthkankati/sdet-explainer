@@ -1789,10 +1789,11 @@ const TOPICS = [
     section: "P2. Architecture, BrowserContext & Auto-Waiting Locators",
     order: 2,
     title: "2.2 User-Facing Locators (getByRole), Chaining & Actionability Checks",
-    file: "",
+    file: "playwright-user-facing-locators-actionability.html",
     summary: "getByRole, getByLabel, getByText, filter({ hasText, has }), and Playwright's automatic visibility/stability/enabled checks.",
     keywords: "getByRole, getByLabel, getByTestId, filter, chaining, auto-waiting, actionability",
-    status: "planned"
+    status: "done",
+    date: "2026-12-21"
   },
   {
     track: "Playwright",

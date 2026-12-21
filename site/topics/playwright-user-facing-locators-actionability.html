@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Find browser controls by role, label, text or test ID. Narrow duplicate matches and learn what Playwright checks before a click.">
+<title>2.2 User-Facing Locators (getByRole), Chaining &amp; Actionability Checks &mdash; SDET Explainer.</title>
+<link rel="stylesheet" href="../style.css?v=5.9.1">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Playwright">Playwright</span>
+  <h1>2.2 User-Facing Locators (getByRole), Chaining &amp; Actionability Checks</h1>
+  <p class="def"><b>Verification:</b> Static checks only. The browser program was not run.</p>
+
+  <section id="one-minute"><h2>1. Locators in one minute</h2>
+    <p class="def">Tell Playwright which item on the page to use. Then tell it what to do with that item. A <b>locator</b> describes how to find the item. It does not store the item itself.</p>
+    <p>An <b>element</b> is an item in the browser's live document, such as a button. The browser keeps that document as a tree called the <b>Document Object Model</b> (<b>DOM</b>). A locator searches the current DOM when you use it. You can keep the same locator after the app replaces a button, provided the new button still matches.</p>
+    <p>A <b>role</b> describes an element's purpose, such as button or heading. An <b>accessible name</b> is the label computed from the markup for assistive software, such as a screen reader. <code>&lt;button&gt;Save&lt;/button&gt;</code> has the role <code>button</code> and normally gets the name <code>Save</code> from its text. A name can also come from a separate label or an HTML attribute. An <b>attribute</b> is a setting written on an HTML tag.</p>
+    <p><b>Chaining</b> starts another search inside the first search's matches. A <b>descendant</b> is an element nested inside another element, at any depth. <b>Filtering</b> keeps or drops the first matches according to a condition. <b>Actionability</b> is the set of conditions Playwright checks before an action. For example, it checks whether a click can reach the button.</p>
+  </section>
+
+  <section id="choice-map"><h2>2. The choices, before the details</h2>
+    <ol>
+      <li><b>Find by user-facing meaning:</b> use <code>getByRole</code> for role and name, <code>getByLabel</code> for a field's label, and <code>getByPlaceholder</code> for a field's hint. Use <code>getByText</code> for page text, <code>getByAltText</code> for alternative text such as an image description, or <code>getByTitle</code> for the HTML <code>title</code> attribute.</li>
+      <li><b>Find by a markup contract:</b> a <b>test ID</b> is an agreed value in an HTML attribute that tests can look up with <code>getByTestId</code>. The default attribute is <code>data-testid</code>. Use <code>locator()</code> when you need a selector written in CSS or XPath. Both are ways to describe a match in the document; for example, CSS <code>[data-order="B-20"]</code> matches an element with that attribute and value.</li>
+      <li><b>Narrow repeated matches:</b> chain a descendant search; use <code>filter</code> to require or exclude text or descendants; use <code>and</code> to require both searches or <code>or</code> to accept either. Use <code>first</code>, <code>last</code> or <code>nth</code> only when position is part of the requirement.</li>
+      <li><b>Act or check:</b> start with a normal action. Use <code>trial</code> on a supported action to check readiness without the main action. <code>force</code> skips selected action checks and is not a fix for broken user interaction. An <b>assertion</b> checks a result and fails the test if it is wrong. A <b>web-first assertion</b> rechecks the page until the result matches or the check runs out of time. Use <code>waitFor</code> when you explicitly need to wait for an element state.</li>
+    </ol>
+  </section>
+
+  <section id="program"><h2>3. A complete program: save B-20 and leave A-10 unchanged</h2>
+    <h3>Set up a local project</h3>
+    <p>Use Node.js 22 LTS with npm. Node.js runs the test's JavaScript outside the browser. npm installs packages. npx runs a package's command; after the install below, it runs the project's Playwright command. Open a terminal in a new, empty folder. Do not set <code>"type": "module"</code> in <code>package.json</code>. This lab uses CommonJS, the Node.js format that loads packages with <code>require()</code>.</p>
+<pre><code>node --version
+npm --version
+npm init -y
+npm install --save-dev --save-exact @playwright/test@1.58.2
+npx playwright --version
+npx playwright install chromium</code></pre>
+    <p>Confirm the first two commands print versions before installing. The Playwright release is pinned so the package and the browser it installs stay paired. An error saying the browser executable does not exist means the matching browser is missing. If the browser is installed but reports missing Linux system libraries, use <code>npx playwright install --with-deps chromium</code> on a supported Linux system where you are authorized to install dependencies, or use a runner that already has them. Initial setup may need network access. The test itself uses no website or server. Its entire page comes from <code>setContent()</code>.</p>
+    <p>Save the entire JavaScript block as <code>order-locators.spec.js</code> in that folder. The <code>.spec.js</code> suffix lets Playwright discover the file as a test. Run the following from the same folder. <code>--workers=1</code> limits the run to one test worker process, not one test. Chromium is the default browser here, and it runs headless, without a browser window.</p>
+<pre><code>npx playwright test order-locators.spec.js --workers=1</code></pre>
+    <h3>Read the syntax before running</h3>
+    <ul>
+      <li><code>const { test, expect } = require(...)</code> takes two named properties from the package. Pulling named properties out of an object this way is called <b>destructuring</b>. <code>test()</code> registers the case. The <code>({ page })</code> parameter takes the page out of the runner's resources. A resource the runner supplies and cleans up is a <b>fixture</b>. Here <code>page</code> is a fresh browser tab for this test.</li>
+      <li><code>async</code> marks a function that returns a <b>promise</b>, an object that represents a future result or failure. <code>await</code> waits for that operation before the current function moves to the next line. A <b>rejected</b> promise reports failure. <code>=&gt;</code> defines a function; <code>expect(...).rejects</code> lets this test check an intentional failure rather than letting it stop the test.</li>
+      <li><code>{ name: 'Save', exact: true }</code> is an options object. <code>name</code> selects the accessible name. With a string, <code>exact: true</code> makes the match whole-string and case-sensitive after whitespace handling. It matches <code>Save</code>, not <code>Save As</code> or <code>save</code>.</li>
+    </ul>
+<pre data-file="order-locators.spec.js"><code>const { test, expect } = require('@playwright/test');
+const { errors } = require('playwright');
+
+test('only B-20 is saved', async ({ page }) =&gt; {
+  // Backticks hold the whole local HTML document. No external resources.
+  await page.setContent(`&lt;!doctype html&gt;
+    &lt;!-- for refers to the input with this id. --&gt;
+    &lt;label for="operator"&gt;Operator&lt;/label&gt;
+    &lt;input id="operator" placeholder="Enter operator"&gt;
+    &lt;!-- aria-label gives the list its accessible name. --&gt;
+    &lt;ul aria-label="Orders"&gt;
+      &lt;li&gt;
+        &lt;h2&gt;Order A-10&lt;/h2&gt;&lt;p&gt;Not pending&lt;/p&gt;
+        &lt;button data-save-order="A-10"&gt;Save&lt;/button&gt;
+        &lt;!-- role="status" marks an update; data-testid names it for tests. --&gt;
+        &lt;p role="status" data-testid="a-result"&gt;A-10 not saved&lt;/p&gt;
+      &lt;/li&gt;
+      &lt;li&gt;
+        &lt;h2&gt;Order B-20&lt;/h2&gt;&lt;p&gt;Pending&lt;/p&gt;
+        &lt;button id="pending-save" data-save-order="B-20" disabled&gt;Save&lt;/button&gt;
+        &lt;p role="status" data-testid="b-result"&gt;B-20 not saved&lt;/p&gt;
+      &lt;/li&gt;
+    &lt;/ul&gt;
+    &lt;script&gt;
+      // CSS: # selects an id. Brackets select by attribute or attribute value.
+      for (const button of document.querySelectorAll('[data-save-order]')) {
+        button.addEventListener('click', () =&gt; {
+          const operator = document.querySelector('#operator').value;
+          const result = button.closest('li').querySelector('[role="status"]');
+          result.textContent = button.getAttribute('data-save-order') + ' saved by ' + operator;
+        });
+      }
+    &lt;/script&gt;`);
+
+  await page.getByLabel('Operator', { exact: true }).fill('Rina');
+  await expect(page.getByPlaceholder('Enter operator')).toHaveValue('Rina');
+
+  const saves = page.getByRole('button', { name: 'Save', exact: true });
+  await expect(saves).toHaveCount(2);
+  await expect(saves.click({ timeout: 2000 })).rejects.toThrow(/strict mode violation/);
+  console.log('Two Save matches: unscoped click rejected');
+
+  const orders = page.getByRole('list', { name: 'Orders', exact: true });
+  const rows = orders.getByRole('listitem');
+  await expect(rows.filter({ hasText: 'Pending' })).toHaveCount(2);
+  const pending = rows.filter({ has: page.getByText('Pending', { exact: true }) });
+  await expect(pending).toHaveCount(1);
+  const target = pending.filter({
+    has: page.getByRole('heading', { name: 'Order B-20', exact: true }),
+  });
+  const save = target.getByRole('button', { name: 'Save', exact: true });
+  const otherResult = page.getByTestId('a-result');
+  const result = page.getByTestId('b-result');
+  await expect(otherResult).toHaveText('A-10 not saved');
+  await expect(result).toHaveText('B-20 not saved');
+  await expect(save).toBeVisible();
+  await expect(save).toBeDisabled();
+
+  // The fixture leaves B-20 disabled until this negative check finishes.
+  await expect(save.click({ trial: true, timeout: 1000 })).rejects.toThrow(errors.TimeoutError);
+  console.log('Trial could not complete while B-20 was disabled');
+
+  // Simulate the local app becoming ready later. Do not sleep in the test.
+  await page.evaluate(() =&gt; {
+    window.setTimeout(() =&gt; {
+      document.querySelector('#pending-save').disabled = false;
+    }, 400);
+  });
+  await save.click({ trial: true, timeout: 5000 });
+  await expect(result).toHaveText('B-20 not saved');
+  await expect(otherResult).toHaveText('A-10 not saved');
+  console.log('Trial passed without running either save handler');
+
+  await save.click({ timeout: 5000 });
+  await expect(result).toBeVisible();
+  await expect(result).toHaveText('B-20 saved by Rina');
+  await expect(otherResult).toHaveText('A-10 not saved');
+  console.log('Verified visible B-20 save result; A-10 was unchanged');
+});</code></pre>
+    <h3>What it prints</h3>
+    <p><b>Browser run not verified.</b> Node.js, npm and the Playwright/Chromium runtime were not available in the checked environment. The messages in the source are not captured output. Run the exact listing with the commands above before treating its behavior as verified.</p>
+  </section>
+
+  <section id="code-details"><h2>4. Code details explained</h2>
+    <p>The label's <code>for="operator"</code> points at the input's matching <code>id="operator"</code>. <code>fill()</code> sets the field value. The hint stops showing when there is a value, but the <code>placeholder</code> attribute still exists. <code>getByPlaceholder()</code> can still match it, and <code>toHaveValue()</code> checks what is in the field.</p>
+    <p>The fixture is one local HTML string. <code>aria-label="Orders"</code> names the list, and <code>role="status"</code> identifies each result as a status update for assistive software. The <code>data-testid</code> values let the test find the two results independently. In the browser, <code>querySelectorAll()</code> finds all elements matching its CSS selector. The loop registers a <b>handler</b>, a function that runs for the click, on each button. <code>closest('li')</code> finds the button's containing list item; <code>querySelector()</code> then finds its first matching result element. The handler replaces that result's text using <code>textContent</code>. Both buttons can record a save, so an accidental A-10 save is observable.</p>
+    <p><code>toHaveCount(2)</code> checks a list of matches. <code>click()</code> needs exactly one match. This uniqueness rule is called <b>strictness</b>. The unscoped click rejects; <code>rejects.toThrow()</code> checks that the error contains <code>strict mode violation</code>. The slashes mark a <b>regular expression</b>, a text pattern. Checking the fragment avoids depending on the entire error log.</p>
+    <p>The row search starts under the Orders list. The broad text filter matches both <code>Pending</code> and <code>Not pending</code>. The exact descendant filter keeps just the pending row. The second filter requires the independently known B-20 heading. The final button lookup starts inside that one row, so it cannot select A-10's Save button.</p>
+    <p>The first trial sees a visible but disabled button. The fixture does not schedule enablement until the negative check ends. That check expects Playwright's <code>TimeoutError</code>, not simply any exception. <code>page.evaluate()</code> runs the supplied function in the browser page, where <code>document</code> exists. <code>setTimeout()</code> schedules the local fixture's change and returns without making the test wait for a fixed delay. The second trial succeeds once the button is ready. It skips the click. Both unsaved results show that neither save handler recorded a save; this does not claim that nothing else changed on the page. The real click checks readiness again. The final assertions check visibility, the exact B-20 message, and A-10's unchanged text.</p>
+  </section>
+
+  <section id="locating"><h2>5. Pick a locator that matches the behavior under test</h2>
+    <p>These fragments use <code>page</code> and, where noted, a locator already defined in your test. The image and title examples assume the page exposes those attributes; the lab does not contain them.</p>
+    <table>
+      <thead><tr><th>Method</th><th>Example</th><th>Choose it for</th></tr></thead>
+      <tbody>
+        <tr><td><code>getByRole</code></td><td><code>page.getByRole('button', { name: 'Save', exact: true })</code></td><td>A control identified by role and accessible name.</td></tr>
+        <tr><td><code>getByLabel</code></td><td><code>page.getByLabel('Operator', { exact: true })</code></td><td>A labeled form field.</td></tr>
+        <tr><td><code>getByPlaceholder</code></td><td><code>page.getByPlaceholder('Enter operator')</code></td><td>A specific input hint when that hint is the contract.</td></tr>
+        <tr><td><code>getByText</code></td><td><code>target.getByText('Pending', { exact: true })</code></td><td>Content within the matched row.</td></tr>
+        <tr><td><code>getByAltText</code></td><td><code>page.getByAltText('Order receipt')</code></td><td>Alternative text on elements such as images.</td></tr>
+        <tr><td><code>getByTitle</code></td><td><code>page.getByTitle('Print receipt')</code></td><td>A meaningful HTML <code>title</code> attribute.</td></tr>
+        <tr><td><code>getByTestId</code></td><td><code>page.getByTestId('b-result')</code></td><td>A stable ID agreed with the product team.</td></tr>
+        <tr><td><code>locator</code></td><td><code>page.locator('[data-save-order="B-20"]')</code></td><td>A markup contract when semantic locators are unsuitable.</td></tr>
+      </tbody>
+    </table>
+    <p><b>Role.</b> Prefer role and name for a button or link. Use a regular expression if the contract allows part of the name to change. By default, role searches exclude elements hidden under accessibility rules. A role match does not prove that the item supports keyboard interaction. Prefer native controls in the product.</p>
+    <p><b>Label.</b> Use it when the field has a native <code>label</code>, an <code>aria-labelledby</code> reference to a labeling element, or a direct <code>aria-label</code>. The <code>aria-</code> attributes are from Accessible Rich Internet Applications markup, which describes elements for assistive software. A paragraph next to an input is not its label unless the markup associates them.</p>
+    <p><b>Placeholder.</b> The hint may change with wording or language. Prefer a proper label for locating a field. A placeholder match does not prove the field has a usable label.</p>
+    <p><b>Text.</b> Use it for content rather than as the default for a control. Playwright normalizes whitespace even for exact text matches. A text match alone is not a visibility check; assert visibility if the user needs to see the content.</p>
+    <p><b>Alt text.</b> The <code>alt</code> attribute supplies a text alternative for meaningful image content. Do not add misleading alt text to give tests a selector.</p>
+    <p><b>Title.</b> The HTML <code>title</code> attribute can supply advisory text. It is not the browser tab's title. Prefer a role or label if it describes the same control better.</p>
+    <p><b>Test ID.</b> A test ID is stable across translations but does not tell you whether the user can find the item. Check the user-facing label separately when it matters. To use a different test-ID attribute, create or merge the following into <code>playwright.config.js</code> in your project folder. Also change the HTML from, for example, <code>data-testid="b-result"</code> to <code>data-qa="b-result"</code>. The lookup remains <code>page.getByTestId('b-result')</code>. Keep the default for the lab as written.</p>
+<pre><code>module.exports = {
+  use: { testIdAttribute: 'data-qa' },
+};</code></pre>
+    <p><b>Markup.</b> The table uses CSS to match one attribute. The equivalent XPath example is <code>page.locator('xpath=//button[@data-save-order="B-20"]')</code>. Avoid full document paths and long chains of style classes. They can break when the layout changes without a behavior change. Most Playwright locators can search open <b>shadow roots</b>, separate DOM subtrees attached to components; XPath does not cross that boundary. Closed shadow roots are not supported. An <b>iframe</b> embeds a separate document. If the button is in that document, enter a uniquely matched frame first, for example <code>page.frameLocator('iframe[title="Orders"]').getByRole('button', { name: 'Save' })</code>.</p>
+  </section>
+
+  <section id="narrowing"><h2>6. Chaining, filters and position</h2>
+    <ol>
+      <li><b>Chain into a container.</b> <code>orders.getByRole('listitem')</code> searches inside Orders. <code>orders.locator('li')</code> does the same search by HTML tag. Start with the right list, row or dialog. An accurate button locator inside the wrong container still targets the wrong place.</li>
+      <li><b>Filter by text or a descendant.</b> <code>rows.filter({ hasText: 'Pending' })</code> keeps rows with that case-insensitive substring anywhere in the row, including descendant text. It also matches <code>Not pending</code>. Use <code>rows.filter({ has: page.getByText('Pending', { exact: true }) })</code> to require a descendant with that exact text. <code>rows.filter({ hasNotText: 'Archived' })</code> excludes a substring. <code>rows.filter({ hasNot: page.getByText('Archived', { exact: true }) })</code> excludes the exact descendant instead. The inner lookup starts inside each row even though the locator was built with <code>page</code>. It must stay in the same frame and cannot require an ancestor above that row.</li>
+      <li><b>Intersect or combine.</b> <code>page.getByRole('button').and(page.getByTitle('Print receipt'))</code> requires both rules on the same element. If <code>success</code> and <code>failure</code> are locators for mutually exclusive messages, <code>await expect(success.or(failure)).toHaveCount(1)</code> waits for one match. Both may match if both messages appear, so a single-target action on the union can fail strictness. Assert the particular outcome you expect. A successful count proves what was present at that check, not that both can never coexist later.</li>
+      <li><b>Select by position on purpose.</b> <code>rows.first()</code>, <code>rows.last()</code> and <code>rows.nth(1)</code> select the first, last and second rows. <code>nth()</code> starts at zero. Check the expected sort order when position matters. Never use an index as a substitute for a known order ID.</li>
+    </ol>
+  </section>
+
+  <section id="actionability"><h2>7. What Playwright actually waits for</h2>
+    <p>A single-target action must resolve one element. With no match yet, Playwright can keep looking until its deadline. With multiple matches, a strict action fails rather than waiting for duplicates to disappear. Once it has a target, the checks depend on the method. In the table, <b>No</b> means <b>not checked</b>, not that the condition must be absent.</p>
+    <table>
+      <thead><tr><th>Operation</th><th>Visible</th><th>Stable</th><th>Receives events</th><th>Enabled</th><th>Editable</th></tr></thead>
+      <tbody>
+        <tr><td><code>click()</code></td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+        <tr><td><code>fill()</code></td><td>Yes</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td></tr>
+        <tr><td><code>hover()</code></td><td>Yes</td><td>Yes</td><td>Yes</td><td>No</td><td>No</td></tr>
+        <tr><td><code>dispatchEvent()</code></td><td>No</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li><b>Visible:</b> the element occupies a non-empty box and is not hidden by <code>visibility:hidden</code>. <code>display:none</code> leaves no box. <code>opacity:0</code> can still count as visible because the box remains.</li>
+      <li><b>Stable:</b> the box stays the same for at least two consecutive animation frames, the browser's opportunities to render updates.</li>
+      <li><b>Receives events:</b> the pointer can reach the target at the action point. The <b>hit target</b> is the element the browser would deliver the pointer event to at that point. An <b>overlay</b>, such as a loading layer covering the button, can intercept it.</li>
+      <li><b>Enabled:</b> the element is not disabled under the applicable native or ARIA rules. <b>Editable:</b> it is enabled and not read-only under the applicable rules. The action still needs a current element in the DOM.</li>
+    </ul>
+    <p><b>Click:</b> Playwright checks visibility, stability, enabled state and whether the pointer can reach the target. It can scroll the element into view. <b>Fill:</b> it sets a supported field's value and does not require pointer hit testing or a stable box. Use keyboard actions if individual key events matter. <b>Hover:</b> it moves the pointer over the target without requiring enabled state. Assert the tooltip or menu if that is the result you need.</p>
+    <p><b>Dispatch:</b> <code>dispatchEvent('click')</code> sends a <b>synthetic event</b>, an event created by code instead of a user's pointer action. It needs a match but none of the listed checks. Use it only for a test deliberately about event handling. It cannot prove a user could click the control.</p>
+    <ol>
+      <li><b>Normal action:</b> start with <code>await save.click()</code>. A separate wait for visibility just before clicking is usually redundant; visibility alone would not check whether a click can reach the button.</li>
+      <li><b>Trial:</b> <code>await save.click({ trial: true })</code> runs the readiness checks but skips the main click. Checks can still scroll. If you ask for keyboard <b>modifiers</b>, keys held during an action such as Shift, Playwright can press them during trial. The real action must check again; trial does not lock the element in place.</li>
+      <li><b>Force:</b> <code>await save.click({ force: true })</code> skips checks such as whether the target receives pointer events. The locator must still resolve, and the click can still fail or hit something else. Do not use force to hide a user-facing overlay defect.</li>
+      <li><b>Assertion:</b> <code>await expect(result).toHaveText('B-20 saved by Rina')</code> checks the result and retries. The click can finish before the work does. Check visibility separately when it is part of the contract.</li>
+      <li><b>Explicit state wait:</b> <code>await spinner.waitFor({ state: 'hidden' })</code> waits for invisibility or absence. <code>attached</code> means present in the DOM, <code>detached</code> means absent, and <code>visible</code> checks visibility. If the spinner is absent when the wait starts, <code>hidden</code> can pass <em>before</em> loading even begins. Prefer an observable completion result for the current operation. Assert that the spinner appears and then disappears only when seeing that sequence is a requirement.</li>
+    </ol>
+    <h3>Three independent deadlines</h3>
+    <p>A <b>timeout</b> is the time allowed before a check or operation fails. Playwright Test's default test timeout is 30 seconds and its default web-first assertion timeout is 5 seconds. By default the runner does not impose a separate action timeout; the enclosing test still limits the action. A project can set <code>use.actionTimeout</code> and <code>expect.timeout</code> in <code>playwright.config.js</code>. These are different budgets.</p>
+<pre><code>// Optional playwright.config.js example. Values are milliseconds.
+module.exports = {
+  timeout: 30_000,
+  expect: { timeout: 4000 },
+  use: { actionTimeout: 3000 },
+};</code></pre>
+    <p>With this example config, <code>save.click()</code> has 3,000 ms for the action, and <code>save.click({ timeout: 5000 })</code> overrides that action limit. A following <code>expect(result).toHaveText(...)</code> has its own 4,000 ms. If the test has only 1,000 ms left, neither step can extend the test deadline. An action timeout names the action, an assertion failure names the matcher, and a test timeout reports the overall test deadline. If the optional test-ID config is also needed, put both settings in the same <code>use</code> object.</p>
+  </section>
+
+  <section id="failures"><h2>8. Failures and what to fix</h2>
+    <p>The messages below are diagnostic signatures, not output captured from this candidate. Longer error text and call logs vary by failure.</p>
+    <table>
+      <thead><tr><th>Diagnostic</th><th>When and why</th><th>Fix</th></tr></thead>
+      <tbody>
+        <tr><td><code>Error</code> containing <code>strict mode violation</code></td><td>A single-target action found multiple matches.</td><td>Scope by the right row, dialog or name. A longer timeout does not make the locator unique.</td></tr>
+        <tr><td><code>TimeoutError</code> from an action, for example <code>locator.click: Timeout 5000ms exceeded.</code></td><td>The action did not finish within its budget. The locator may not match; the target may stay disabled or covered.</td><td>Read the action's call log. Fix the locator or the app's readiness rather than guessing at a new delay.</td></tr>
+        <tr><td><code>Error: expect(locator).toHaveText(expected) failed</code></td><td>The result never reached the expected text before the assertion ran out of time.</td><td>Compare the expected result with the actual response and visible state. Do not blindly repeat a click that may already have saved.</td></tr>
+        <tr><td><code>Test timeout of 30000ms exceeded.</code></td><td>The outer test budget expired, possibly while an action or assertion still had time remaining.</td><td>Find the step using the budget. Correct a broken wait or give a legitimately long workflow an appropriate test budget.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="framework"><h2>9. In an SDET framework</h2>
+    <p>A <b>page object</b> groups a page or component's locators and actions in one module. Give the order list a method such as <code>saveOrder(orderId)</code> that scopes to that exact order and clicks its Save button. Have the test assert the visible outcome for the order ID that came from test setup. A generic <code>Saved</code> message may be left over from an earlier operation.</p>
+    <p>Consider a page that paints HTML before its JavaScript connects the handlers. This startup step is often called <b>hydration</b>. A visible, enabled button can pass Playwright's checks and receive a click before its handler exists. The product should keep the button disabled until it works. The test then uses the button's enabled-state contract through the normal click and verifies the outcome. Another trial, a forced click or a longer action timeout cannot make a handler run for a click that already happened.</p>
+    <p>A <b>trace</b> is a recording of a test run, including its steps and, when captured, snapshots of the page. Rerun the owned local fixture with <code>npx playwright test order-locators.spec.js --workers=1 --trace on</code> to collect one. Inspect the failed step and the page before changing a locator. In tests that run unchanged across languages, a test ID can locate the element. Check the localized text independently when translation is part of the requirement. For reproducible team runs, keep the generated <code>package-lock.json</code> with the test project, use <code>npm ci</code> to install the locked packages, and provision the matching browser and system libraries.</p>
+  </section>
+
+  <section id="mistakes"><h2>10. Common mistakes</h2>
+    <ul>
+      <li>Picking <code>first()</code> whenever two buttons match. A sort or layout change can direct the next click to the wrong order.</li>
+      <li>Treating <code>count()</code> as a retrying check. It reads the current number of matches once. Use <code>await expect(rows).toHaveCount(n)</code> for an expected count that may arrive later.</li>
+      <li>Treating visibility as clickability. A visible control can still be disabled, moving or covered.</li>
+      <li>Waiting for a spinner to be hidden and calling that success. Hidden includes a spinner that has not appeared yet. Assert the current operation's result.</li>
+      <li>Sleeping or forcing clicks to make a flaky step pass. Neither checks the intended result; diagnose the failed locator, readiness or outcome first.</li>
+    </ul>
+  </section>
+
+  <section id="rules"><h2>11. Rules to remember</h2>
+    <ol>
+      <li>Prefer role and name for controls, a label for labeled inputs, and text for content.</li>
+      <li>Scope by the identity the user cares about, such as B-20, before you click.</li>
+      <li>Let the action check readiness. Separately check the result of this operation.</li>
+      <li>Keep forced or synthetic events out of tests that claim to prove real user interaction.</li>
+    </ol>
+  </section>
+
+  <section id="interview"><h2>12. Interview questions</h2>
+    <ol>
+      <li><b>Both rows have a Save button. How do you click the right one?</b> Find the row by the exact order heading or a stable order ID. Search inside it for Save, then check the order-specific result.</li>
+      <li><b>Why can you store a locator after the app redraws a control?</b> It stores a matching rule, not a reference to the old DOM element.</li>
+      <li><b>Can <code>hasText: 'Pending'</code> match <code>Not pending</code>?</b> Yes. A string filter uses a case-insensitive substring. Require an exact descendant if the state must be exactly <code>Pending</code>.</li>
+      <li><b>An overlay intercepts a click. What do you do?</b> Find out whether the overlay is expected and wait for the legitimate readiness state. Report an overlay that keeps users from clicking; do not mask it with force.</li>
+      <li><b>Can <code>or()</code> cause a strictness error?</b> Yes. Both alternatives can match at once. Define which outcome the test expects and assert it.</li>
+      <li><b>The click returned, but the visible and enabled button did nothing during startup. Why?</b> The handler may not have been attached yet. Fix the product to keep the button disabled until it works, and verify the result after a normal click.</li>
+      <li><b>Does a role match replace accessibility testing?</b> No. It checks a role/name contract, not keyboard behavior, focus order or other accessibility requirements.</li>
+      <li><b>When is <code>nth(1)</code> the right choice?</b> When the second result itself is the requirement, for example a rank check after verifying sort order. It should not stand for a particular order ID.</li>
+    </ol>
+  </section>
+</article>
+</div>
+<script src="../topics.js?v=5.9.1"></script>
+<script src="../app.js?v=5.9.1"></script>
+</body>
+</html>

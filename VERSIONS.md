@@ -153,6 +153,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.18** | 2026-12-21 | 20 Java & TypeScript Coding Drills | Verified the 10 Java drills. The TypeScript compile and run are not yet verified. | `site/topics/interview-java-typescript-coding-drills.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.19** | 2026-12-21 | TypeScript 2.1 Types, Interfaces, Generics & tsconfig | Static checks only. The exact TypeScript build and Node run are not verified. | `site/topics/typescript-types-interfaces-generics-tsconfig.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.20** | 2026-12-21 | Playwright 2.1 Browser Control Architecture | Static checks only. The browser program and connection examples were not run. | `site/topics/playwright-cdp-websocket-architecture.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.10.21** | 2026-12-21 | Playwright 2.2 Locators & Actionability | Static checks only. The browser program was not run. | `site/topics/playwright-user-facing-locators-actionability.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
