@@ -160,6 +160,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.25** | 2026-12-21 | 2.3 Web Actions, Frames, Dialogs & New Pages | Four reviews applied. The exact Playwright browser lab was not executed. | `site/topics/playwright-web-actions-browser-contexts.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.26** | 2026-12-21 | 4.1 Debugging, Reporting, Parallelism & CI | Four reviews applied. The exact browser suite and CI workflow were not executed. | `site/topics/playwright-debugging-reporting-parallel-ci.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.27** | 2026-12-21 | Selenium 5.2 Click Interview Bank | 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed. | `site/topics/interview-sel-5-2-qa.html`, `site/topics/selenium-webdriver-elements-interactions.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.10.28** | 2026-12-21 | Selenium 5.3 Typing Interview Bank | 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed. | `site/topics/interview-sel-5-3-qa.html`, `site/topics/selenium-typing-all-ways.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
