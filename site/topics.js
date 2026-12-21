@@ -1738,6 +1738,17 @@ const TOPICS = [
     date: "2026-12-21"
   },
 
+  {
+    track: "TypeScript",
+    section: "TS3. Node.js, npm & Test Tooling",
+    order: 1,
+    title: "3.1 Node.js, npm & Test Tooling",
+    file: "javascript-node-npm-test-tooling.html",
+    summary: "Pin tools and lockfiles, distinguish Node module systems, and validate a JSON test input.",
+    keywords: "Node, npm, npm ci, ES modules, CommonJS, process.env, fs, JSON",
+    status: "done",
+    date: "2026-12-21"
+  },
   // ==================== TRACK 5: PLAYWRIGHT (P1 - P4) ====================
   {
     track: "Playwright",

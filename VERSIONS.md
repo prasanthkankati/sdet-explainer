@@ -156,6 +156,7 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.21** | 2026-12-21 | Playwright 2.2 Locators & Actionability | Static checks only. The browser program was not run. | `site/topics/playwright-user-facing-locators-actionability.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.22** | 2026-12-21 | Playwright 3.1 Assertions, Fixtures & Storage State | Static checks only. The browser programs were not run. | `site/topics/playwright-assertions-fixtures-storage-state.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.23** | 2026-12-21 | Playwright 3.2 API Testing, Routing & Trace Viewer | Static checks and local CI gate shell status cases. The browser/API program, traces and CI workflow were not run. | `site/topics/playwright-api-network-trace-sharding.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+| **v5.10.24** | 2026-12-21 | 3.1 Node.js, npm & Test Tooling | Four reviews applied. Node and npm lab steps were not executed. | `site/topics/javascript-node-npm-test-tooling.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
 ---
 
