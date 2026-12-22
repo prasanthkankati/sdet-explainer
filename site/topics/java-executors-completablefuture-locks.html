@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Java 7.3: Executors, CompletableFuture, Locks &amp; ConcurrentHashMap</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Java">Java</span>
+  <h1>7.3 Executors, CompletableFuture, Locks &amp; ConcurrentHashMap</h1>
+
+  <section><h2>1. What are executors, CompletableFuture, locks, and concurrent collections?</h2>
+    <p class="def"><b>Executors</b>, <b>CompletableFuture</b>, <b>locks</b>, and <b>concurrent collections</b> run parallel tasks and share data safely without creating raw threads by hand. Instead of spawning a fresh <code>Thread</code> for every job, an <code>ExecutorService</code> manages a pool of worker threads and requires clean shutdown so non-daemon threads do not keep the program open. <code>Callable&lt;V&gt;</code> represents a task that returns a value or throws a checked exception, and <code>Future&lt;V&gt;</code> holds that pending result. <code>CompletableFuture</code> runs background work, chains follow-up steps cleanly, waits for groups via <code>allOf</code>, applies timeouts via <code>orTimeout</code>, and handles failures via <code>exceptionally</code>. Across threads, <code>volatile</code> guarantees that reads see the latest write, <code>ReentrantLock</code> protects shared sections with timed <code>tryLock</code> attempts, and <code>ConcurrentHashMap</code> performs thread-safe atomic map updates.</p>
+    <p>Chapter 6.4 covered basic threads, <code>synchronized</code>, and <code>ThreadLocal&lt;WebDriver&gt;</code>. Section 2 explains thread pools and shutdown. Section 3 covers <code>CompletableFuture</code> composition. Section 4 compares concurrency primitives, locks, and virtual threads.</p>
+  </section>
+
+  <section><h2>2. ExecutorService, Callable, Future, and orderly shutdown</h2>
+    <p>Creating <code>new Thread(...)</code> for every task repeatedly asks the operating system to allocate thread call-stack memory and offers zero limit on active tasks. An <code>ExecutorService</code> submits work to a managed pool instead.</p>
+    <ol>
+      <li><b><code>Executors.newFixedThreadPool(n)</code>:</b> Keeps at most <code>n</code> active threads, backed by an unbounded <b>task queue</b> (where waiting tasks sit until a worker becomes free; unbounded queues risk exhausting heap memory with <code>OutOfMemoryError</code>). In production helpers, prefer <code>ThreadPoolExecutor</code> with a bounded queue and a <code>RejectedExecutionHandler</code> such as <code>AbortPolicy</code> (fail fast with <code>RejectedExecutionException</code>) or <code>CallerRunsPolicy</code> (apply backpressure).</li>
+      <li><b><code>Executors.newCachedThreadPool()</code>:</b> Creates threads without a bound whenever existing threads are busy; avoid it for unbounded HTTP or browser workloads.</li>
+      <li><b><code>Callable&lt;V&gt;</code> vs <code>Runnable</code>:</b> <code>Runnable.run()</code> returns <code>void</code> and cannot throw checked exceptions; <code>Callable&lt;V&gt;.call()</code> returns <code>V</code> and can throw checked exceptions. Calling <code>pool.execute(runnable)</code> returns nothing, whereas <code>pool.submit(callable)</code> returns a <code>Future&lt;V&gt;</code> (calling <code>submit()</code> and ignoring the <code>Future</code> silently swallows exceptions). Reading <code>future.get(2, TimeUnit.SECONDS)</code> blocks until done, wrapping task failures in <code>ExecutionException</code> (read via <code>getCause()</code>); catch <code>TimeoutException</code> to call <code>future.cancel(true)</code> and catch <code>InterruptedException</code> to restore <code>Thread.currentThread().interrupt()</code>.</li>
+      <li><b>Orderly shutdown:</b> Platform pools typically use <b>non-daemon threads</b> (threads that keep the JVM process alive until shut down). Call <code>pool.shutdown()</code> (stops new tasks, finishes queued work) inside <code>finally</code>, wait with <code>pool.awaitTermination(timeout, unit)</code>, and call <code>pool.shutdownNow()</code> (cancels queued tasks and interrupts workers, though it cannot unblock socket reads lacking timeouts) if tasks exceed the grace period or if waiting is interrupted. Even though Java 19+ <code>ExecutorService</code> implements <code>AutoCloseable</code>, avoid <code>try (ExecutorService pool = ...)</code> on tasks that might hang because <code>close()</code> waits up to 1 day.</li>
+    </ol>
+<pre><code>ExecutorService pool = Executors.newFixedThreadPool(2);
+try {
+    Future&lt;String&gt; res = pool.submit(() -&gt; "token-123"); // Callable&lt;String&gt;
+    String token = res.get(2, TimeUnit.SECONDS);          // blocks up to 2s
+} catch (TimeoutException e) {
+    // handle timeout cleanly (future.cancel(true))
+} finally {
+    pool.shutdown();
+    if (!pool.awaitTermination(3, TimeUnit.SECONDS)) pool.shutdownNow();
+}</code></pre>
+  </section>
+
+  <section><h2>3. CompletableFuture: parallel composition, timeouts, and error recovery</h2>
+    <p>A plain <code>Future.get()</code> blocks the caller immediately and cannot chain follow-up steps cleanly. <code>CompletableFuture</code> runs non-blocking pipelines on a supplied executor.</p>
+    <table>
+      <tr><th>Method</th><th>What it does</th><th>Key pitfall to avoid</th></tr>
+      <tr><td>1. <code>supplyAsync(supplier, pool)</code> / <code>runAsync(runnable, pool)</code></td><td>Runs a <code>Supplier</code> (returns a value) or <code>Runnable</code> (void) asynchronously on <code>pool</code></td><td>Omitting <code>pool</code> uses <code>ForkJoinPool.commonPool()</code>, which uses daemon threads sized to <code>cores - 1</code> (only 1 thread on 2-vCPU CI containers) and stalls CPU work during blocking I/O.</td></tr>
+      <tr><td>2. <code>thenApply</code> vs <code>thenCompose</code></td><td>Transforms a value (like Stream <code>map</code>) vs chains another async stage returning a <code>CompletableFuture</code> (like <code>flatMap</code>)</td><td>Using <code>thenApply</code> on a method returning <code>CompletableFuture&lt;T&gt;</code> yields nested <code>CompletableFuture&lt;CompletableFuture&lt;T&gt;&gt;</code>; non-<code>*Async</code> stages run on the completing thread and can stall BiDi/HTTP loops unless <code>*Async(..., pool)</code> is used.</td></tr>
+      <tr><td>3. <code>allOf(f1, f2).orTimeout(5, TimeUnit.SECONDS)</code></td><td>Combines parallel futures and fails with <code>TimeoutException</code> if exceeded</td><td><code>allOf</code> returns <code>CompletableFuture&lt;Void&gt;</code>, waits for all futures even if one fails early, and <code>orTimeout</code> does not interrupt still-running tasks; read each future after completion.</td></tr>
+      <tr><td>4. <code>exceptionally(fn)</code> / <code>handle((val, ex) -&gt; ...)</code></td><td><code>exceptionally</code> handles errors only; <code>handle</code> receives both value and exception</td><td>Swallowing exceptions hides setup failures unless logged or rethrown; unwrap <code>ex.getCause() != null ? ex.getCause() : ex</code> safely.</td></tr>
+    </table>
+    <p><b>Waiting vs reading results:</b> Call <code>get(timeout, unit)</code> (checked exceptions) or <code>join()</code> (unchecked <code>CompletionException</code>). Note that Selenium 4's asynchronous <b>BiDi</b> (WebDriver BiDirectional event protocol) listeners and API test-data seeding frequently complete <code>CompletableFuture</code> instances. Because <code>ThreadLocal&lt;WebDriver&gt;</code> and test-thread state do not cross into executor or <code>CompletableFuture</code> threads, copy immutable inputs on the test thread first and never share one <code>WebDriver</code> across threads.</p>
+<pre><code>CompletableFuture&lt;String&gt; user = CompletableFuture.supplyAsync(() -&gt; "u1", pool);
+CompletableFuture&lt;String&gt; role = user.thenComposeAsync(id -&gt; CompletableFuture.supplyAsync(() -&gt; "buyer", pool), pool);
+String safe = role.orTimeout(3, TimeUnit.SECONDS)
+        .handle((val, ex) -&gt; ex == null ? val : "guest")
+        .join();</code></pre>
+  </section>
+
+  <section><h2>4. Visibility, ReentrantLock, ConcurrentHashMap, deadlocks, and virtual threads</h2>
+    <table>
+      <tr><th>Topic / Mechanism</th><th>Guarantee</th><th>When to choose and boundaries</th></tr>
+      <tr><td>1. <code>volatile</code> field</td><td><b>Happens-before</b> visibility (writes before a <code>volatile</code> write become visible to reads after a <code>volatile</code> read) without locking</td><td>Single-writer status flags (<code>volatile boolean stop</code>); NOT safe for compound reads/writes such as <code>count++</code>.</td></tr>
+      <tr><td>2. <code>ReentrantLock</code></td><td>Mutual exclusion (same owner thread can re-enter), <code>tryLock(timeout)</code>, <code>lockInterruptibly()</code>, and optional FIFO fairness (<code>new ReentrantLock(true)</code>)</td><td>Timed lock attempts prevent permanent stalls; place <code>try { ... } finally { unlock(); }</code> strictly inside <code>if (lock.tryLock(...))</code> and handle the <code>else</code> branch explicitly.</td></tr>
+      <tr><td>3. <code>ConcurrentHashMap</code></td><td>Concurrent reads, per-bucket locking, rejects <code>null</code> keys/values (avoiding ambiguous <code>get(k)</code> returns), atomic <code>merge(k, v, fn)</code> and <code>computeIfAbsent(k, fn)</code></td><td>Shared suite counters or token caches; never run slow blocking I/O inside <code>computeIfAbsent</code> (stalls other keys in that bucket), do not self-mutate inside callbacks, and note cross-key reads are not atomic.</td></tr>
+      <tr><td>4. Deadlock</td><td>Two or more threads wait forever on locks held by each other</td><td>Acquire shared locks in one fixed global order or use <code>tryLock(t, unit)</code> (releasing already-held locks on timeout). Diagnose from thread dumps via <code>jstack &lt;pid&gt;</code> or <code>jcmd &lt;pid&gt; Thread.print</code> (look for <code>Found one Java-level deadlock</code>).</td></tr>
+      <tr><td>5. Virtual threads (Java 21)</td><td>Lightweight JVM-scheduled daemon threads unmounting from OS carrier threads during blocking I/O (<code>Executors.newVirtualThreadPerTaskExecutor()</code>)</td><td>High-concurrency network/API waits; JDK 24 JEP 491 (carried into JDK 27) removed carrier-thread pinning inside <code>synchronized</code> blocks (only native/JNI pinning remains). Never pool virtual threads, throttle downstream bursts with a <code>Semaphore</code>, and remember each browser still needs its own Grid slot.</td></tr>
+    </table>
+<pre><code>try (var vpool = Executors.newVirtualThreadPerTaskExecutor()) {
+    Future&lt;String&gt; f = vpool.submit(() -&gt; "api-seed-ok");
+    f.get(2, TimeUnit.SECONDS);
+}</code></pre>
+  </section>
+
+  <section><h2>5. Rules to remember</h2>
+    <ol>
+      <li>Pass an explicit bounded executor into <code>CompletableFuture.supplyAsync</code> for blocking I/O tasks.</li>
+      <li>Always shut down platform executor pools in <code>finally</code> with <code>shutdown()</code>, <code>awaitTermination(...)</code>, and <code>shutdownNow()</code> on timeout or interruption.</li>
+      <li>Put timeouts on every <code>get(t, unit)</code>, <code>orTimeout</code>, and <code>tryLock(t, unit)</code> call in CI code, and handle <code>tryLock == false</code> cleanly.</li>
+      <li>Use <code>ConcurrentHashMap.merge</code> or <code>computeIfAbsent</code> instead of synchronizing a whole <code>HashMap</code>.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>6. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><b>Forgetting <code>pool.shutdown()</code> in test teardown:</b> Non-daemon pool threads keep the build process open until CI kills the job for timeout. Always shut down in <code>finally</code> or TestNG <code>@AfterSuite(alwaysRun = true)</code>.</li>
+      <li><b>Using <code>synchronized</code> without lock ordering when updating two shared objects:</b> Thread 1 locks A then waits for B while Thread 2 locks B then waits for A. Enforce one lock order or use timed <code>tryLock</code>.</li>
+      <li><b>Assuming <code>volatile int count</code> makes <code>count++</code> atomic:</b> Incrementing reads, adds, and writes in three steps (not indivisible), losing updates under contention. Use <code>AtomicInteger</code> (thread-safe counter with <code>incrementAndGet()</code>) or <code>ConcurrentHashMap.merge</code>.</li>
+      <li><b>Checking <code>map.containsKey(k)</code> then calling <code>map.put(k, v)</code> on a <code>ConcurrentHashMap</code>:</b> Another thread can insert between the two calls. Use atomic <code>computeIfAbsent</code> or <code>putIfAbsent</code>.</li>
+    </ol>
+    </div></details>
+  </section>
+
+  <section><h2>7. Interview questions</h2>
+    <p><b>Q1. What is the difference between <code>volatile</code> and <code>synchronized</code>?</b><br><code>volatile</code> guarantees that reads see the latest write across threads, without locking or blocking. <code>synchronized</code> guarantees both visibility and mutual exclusion for compound read-modify-write steps (read, update, write back). <code>volatile</code> alone cannot make <code>count++</code> thread-safe.</p>
+    <p><b>Q2. Why pass a custom bounded executor to <code>CompletableFuture.supplyAsync</code> instead of using the default?</b><br>By default, <code>supplyAsync</code> uses the shared <code>ForkJoinPool.commonPool()</code> sized to <code>cores - 1</code> (only 1 thread on 2-vCPU CI runners) using daemon threads. Blocking HTTP calls inside that pool can starve parallel streams and other async tasks across the JVM, so I isolate blocking setup calls in a dedicated bounded pool and shut it down cleanly.</p>
+    <p><b>Q3. A parallel test run appears hung in CI with zero progress for 20 minutes. How would a senior SDET diagnose it?</b><br>First, I capture a JVM thread dump with <code>jstack &lt;pid&gt;</code>, <code>jcmd &lt;pid&gt; Thread.print</code>, or Linux <code>kill -3 &lt;pid&gt;</code> before the job times out. Next, I inspect threads stuck in <code>BLOCKED</code> (waiting for a lock), <code>WAITING</code> (waiting on <code>join</code>/<code>get</code>), or <code>RUNNABLE</code> socket reads (missing HTTP/driver timeouts) to spot deadlocks or an unbounded <code>Future.get()</code>. Finally, I check whether unclosed non-daemon executor threads are keeping the JVM open after tests end.</p>
+    <p><b>Q4. When do Java 21 virtual threads help an automation suite, and where do they not help?</b><br>Virtual threads scale thousands of concurrent blocking I/O operations such as API data seeding or log uploads with low memory overhead. I still bound API bursts with a <code>Semaphore</code> and avoid <code>synchronized</code> pinning or heavy <code>ThreadLocal</code>s on JDK 21 (fixed in JDK 24 JEP 491). They do not multiply browser capacity because Selenium concurrency is limited by CPU, RAM, and Grid node slots rather than Java thread stacks.</p>
+    <p><b>Q5. Why is <code>ConcurrentHashMap</code> preferred over <code>Collections.synchronizedMap</code>?</b><br><code>synchronizedMap</code> acquires one shared lock for every call, forcing readers and writers to run one after another. Unlike <code>synchronizedMap</code>, <code>ConcurrentHashMap</code> supports lock-free reads, fine-grained bucket locking, weakly consistent iteration without manual locking, atomic compound methods such as <code>merge</code> and <code>computeIfAbsent</code>, and rejects <code>null</code> keys/values.</p>
+    <p><a class="qa-chip" href="interview-j7-3-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Full working example: Bounded pool, CompletableFuture, ReentrantLock, and ConcurrentHashMap</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Save as <code>ConcurrencySeniorDemo.java</code> and run with JDK 17 or later.</p>
+<pre data-file="ConcurrencySeniorDemo.java" data-run="all"><code>import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+
+public class ConcurrencySeniorDemo {
+    public static void main(String[] args) throws Exception {
+        // 1. Bounded thread pool + orderly shutdown.
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        ConcurrentHashMap&lt;String, Integer&gt; statusCounts = new ConcurrentHashMap&lt;&gt;();
+        ReentrantLock auditLock = new ReentrantLock();
+
+        try {
+            // 2. Run independent data-prep tasks in parallel with CompletableFuture.
+            List&lt;String&gt; suites = List.of("smoke", "smoke", "checkout", "search", "checkout");
+            List&lt;CompletableFuture&lt;String&gt;&gt; tasks = suites.stream()
+                    .map(suite -&gt; CompletableFuture.supplyAsync(() -&gt; {
+                        // Atomic update in ConcurrentHashMap without external synchronization.
+                        statusCounts.merge(suite, 1, Integer::sum);
+                        return suite + ":ready";
+                    }, pool))
+                    .toList();
+
+            CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new))
+                    .orTimeout(5, TimeUnit.SECONDS)
+                    .join();
+            List&lt;String&gt; ready = tasks.stream().map(CompletableFuture::join).toList();
+
+            // 3. ReentrantLock with tryLock timeout prevents indefinite blocking.
+            if (auditLock.tryLock(1, TimeUnit.SECONDS)) {
+                try {
+                    System.out.println("Tasks completed: " + ready.size());
+                    System.out.println("Smoke count: " + statusCounts.get("smoke"));
+                    System.out.println("Checkout count: " + statusCounts.get("checkout"));
+                    System.out.println("Search count: " + statusCounts.get("search"));
+                } finally {
+                    auditLock.unlock();
+                }
+            } else {
+                throw new IllegalStateException("Timed out waiting for auditLock");
+            }
+
+            // 4. Handle async error without crashing the whole batch.
+            String fallback = CompletableFuture.&lt;String&gt;supplyAsync(() -&gt; {
+                        throw new IllegalStateException("Seed service returned 503");
+                    }, pool)
+                    .exceptionally(ex -&gt; {
+                        Throwable root = ex.getCause() != null ? ex.getCause() : ex;
+                        return "FALLBACK: " + root.getMessage();
+                    })
+                    .get(2, TimeUnit.SECONDS);
+            System.out.println(fallback);
+        } finally {
+            pool.shutdown();
+            try {
+                if (!pool.awaitTermination(3, TimeUnit.SECONDS)) {
+                    pool.shutdownNow();
+                }
+            } catch (InterruptedException ie) {
+                pool.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="all" data-main="ConcurrencySeniorDemo"><code class="bash">Tasks completed: 5
+Smoke count: 2
+Checkout count: 2
+Search count: 1
+FALLBACK: Seed service returned 503</code></pre>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><code>Executors.newFixedThreadPool(3)</code> limits worker threads to three; the <code>finally</code> block shuts down the pool and catches <code>InterruptedException</code> so cleanup never hides a failure in the <code>try</code> block.</li>
+      <li><code>statusCounts.merge(suite, 1, Integer::sum)</code> increments each key atomically (passing <code>Integer::sum</code> method reference), <code>tasks.toArray(CompletableFuture[]::new)</code> passes a raw array constructor because Java generics erase <code>CompletableFuture&lt;String&gt;[]</code>, and <code>CompletableFuture.allOf(...).orTimeout(...)</code> waits before collecting values with <code>join()</code>.</li>
+      <li><code>.&lt;String&gt;supplyAsync(...)</code> specifies the type witness explicitly because the throwing lambda has no return statement; <code>exceptionally</code> unwraps <code>getCause()</code> safely (checking for <code>null</code> in case a future failed directly without wrapping in <code>CompletionException</code>) before calling <code>get(2, SECONDS)</code>.</li>
+    </ol>
+    </div></details>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

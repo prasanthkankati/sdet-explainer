@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S7.1 Why UI Tests Flake</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-why-tests-flake.html">&larr; Back to Concept Page: S7.1 Why UI Tests Flake</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S7.1 Question Bank: Why UI Tests Flake (30 Questions)</h1>
+  <p>This bank covers why UI tests flake: the race between the test and the page's scripts, the six timing causes, the waits that match each cause, and flakiness that no wait fixes, such as shared data and a shared driver. The Selenium examples in the answers were reviewed statically, not executed.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a flaky test?</b><br>
+      A flaky test sometimes passes and sometimes fails while nobody changed the code or the application. In UI tests the most common cause is timing: the test acts before the page is ready for that action. The same checkout test can pass on a fast laptop and fail on a busy build server because the page needed longer there.</li>
+
+      <li><b>Why do a Selenium test and the page get out of step at all?</b><br>
+      They are two separate programs that do not wait for each other. The Java test sends one command at a time and moves on as soon as the driver answers. The page's JavaScript keeps working in the background: it adds elements, enables buttons and runs animations. The driver answers with the page as it is at that moment, so it cannot know that a result will appear 300 milliseconds later.</li>
+
+      <li><b>What are the six timing causes of flaky UI tests?</b><br>
+      There are six: 1. an element is added after a delay, 2. a button is enabled only after a server answer, 3. an element moves during an animation, 4. content loads only after a scroll (lazy loading), 5. a list is drawn again (re-render), 6. a loading layer (overlay) covers the page. Each one needs a different wait, because each one breaks a different page state.</li>
+
+      <li><b>What is AJAX, and why does it matter for test timing?</b><br>
+      AJAX means the page asks the server for data in the background without loading a new page. It is asynchronous, so the page carries on and handles the answer whenever it arrives. Selenium cannot see these calls and has no command for "all calls are finished". So I wait for the change the call makes on screen, for example the Pay button becoming enabled or a status text becoming "Saved".</li>
+
+      <li><b>What is a wait, and what is a condition?</b><br>
+      A wait asks one question again and again until the answer is yes or a time limit runs out. The question is the condition. <code>WebDriverWait</code> checks the condition about every 500 milliseconds, returns as soon as it is true, and throws <code>TimeoutException</code> when the limit runs out. For example, <code>wait.until(ExpectedConditions.visibilityOfElementLocated(By.id("result")))</code> returns the visible element.</li>
+
+      <li><b>Why is <code>Thread.sleep</code> not a wait?</b><br>
+      It pauses for a fixed time and checks nothing on the page. If the page needs 2.5 seconds today, a 2-second sleep still fails. If the page needs 0.2 seconds, the sleep wastes 1.8 seconds on every run. A sleep moves the race instead of ending it; the only fair use is a temporary probe to confirm that a failure is about timing at all.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>What does <code>driver.get(url)</code> actually wait for?</b><br>
+      It waits only for the page load, as set by the page load strategy, not for the application to be ready. There are three strategies: 1. <code>normal</code>, the default, returns when <code>document.readyState</code> is <code>complete</code>, 2. <code>eager</code> returns at <code>interactive</code>, when the DOM is built, 3. <code>none</code> returns as soon as navigation starts. A page can be <code>complete</code> while a script still has a timer or server call running, so the element the next step needs may not exist yet.</li>
+
+      <li><b>What steps does <code>click()</code> perform under W3C WebDriver?</b><br>
+      There are four: 1. scroll the element into the viewport, 2. compute its in-view center point, 3. check which element is on top at that point, and stop with <code>ElementClickInterceptedException</code> if it is another element, 4. move the mouse there, press and release. Step 3 is why an overlay breaks a click. The point is computed once, which is why a moving element can be missed.</li>
+
+      <li><b>Why does a click on a disabled button throw no exception?</b><br>
+      All four click steps succeed, but the browser does not deliver a click to a disabled button, so the page's click code never runs. <code>click()</code> returns normally and the test carries on. The failure appears later, for example as <code>AssertionError: expected status [Paid] but found [Not paid]</code>. That is why I wait for <code>elementToBeClickable</code> and then check the effect of the click.</li>
+
+      <li><b>What does <code>elementToBeClickable</code> check, and what does it miss?</b><br>
+      It checks two things: the element is visible and <code>isEnabled()</code> is <code>true</code>. It does not look at other elements, so it passes while a spinner covers the button. It also passes while the element is still moving and before a server-rendered page has attached its click code. In the chapter's overlay demo it returned, and the click right after it still threw <code>ElementClickInterceptedException</code>.</li>
+
+      <li><b>What is the difference between <code>presenceOfElementLocated</code> and <code>visibilityOfElementLocated</code>?</b><br>
+      Presence waits until the element is in the DOM. Visibility waits until it is in the DOM and drawn with a size above zero. I use visibility before reading or clicking, because a present element can still be hidden. Presence fits only elements meant to stay hidden, such as a hidden input that holds a token.</li>
+
+      <li><b>Why should the implicit wait stay at zero when explicit waits are used?</b><br>
+      Mixing them makes wait times unpredictable. Most explicit conditions call <code>findElement</code> inside, and with an implicit wait of 10 seconds each of those finds can itself wait 10 seconds. So a 15-second explicit wait can run well past 15 seconds, and <code>invisibilityOfElementLocated</code> on an element that is already gone waits the full implicit time before it says "gone". The implicit wait can also only wait for "exists", never for enabled, uncovered or not moving.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A test passes on every laptop but fails in CI with <code>NoSuchElementException</code> on the reviews section. How do you diagnose it?</b><br>
+      I would first reproduce CI conditions locally: headless, the same window size, the full suite, the same parallelism. Headless Chrome starts with a small window unless a size is set, so the lazy-loaded reviews can sit below the viewport in CI and never load. My fix is to set a fixed <code>--window-size</code> everywhere and to scroll to the reviews with <code>Actions.scrollToElement</code> before waiting for them. The trade-off is one extra scroll step; the evidence is the failure screenshot showing the reviews box empty below the fold, and a clean repeat run under CI settings.</li>
+
+      <li><b>A suite is green with one thread and fails at random with four threads. Actions seem to land in the wrong browser. What do you do?</b><br>
+      I would look for a <code>static</code> driver shared by all threads and replace it with one driver per thread in a <code>ThreadLocal&lt;WebDriver&gt;</code>, started in <code>@BeforeMethod</code> and quit and removed in <code>@AfterMethod</code>. Then I would check for shared test data, such as one user for all tests, and give each test its own data. The cost is more browser sessions and more data setup per test. The evidence is screenshots showing one test's text typed into another test's page, and a clean parallel rerun after the change.</li>
+
+      <li><b>Tests that are stable locally flake when moved to a Selenium Grid. How do you approach it?</b><br>
+      I would treat the Grid as a slower, remote CI machine, not as a new kind of bug. Every command now crosses the network to a node, so steps that only won the race locally start to lose it; the fix is still a wait that matches each cause, not a bigger timeout. I would also make sure the capabilities set a fixed window size and that the node's browser matches what the tests expect. The evidence is the exception type per failure, mapped to a cause, plus a screenshot captured from the remote session before <code>quit()</code>. The trade-off is time: I fix each cause with its own wait instead of one quick global timeout increase, which would only hide the slow steps and make every failure take longer to report.</li>
+
+      <li><b>A checkout test fails about once in 20 runs. How do you fix it with evidence?</b><br>
+      I would make the failure frequent and visible first. 1. Run the single test many times under CI conditions, for example with TestNG's <code>@Test(invocationCount = 50)</code>. 2. Save a screenshot, <code>driver.getPageSource()</code> and the exception on every failure through an <code>ITestListener</code>. 3. Map the exception name to a cause and add the matching wait. 4. Rerun the same count. A test that fails once in 20 still passes 50 runs in a row about 8 percent of the time with no fix, so I treat 50 clean runs as good evidence and 100 as strong evidence. The trade-off is a few minutes of extra runs on one test, which is far cheaper than a failure that keeps coming back in the pipeline.</li>
+
+      <li><b>A sort test sometimes fails, and the failure shows the old unsorted order. What is happening?</b><br>
+      The test reads the list before the page has redrawn it, so on some runs it reads the old rows with no error. If the app creates new elements, I would take a reference to the old first row before clicking Sort, wait for <code>stalenessOf</code> it, then find the rows again. If the app keeps its elements and only changes the text, <code>stalenessOf</code> would time out, so I would wait for the new content, such as <code>textToBe</code> on the first row. I confirm which kind the app is by checking once whether an old reference throws after the sort. The trade-off is that the wait is tied to how the app redraws, so a change in the app can need a change in the test. The evidence is the sorted first row, such as "Apple", on every run of a repeated test.</li>
+
+      <li><b>A team lead wants test retries enabled so the pipeline turns green. What is your position?</b><br>
+      I would agree only with rules attached, because a retry turns the report green but leaves the cause in place and can hide a real intermittent bug. The rules are: 1. log every retry, 2. move each known flaky test to a quarantine group with a ticket and an owner, 3. track the flaky rate per test, 4. allow the retry only for a short time, such as one sprint. The trade-off is a slower green build versus hidden defects. The evidence that it works is a falling flaky rate, not a green pipeline.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>A click throws <code>ElementClickInterceptedException</code>. What do you read first?</b><br>
+      I read the message to the end. The part after "Other element would receive the click" names the element in the way, for example <code>&lt;div id="spinner"&gt;...&lt;/div&gt;</code> or <code>&lt;nav&gt;...&lt;/nav&gt;</code>. A spinner, overlay or backdrop means I wait for it with <code>invisibilityOfElementLocated</code>. A menu or header the target slides under means an animation, so I wait until the element stops moving.</li>
+
+      <li><b>What causes <code>StaleElementReferenceException</code>, and what is the wrong fix?</b><br>
+      The element found earlier was removed from the DOM by a redraw or reload, even if a new element looks exactly the same. Chrome reports it as <code>stale element reference: stale element not found in the current frame</code>. The wrong fix is catching the exception and carrying on, because the step then silently does nothing. The right fix is to find the element again after a wait that proves the redraw happened.</li>
+
+      <li><b>A wait throws <code>TimeoutException</code>. Should the timeout be raised?</b><br>
+      Rarely. The wait already gave the page time, and the state still did not arrive. The message names the condition, for example <code>Expected condition failed: waiting for presence of element found by By.cssSelector: #reviews .review</code>, and the screenshot shows the page at that moment. Usually a step before the wait did not happen, such as a missing scroll or a swallowed click, or the app itself failed.</li>
+
+      <li><b>A wait times out and the screenshot shows a red "Something went wrong" toast. What do you do?</b><br>
+      The app failed, not the test, so I would not add a wait or raise the timeout. I would check the browser console and the server logs for the failed call, such as an HTTP 500 answer. Then I would file a bug with the screenshot and the time of the failure. A test that catches a real intermittent bug is doing its job.</li>
+
+      <li><b>When does <code>ElementNotInteractableException</code> appear in timing problems?</b><br>
+      It appears when the element is in the DOM but cannot take a click or keys right now. There are three usual reasons: 1. it is hidden, 2. it has no size yet, such as a dialog still opening, 3. it is a disabled field, where <code>sendKeys</code> fails with <code>element not interactable</code>. I wait for visibility before a click and for <code>elementToBeClickable</code> before typing.</li>
+
+      <li><b><code>driver.get</code> hangs for minutes on staging and then throws <code>TimeoutException</code>. Why?</b><br>
+      With the <code>normal</code> strategy, <code>driver.get</code> waits for every file, and a slow analytics or advertising script from another company holds it up. The default page load timeout is 300 seconds. I would set <code>driver.manage().timeouts().pageLoadTimeout(Duration.ofSeconds(30))</code> so it fails fast, and use <code>PageLoadStrategy.EAGER</code> if the test does not need that file. The cleanest fix is a test setting from the developers that turns those scripts off.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>How would you design a framework so that the right wait is the easy choice?</b><br>
+      I would put all waits in a <code>BasePage</code> class, so page objects and tests never call <code>findElement</code> or <code>click</code> bare. It has <code>visible</code>, <code>click</code>, <code>clickOnce</code>, <code>clickAndWaitFor</code> and list readers that handle redraws, and every action first waits for the app's spinner to go. The implicit wait stays at zero, page objects store <code>By</code> values instead of <code>WebElement</code> fields, and each thread has its own driver. The trade-off is a small layer to maintain; the evidence is that timing fixes land in one place instead of across hundreds of tests.</li>
+
+      <li><b>Should a framework's click method retry automatically?</b><br>
+      Yes, but only a limited number of times, only on <code>StaleElementReferenceException</code> and <code>ElementClickInterceptedException</code>, and with a fresh find on every attempt. Both exceptions mean the click did not happen, so the retry cannot click twice. For actions that must happen exactly once, such as Place order, I would use a separate <code>clickOnce</code> with no retry, because if the page already received the click and a later step fails, a retry could create two orders. The trade-off is a little more code in the base layer against fewer false failures. The evidence is that the retry stops after three attempts and rethrows, so a real bug still fails the test.</li>
+
+      <li><b>A server-rendered React page ignores the first click although <code>elementToBeClickable</code> passes. What would you ask for?</b><br>
+      The button was drawn by the server but hydration had not finished, so it had no click code yet. I would ask the developers for a ready signal, such as <code>data-ready="true"</code> on the <code>&lt;body&gt;</code>, and wait with <code>ExpectedConditions.attributeToBe(By.tagName("body"), "data-ready", "true")</code>. Without a signal, I would click, wait briefly for the effect and click once more only if the action is safe to repeat. The trade-off is a small change request to the developers against flaky runs forever with a guess. The evidence is the first click taking effect on every run of a repeated test, with no second click needed.</li>
+
+      <li><b>Animations cause many intercepted clicks across the suite. Which fix would you choose?</b><br>
+      My first choice is a test setting from the developers that turns animations off. The second is injecting CSS that sets <code>animation-duration</code> and <code>transition-duration</code> to <code>0s</code>, never <code>animation: none</code>, which can leave a fade-in element at opacity 0. The injected rule must be added again after every page load. A 0-second transition never fires <code>transitionend</code>, so an app waiting for it can get stuck, and none of this fits tests that check the animation itself. So the trade-off is speed and stability against not testing the animation, which I keep for a few separate tests. The evidence is the count of <code>ElementClickInterceptedException</code> failures per run dropping after the change.</li>
+
+      <li><b>A colleague fixes an overlay failure with a JavaScript click. Would you approve it?</b><br>
+      No. <code>executeScript("arguments[0].click();", button)</code> skips the "what is on top" check, so the exception goes away while a real user would still hit the overlay. The test then passes while the page is broken for users. I would ask for a wait on the overlay with <code>invisibilityOfElementLocated</code>, or for closing the banner. A JavaScript click is acceptable only when no user could click the element in any other way. The trade-off is a slightly longer test against a test that hides a real defect. The evidence I ask for in the review is a repeated run that passes with the normal <code>click()</code> after the overlay wait.</li>
+
+      <li><b>How do you decide whether a flaky failure needs a wait at all?</b><br>
+      I would first run the test alone and then in the full suite or in parallel. If it fails only in the full suite or in parallel, the cause is likely shared data, run order or a shared driver, and no wait fixes those. If it fails only at certain times, I check dates and time zones; if it fails only headless, I check window size and layout. Only when the exception points to a page state, such as <code>NoSuchElementException</code> on a locator that works on rerun, do I add the wait that matches that state. The trade-off is a few extra runs before any code change, instead of adding a guessed wait at once. The evidence is the pattern of where it fails: alone, in the suite, in parallel or headless.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-why-tests-flake.html"><span class="tag Selenium">Selenium</span>&larr; Back to S7.1 Concept Page</a></p>
+    <p><a href="interview-sel-6-6-qa.html">&larr; Previous Question Bank: S6.6</a> &middot; <a href="interview-sel-7-2-qa.html">Next Question Bank: S7.2 &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

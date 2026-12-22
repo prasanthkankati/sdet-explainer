@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>18.4 Grid 4 Observability, Sharding &amp; Fleet Operations | SDET Explainer</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body class="in-chapter" data-track="Selenium">
+<div class="wrap">
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>18.4 Grid 4 Observability, Sharding &amp; Fleet Operations</h1>
+
+  <section><h2>1. What are Grid 4 observability, sharding, and fleet operations?</h2>
+    <p class="def"><b>Grid 4 observability, sharding, and fleet operations</b> keep large parallel UI suites fast, diagnosable, and resilient under real CI load. Running hundreds of Selenium sessions in containers exposes operational failures that rarely occur locally: queued session timeouts, frozen browser nodes, uneven CI shards that double wall time (total elapsed suite duration), and silently dropped matrix jobs. <b>Observability</b> tracks Grid queue depth, container health, and OpenTelemetry trace spans across components. <b>Draining</b> tells a node to reject new sessions while finishing active ones safely before retirement. <b>Timing-balanced sharding</b> splits suites across parallel CI runners by historical duration rather than file count, and a merge gate blocks builds unless all expected shards report valid non-skipped results.</p>
+    <p>Chapters 15.1&ndash;15.4 covered Grid modes, Docker Compose, and thread sizing. Section 2 covers node lifecycle, timeout cascades, draining, and autoscaling. Section 3 explains <code>/status</code>, GraphQL, and OpenTelemetry. Section 4 covers LPT sharding and missing-shard gates.</p>
+  </section>
+
+  <section><h2>2. Node lifecycle, timeout cascades, draining, and autoscaling</h2>
+    <table>
+      <tr><th>Flag / Mechanism</th><th>Where configured &amp; defaults</th><th>Operational problem solved</th></tr>
+      <tr><td>1. <code>--session-request-timeout</code> (<code>SE_SESSION_REQUEST_TIMEOUT</code>)</td><td>Grid New Session Queue / Hub (default <code>300</code> s)</td><td>Fails queued session requests predictably instead of waiting indefinitely when slots saturate.</td></tr>
+      <tr><td>2. Client HTTP <code>readTimeout</code> (<code>ClientConfig</code>)</td><td>Java test client (default <b>180 s</b>!)</td><td><b>Critical mismatch trap:</b> If client <code>readTimeout</code> (180 s) &lt; Grid <code>--session-request-timeout</code> (300 s), Java throws <code>HttpTimeoutException</code> while Grid still creates an orphaned browser session that blocks slots! Always set <code>ClientConfig.readTimeout</code> &gt; <code>max(--session-request-timeout, pageLoadTimeout, scriptTimeout)</code>.</td></tr>
+      <tr><td>3. <code>--session-timeout</code> (<code>SE_NODE_SESSION_TIMEOUT</code>)</td><td>Grid Node (default <code>300</code> s)</td><td>Reclaims orphaned browsers (later calls fail with <code>NoSuchSessionException</code>) when a runner dies before calling <code>quit()</code>.</td></tr>
+      <tr><td>4. <code>--drain-after-session-count</code> (<code>SE_DRAIN_AFTER_SESSION_COUNT</code>)</td><td>Grid Node (e.g. <code>50</code> sessions)</td><td>Gracefully retires long-lived containers so memory leaks never build up; once drained, the Node process exits (requiring Docker <code>restart: always</code> or Kubernetes Deployment replacement).</td></tr>
+      <tr><td>5. Dynamic Grid vs KEDA pods</td><td>Docker Grid / Kubernetes</td><td>Dynamic Grid launches one ephemeral Docker browser per session; KEDA scales Kubernetes browser pods from GraphQL <code>sessionQueueSize</code>, pairing with a <code>preStop</code> drain hook and <code>terminationGracePeriodSeconds &gt; --session-timeout</code>.</td></tr>
+    </table>
+    <p><b>Graceful draining &amp; container sizing:</b> Send header <code>X-REGISTRATION-SECRET: &lt;secret&gt;</code> matching <code>--registration-secret</code> via <code>POST http://node:5555/se/grid/node/drain</code> directly to a node (or proxied through Hub at <code>POST /se/grid/distributor/node/&lt;nodeId&gt;/drain</code>). In containers, configure <code>--shm-size=2g</code> (beyond Docker's 64 MB default), pin explicit <code>--max-sessions</code> (avoiding Kubernetes host <code>nproc</code> misreads on throttled cgroup CPUs), enable <code>--init</code> / <code>tini</code> to reap zombie Chrome processes, and bound <code>/tmp</code>/video disk space.</p>
+<pre><code>ClientConfig cfg = ClientConfig.defaultConfig().readTimeout(Duration.ofMinutes(4));
+WebDriver driver = RemoteWebDriver.builder().address("http://hub:4444").config(cfg).oneOf(options).build();</code></pre>
+  </section>
+
+  <section><h2>3. Grid 4 observability: /status, GraphQL, and OpenTelemetry</h2>
+    <ol>
+      <li><b>Health &amp; capacity probe (<code>GET /status</code>):</b> Returns JSON nested under <code>{"value":{"ready":true,"nodes":[...]}}</code>. Beware that Grid 4 sets <code>"ready": false</code> whenever <b>all</b> registered slots are temporarily busy&mdash;blocking on <code>ready: true</code> can deadlock later shards on a shared Grid, so verify non-empty <code>nodes</code> with <code>availability == "UP"</code> alongside queue readiness.</li>
+      <li><b>GraphQL query endpoint (<code>POST /graphql</code>):</b> Exposes live session counts, queue depth, and node <b>stereotypes</b> (browser/platform capability templates each node offers) to feed dashboards and KEDA autoscalers cleanly.</li>
+      <li><b>Distributed tracing (OpenTelemetry):</b> Enable with <code>--tracing true</code> + <code>OTEL_EXPORTER_OTLP_ENDPOINT</code> (exporting <b>spans</b>, timed operation segments, to Jaeger/Tempo/Grafana) plus OpenTelemetry libs on the Java client. Correlating <code>se:name</code> capability IDs separates New Session Queue wait from Distributor allocation and Node driver commands (measuring application render time separately requires SUT trace spans).</li>
+    </ol>
+<pre><code>// GraphQL capacity query against POST http://hub:4444/graphql:
+{ "query": "{ grid { sessionCount sessionQueueSize maxSession } }" }</code></pre>
+  </section>
+
+  <section><h2>4. Timing-balanced sharding and missing-shard CI gates</h2>
+    <p>Alphabetical class splitting wastes CI time whenever heavy suites bunch into one shard.</p>
+    <ol>
+      <li><b>Greedy longest-processing-time (LPT) sharding:</b> Read historical durations from <code>TEST-*.xml</code> / <code>testng-results.xml</code>, assign new unmeasured classes a median default weight (never <code>0s</code>, which piles all new specs onto one shard), split huge <code>@DataProvider</code> classes at method/suite-slice level, cap active shard count at <code>Math.min(shardCount, tests.size())</code>, sort descending, and assign each item to whichever shard holds the lowest cumulative runtime.</li>
+      <li><b>Execute &amp; record shard manifests:</b> Pass assigned classes via Maven Surefire <code>-Dtest=Cls1,Cls2</code> or generated suite XML, and emit a per-shard manifest naming planned classes and counts.</li>
+      <li><b>Gate verification against false greens:</b> Configure the final aggregator job with <code>if: always()</code> (so a crashed shard never skips the gate!). Require all expected shards <code>1..N</code> AND inspect XML metrics for <code>tests &gt; 0 &amp;&amp; skipped == 0</code> (catching <code>@BeforeClass</code> setup crashes that emit non-empty XML showing 0 failures and 40 skips).</li>
+    </ol>
+  </section>
+
+  <section><h2>5. Rules to remember</h2>
+    <ol>
+      <li>Set client HTTP <code>ClientConfig.readTimeout</code> above Grid <code>--session-request-timeout</code> and browser command timeouts so clients never orphan sessions mid-queue.</li>
+      <li>Pair <code>--drain-after-session-count</code> with supervisor restart policies and Kubernetes <code>preStop</code> node draining.</li>
+      <li>Size container <code>/dev/shm</code>, explicit <code>--max-sessions</code>, zombie reaping, and <code>/tmp</code> cleanly.</li>
+      <li>Assign median weights to new test classes, split huge data-driven suites evenly, and gate CI with <code>if: always()</code> checking non-zero run counts and zero unexpected skips.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>6. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><b>Overcommitting Grid <code>--max-sessions</code> above container CPU/RAM limits:</b> Allowing nodes to auto-size off host <code>nproc</code> inside throttled Kubernetes pods triggers severe CPU contention and simultaneous timeouts. Pin explicit slots (~1 slot per 1&ndash;2 vCPUs and ~1.5 GB RAM).</li>
+      <li><b>Leaving client <code>readTimeout</code> (180 s) below Grid queue timeout (300 s):</b> Client abandons waiting at 180 s while Grid creates the session at 210 s, leaving phantom sessions blocking slots.</li>
+      <li><b>Letting CI pass when a shard OOM-crashes or <code>@BeforeClass</code> skips tests:</b> Use <code>if: always()</code> on the gate job and require exact shard manifests plus non-zero executed non-skipped tests.</li>
+    </ol>
+    </div></details>
+  </section>
+
+  <section><h2>7. Interview questions</h2>
+    <p><b>Q1. A 400-test suite takes 40 minutes across 4 CI runners because 3 runners finish in 12 minutes while 1 runner keeps running for 40 minutes. How should this shard imbalance be fixed?</b><br>Replace alphabetical/folder splitting with LPT duration sharding: read past XML runtimes, assign median weights to newly added classes instead of 0s, break up oversized <code>@DataProvider</code> classes at method/suite level so one class cannot dominate an entire shard, and sort descending into the lightest shard.</p>
+    <p><b>Q2. One of the 4 CI shards crashed with <code>OutOfMemoryError</code> before generating JUnit XML, yet the merged report showed 100% pass for the other 3 shards. How can a CI pipeline close that gap?</b><br>Require each shard to emit a unique manifest, configure the aggregator gate job with <code>if: always()</code> so crashes never auto-pass or skip the check, and verify all <code>1..N</code> manifests exist with <code>tests &gt; 0</code> and zero unexpected <code>skipped</code> suites from broken setups.</p>
+    <p><b>Q3. After 6 hours of continuous runs, Docker Grid Chrome nodes start failing randomly with tab crashes or slow clicks. What architectural fixes prevent this?</b><br>Configure <code>--drain-after-session-count</code> with supervisor restarts (or ephemeral Dynamic Grid / KEDA pods using Kubernetes <code>preStop</code> draining), allocate <code>--shm-size=2g</code> instead of Docker's 64 MB default, enable <code>tini</code> / <code>--init</code> to reap zombie sub-processes, and pin explicit <code>--max-sessions</code> to actual cgroup CPU/RAM capacity.</p>
+    <p><b>Q4. How can an engineer tell whether a slow Selenium run is caused by Grid session queueing or slow application pages?</b><br>Inspect GraphQL <code>sessionQueueSize</code> and OpenTelemetry trace spans (tagging sessions with test/shard IDs via <code>se:name</code>), and confirm Selenium client <code>readTimeout</code> (default 180s) does not lag behind Grid <code>--session-request-timeout</code> (300s) causing phantom queue pressure. Long delays before session allocation indicate queue/capacity saturation; slow navigation/click spans point to application or node CPU contention.</p>
+    <p><a class="qa-chip" href="interview-sel-18-4-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Full working example: Timing-balanced shard planner + Grid /status readiness check</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Pure Java shard-balancing planner (Longest Processing Time) and robust Grid 4 <code>/status</code> checker used in CI runner scripts.</p>
+<pre><code>import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.regex.Pattern;
+
+public class GridShardingDemo {
+    record TestTiming(String className, long seconds) {}
+
+    private static final HttpClient HTTP = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(3))
+            .build();
+    private static final Pattern READY_TRUE = Pattern.compile("\"ready\"\\s*:\\s*true");
+    private static final Pattern NODE_UP = Pattern.compile("\"availability\"\\s*:\\s*\"UP\"");
+
+    static List&lt;List&lt;TestTiming&gt;&gt; balanceShards(List&lt;TestTiming&gt; tests, int shardCount) {
+        if (shardCount &lt;= 0) {
+            throw new IllegalArgumentException("shardCount must be &gt;= 1");
+        }
+        int active = Math.min(shardCount, Math.max(1, tests.size()));
+        List&lt;List&lt;TestTiming&gt;&gt; shards = new ArrayList&lt;&gt;();
+        long[] totals = new long[active];
+        for (int i = 0; i &lt; active; i++) shards.add(new ArrayList&lt;&gt;());
+
+        tests.stream()
+                .sorted(Comparator.comparingLong(TestTiming::seconds).reversed())
+                .forEach(item -&gt; {
+                    int lightest = 0;
+                    for (int i = 1; i &lt; active; i++) {
+                        if (totals[i] &lt; totals[lightest]) lightest = i;
+                    }
+                    shards.get(lightest).add(item);
+                    totals[lightest] += item.seconds();
+                });
+        return shards;
+    }
+
+    static boolean isGridUp(String gridBaseUrl) throws Exception {
+        String normalized = gridBaseUrl.replaceAll("/+$", "");
+        HttpRequest req = HttpRequest.newBuilder(URI.create(normalized + "/status"))
+                .timeout(Duration.ofSeconds(3)).GET().build();
+        HttpResponse&lt;String&gt; res = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
+        if (res.statusCode() != 200) return false;
+        String body = res.body();
+        // On shared Grids, all slots busy yields ready:false while nodes remain UP
+        return READY_TRUE.matcher(body).find() || NODE_UP.matcher(body).find();
+    }
+
+    public static void main(String[] args) {
+        var timings = List.of(
+                new TestTiming("CheckoutFlowTest", 120),
+                new TestTiming("CatalogSearchTest", 85),
+                new TestTiming("CartPromoTest", 60),
+                new TestTiming("LoginSmokeTest", 25),
+                new TestTiming("ProfilePrefsTest", 20));
+        List&lt;List&lt;TestTiming&gt;&gt; shards = balanceShards(timings, 2);
+        for (int i = 0; i &lt; shards.size(); i++) {
+            long sum = shards.get(i).stream().mapToLong(TestTiming::seconds).sum();
+            System.out.println("Shard " + (i + 1) + " (" + sum + "s): " + shards.get(i));
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="all" data-main="GridShardingDemo"><code class="bash">Shard 1 (165s): [TestTiming[className=CheckoutFlowTest, seconds=120], TestTiming[className=LoginSmokeTest, seconds=25], TestTiming[className=ProfilePrefsTest, seconds=20]]
+Shard 2 (145s): [TestTiming[className=CatalogSearchTest, seconds=85], TestTiming[className=CartPromoTest, seconds=60]]</code></pre>
+    <p><b>Verification status:</b> <code>balanceShards</code> ran on JDK 27 (<code>--release 17</code>) producing the two lines above; <code>isGridUp</code> requires a live Grid endpoint (and production callers wrap it in a bounded backoff retry loop and JSON parser) and was reviewed statically only.</p>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li>Java 16 <code>record TestTiming</code> declares an immutable carrier with built-in <code>seconds()</code> accessor, and Java 10 <code>var</code> + Java 9 <code>List.of(...)</code> build the input list cleanly.</li>
+      <li><code>balanceShards</code> validates <code>shardCount &gt;= 1</code>, avoids empty shards by capping active splits with <code>Math.min</code>, and streams items through <code>Comparator.comparingLong(TestTiming::seconds).reversed()</code> (method reference + lambda) assigning each item to the lightest bucket.</li>
+      <li>Shared Java 11 <code>HttpClient</code> + <code>HttpRequest</code> + <code>HttpResponse.BodyHandlers.ofString()</code> queries normalized <code>/status</code>, using regex tolerant of compact JSON whitespace and checking <code>availability: "UP"</code> so shared busy Grids are still recognized as alive.</li>
+    </ol>
+    </div></details>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S15.3 Docker for the Test Suite</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-docker-test-suite.html">&larr; Back to Concept Page: 15.3 Docker for the Test Suite</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S15.3 Question Bank: Docker for the Test Suite (30 Questions)</h1>
+  <p>The questions cover Dockerfile structure, layer caching, multi-stage builds, container networking to Selenium Grid, report volumes, Docker Compose health checks, and CI failure diagnostics. Grounded in the chapter's verified Maven test run and <code>CheckDockerFiles</code> validation; Docker CLI and Compose sequences follow the documented configurations without a live Docker daemon.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is the difference between a Docker image, a container, and a layer, and why do containers start faster than virtual machines?</b><br>
+      An image is a read-only package holding OS files, installed tools, test code, and a start command, built as a stack of file-changing slices called layers. A container is an isolated running instance of an image with a thin writable layer that is deleted when the container is removed. Unlike a virtual machine that boots an entire second operating system, a container runs as an isolated process sharing the host kernel and starts in about a second.</li>
+
+      <li><b>What are the four benefits and two main limits of running a Selenium test suite inside Docker?</b><br>
+      Containerizing the suite guarantees identical Java, Maven, and library versions across laptops and CI agents, requires only Docker on CI runners, provides a clean start without leftover <code>target/</code> files or browser processes, and pairs cleanly with a Selenium Grid in Compose. However, Docker never fixes flaky tests with missing waits—tighter container CPU limits often expose them sooner—and adds unnecessary overhead for a single developer on one prepared machine.</li>
+
+      <li><b>What is the Docker build context in <code>docker build -t sdet/docker-suite:1.0 .</code>, and what does <code>.dockerignore</code> prevent?</b><br>
+      The trailing dot specifies the build context folder sent to the builder, so <code>COPY</code> instructions can only read files inside that directory and paths like <code>../other.txt</code> fail. A <code>.dockerignore</code> file uses <code>.gitignore</code>-style patterns such as <code>target/</code>, <code>reports/</code>, <code>.git/</code>, <code>.idea/</code>, and <code>*.iml</code> to speed up builds and keep host-compiled classes or old reports out of the image.</li>
+
+      <li><b>How do <code>RUN</code>, <code>ENTRYPOINT</code>, and <code>CMD</code> differ between build time and run time?</b><br>
+      <code>RUN</code> executes at build time during <code>docker build</code> and saves its file changes into a new image layer, whereas <code>ENTRYPOINT</code> (the main executable) and <code>CMD</code> (default arguments replaceable after the image name in <code>docker run</code>) execute at run time when a container starts. Every <code>RUN</code> executes in order, while only the last <code>ENTRYPOINT</code> and last <code>CMD</code> in a Dockerfile take effect.</li>
+
+      <li><b>What is a multi-stage Dockerfile, and what two purposes does it serve for a Selenium suite?</b><br>
+      A multi-stage Dockerfile contains multiple <code>FROM</code> instructions, each starting a named stage (such as <code>FROM ... AS deps</code>) that a later stage can extend or copy files from via <code>COPY --from=build</code>. Teams use stages both to separate caching boundaries (testing dependency resolution alone with <code>docker build --target deps .</code>) and to shrink the final image by copying compiled classes and jars from a heavy Maven stage into a slim <code>eclipse-temurin:17-jre</code> stage.</li>
+
+      <li><b>What is the difference between a bind mount and a named volume in Docker?</b><br>
+      Both use <code>source:target</code> syntax, where a bind mount starts the source with a host path such as <code>./reports:/app/target/reports</code> and shares that folder immediately with the host so CI can archive reports directly. A named volume starts with a plain identifier such as <code>m2cache:/m2</code> managed inside Docker's own storage, making it better suited for container-only caches such as the Maven local repository.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>How does Docker's layer cache evaluate instructions, and why must <code>COPY pom.xml .</code> precede <code>COPY src ./src</code>?</b><br>
+      Docker checks each instruction top-to-bottom for a matching parent layer stack, matching command text for <code>RUN</code> and byte checksums for <code>COPY</code>; once any step changes, every instruction below it rebuilds. Placing rarely changed <code>COPY pom.xml .</code> and <code>RUN mvn ... dependency:go-offline</code> before frequently edited <code>COPY src ./src</code> lets test edits reuse the cached dependency layer and rebuild in seconds.</li>
+
+      <li><b>What does <code>mvn -B -q -Dmaven.repo.local=/m2 dependency:go-offline</code> download, and why should <code>ENTRYPOINT</code> omit Maven's <code>-o</code> offline switch?</b><br>
+      Using only <code>pom.xml</code>, <code>dependency:go-offline</code> downloads all project dependencies and build plugins (such as compiler and Surefire) into the fixed <code>/m2</code> path shared across build and run stages. Because plugins like Surefire can still download small runtime pieces on first execution—such as Surefire's TestNG provider—omitting <code>-o</code> in <code>ENTRYPOINT</code> prevents a needless offline failure if an adapter was not pre-fetched.</li>
+
+      <li><b>Why should <code>ENTRYPOINT</code> and <code>CMD</code> use exec form (<code>["mvn", "-B", "-Dmaven.repo.local=/m2"]</code>) rather than shell form?</b><br>
+      Exec form launches Maven directly as the container's main process (PID 1), so stop signals from <code>docker stop</code> reach Maven cleanly and arguments from <code>CMD</code> or <code>docker run</code> append as expected. Shell form wraps the command in <code>/bin/sh -c</code>, which intercepts stop signals instead of forwarding them and causes <code>ENTRYPOINT</code> to ignore both <code>CMD</code> and CLI overrides.</li>
+
+      <li><b>How do the <code>tests</code> and <code>selenium</code> containers find each other on the network, and why do containers not need <code>ports:</code> for Grid calls?</b><br>
+      Docker Compose places all services in the file onto one shared private network with an internal DNS server that resolves each service name (such as <code>http://selenium:4444</code>) directly to that container's address. Publishing <code>ports:</code> (like <code>"4444:4444"</code> or <code>"7900:7900"</code>) is only for host access, whereas containers on the same custom or Compose network reach each other's container ports directly.</li>
+
+      <li><b>Why is <code>depends_on</code> alone insufficient when Compose starts the Grid, and how does a health check solve it?</b><br>
+      Plain <code>depends_on</code> waits only until the <code>selenium</code> container process starts, leaving a window of several seconds before the Selenium server accepts sessions on port 4444. Adding a <code>healthcheck</code> running <code>/opt/bin/check-grid.sh --host 0.0.0.0 --port 4444</code> alongside <code>condition: service_healthy</code> on the <code>tests</code> service holds test execution until the Grid reports ready.</li>
+
+      <li><b>What do <code>--build</code> and <code>--exit-code-from tests</code> accomplish in <code>docker compose up --build --exit-code-from tests</code>?</b><br>
+      <code>--build</code> rebuilds the test image from the current Dockerfile context so latest source changes are compiled before running. <code>--exit-code-from tests</code> tears down the Selenium container once <code>tests</code> stops and forwards Maven's exit code (0 on pass, 1 on test failure) to CI instead of keeping the Selenium service running or masking failed tests.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>How should <code>DriverFactory</code> and test pages be structured so the exact same code runs on a developer laptop and inside a Compose container?</b><br>
+      Keep browser selection in one factory that checks <code>System.getenv("GRID_URL")</code>, creating local <code>ChromeDriver</code> when blank and <code>new RemoteWebDriver(URI.create(gridUrl).toURL(), options)</code> when set, using shared flags such as <code>--headless=new</code> and <code>--window-size=1366,768</code>. Avoid <code>file://</code> page URLs because the browser runs in a separate container without host disk paths; serve pages over HTTP or use self-contained <code>data:text/html;base64,...</code> URLs for demos.</li>
+
+      <li><b>How should <code>pom.xml</code> and <code>docker-compose.yml</code> coordinate report paths so one volume extracts every test artifact?</b><br>
+      Configure <code>maven-surefire-plugin</code> with <code>&lt;reportsDirectory&gt;${project.build.directory}/reports/surefire&lt;/reportsDirectory&gt;</code> and write framework screenshots under <code>target/reports/screenshots</code>. Mounting <code>./reports:/app/target/reports</code> then captures Surefire XML, TestNG reports, and screenshots together while leaving the rest of <code>target/</code> unmounted so host classes never overwrite container classes.</li>
+
+      <li><b>How can an engineer run a single test method inside the Compose stack without rebuilding the image?</b><br>
+      Execute <code>docker compose run --rm tests test -Dtest=CheckoutTest#totalFollowsQuantity</code>. Because <code>ENTRYPOINT</code> fixes <code>["mvn", "-B", "-Dmaven.repo.local=/m2"]</code> and <code>CMD</code> holds <code>["test"]</code>, arguments passed after the service name replace <code>CMD</code> cleanly while Compose starts the dependent healthy Selenium service automatically.</li>
+
+      <li><b>An application under test runs at <code>http://localhost:8080</code> on the host while Selenium runs in Docker, and pages fail to load. How should an engineer fix it?</b><br>
+      The browser inside the <code>selenium</code> container opens the application URL, so <code>localhost</code> resolves to the browser container itself rather than the host. Either run the application as a Compose service (using <code>BASE_URL=http://app:8080</code>) or configure <code>extra_hosts: ["host.docker.internal:host-gateway"]</code> on the <code>selenium</code> service and pass <code>BASE_URL=http://host.docker.internal:8080</code>.</li>
+
+      <li><b>How does a Dockerfile authenticate against a private company Maven repository during image builds without exposing <code>settings.xml</code> in layers?</b><br>
+      Never <code>COPY</code> a credentialed <code>settings.xml</code> into the image or store secrets in <code>ENV</code>, because anyone pulling the image can inspect every layer even after a later delete step. Enable BuildKit with <code># syntax=docker/dockerfile:1</code>, mount the file transiently via <code>RUN --mount=type=secret,id=maven_settings,target=/root/.m2/settings.xml mvn ...</code>, and supply <code>docker build --secret id=maven_settings,src=$HOME/.m2/settings.xml ...</code>.</li>
+
+      <li><b>A date assertion fails in Docker around midnight UTC, or a team needs live visual observation of a containerized suite run. How is each addressed?</b><br>
+      Because containers default to UTC, pass matching <code>TZ</code> environment variables (such as <code>TZ: Europe/Berlin</code>) to both the <code>tests</code> service (which governs Java's <code>LocalDate.now()</code>) and the <code>selenium</code> service (which governs the browser's JavaScript clock), or pass explicit time zones in code. For live local debugging, map port <code>7900:7900</code> and open <code>http://localhost:7900</code> (noVNC password <code>secret</code>), while relying on mounted screenshots, logs, and Selenium video containers in CI.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>The first <code>new RemoteWebDriver(...)</code> call fails with <code>SessionNotCreatedException</code> caused by <code>ConnectException: Connection refused</code>. What two causes produce this, and how are they separated?</b><br>
+      Selenium reports refused connections identically whether the target address is wrong or the server has not finished starting. Inspecting the factory's <code>[driver]</code> log line reveals the cause: if <code>GRID_URL</code> points to <code>localhost</code>, the container called itself instead of <code>http://selenium:4444</code>; if it points to <code>selenium</code>, the Grid lacked a <code>healthcheck</code> with <code>condition: service_healthy</code>.</li>
+
+      <li><b>What causes <code>UnknownHostException: selenium</code>, <code>container name "/selenium" is already in use</code>, or <code>Bind for 0.0.0.0:4444 failed: port is already allocated</code>?</b><br>
+      <code>UnknownHostException</code> happens when the service name is misspelled or containers run on Docker's default network (which lacks name DNS) rather than Compose or a custom <code>docker network create</code> network. A name conflict comes from an earlier container left behind when <code>--rm</code> or <code>docker rm -f</code> did not run, and a port 4444 bind conflict comes from an unstopped Grid from a previous run missing <code>docker compose down</code> (or unnecessary host <code>ports:</code> exposure).</li>
+
+      <li><b>A container run fails with <code>UnsupportedClassVersionError</code> (class file version 71.0 vs max 61.0), or <code>docker build</code> fails with <code>"/src": not found</code>. What caused each?</b><br>
+      <code>UnsupportedClassVersionError</code> (71 = Java 27, 61 = Java 17) occurs when classes compiled on a newer host JDK leak into the container via <code>COPY . .</code> without <code>target/</code> in <code>.dockerignore</code> or via bind-mounting all of <code>target/</code>; exclude <code>target/</code>, mount only <code>target/reports</code>, and set <code>&lt;maven.compiler.release&gt;17&lt;/maven.compiler.release&gt;</code>. <code>"/src": not found</code> means <code>docker build</code> ran outside the project root or <code>.dockerignore</code> excluded <code>src</code>.</li>
+
+      <li><b>On a Linux CI agent, the next build's cleanup step fails with <code>rm: cannot remove 'reports/...': Permission denied</code>. Why, and how is it fixed?</b><br>
+      By default the test container executes as <code>root</code>, so files written through the <code>./reports:/app/target/reports</code> bind mount belong to <code>root</code> and cannot be deleted by a non-root CI user. Run the service with <code>user: "${HOST_UID}:${HOST_GID}"</code> (never naming variables <code>UID</code> or <code>GID</code>, which Bash reserves) paired with <code>RUN chmod -R a+rwX /app /m2</code>, or reset ownership afterward with an <code>alpine chown</code> command.</li>
+
+      <li><b>Tests ran inside the container, yet the host <code>./reports</code> folder is empty, or tests failed while the CI pipeline stayed green. What explains each silent failure?</b><br>
+      An empty <code>./reports</code> directory with zero errors happens when the container mount path (<code>/app/target/reports</code>) differs from Surefire's configured <code>&lt;reportsDirectory&gt;</code> (defaulting to <code>target/surefire-reports</code>). A green pipeline despite failed tests happens when <code>docker compose up</code> omits <code>--exit-code-from tests</code> or when cleanup commands overwrite <code>$?</code> instead of saving and returning <code>exit $status</code>.</li>
+
+      <li><b>Chrome tabs crash inside Docker with <code>session deleted because of page crash</code>, or <code>dependency:go-offline</code> fails with <code>Unknown host repo.maven.apache.org</code>. How is each resolved?</b><br>
+      Tab crashes on long pages occur because Docker limits <code>/dev/shm</code> to 64 MB by default; setting <code>shm_size: "2gb"</code> on the <code>selenium</code> service (or <code>--shm-size=2g</code> in <code>docker run</code>) eliminates the crash. Maven transfer failures happen when internet access or Maven Central is blocked, requiring an internal mirror configured via a BuildKit secret <code>settings.xml</code> (or <code>dependency:resolve</code> when running offline against a pre-seeded repository).</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Architecture &amp; Framework Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Should a team bundle Chrome inside the test suite image or run Chrome in a separate Selenium container?</b><br>
+      Keep Chrome in an official <code>selenium/standalone-chrome</code> or Grid container except for occasional single-container smoke checks. Bundling Chrome via <code>ADD ... google-chrome-stable_current_amd64.deb</code> ties builds to floating <code>current</code> releases on x86-64 only, bloats the test image, requires <code>--shm-size=2g</code> on the test container, and prevents scaling onto a larger Grid without redesign.</li>
+
+      <li><b>Why should <code>mvn test</code> never run inside a Dockerfile <code>RUN</code> step for normal Compose pipelines?</b><br>
+      During <code>docker build</code>, the Compose network and <code>selenium</code> container do not exist, so <code>http://selenium:4444</code> cannot resolve. In addition, layer caching skips a cached <code>RUN mvn test</code> step on later builds unless <code>--no-cache</code> is forced, and test failures abort the build before reports appear unless masked with <code>|| true</code> and exported via <code>--target reports --output type=local,dest=./reports</code>.</li>
+
+      <li><b>When should a framework use the <code>maven</code> image running <code>mvn test</code> versus a multi-stage slim <code>eclipse-temurin:17-jre</code> image running <code>org.testng.TestNG</code> directly?</b><br>
+      Use the pinned <code>maven</code> image when the team wants identical laptop and CI commands, Surefire <code>TEST-*.xml</code> outputs, and Maven filters like <code>-Dtest=</code>. Choose a multi-stage <code>eclipse-temurin:17-jre</code> image (copying <code>target/test-classes</code> and jars from <code>dependency:copy-dependencies -DincludeScope=test</code>) when many parallel CI jobs pull the image repeatedly and pull size outweighs losing Maven options.</li>
+
+      <li><b>How should a CI shell step wrap <code>docker compose</code> so failures still fail the build, Selenium logs are archived, and containers never leak?</b><br>
+      Use <code>set +e</code> so test failures do not abort cleanup, run <code>docker compose up --build --exit-code-from tests</code>, capture <code>status=$?</code>, save <code>docker compose logs selenium &gt; reports/selenium.log</code>, always run <code>docker compose down --volumes</code>, and finish with <code>exit $status</code>. When shell scripts pipe Maven output (such as <code>mvn ... | grep ...</code>), enable <code>set -euo pipefail</code> so a failed <code>mvn</code> step is never hidden by <code>grep</code> succeeding.</li>
+
+      <li><b>How can ephemeral CI agents avoid cold dependency builds, and how should container definitions enforce reproducibility?</b><br>
+      Share cached layers across ephemeral agents using <code>docker buildx build --cache-from type=registry,ref=... --cache-to type=registry,ref=...</code>, or publish a daily <code>--target deps</code> base image for test builds to extend. Commit pinned tags (never <code>:latest</code>), <code>&lt;maven.compiler.release&gt;</code>, and <code>&lt;pluginManagement&gt;</code> versions in Git, and validate Docker files in CI with <code>docker compose config</code>, <code>hadolint</code>, and automated rule checks like <code>CheckDockerFiles</code>.</li>
+
+      <li><b>How should a framework choose among report extraction strategies and add a secondary Grid readiness guard in Java?</b><br>
+      Default to a single bind mount (<code>./reports:/app/target/reports</code>) for immediate CI access; use a named volume copied out via an <code>alpine</code> container (removing the volume afterward so runs never mix) when remote runners forbid bind mounts, <code>docker cp</code> (omitting <code>--rm</code>) for one-off debugging, or server uploads backed by a mount. Inside <code>DriverFactory</code>, wrap <code>new RemoteWebDriver(...)</code> in a short bounded retry loop (such as 5 attempts, 2 seconds apart on <code>SessionNotCreatedException</code>) as a secondary safety net behind the Compose health check.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <nav class="qa-nav" aria-label="Question bank navigation">
+      <p><a class="qa-chip" href="selenium-docker-test-suite.html"><span class="tag Selenium">Selenium</span>&larr; Back to Concept Page: 15.3 Docker for the Test Suite</a></p>
+      <p><a href="interview-sel-15-2-qa.html">&larr; Prev Q&amp;A (S15.2)</a> &middot; <a href="interview-sel-15-4-qa.html">Next Q&amp;A (S15.4) &rarr;</a></p>
+    </nav>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

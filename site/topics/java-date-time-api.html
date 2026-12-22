@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Java 7.4: Java Date &amp; Time API (java.time) &amp; Testable Clocks</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Java">Java</span>
+  <h1>7.4 Java Date &amp; Time API (<code>java.time</code>) &amp; Testable Clocks</h1>
+
+  <section><h2>1. What is the java.time API?</h2>
+    <p class="def">The <b><code>java.time</code> API</b> (added in Java 8) provides classes for dates, times, time zones, and time spans. Every <code>java.time</code> data object is <b>immutable</b>: once created, its value cannot change, and methods like <code>plusDays(1)</code> return a new object instead. Because nothing changes in place, these classes are <b>thread-safe</b>&mdash;multiple tests running in parallel share them safely without data corruption. <code>LocalDate</code> models a calendar date with no timezone, <code>Instant</code> models an exact point on the global <b>UTC</b> (Coordinated Universal Time) timeline, <code>ZonedDateTime</code> attaches a region such as <code>Asia/Kolkata</code>, and <code>Duration</code> measures exact elapsed seconds and nanoseconds for waits and token expiration. Passing a <code>java.time.Clock</code> source into helpers lets tests freeze &ldquo;current time&rdquo; for deterministic assertions across local machines and Continuous Integration (CI) runners.</p>
+    <p>Section 2 compares the core <code>java.time</code> classes. Section 3 explains formatting, parsing, time zones, and legacy pitfalls. Section 4 covers injecting <code>Clock</code> in helpers. Sections 5&ndash;9 list rules, common mistakes, interview Q&amp;As, and a runnable demo.</p>
+  </section>
+
+  <section><h2>2. Choosing the right java.time class</h2>
+    <table>
+      <tr><th>Class</th><th>What it represents &amp; creation example</th><th>Automation use case</th></tr>
+      <tr><td>1. <code>LocalDate</code></td><td>Calendar date only (no time, no zone): <code>LocalDate.of(2026, 12, 22)</code></td><td>Selecting check-in and check-out dates in a booking date picker.</td></tr>
+      <tr><td>2. <code>LocalTime</code></td><td>Clock time only (no date, no zone): <code>LocalTime.of(14, 30)</code></td><td>Asserting store opening/closing hours shown on a form.</td></tr>
+      <tr><td>3. <code>LocalDateTime</code></td><td>Date and time without a zone: <code>LocalDateTime.of(2026, 12, 22, 14, 30)</code></td><td>Reading UI display text when the screen shows local browser time (no timezone offset).</td></tr>
+      <tr><td>4. <code>Instant</code></td><td>Exact UTC point on the timeline: <code>Instant.now()</code></td><td>Server timestamps, OAuth token expiry, browser cookie expiration, and matching cross-server logs.</td></tr>
+      <tr><td>5. <code>OffsetDateTime</code></td><td>Date, time, and numeric UTC offset: <code>OffsetDateTime.parse("2026-12-22T15:30:00+05:30")</code></td><td>Checking REST JSON API payloads that carry an explicit numeric offset such as <code>+05:30</code>.</td></tr>
+      <tr><td>6. <code>ZonedDateTime</code></td><td>Date, time, and region <code>ZoneId</code>: <code>ZonedDateTime.now(ZoneId.of("Asia/Kolkata"))</code></td><td>Converting UTC server timestamps into regional UI display time across daylight-saving (DST) rules.</td></tr>
+      <tr><td>7. <code>Duration</code></td><td>Elapsed machine time (seconds, nanoseconds): <code>Duration.ofSeconds(10)</code></td><td>Selenium wait timeouts and API SLA latency checks.</td></tr>
+      <tr><td>8. <code>Period</code></td><td>Calendar span (years, months, days): <code>Period.ofMonths(1)</code></td><td>Subscription renewals and age checks handling 28/30/31-day months and DST.</td></tr>
+    </table>
+    <ol>
+      <li><b>Immutability rule:</b> Calling <code>LocalDate date = LocalDate.of(2026, 12, 22); date.plusDays(7);</code> discards the result and keeps <code>date</code> as <code>2026-12-22</code>. Store the new value: <code>LocalDate nextWeek = date.plusDays(7);</code>. Note that <code>LocalDate.of(2026, 1, 31).plusMonths(1)</code> clamps safely to <code>2026-02-28</code>.</li>
+      <li><b>Conversions:</b> <code>LocalDateTime</code> carries no zone, so attach one via <code>ldt.atZone(ZoneId.of("America/New_York"))</code> before calling <code>toInstant()</code>. Convert back from UTC with <code>instant.atZone(zone)</code> or <code>zdt.toLocalDate()</code>.</li>
+      <li><b><code>Duration</code> vs <code>Period</code> across DST and totals:</b> <code>Duration.ofDays(1)</code> is always 24 exact hours (which shifts <code>01:30</code> to <code>02:30</code> across a 23-hour DST jump), whereas <code>zdt.plus(Period.ofDays(1))</code> preserves local <code>01:30</code>. Also never call <code>Duration.between(localDate1, localDate2)</code> (throws <code>UnsupportedTemporalTypeException</code>), and use <code>ChronoUnit.DAYS.between(start, end)</code> instead of <code>Period.between(...).getDays()</code> (<code>getDays()</code> returns remainder days only, e.g. <code>0</code> for <code>Jan 1</code> to <code>Mar 1</code>).</li>
+    </ol>
+  </section>
+
+  <section><h2>3. Formatting, parsing, zones, and legacy pitfalls</h2>
+    <ol>
+      <li><b>Thread-safe formatters &amp; explicit <code>Locale</code>:</b> <code>DateTimeFormatter</code> is immutable and safe to share as a <code>public static final</code> constant across parallel TestNG threads. Legacy <code>SimpleDateFormat</code> mutates internal calendar state; sharing one causes wrong dates, <code>NumberFormatException</code>, or <code>ArrayIndexOutOfBoundsException</code>. Always pass an explicit locale such as <code>DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm", Locale.US)</code> so non-English CI containers parse month names consistently (and note JDK 20+/21+ CLDR localized formatters insert narrow non-breaking space <code>\u202f</code> before <code>AM</code>/<code>PM</code>).</li>
+      <li><b>ISO-8601 parsing:</b> ISO-8601 formats such as <code>2026-12-22</code> and <code>2026-12-22T10:00:00Z</code> (where <code>T</code> splits date/time and <code>Z</code> means UTC) work without patterns via <code>LocalDate.parse(...)</code> and <code>Instant.parse(...)</code> (note <code>Instant.parse</code> rejects strings without an offset like <code>Z</code>).</li>
+      <li><b>Case-sensitive pattern letters &amp; strict parsing:</b> <code>MM</code> is month (<code>01&ndash;12</code>), <code>mm</code> is minute, <code>HH</code> is 24-hour clock (<code>00&ndash;23</code>), <code>hh</code> is 12-hour clock, and <code>XXX</code> formats numeric offsets such as <code>+05:30</code> (prefer <code>XXX</code> over ambiguous zone names like <code>z</code>). Use calendar year <code>yyyy</code>/<code>uuuu</code> rather than week-based year <code>YYYY</code> (which turns <code>2025-12-29</code> into <code>2026</code>). For strict validation of test inputs like <code>"2026-02-30"</code>, use <code>uuuu-MM-dd</code> with <code>.withResolverStyle(ResolverStyle.STRICT)</code>; default <code>SMART</code> mode silently clamps it to <code>2026-02-28</code>.</li>
+      <li><b>Explicit time zones &amp; common exceptions:</b> Calling <code>LocalDate.now()</code> without arguments reads the host clock. Pass IANA region IDs explicitly such as <code>LocalDate.now(ZoneId.of("UTC"))</code> or <code>ZoneId.of("Asia/Kolkata")</code>. Passing short names like <code>ZoneId.of("IST")</code> throws <code>ZoneRulesException</code>; mismatched text throws <code>DateTimeParseException</code>; invalid dates like <code>LocalDate.of(2026, 2, 30)</code> throw <code>DateTimeException</code>; and <code>Instant.now().plus(1, ChronoUnit.MONTHS)</code> throws <code>UnsupportedTemporalTypeException</code>.</li>
+      <li><b>Legacy <code>java.util.Date</code> &amp; Selenium cookies:</b> Legacy <code>Date</code> is mutable, renders local timezone offsets deceptively in <code>toString()</code>, and indexes months <code>0&ndash;11</code> (<code>0</code> = January), causing off-by-one bugs. Convert legacy objects at the boundary with <code>legacyDate.toInstant()</code>, and convert <code>Instant</code> back via <code>Date.from(instant)</code> when creating Selenium <code>Cookie</code> objects.</li>
+    </ol>
+<pre><code>static final DateTimeFormatter UI_FMT = DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm", Locale.US);
+LocalDateTime parsed = LocalDateTime.parse("22-12-2026 15:30", UI_FMT);
+String out = parsed.format(UI_FMT); // "22-12-2026 15:30"</code></pre>
+  </section>
+
+  <section><h2>4. Deterministic time testing with Clock</h2>
+    <p>Calling <code>Instant.now()</code> directly locks helpers to the computer's live clock. Accepting a <code>java.time.Clock</code> parameter lets production callers pass <code>Clock.systemUTC()</code> while tests freeze time with <code>Clock.fixed(instant, zone)</code> or advance frozen time cleanly using <code>Clock.offset(fixed, Duration.ofSeconds(31))</code>.</p>
+<pre><code>static boolean isTokenExpired(Instant expiresAt, Clock clock, Duration buffer) {
+    return !clock.instant().plus(buffer).isBefore(expiresAt); // true when now + buffer &gt;= expiresAt
+}
+
+// Deterministic CI date &amp; expiry test: freeze clock at 2026-12-22 10:00:00 UTC
+Clock fixed = Clock.fixed(Instant.parse("2026-12-22T10:00:00Z"), ZoneId.of("UTC"));
+LocalDate checkIn = LocalDate.now(fixed).plusDays(7); // 2026-12-29
+Clock later = Clock.offset(fixed, Duration.ofSeconds(31));</code></pre>
+    <p><b>Operational timing boundaries:</b> Do not call <code>TimeZone.setDefault(...)</code> or <code>Locale.setDefault(...)</code> in <code>@BeforeMethod</code> (it mutates JVM-wide state across parallel TestNG threads), do not share a mutable custom test <code>Clock</code> across threads, and always track Selenium polling/wait deadlines with monotonic <code>System.nanoTime()</code> rather than wall-clock <code>Instant.now()</code> (which shifts on NTP adjustments or stops completely on a fixed clock).</p>
+  </section>
+
+  <section><h2>5. Rules to remember</h2>
+    <ol>
+      <li>Always assign the result of <code>plusDays</code>, <code>minusDays</code>, or <code>plus</code>&mdash;every <code>java.time</code> object is immutable.</li>
+      <li>Use <code>DateTimeFormatter</code> with an explicit <code>Locale</code> instead of <code>SimpleDateFormat</code> in parallel suites.</li>
+      <li>Pass explicit IANA <code>ZoneId</code> values whenever comparing UI dates against backend timestamps, and allow small clock-skew tolerance on remote API timestamp checks.</li>
+      <li>Inject <code>Clock</code> into application helpers for deterministic unit/expiry checks; override browser timezone/clock via CI <code>TZ</code> or CDP/BiDi emulation when testing frontend screens.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>6. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><b>Ignoring the return value of <code>today.plusDays(3)</code>:</b> <code>today</code> keeps its original value because <code>LocalDate</code> is immutable. Assign the returned date to a variable.</li>
+      <li><b>Using <code>YYYY</code> instead of <code>yyyy</code> in <code>DateTimeFormatter</code>:</b> Week-year formatting shifts late-December dates (for example, <code>2025-12-29</code> printed with <code>YYYY-MM-dd</code> becomes <code>2026-12-29</code>). Use lowercase <code>yyyy</code> (or <code>uuuu</code> with <code>ResolverStyle.STRICT</code>).</li>
+      <li><b>Sharing a <code>static SimpleDateFormat</code> across parallel TestNG threads:</b> Causes silent wrong years, <code>NumberFormatException</code>, or <code>ArrayIndexOutOfBoundsException</code>. Replace with <code>DateTimeFormatter</code>.</li>
+      <li><b>Calling <code>LocalDate.now()</code> or <code>TimeZone.setDefault(...)</code> in parallel CI tests:</b> A laptop in India (IST, UTC+05:30) and a UTC CI server pick different calendar days between <code>00:00</code> and <code>05:29 IST</code>, and mutating default timezone races across parallel threads. Always pass an explicit <code>ZoneId</code>.</li>
+      <li><b>Reading total days from <code>Period.between(a, b).getDays()</code>:</b> Returns only remaining days within the last month (0 between Jan 1 and Mar 1). Use <code>ChronoUnit.DAYS.between(a, b)</code>.</li>
+    </ol>
+    </div></details>
+  </section>
+
+  <section><h2>7. Interview questions</h2>
+    <p><b>Q1. Why did Java replace <code>Date</code> and <code>SimpleDateFormat</code> with <code>java.time</code>?</b><br>Legacy <code>java.util.Date</code> was mutable, zero-indexed months (<code>0</code> = January) caused off-by-one bugs, its <code>toString()</code> displayed local timezone misleadingly, and <code>SimpleDateFormat</code> corrupted dates or threw <code>NumberFormatException</code> under parallel threads. All <code>java.time</code> data types and <code>DateTimeFormatter</code> are immutable and thread-safe, bridging legacy libraries cleanly via <code>toInstant()</code> and <code>Date.from(instant)</code>.</p>
+    <p><b>Q2. When should automation code use <code>Instant</code> versus <code>LocalDate</code> versus <code>OffsetDateTime</code> versus <code>ZonedDateTime</code>?</b><br><code>LocalDate</code> handles date-only UI inputs such as a flight check-in picker, <code>Instant</code> stores machine UTC instants such as token expiry, <code>OffsetDateTime</code> preserves REST JSON timestamps with fixed offsets like <code>+05:30</code>, and <code>ZonedDateTime</code> handles regional UI conversions with daylight-saving rules.</p>
+    <p><b>Q3. A date-picker test passes locally in India at 12:30 AM IST but fails in a UTC CI runner. Why does that happen, and how is it fixed?</b><br>Between 00:00 and 05:29 IST (18:30&ndash;23:59 UTC the previous day), IST and UTC sit on different calendar dates. Calling <code>LocalDate.now()</code> without arguments reads the host clock. The fix is to pass the browser or backend timezone explicitly via <code>LocalDate.now(ZoneId.of("UTC"))</code>, inject <code>Clock</code> for Java-side helpers, and configure CI container <code>TZ</code> or browser BiDi/CDP emulation for frontend clock checks.</p>
+    <p><b>Q4. What is the difference between <code>Duration</code> and <code>Period</code>?</b><br><code>Duration</code> measures exact machine time in seconds and nanoseconds (such as wait limits; <code>ofDays(1)</code> is fixed at 24 hours). <code>Period</code> models calendar years, months, and days, keeping the same local clock hour across a 23- or 25-hour DST shift. For total elapsed days across months, use <code>ChronoUnit.DAYS.between</code> rather than <code>Period.between(...).getDays()</code>, and never pass <code>LocalDate</code> to <code>Duration.between()</code>.</p>
+    <p><a class="qa-chip" href="interview-j7-4-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Full working example: Fixed Clock, token expiry, date math, and timezone conversion</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Save as <code>DateTimeDemo.java</code> and run with JDK 17 or later.</p>
+<pre data-file="DateTimeDemo.java" data-run="all"><code>import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
+
+public class DateTimeDemo {
+    static final DateTimeFormatter ISO_DATE = DateTimeFormatter.ISO_LOCAL_DATE;
+
+    static boolean isTokenExpired(Instant expiresAt, Clock clock, Duration safetyBuffer) {
+        return !clock.instant().plus(safetyBuffer).isBefore(expiresAt);
+    }
+
+    public static void main(String[] args) {
+        // 1. Fixed Clock makes expiry tests deterministic in any timezone or CI runner.
+        Instant fixedNow = Instant.parse("2026-12-22T10:00:00Z");
+        Clock fixedClock = Clock.fixed(fixedNow, ZoneId.of("UTC"));
+
+        Instant expiresSoon = Instant.parse("2026-12-22T10:00:20Z");
+        Instant expiresLater = Instant.parse("2026-12-22T10:05:00Z");
+        Duration buffer = Duration.ofSeconds(30);
+
+        System.out.println("Soon expired with 30s buffer: " + isTokenExpired(expiresSoon, fixedClock, buffer));
+        System.out.println("Later expired with 30s buffer: " + isTokenExpired(expiresLater, fixedClock, buffer));
+
+        // 2. Date math for date pickers: immutable LocalDate returns a new value.
+        LocalDate checkIn = LocalDate.now(fixedClock).plusDays(7);
+        LocalDate checkOut = checkIn.plusDays(3);
+        System.out.println("Check-in: " + checkIn.format(ISO_DATE) + ", Check-out: " + checkOut.format(ISO_DATE));
+
+        // 3. Convert UTC timestamp to local zone with unambiguous ISO numeric offset.
+        ZonedDateTime ist = fixedNow.atZone(ZoneId.of("Asia/Kolkata"));
+        System.out.println("IST log time: " + ist.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm XXX", Locale.ROOT)));
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="all" data-main="DateTimeDemo"><code class="bash">Soon expired with 30s buffer: true
+Later expired with 30s buffer: false
+Check-in: 2026-12-29, Check-out: 2027-01-01
+IST log time: 2026-12-22 15:30 +05:30</code></pre>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><code>Clock.fixed(fixedNow, UTC)</code> pins <code>clock.instant()</code> to <code>10:00:00Z</code>; <code>plus(safetyBuffer)</code> adds 30 seconds (<code>10:00:30Z</code>), and <code>!isBefore(expiresAt)</code> checks whether the deadline is at or past expiration (<code>true</code> for <code>10:00:20Z</code>).</li>
+      <li><code>DateTimeFormatter.ISO_LOCAL_DATE</code> formats <code>yyyy-MM-dd</code> deterministically, and <code>checkIn.plusDays(3)</code> crosses the year boundary from <code>2026-12-29</code> to <code>2027-01-01</code> without mutating <code>checkIn</code>.</li>
+      <li><code>fixedNow.atZone(ZoneId.of("Asia/Kolkata"))</code> shifts <code>10:00Z</code> by <code>+05:30</code> to <code>15:30</code>, formatted with explicit <code>Locale.ROOT</code> and numeric offset <code>XXX</code> (<code>+05:30</code>) so short labels like <code>IST</code> never clash across India, Ireland, or Israel.</li>
+    </ol>
+    </div></details>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

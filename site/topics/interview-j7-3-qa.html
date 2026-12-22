@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: J7.3 Executors, CompletableFuture, Locks &amp; ConcurrentHashMap</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="java-executors-completablefuture-locks.html">&larr; Back to Concept Page: J7.3 Executors, CompletableFuture, Locks &amp; ConcurrentHashMap</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>J7.3 Question Bank: Executors, CompletableFuture, Locks &amp; ConcurrentHashMap (30 Questions)</h1>
+  <p>The questions cover thread pools, async pipelines, locks, concurrent collections, deadlock diagnosis, and Java 21 virtual threads. Examples ran on JDK 21; these answers were reviewed statically.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is an <code>ExecutorService</code>, and why prefer it over creating raw <code>new Thread(...)</code> objects?</b><br>
+      An <code>ExecutorService</code> manages a reusable pool of worker threads, decoupling task submission from thread creation. It avoids repeated OS stack allocation, caps concurrency, and returns <code>Future</code> handles for tracking results and failures.</li>
+
+      <li><b>What is the difference between <code>Runnable</code> and <code>Callable&lt;V&gt;</code>?</b><br>
+      <code>Runnable.run()</code> returns <code>void</code> and cannot throw checked exceptions. <code>Callable&lt;V&gt;.call()</code> returns a typed value <code>V</code> and can throw checked exceptions, which surface wrapped in <code>ExecutionException</code> when <code>Future.get()</code> runs.</li>
+
+      <li><b>What does <code>CompletableFuture</code> add over a plain <code>Future&lt;V&gt;</code>?</b><br>
+      A plain <code>Future</code> only checks completion or blocks on <code>get()</code>. <code>CompletableFuture</code> chains async transformations (<code>thenApply</code>, <code>thenCompose</code>), waits for multiple tasks (<code>allOf</code>), enforces timeouts (<code>orTimeout</code>), and handles errors inline (<code>exceptionally</code>).</li>
+
+      <li><b>What guarantee does <code>volatile</code> provide, and what does it NOT provide?</b><br>
+      <code>volatile</code> guarantees cross-thread visibility and ordering (happens-before) for reads and writes of that single variable. It does not make compound read-modify-write operations like <code>count++</code> atomic.</li>
+
+      <li><b>What is a <code>ReentrantLock</code>, and why choose it over <code>synchronized</code>?</b><br>
+      A <code>ReentrantLock</code> provides explicit mutual exclusion with features <code>synchronized</code> lacks: timed lock attempts (<code>tryLock(timeout, unit)</code>), interruptible waits, and optional fairness ordering. It must always be unlocked inside <code>finally</code>.</li>
+
+      <li><b>What is a deadlock?</b><br>
+      A deadlock occurs when two or more threads wait forever because each thread holds a lock that another thread needs next. Neither thread can proceed to release its own lock.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Why does <code>CompletableFuture.supplyAsync(fn)</code> without an executor argument sometimes hurt parallel performance?</b><br>
+      Without an explicit executor, <code>supplyAsync</code> uses <code>ForkJoinPool.commonPool()</code>, sized by CPU core count. Blocking HTTP or DB calls inside that shared CPU pool can starve unrelated parallel tasks across the JVM.</li>
+
+      <li><b>What is the difference between <code>thenApply</code> and <code>thenCompose</code>?</b><br>
+      <code>thenApply</code> maps a completed result synchronously to a plain value (like <code>Stream.map</code>). <code>thenCompose</code> flattens a dependent stage that itself returns a <code>CompletableFuture</code> (like <code>Stream.flatMap</code>).</li>
+
+      <li><b>How do <code>pool.shutdown()</code>, <code>awaitTermination()</code>, and <code>shutdownNow()</code> work together?</b><br>
+      There are three steps: 1. <code>shutdown()</code> stops accepting new tasks while letting queued work finish, 2. <code>awaitTermination(timeout, unit)</code> waits for workers to exit cleanly, and 3. <code>shutdownNow()</code> interrupts lingering tasks only if the timeout expires.</li>
+
+      <li><b>How does <code>ConcurrentHashMap</code> remain thread-safe without blocking every reader?</b><br>
+      <code>ConcurrentHashMap</code> allows non-blocking reads and synchronizes writes only on individual bucket bins using CAS and fine-grained locks, unlike <code>Collections.synchronizedMap</code> which locks the entire map on every call.</li>
+
+      <li><b>Why do atomic methods like <code>merge</code> and <code>computeIfAbsent</code> matter on <code>ConcurrentHashMap</code>?</b><br>
+      Checking <code>get(k)</code> and then calling <code>put(k, v)</code> creates a race window where another thread inserts in between. <code>merge</code> and <code>computeIfAbsent</code> execute the lookup and update atomically for that key.</li>
+
+      <li><b>How do Java 21 virtual threads differ from platform threads?</b><br>
+      Platform threads map 1:1 to OS threads with large stacks, limiting concurrency to hundreds or low thousands. Virtual threads are lightweight tasks managed by the JVM that mount onto a small pool of carrier OS threads and automatically yield during blocking I/O.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A suite needs to seed 50 independent test users via REST before starting browser tests. How should Java execute that setup?</b><br>
+      I submit the 50 API calls to a bounded <code>ExecutorService</code> using <code>CompletableFuture.supplyAsync(..., pool)</code>, wait with <code>CompletableFuture.allOf(...).orTimeout(...)</code>, fail fast if required seeds error, and shut down the pool in <code>finally</code>.</li>
+
+      <li><b>A parallel suite records pass/fail counts by suite name into a shared map from 8 TestNG threads. Why did a plain <code>HashMap</code> fail, and what replaces it?</b><br>
+      Concurrent writes to a plain <code>HashMap</code> lose updates or corrupt internal structures. Replacing it with <code>ConcurrentHashMap</code> and calling <code>counts.merge(suite, 1, Integer::sum)</code> keeps every increment atomic and lock-free across distinct keys.</li>
+
+      <li><b>How do you prevent a shared token-refresh step from sending 8 simultaneous OAuth refresh requests when 8 threads start at once?</b><br>
+      I guard refresh with a <code>ReentrantLock</code> (with timed <code>tryLock</code>) or atomic <code>computeIfAbsent</code> on a cached token holder, rechecking token expiry after acquiring the lock so only the first thread refreshes while the others reuse the fresh token.</li>
+
+      <li><b>Why might an async BiDi callback test time out silently if <code>CompletableFuture.get()</code> is missing?</b><br>
+      <code>CompletableFuture.get(timeout, unit)</code> or <code>orTimeout</code> forces the test thread to wait for the WebSocket frame up to a fixed limit. Without it, the test method exits before the background callback fires, or hangs forever if the timeout argument is omitted.</li>
+
+      <li><b>A team moves Selenium UI execution onto Java 21 virtual threads expecting 500 concurrent Chrome tests on one 8-core machine. Will that work?</b><br>
+      No. Virtual threads make Java thread stacks cheap, not browser processes cheap. Each Chrome session still consumes heavy CPU and RAM, so container and Grid slot limits still dictate browser concurrency—virtual threads help API seeding and waiting, not multiplying local browsers.</li>
+
+      <li><b>How do you handle one non-critical enrichment API failure during parallel setup without discarding the remaining 19 successful items?</b><br>
+      Attach <code>.exceptionally(ex -&gt; fallbackResult)</code> (or <code>.handle</code>) per individual <code>CompletableFuture</code> before passing them to <code>allOf</code>, logging the underlying cause while letting healthy items proceed.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>All TestNG tests pass in 2 minutes, yet the Maven build hangs for 30 minutes until CI aborts it. What is the likely cause?</b><br>
+      A framework helper created an <code>ExecutorService</code> (whose default worker threads are non-daemon) and never called <code>pool.shutdown()</code> in teardown, so the JVM stayed alive waiting for idle pool threads.</li>
+
+      <li><b>Why does <code>CompletableFuture.join()</code> wrap an exception differently from <code>Future.get()</code>?</b><br>
+      <code>Future.get()</code> throws checked <code>ExecutionException</code> (and <code>InterruptedException</code>). <code>join()</code> throws unchecked <code>CompletionException</code> wrapping the original exception in <code>getCause()</code>, making it convenient inside stream pipelines.</li>
+
+      <li><b>A CI job is completely frozen with zero output. What steps isolate a deadlock vs an un-timed network call?</b><br>
+      I capture a thread dump via <code>jstack &lt;pid&gt;</code> or <code>kill -3</code>. A deadlock reports threads explicitly blocked waiting on monitors held by each other; an un-timed socket read shows threads parked inside network read methods, fixed by adding client and future timeouts.</li>
+
+      <li><b>Why did <code>ConcurrentHashMap.put("token", null)</code> throw <code>NullPointerException</code> while <code>HashMap</code> accepted it?</b><br>
+      <code>ConcurrentHashMap</code> forbids null keys and null values because concurrent <code>get(k) == null</code> would be ambiguous between "absent" and "mapped to null." Represent absent values explicitly or use <code>Optional</code> outside the map.</li>
+
+      <li><b>A task inside <code>executor.submit(Runnable)</code> threw <code>NullPointerException</code>, yet no failure appeared in console logs. Why?</b><br>
+      <code>submit()</code> captures thrown exceptions inside the returned <code>Future</code> instead of printing to the uncaught exception handler. Calling <code>future.get()</code> or <code>join()</code> surfaces the failure; <code>execute()</code> lets uncaught handlers report it.</li>
+
+      <li><b>What is carrier-thread pinning in JDK 21 virtual threads?</b><br>
+      In JDK 21, if a virtual thread performs blocking I/O while holding a <code>synchronized</code> monitor (or inside a native frame), it stays pinned to its OS carrier thread. Preferring <code>ReentrantLock</code> over <code>synchronized</code> around blocking I/O avoids pinning in JDK 21.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Design Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Why is <code>Executors.newFixedThreadPool</code> backed by an unbounded queue risky in long-running test services?</b><br>
+      Its internal <code>LinkedBlockingQueue</code> has practically unbounded capacity, so if downstream services stall, queued tasks can accumulate until the JVM hits <code>OutOfMemoryError</code>. Production helpers construct a <code>ThreadPoolExecutor</code> with a bounded queue and explicit rejection policy.</li>
+
+      <li><b>How do you prevent deadlocks whenever code must acquire two shared locks?</b><br>
+      There are two clean defenses: 1. always acquire locks in one fixed global order across the entire codebase, or 2. use timed <code>ReentrantLock.tryLock(timeout, unit)</code> so a contended acquisition backs off and fails loudly rather than freezing forever.</li>
+
+      <li><b>Why should you avoid performing slow HTTP or database calls inside <code>ConcurrentHashMap.computeIfAbsent</code>?</b><br>
+      While <code>computeIfAbsent</code> computes the value, the bucket lock stays held, blocking other threads hashing to the same bucket and risking recursive-update exceptions if the callback touches the same map. Compute outside or complete a shared <code>CompletableFuture</code> safely instead.</li>
+
+      <li><b>When does <code>AtomicInteger</code> or <code>LongAdder</code> beat a <code>synchronized</code> counter?</b><br>
+      For an independent counter, lock-free hardware CAS operations avoid blocking threads entirely. Under heavy multi-thread contention, <code>LongAdder</code> outperforms <code>AtomicLong</code> by spreading updates across cells before summing.</li>
+
+      <li><b>Why is every timeout critical in automated CI concurrency code?</b><br>
+      An untimed <code>get()</code>, <code>lock()</code>, or <code>awaitTermination()</code> turns a single hung dependency into a silent 60-minute CI stall with zero diagnostic context. Bounded timeouts force fast failure and capture clear stack traces and thread state.</li>
+
+      <li><b>How do TestNG's parallel runner and custom <code>ExecutorService</code> pools interact?</b><br>
+      TestNG manages its own thread pool for test methods via <code>thread-count</code>. Custom pools inside helper utilities (such as API seeders) should stay separate, bounded, explicitly shut down, and never touch TestNG's <code>ThreadLocal&lt;WebDriver&gt;</code> from worker sub-threads.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="java-executors-completablefuture-locks.html"><span class="tag Java">Java</span>&larr; Back to J7.3 Concept Page</a></p>
+    <p><a href="interview-j7-2-qa.html">&larr; J7.2 Q&amp;A</a> &middot; <a href="interview-j7-4-qa.html">J7.4 Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

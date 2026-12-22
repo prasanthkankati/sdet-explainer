@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S16.5 Pipeline with Docker Grid</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-pipeline-docker-grid.html">&larr; Back to Concept Page: 16.5 Pipeline with Docker Grid</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S16.5 Question Bank: Pipeline with Docker Grid (30 Questions)</h1>
+  <p>The questions cover Docker Compose Grid definitions, hub health checks, status polling, parallel execution, guaranteed report collection, and orphan-safe teardown. Grounded in the chapter's Compose setup and verified <code>PipelineGridSimulation</code> run; Docker CLI and container daemon behavior were reviewed statically.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a pipeline with a Docker Grid, and what are its five lifecycle phases in order?</b><br>
+      It is a CI job that spins up its own Selenium Grid inside Docker containers, executes the test suite against that grid, and removes the environment afterward. The five phases execute in strict sequence: start the grid, wait until it reports ready, run the tests, collect the reports, and tear the grid down.</li>
+
+      <li><b>How do a Docker container, Docker Compose, and YAML work together in a Grid CI pipeline?</b><br>
+      A Docker container is an isolated running instance of an image that packages an application and all its dependencies. Docker Compose is the orchestration tool that starts and links multiple containers from one configuration file written in YAML, an indentation-based serialization format. Together they launch <code>selenium-hub</code> and browser nodes with a single definition.</li>
+
+      <li><b>Why do CI teams run Selenium Grid in ephemeral Docker containers instead of using browsers installed on build machines?</b><br>
+      Each pipeline run receives a clean, freshly provisioned Grid with pinned image tags such as <code>selenium/hub:4.18.0</code> and <code>selenium/node-chrome:4.18.0</code>. Test outcomes remain consistent across build agents because results never depend on pre-installed host browsers or leftover browser state.</li>
+
+      <li><b>What is a Docker Compose health check on <code>selenium-hub</code>?</b><br>
+      A health check is an automated probe configured inside the service YAML to test whether the running container can actually handle requests. For <code>selenium-hub</code>, Docker periodically runs <code>curl -f http://localhost:4444/wd/hub/status</code> inside the container and marks the service healthy or unhealthy based on consecutive responses.</li>
+
+      <li><b>What do <code>SE_NODE_MAX_INSTANCES</code> and <code>SE_NODE_MAX_SESSIONS</code> configure on a <code>selenium/node-chrome</code> service?</b><br>
+      Both environment variables control browser concurrency on the node container. Setting <code>SE_NODE_MAX_INSTANCES=4</code> and <code>SE_NODE_MAX_SESSIONS=4</code> permits up to four concurrent Chrome browser sessions to execute simultaneously on that single node.</li>
+
+      <li><b>What is a shell <code>trap</code> or Java <code>finally</code> block in the context of a Docker Grid pipeline?</b><br>
+      Both mechanisms guarantee that cleanup executes when a script or runner finishes, regardless of whether tests pass, fail, or throw exceptions. Shell pipelines use <code>trap cleanup EXIT</code>, while Java runners wrap execution in <code>try { ... } finally { ... }</code> so teardown never gets skipped.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>How do <code>selenium-hub</code> and <code>chrome-node</code> connect over the internal event bus in Docker Compose?</b><br>
+      Docker Compose places services from the same file on a shared network where containers resolve one another by service name. Setting <code>SE_EVENT_BUS_HOST=selenium-hub</code>, <code>SE_EVENT_BUS_PUBLISH_PORT=4442</code>, and <code>SE_EVENT_BUS_SUBSCRIBE_PORT=4443</code> lets <code>chrome-node</code> register capabilities and exchange events with the hub.</li>
+
+      <li><b>How does <code>depends_on</code> with <code>condition: service_healthy</code> control container startup order?</b><br>
+      Placing <code>depends_on: selenium-hub: condition: service_healthy</code> under <code>chrome-node</code> instructs Docker Compose to wait until the hub passes its <code>healthcheck</code> before launching the browser node. In the chapter's Compose file, Docker polls the hub every 5 seconds with a 3-second timeout and marks it unhealthy only after 5 failed checks.</li>
+
+      <li><b>Why must a pipeline poll <code>/wd/hub/status</code> even after <code>docker compose up</code> returns?</b><br>
+      Container startup only means the process has launched, not that the Grid is ready for sessions. The hub must initialize first, open the event bus, and wait for browser nodes to register their capabilities before accepting WebDriver traffic.</li>
+
+      <li><b>What does the Grid <code>/wd/hub/status</code> JSON endpoint return before and after node registration?</b><br>
+      While nodes are still connecting, the endpoint responds with HTTP <code>503</code> and a JSON body containing <code>"ready":false</code>. Once a node finishes registering, it responds with HTTP <code>200</code> and <code>"value": {"ready": true, "message": "The node is registered to the hub and ready to use", "nodes": [...]}</code>.</li>
+
+      <li><b>How does a pipeline script structure its Grid readiness loop cleanly?</b><br>
+      A robust script queries <code>http://localhost:4444/wd/hub/status</code> every 2 seconds in a loop bounded by a 60-second maximum timeout. As soon as it receives HTTP <code>200</code> with <code>ready: true</code>, it starts tests; if the timeout expires first, it aborts the build and runs teardown.</li>
+
+      <li><b>How does <code>docker compose down -v --remove-orphans</code> tear down a test run completely?</b><br>
+      The base <code>down</code> command stops the running hub and node containers and removes the Compose network. Adding <code>-v</code> deletes anonymous volumes created during the run, while <code>--remove-orphans</code> cleans up any detached containers that are no longer referenced by the Compose file.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A Compose file configures <code>ports: - "4444:4444"</code> and <code>SE_NODE_MAX_SESSIONS=4</code>. How does the test suite target and use that capacity?</b><br>
+      Java tests configure <code>RemoteWebDriver</code> to send W3C HTTP commands to <code>http://localhost:4444/wd/hub</code>, which routes through the mapped host port into <code>selenium-hub</code>. TestNG can then run up to four parallel threads concurrently across the node's four available browser sessions.</li>
+
+      <li><b>A TestNG suite exits with a non-zero status on a failing test, yet the CI team still needs failure reports. Which artifacts must be collected and how?</b><br>
+      CI pipelines must place report collection inside an <code>always</code> or <code>finally</code> post-action block so non-zero test exit codes do not skip archiving. That block collects TestNG XML/HTML reports (such as <code>testng-results.xml</code>), Extent Reports or Allure result directories, browser console logs, and container logs via <code>docker compose logs</code>.</li>
+
+      <li><b>Two CI jobs start Docker Grids simultaneously on the same shared build agent and fail with port binding conflicts. What caused this and how is it fixed?</b><br>
+      Hardcoding host port <code>4444:4444</code> on a shared CI agent causes collisions when two concurrent pipelines attempt to bind the same host port. Pipelines on shared runners should allocate dynamic or ephemeral ports rather than a fixed static port.</li>
+
+      <li><b>How should an engineer choose among Local Driver, Standalone JAR Grid, and Docker Compose Grid across development and CI stages?</b><br>
+      Use Local Driver for fast local debugging because it has the lowest setup effort, even though sharing the host OS risks state pollution and limits scale by CPU. Use a Standalone JAR Grid for simple CI servers needing process-level session routing, and choose Docker Compose Grid for production CI/CD pipelines requiring full container OS isolation and high parallel scale.</li>
+
+      <li><b>How does <code>PipelineGridSimulation.java</code> exercise all five pipeline phases in an environment without Docker?</b><br>
+      It starts a local <code>com.sun.net.httpserver.HttpServer</code> on an ephemeral port using <code>new InetSocketAddress(0)</code> to emulate <code>/wd/hub/status</code>, returning HTTP <code>503</code> until a background thread flips readiness to HTTP <code>200</code>. A Java 11 <code>HttpClient</code> polls until ready, runs simulated TestNG cases, writes <code>testng-results.xml</code> to a temp directory, and calls <code>server.stop(0)</code> inside a <code>finally</code> block.</li>
+
+      <li><b>After weeks of nightly runs, CI agents run out of disk space despite calling <code>docker compose down</code>. What teardown step was missed?</b><br>
+      Running <code>docker compose down</code> alone leaves anonymous volumes and dangling unattached containers behind, gradually exhausting host storage. Switching the teardown command to <code>docker compose down -v --remove-orphans</code> purges volumes and stray containers on every build.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>Why do tests throw <code>SessionNotCreatedException</code> when Maven starts immediately after <code>docker compose up</code>?</b><br>
+      <code>docker compose up</code> finishes as soon as container processes launch, before <code>selenium-hub</code> finishes initializing its event bus or before <code>chrome-node</code> registers. Sending <code>new RemoteWebDriver(...)</code> into that window fails session creation until <code>/wd/hub/status</code> reports <code>ready: true</code>.</li>
+
+      <li><b>Why do headless Chrome containers crash with out-of-memory errors when rendering heavy pages, and which two Compose settings stop it?</b><br>
+      Linux containers default to only 64MB of shared memory under <code>/dev/shm</code>, which headless Chrome quickly exhausts during heavy DOM rendering and JavaScript execution. Setting <code>shm_size: 2gb</code> and adding the bind mount <code>/dev/shm:/dev/shm</code> prevents those shared-memory crashes.</li>
+
+      <li><b>What happens when <code>chrome-node</code> starts without waiting for <code>selenium-hub</code> to be healthy?</b><br>
+      If <code>depends_on: selenium-hub: condition: service_healthy</code> is omitted, the node can start before the hub's event bus ports <code>4442</code> and <code>4443</code> are listening. Node registration fails or stalls, leaving the Grid with zero available browser sessions and triggering <code>SessionNotCreatedException</code> in tests.</li>
+
+      <li><b>During readiness polling, the script receives HTTP <code>503</code> repeatedly and never sees <code>ready: true</code> within 60 seconds. What should happen next?</b><br>
+      An HTTP <code>503</code> body means the hub is reachable but still waiting for nodes to register, rather than rejecting connections completely. Once the 60-second timeout expires without <code>ready: true</code>, the script must abort the pipeline before running tests and invoke its cleanup handler so containers do not leak.</li>
+
+      <li><b>Why can a browser node become unresponsive or drop out mid-run during parallel execution, and how do teams handle it?</b><br>
+      Long-running or stalled browser sessions can lock node slots or drop connections under parallel load. Teams mitigate this by configuring node timeout parameters such as <code>SE_NODE_SESSION_TIMEOUT</code>, verifying node registration via health checks, and using TestNG retry analyzers for transient connection errors.</li>
+
+      <li><b>A CI shell script exits right after <code>mvn test</code> fails, leaving containers running and producing no archived logs. What is wrong and how is it fixed?</b><br>
+      Default shell failure behavior aborts the script on the non-zero test exit code before reaching subsequent report or cleanup commands. Registering a <code>cleanup()</code> function with <code>trap cleanup EXIT</code> and placing artifact collection in guaranteed CI <code>always</code> or <code>finally</code> blocks ensures logs and teardown still execute.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Architecture &amp; Framework Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Why should pipelines replace fixed sleeps like <code>sleep 20</code> with an explicit <code>/wd/hub/status</code> polling loop?</b><br>
+      A fixed sleep wastes build time on fast agents when the Grid becomes ready in 3 seconds, yet still fails intermittently with <code>SessionNotCreatedException</code> when a cold image pull or slow agent takes 25 seconds. Polling every 2 seconds up to a 60-second timeout exits as soon as <code>ready: true</code> arrives and fails fast with diagnostics if registration stalls.</li>
+
+      <li><b>Why configure both <code>shm_size: 2gb</code> and <code>volumes: - /dev/shm:/dev/shm</code> on Chrome node services?</b><br>
+      Expanding <code>shm_size: 2gb</code> directly enlarges the container's 64MB default shared memory allocation, while mounting <code>/dev/shm:/dev/shm</code> shares host memory as an extra safeguard against out-of-memory browser crashes. Because parallel runs pack up to four Chrome instances per node, ample shared memory is essential for stability.</li>
+
+      <li><b>When should an engineering organization graduate from a Standalone JAR Grid to a Docker Compose Grid?</b><br>
+      A Standalone JAR Grid works well on a simple CI server that only needs process-level session routing, but it lacks browser environment sandboxing. Moving to a Docker Compose Grid gives production CI/CD pipelines full container OS isolation, pinned browser versions across machines, and repeatable ephemeral teardown.</li>
+
+      <li><b>Why must a Docker Grid pipeline extract <code>docker compose logs</code> alongside TestNG, Extent, and Allure reports?</b><br>
+      TestNG XML, Extent, and Allure files capture assertion failures and test steps, whereas browser crashes, event-bus disconnects, or OOM kills occur inside the Grid containers. Archiving <code>docker compose logs</code> together with test reports prevents blind triage when <code>RemoteWebDriver</code> loses a session.</li>
+
+      <li><b>How should a Java test orchestrator implement dynamic port allocation and fail-safe teardown for Grid runs?</b><br>
+      Avoid static port conflicts on shared build agents by binding or routing through dynamic ephemeral ports (like <code>InetSocketAddress(0)</code> in <code>PipelineGridSimulation</code>) and driving <code>RemoteWebDriver</code> against that resolved hub URL. Execute readiness polling via <code>HttpClient</code>, write reports to dedicated artifact directories, and place teardown inside a <code>finally</code> block so resources always stop.</li>
+
+      <li><b>What non-negotiable review checks confirm a Docker Compose Grid pipeline definition is production-ready?</b><br>
+      Reviewers should verify hub <code>healthcheck</code> settings paired with node <code>condition: service_healthy</code>, plus a bounded <code>/wd/hub/status</code> polling loop before tests start. Chrome nodes must include both <code>shm_size: 2gb</code> and <code>/dev/shm:/dev/shm</code>. Finally, pipeline steps must guarantee report collection and <code>docker compose down -v --remove-orphans</code> inside <code>always</code>, <code>finally</code>, or shell <code>trap</code> blocks.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <nav class="qa-nav" aria-label="Question bank navigation">
+      <p><a class="qa-chip" href="selenium-pipeline-docker-grid.html"><span class="tag Selenium">Selenium</span>&larr; Back to S16.5 Concept Page</a></p>
+      <p><a href="interview-sel-16-4-qa.html">&larr; Prev Q&amp;A (S16.4)</a> &middot; <a href="selenium-pipeline-docker-grid.html">S16.5 Concept</a> &middot; <a href="interview-sel-16-6-qa.html">Next Q&amp;A (S16.6) &rarr;</a></p>
+    </nav>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

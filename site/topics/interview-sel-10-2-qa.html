@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S10.2 Browser &amp; Driver Logs</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-browser-logs.html">&larr; Back to Concept Page: S10.2 Browser &amp; Driver Logs</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S10.2 Question Bank: Browser &amp; Driver Logs (30 Questions)</h1>
+  <p>This bank covers console messages, uncaught JavaScript exceptions, the classic logs API, WebDriver BiDi log capture with <code>LogInspector</code>, the chromedriver log and the Selenium client log, from basics to framework design. The Selenium examples were reviewed statically, not executed, and no output here is presented as execution evidence.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>Which logs does a Selenium run produce?</b><br>
+      There are four, written by four different programs: 1. the browser console log, written by the page's own JavaScript with calls such as <code>console.log</code>; 2. JavaScript exceptions, which are errors in page code that nobody caught; 3. the driver log, written by chromedriver, with every command and response; 4. the Selenium client log, written by the Selenium Java library through <code>java.util.logging</code>. The first two tell me about the application, the last two about the automation. For example, a ReferenceError on checkout is an app bug, while a session that never starts is a driver-log question.</li>
+
+      <li><b>What is the difference between <code>console.error</code> and an uncaught exception?</b><br>
+      <code>console.error("price service failed")</code> only writes a red line, and the script keeps running. An uncaught exception stops the script that threw it, and the browser logs it with the word <i>Uncaught</i>, for example <i>Uncaught ReferenceError: notDefinedFn is not defined</i>. Both can signal a real bug. Angular's <code>ErrorHandler</code> and React's error boundaries catch errors and report them with <code>console.error</code>, so on those apps a real failure often arrives as a console error, not as an exception.</li>
+
+      <li><b>What is the classic logs API, and where does it work?</b><br>
+      It is <code>driver.manage().logs().get(LogType.BROWSER)</code>, a pull API where the test asks for the messages collected so far. It is not part of the W3C WebDriver standard. Only the Chromium drivers, chromedriver and msedgedriver, implement it, so it works on Chrome and Edge but not on Firefox or Safari. In current Selenium 4 releases, such as 4.52, <code>LogType</code> has three constants: <code>BROWSER</code>, <code>DRIVER</code> and <code>PERFORMANCE</code>.</li>
+
+      <li><b>What is the difference between <code>LogEntries</code> and <code>LogEntry</code>?</b><br>
+      <code>LogEntries</code> is the container returned by <code>logs().get(type)</code>. It implements <code>Iterable&lt;LogEntry&gt;</code>, so a for-each loop works, and <code>getAll()</code> returns a <code>List&lt;LogEntry&gt;</code> for streams and <code>size()</code>. A <code>LogEntry</code> is one message with three getters: <code>getLevel()</code>, <code>getMessage()</code> and <code>getTimestamp()</code>. The message is one string such as <code>file:///tmp/logs-demo/shop.html 8:6 Uncaught Error: boom on load</code>, so the URL, line and column have to be cut out of the text.</li>
+
+      <li><b>What does WebDriver BiDi add for logs, and how is it switched on?</b><br>
+      BiDi adds a WebSocket, a connection that stays open, so the browser can push each console message and exception to the test the moment it happens. I switch it on with <code>options.enableBiDi()</code> before creating the driver, which sets the <code>webSocketUrl</code> capability to <code>true</code>. Selenium then subscribes to the <code>log.entryAdded</code> event. Each entry carries separate fields such as <code>type</code>, <code>level</code>, <code>method</code>, <code>args</code>, <code>text</code>, <code>stackTrace</code> and the tab id in <code>source.context</code>.</li>
+
+      <li><b>What is <code>LogInspector</code>?</b><br>
+      It is Selenium's Java class for the BiDi <code>log</code> module, in <code>org.openqa.selenium.bidi.module</code>. <code>new LogInspector(driver)</code> listens to every tab, and <code>new LogInspector(windowHandle, driver)</code> listens to one. I register handlers such as <code>onConsoleEntry</code>, which receives a <code>ConsoleLogEntry</code>, and <code>onJavaScriptException</code>, which receives a <code>JavascriptLogEntry</code>. It implements <code>AutoCloseable</code>, and <code>close()</code> sends <code>session.unsubscribe</code>, so I use it in try-with-resources.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Why does a second call to <code>logs().get(LogType.BROWSER)</code> return nothing?</b><br>
+      chromedriver keeps messages in a buffer per session, returns all of them on a read, and then empties the buffer. So each message is returned once, and a second read straight after the first gets only what was written in between. The buffer is not cleared by navigation, so one read after two pages returns the messages of both. In a framework I give classic reads exactly one owner that reads once and keeps the result.</li>
+
+      <li><b>What does <code>goog:loggingPrefs</code> do?</b><br>
+      It is the chromedriver capability that says which log types to collect and from which level. In Java I build a <code>LoggingPreferences</code>, call <code>prefs.enable(LogType.BROWSER, Level.ALL)</code>, and set it with <code>options.setCapability(ChromeOptions.LOGGING_PREFS, prefs)</code>. It travels in the new-session request as JSON, for example <code>"goog:loggingPrefs": {"browser": "ALL"}</code>. Without it chromedriver only keeps browser messages from its default level, which in the chapter's run meant only warnings and errors; for Edge the name is <code>ms:loggingPrefs</code>.</li>
+
+      <li><b>How are console levels mapped to Java levels in the classic API?</b><br>
+      Selenium maps them to <code>java.util.logging.Level</code>: 1. <code>console.debug</code> becomes <code>FINE</code>; 2. <code>console.log</code> and <code>console.info</code> both become <code>INFO</code>; 3. <code>console.warn</code> becomes <code>WARNING</code>; 4. <code>console.error</code>, uncaught exceptions and failed resource loads all become <code>SEVERE</code>. So debug lines are dropped unless the preference is <code>FINE</code> or <code>ALL</code>, and only the message text separates the three <code>SEVERE</code> kinds. To keep "SEVERE and above" I compare numbers, as in <code>e.getLevel().intValue() &gt;= Level.SEVERE.intValue()</code>.</li>
+
+      <li><b>What is the difference between the pull and push models?</b><br>
+      Pull means the test asks for buffered messages when it wants, which is the classic API. Push means the test registers a handler and the browser sends each message as it happens, which is BiDi. Each has one blind spot: pull loses messages that another reader already took, and push never receives messages written before the handler was registered. That is why I register BiDi handlers right after the driver starts, before the first <code>driver.get()</code>.</li>
+
+      <li><b>What goes over the wire for the classic logs API?</b><br>
+      Because it is not a W3C command, Selenium uses chromedriver's Selenium-specific endpoints, marked by <code>se</code> in the path. <code>getAvailableLogTypes()</code> sends <code>GET /session/{sessionId}/se/log/types</code>, and <code>get("browser")</code> sends <code>POST /session/{sessionId}/se/log</code> with the body <code>{"type": "browser"}</code>. The answer is a JSON list with <code>level</code>, <code>message</code>, <code>source</code> and <code>timestamp</code>. Selenium's <code>LogEntry</code> drops <code>source</code>, so values such as <code>console-api</code> or <code>javascript</code> are visible only in the driver log.</li>
+
+      <li><b>On which thread do BiDi handlers run, and what follows from that?</b><br>
+      Selenium reads the WebSocket on its own thread and runs the handlers there, not on the test's main thread. So the list the handler writes to must be thread-safe; I use <code>CopyOnWriteArrayList</code> instead of <code>ArrayList</code>. The event can also arrive a little after the action that caused it. After the last click I wait with <code>WebDriverWait</code> for the expected entry or a sign on the page that the action finished, and only then check the list.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>All UI tests pass, but users report that the Pay button does nothing. How would logs have caught this?</b><br>
+      The click handler most likely throws an uncaught error, while the WebDriver click itself succeeds, so a test with no log check passes. I would collect JavaScript exceptions with <code>LogInspector.onJavaScriptException</code> from the start of the test and assert the list is empty after the click. The trade-off is one extra assertion per key flow, and it needs a reviewed allowlist for noise. The evidence is the entry's text plus the first stack frame's <code>getUrl()</code> and <code>getLineNumber()</code>, which points the developer to the exact line.</li>
+
+      <li><b>In a parallel TestNG run, tests fail with JavaScript errors from pages they never opened. What would you change?</b><br>
+      The collected entries are shared, usually in a <code>static</code> list or in instance fields with <code>parallel="methods"</code>. I would create one collector per test and driver in <code>@BeforeMethod</code>, keep both in <code>ThreadLocal</code> fields, and close and <code>remove()</code> them in <code>@AfterMethod(alwaysRun = true)</code>. For the chromedriver log I would give each driver its own file name. The trade-off is one browser and one collector per test, which costs start-up time, but each result belongs to one test. To confirm the fix, I compare each error's <code>source.context</code> tab id and URL with that test's own window handle and pages. They must match for every reported error.</li>
+
+      <li><b>A test fails only in CI and the console log shows nothing useful. How would you collect evidence?</b><br>
+      I would turn on the chromedriver log in the CI job only, with <code>-Dwebdriver.chrome.logfile=target/logs/chromedriver.log -Dwebdriver.chrome.loglevel=DEBUG</code>, so local runs stay quiet and no code changes. I publish <code>target/logs</code> as a private artifact for failed runs only, because the file is large and holds typed text. Then I search for the failed test's session id, read the last <code>COMMAND</code> before the failure, and check the <i>Launching chrome</i> line to confirm the switches, such as <code>--headless=new</code>, really reached Chrome.</li>
+
+      <li><b>The JavaScript-error gate fails every build because of an analytics script. What do you do?</b><br>
+      I would not switch the gate off, because it would then miss our own errors. I add a pattern for that script's address to a short allowlist kept in one place, with a comment and a ticket number, and I tell the team that owns the script. The trade-off is that a real error from that script is also hidden, so each entry is reviewed and removed when its ticket closes. The evidence is that the next builds still report errors from our own scripts and stop failing only on the allowlisted message.</li>
+
+      <li><b>An Angular checkout page is clearly broken, but the uncaught-exception gate passes. Why, and what is the fix?</b><br>
+      Angular's <code>ErrorHandler</code> catches the error and writes it with <code>console.error</code>, so no uncaught exception happens. I would add a second rule: fail on <code>console.error</code> entries that come from our own application's scripts. With BiDi I read the script address from the first stack frame's <code>getUrl()</code>; with the classic API it is at the start of the message. The trade-off is more noise, because third-party scripts also call <code>console.error</code>, so I limit the rule to our own bundle URLs. The evidence is that the same broken build now fails with the error text and our bundle's URL in the message.</li>
+
+      <li><b><code>LogInspector</code> works locally but fails against the Selenium Grid. What do you check?</b><br>
+      First, that <code>options.enableBiDi()</code> is in the options sent to the Grid and that the Grid version supports BiDi. Second, that the WebSocket can reach the Grid: the Grid returns an address of the form <code>ws://grid-host:4444/session/&lt;id&gt;/se/bidi</code>, and a proxy, load balancer or Kubernetes ingress in between may block WebSocket upgrades while normal HTTP commands still work. In recent Selenium 4 releases, such as 4.52, a plain <code>RemoteWebDriver</code> works with <code>LogInspector</code>; older guides wrap it with <code>new Augmenter().augment(driver)</code>. If the network fix takes time, I fall back to the classic API on the Chrome nodes. The trade-off is that this path is Chromium-only, so I treat it as temporary. The evidence is a console message received through the Grid after the network change.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b><code>new LogInspector(driver)</code> throws <code>BiDiException: Unable to create a BiDi connection</code>. What is wrong?</b><br>
+      The session was started without BiDi, so there is no WebSocket to connect to. The same happens with <code>driver.script().addConsoleMessageHandler(...)</code>. I add <code>options.enableBiDi()</code> before creating the driver, and I put it in the driver factory so no test can forget it.</li>
+
+      <li><b>The classic browser log returns an empty list. What are the likely causes?</b><br>
+      There are three common ones: 1. another helper already read the log and emptied the buffer; 2. the level in <code>goog:loggingPrefs</code> is too high for the messages I expect; 3. the page really logged nothing. I make one owner read the log and keep the entries, and I set <code>Level.ALL</code>. To rule out the third cause, I keep one test that opens a page known to throw and asserts the error appears, because an empty list looks exactly like "no errors".</li>
+
+      <li><b>The BiDi list is missing the errors from page load and the error from the last click. Why?</b><br>
+      These are two different gaps. Load-time errors are missing because the handler was registered after <code>driver.get()</code>, and BiDi sends only events after the subscription; I register right after the driver starts. The last error is missing because the event arrives on another thread a little after <code>click()</code> returns; I wait for the expected entry or for the page to settle before checking. A wait on a condition that never comes ends in <code>TimeoutException: Expected condition failed: waiting for ...</code>, which tells me to check that the page really logs it.</li>
+
+      <li><b>Calling <code>driver.manage().logs().get(LogType.BROWSER)</code> on Firefox throws <code>UnsupportedCommandException</code>. Why?</b><br>
+      geckodriver and safaridriver do not implement the classic log commands. They answer with the W3C error <i>unknown command</i>, and Selenium turns that into <code>UnsupportedCommandException</code>. For Firefox I capture console messages and exceptions with BiDi, which is the standard path. In a cross-browser suite I keep log capture behind one collector class so the browser choice does not leak into tests.</li>
+
+      <li><b>Reading the entries list sometimes throws <code>ConcurrentModificationException</code> or loses entries. What is the fix?</b><br>
+      The BiDi handler writes to a plain <code>ArrayList</code> on Selenium's WebSocket thread while the test iterates it on the main thread. <code>ArrayList</code> is not safe for that. I switch to <code>CopyOnWriteArrayList</code>, which copies on every write, so a reader always sees a complete list. When the collector returns entries, it hands out <code>List.copyOf(...)</code> so callers get a snapshot.</li>
+
+      <li><b>A helper that prints where each error happened throws <code>IndexOutOfBoundsException</code>. Why?</b><br>
+      It calls <code>getStackTrace().getCallFrames().get(0)</code>, and some entries have an empty stack trace. I check <code>isEmpty()</code> first and fall back to <code>getText()</code> alone. When a frame exists, I append its <code>getUrl()</code> and <code>getLineNumber()</code>, remembering that the line counts from 0.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>For a new framework that runs on Chrome and Firefox, would you use the classic API or BiDi for console capture?</b><br>
+      I would use BiDi, because it is the only code path that works on both and it separates console entries from exceptions with a stack trace. The trade-off is that in Chrome BiDi does not report failed resource loads such as a 404 for an image, while the classic API reports them as <code>SEVERE</code> <i>Failed to load resource</i>. If the team needs broken-resource checks, I would add the BiDi network features from Chapter 10.3 rather than mixing APIs. The evidence is the gate's known-broken test passing its assertions on both browsers.</li>
+
+      <li><b>Where would you put the "no JavaScript errors" check in a TestNG framework?</b><br>
+      Either at the end of selected tests, such as smoke tests, or in an <code>IInvokedMethodListener</code> that marks the test as failed. I would not put it in <code>@AfterMethod</code>, because TestNG treats a failure there as a configuration failure: the test stays PASS and, by default, the rest of the class is skipped. In <code>afterInvocation</code> I check <code>isTestMethod()</code>, then call <code>result.setStatus(ITestResult.FAILURE)</code> and <code>setThrowable(new AssertionError(...))</code>. The trade-off is that the listener runs for every test, so it needs the shared allowlist to avoid failing on third-party noise. The evidence is the report showing the test itself as FAIL with the error list in its message.</li>
+
+      <li><b>How do you prove the log gate actually works?</b><br>
+      Silence is not success: most setup mistakes, such as a second reader emptying the classic buffer, a high logging level or a late BiDi handler, give an empty list instead of an exception. I keep one test that opens a page I know throws and asserts that the error appears. The trade-off is one extra test page to maintain. The evidence is that this test goes red the moment someone breaks the capture setup, before the gate silently passes everywhere else.</li>
+
+      <li><b>What would you attach to a failed UI test in CI, and how do you keep it safe?</b><br>
+      I attach a screenshot, the console lines, and the JavaScript errors with stack traces; for automation problems I also keep that session's chromedriver log. I limit the console to the last lines, for example 200, and escape <code>&amp;</code>, <code>&lt;</code> and <code>&gt;</code> before writing into an HTML report so page text cannot break it. The trade-off is that older lines are cut, so the full log stays in private storage. The chromedriver log and Selenium's <code>FINE</code> client log contain text sent with <code>sendKeys</code>, including passwords, so they go to private storage with short retention. The evidence is a report a developer can act on without rerunning the test.</li>
+
+      <li><b>A long test reports five JavaScript errors at the end, but nobody knows which step caused them. How would you fix that?</b><br>
+      With the classic API I would read the log after each page or step and store each batch with the step name and <code>driver.getCurrentUrl()</code>. With BiDi I would log the step name and URL with a timestamp when each step starts, then match each entry's <code>getTimestamp()</code> to the step window. The trade-off is more log lines per test. The evidence is a failure message that names the step and URL next to each error.</li>
+
+      <li><b>Would you use <code>LogInspector</code> or <code>driver.script()</code> in a shared framework, and how do you clean up?</b><br>
+      Both use the same <code>log.entryAdded</code> event and give the same entry classes. <code>driver.script()</code> is shorter, but it is newer and may still change, while <code>LogInspector</code> also offers level filters with <code>FilterBy.logLevel(LogLevel.ERROR)</code> and a single-tab constructor. I would hide the choice behind one collector class so an upgrade touches one file. For cleanup, I close the <code>LogInspector</code> at the end of each test; with <code>script()</code>, <code>quit()</code> ends the handlers, and I call <code>removeConsoleMessageHandler(id)</code> only when one browser is reused across tests, otherwise handlers pile up. The evidence is the gate's known-broken test, which must still see its error after every Selenium upgrade.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-browser-logs.html"><span class="tag Selenium">Selenium</span>&larr; Back to S10.2 Concept Page</a></p>
+    <p><a class="qa-chip" href="interview-sel-10-1-qa.html"><span class="tag Interview">Interview</span>&larr; Previous Bank: S10.1</a> <a class="qa-chip" href="interview-sel-10-3-qa.html"><span class="tag Interview">Interview</span>Next Bank: S10.3 &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

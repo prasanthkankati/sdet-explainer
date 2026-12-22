@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S15.1 Grid 4 Architecture</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-grid-modes.html">&larr; Back to Concept Page: S15.1 Grid 4 Architecture</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S15.1 Question Bank: Grid 4 Architecture (30 Questions)</h1>
+  <p>The questions cover Selenium Grid 4 execution modes, its six internal components, ZeroMQ Event Bus messaging, Dynamic Grid containers, GraphQL and OpenTelemetry observability, and parallel slot scaling. CLI and <code>RemoteWebDriver</code> examples were reviewed statically without running a live browser.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is Selenium Grid 4, and how do test suites connect to it?</b><br>
+      Selenium Grid 4 is a server that starts and manages browser sessions across one or more machines or containers for WebDriver suites. Tests connect to one Grid address using <code>new RemoteWebDriver(URI.create("http://grid:4444").toURL(), options)</code> instead of a local driver constructor. In CI/CD pipelines, typically deployed via Docker Compose or Kubernetes, Grid acts as the central execution layer without requiring test-step rewrites.</li>
+
+      <li><b>What are the three deployment modes of Selenium Grid 4?</b><br>
+      The three modes differ by how Grid's internal roles are grouped into processes: 1. Standalone runs all six components and browser drivers inside a single Java process via <code>java -jar selenium-server.jar standalone</code>. 2. Hub and Node combines the five coordination roles into one Hub process while external Node processes register browsers over TCP. 3. Fully Distributed runs each of the six components as an independent microservice process for large clusters such as Kubernetes.</li>
+
+      <li><b>What are the six internal components of Selenium Grid 4?</b><br>
+      The six components are Router, New Session Queue, Distributor, Session Map, Event Bus, and Node. Each component isolates a distinct responsibility—client entry, request queuing, Node matching, active session lookup, internal pub-sub messaging, and browser execution—so scheduling new browsers never blocks commands on active sessions.</li>
+
+      <li><b>What are a Grid Node, a browser slot, and slot matching?</b><br>
+      A Node is the host machine or Docker container where drivers and browsers actually execute. A slot represents room for one concurrent browser session on that Node. A slot matches an incoming request when its advertised browser capabilities—such as <code>browserName</code>, <code>browserVersion</code>, and <code>platformName</code>—fit the capabilities requested by the test.</li>
+
+      <li><b>What is Dynamic Grid mode in Docker?</b><br>
+      In Dynamic Grid mode, instead of keeping idle browser containers running continuously, the Grid creates a brand-new, clean browser Docker container on demand whenever a matching session request arrives. It can also record video if configured and destroys the disposable container the instant <code>driver.quit()</code> runs.</li>
+
+      <li><b>Which observability endpoints and diagnostics tools does Selenium Grid 4 expose out of the box?</b><br>
+      Grid 4 exposes <code>GET /status</code> for readiness checks, a React console at <code>http://localhost:4444/ui</code> displaying registered nodes, available browser stereotypes, active sessions, and live VNC previews, and <code>POST http://localhost:4444/graphql</code> for programmatic metrics. Every component is also instrumented with OpenTelemetry spans to export distributed traces to tools such as Jaeger or Zipkin.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Trace the full lifecycle when a Java test creates a <code>RemoteWebDriver</code> session against Grid 4 and runs commands.</b><br>
+      Calling <code>new RemoteWebDriver(URI.create("http://grid:4444").toURL(), chromeOptions)</code> sends a <code>POST /session</code> request to the Router on port <code>4444</code>. Because the request has no <code>SessionId</code>, the Router places it in the New Session Queue, where the Distributor polls it, locates a Node with a free matching slot, starts the browser session, and writes <code>SessionId -&gt; Node URI</code> into the Session Map. All later commands (<code>get</code>, <code>findElement</code>, <code>click</code>) hit the Router, look up the Node in the Session Map, and forward directly to that Node.</li>
+
+      <li><b>How does the Grid 4 Router treat a new session request differently from an existing session command?</b><br>
+      A request arriving without a <code>SessionId</code> (<code>POST /session</code>) is sent to the New Session Queue so the Distributor can allocate a Node slot. A request carrying an existing <code>SessionId</code> (such as <code>POST /session/{id}/element</code>) triggers a lookup in the Session Map and routes straight to the hosting Node, bypassing both the Queue and the Distributor.</li>
+
+      <li><b>How do Hub and Nodes communicate in Grid 4 compared to Grid 3?</b><br>
+      Grid 3 relied on chatty HTTP polling between the Hub and Nodes to maintain status and coordinate work. Grid 4 replaces that polling with an Event Bus powered by ZeroMQ on TCP ports <code>4442</code> and <code>4443</code> for asynchronous, event-driven Node registration and health heartbeats.</li>
+
+      <li><b>What happens inside Grid 4 when <code>driver.quit()</code> runs at the end of a test?</b><br>
+      Calling <code>driver.quit()</code> inside a <code>finally</code> block closes the browser session on the hosting Node, freeing that slot for the next queued request. At the same time, Grid removes the <code>SessionId -&gt; Node URI</code> entry from the Session Map so stale mappings do not linger. Under Dynamic Grid, it also triggers immediate destruction of the ephemeral browser container.</li>
+
+      <li><b>How does a Grid 4 Node limit concurrent browser sessions by default?</b><br>
+      By default, a Node caps <code>max-sessions</code> at the number of available CPU processors on its host machine, allocating one session per Chrome or Firefox driver slot. Operators can override that limit explicitly via the <code>--max-sessions</code> CLI flag when sizing custom Nodes.</li>
+
+      <li><b>How does the New Session Queue behave when all matching Node slots are busy?</b><br>
+      Incoming <code>POST /session</code> requests are held in FIFO/priority order inside the New Session Queue while the Distributor waits for a matching Node slot to open. If a slot opens within <code>--session-request-timeout</code> (300 seconds by default), the Distributor assigns the session; otherwise, the queued request times out and fails cleanly.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>How can an engineer watch a live browser screen while a test runs inside a Selenium Grid Docker container?</b><br>
+      Official Selenium Docker images such as <code>selenium/node-chrome</code> include built-in VNC and noVNC servers. Opening <code>http://localhost:4444/ui</code>, navigating to the <b>Sessions</b> tab, and clicking the camera icon lets an engineer view the live container browser inside a regular web browser using the default password <code>secret</code>.</li>
+
+      <li><b>How does a CI pipeline verify Grid startup readiness and query live metrics for Kubernetes autoscaling?</b><br>
+      Before launching tests, CI scripts poll the Grid's <code>/status</code> readiness endpoint to confirm the server can accept sessions. For autoscaling frameworks such as Kubernetes KEDA, an autoscaler sends <code>POST</code> queries to <code>http://localhost:4444/graphql</code> to inspect queued session counts and active slots programmatically.</li>
+
+      <li><b>How should a Java test target a Linux Chrome container on Grid 4 and guarantee clean slot release?</b><br>
+      Configure <code>ChromeOptions</code> with <code>options.setPlatformName(Platform.LINUX.name())</code> and <code>options.setBrowserVersion("stable")</code>, then pass those options to <code>new RemoteWebDriver(URI.create("http://localhost:4444").toURL(), options)</code>. Wrapping test actions in a <code>try</code> block with <code>driver.quit()</code> inside <code>finally</code> ensures the Node slot is freed and the Session Map entry is removed even on failure.</li>
+
+      <li><b>When should a team deploy Standalone mode versus Hub and Node or Distributed mode?</b><br>
+      Use Standalone mode on a single developer workstation or a single powerful CI agent—for example via <code>docker run -d -p 4444:4444 --shm-size="2g" selenium/standalone-chrome</code>—to keep operations to one process. Choose Hub and Node (<code>selenium-server hub</code> plus <code>node --hub http://hub-ip:4444</code>) or Kubernetes KEDA scaling when running 10+ concurrent browsers across multiple hosts.</li>
+
+      <li><b>Parallel TestNG tests share one Grid URL, yet tests randomly hijack each other's browser windows and fail mid-run. What is wrong and how is it fixed?</b><br>
+      Running parallel TestNG threads with a single shared, non-thread-safe <code>WebDriver</code> variable causes concurrent threads to drive and quit the same remote session. Fix this by wrapping each thread's <code>RemoteWebDriver</code> instance inside <code>ThreadLocal&lt;WebDriver&gt;</code> so every test thread owns an isolated session and slot.</li>
+
+      <li><b>A remote suite feels slower in CI than expected, and an SDET must prove whether delay comes from the Queue, Distributor, or browser Node. How is that measured?</b><br>
+      Configure Grid 4's built-in OpenTelemetry instrumentation to export component traces to Jaeger or Zipkin. Inspecting the resulting distributed spans isolates whether command latency occurred while waiting in the New Session Queue, during Distributor scheduling, or inside the browser Node itself.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>A remote Node fails to register with the Grid Hub even though firewall rules explicitly allow port <code>4444</code>. What is blocking it?</b><br>
+      In Hub and Node mode, Nodes connect to the Hub's ZeroMQ Event Bus over TCP ports <code>4442</code> (publish) and <code>4443</code> (subscribe), in addition to HTTP port <code>4444</code>. Open ports <code>4442</code>, <code>4443</code>, and <code>4444</code> across firewalls and Docker security groups so Node registration and heartbeats succeed.</li>
+
+      <li><b>Chrome sessions crash inside Selenium Docker containers when launched without extra memory flags. What is the cause and fix?</b><br>
+      Docker sets container <code>/dev/shm</code> shared memory to just 64 MB by default, which is too small for modern Chrome rendering and causes crashes. Start Docker Grid containers with <code>--shm-size="2g"</code>, or pass <code>--disable-dev-shm-usage</code> in <code>ChromeOptions</code>.</li>
+
+      <li><b>What causes <code>SessionNotCreatedException: Could not start a new session. New session request timed out</code>?</b><br>
+      Either every matching Grid Node slot stayed busy running other tests, or no registered Node offered the browser version and platform capabilities requested by the test. Consequently, the request waited in the New Session Queue until <code>--session-request-timeout</code> (300 seconds by default) expired.</li>
+
+      <li><b>Why does forgetting <code>driver.quit()</code> when a test fails stall unrelated tests later in the CI pipeline?</b><br>
+      When a test exits without calling <code>driver.quit()</code>, the Grid Node keeps that orphaned session alive and its browser slot locked until the 300-second session timeout expires. Subsequent tests wait in the New Session Queue and can time out if enough slots leak simultaneously.</li>
+
+      <li><b>A suite sets TestNG <code>thread-count=50</code> against a Selenium Grid with 5 total browser slots, and tests start failing with timeouts. Why?</b><br>
+      Launching 50 concurrent threads floods a 5-slot Grid with 45 queued session requests in the New Session Queue. Tests sitting at the back of the queue wait longer than <code>--session-request-timeout</code> before getting a slot and fail with <code>SessionNotCreatedException</code>; align runner thread counts with Grid slot capacity.</li>
+
+      <li><b>An engineer starts Hub and Node containers and opens <code>http://localhost:4444/ui</code>, yet sees no browser stereotypes ready. What should be checked?</b><br>
+      Inspect whether the Node registered cleanly over Event Bus ports <code>4442</code> and <code>4443</code> and verify that the Node has the requested browser binaries and drivers available. Checking <code>/status</code> and the <code>/ui</code> dashboard confirms whether any Node slots actually registered and what stereotypes they advertise.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Architecture &amp; Framework Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Why did Selenium Grid 4 split the monolithic Grid 3 Hub into Router, New Session Queue, Distributor, and Session Map?</b><br>
+      In Grid 3, a single Hub lock handled both new session matching and active WebDriver command forwarding, creating a bottleneck under heavy parallel concurrency. Splitting those roles in Grid 4 lets the Router and Session Map forward active session commands directly to Nodes with zero contention while the Distributor schedules new sessions separately.</li>
+
+      <li><b>How do Hub and Node mode and Fully Distributed mode compare for medium VM fleets versus large Kubernetes clusters?</b><br>
+      Hub and Node keeps operations straightforward for medium deployments (such as 10+ concurrent browsers across multiple VMs) by bundling the five control-plane components inside one Hub process. Fully Distributed mode runs all six roles as separate microservices, letting large Kubernetes clusters scale individual bottlenecks independently and pair with KEDA autoscaling.</li>
+
+      <li><b>What are the architectural trade-offs between persistent Docker Grid nodes and Dynamic Grid containers?</b><br>
+      Persistent Grid nodes keep browser processes warm on long-lived containers, avoiding per-session container startup cost while requiring strict session cleanup. Dynamic Grid spawns an isolated disposable container for every session and destroys it on <code>driver.quit()</code>, eliminating state carryover between tests and supporting per-session video recording at the expense of container boot latency.</li>
+
+      <li><b>Why does Grid 4 tie default Node <code>max-sessions</code> to host CPU processors rather than letting teams set arbitrary slot counts?</b><br>
+      Each active Chrome or Firefox session requires real CPU and memory to render pages and execute JavaScript. Setting <code>--max-sessions</code> far higher than available host CPU processors oversubscribes the Node, causing every concurrent browser to contend for CPU and slow down together.</li>
+
+      <li><b>Why did the Selenium project embed OpenTelemetry directly across Grid 4 components?</b><br>
+      Client-side test logs cannot reveal where time went inside remote Grid infrastructure. Native OpenTelemetry spans across Router, Queue, Distributor, Session Map, and Node feed distributed traces into Jaeger or Zipkin so platform and SDET teams can measure queue contention versus browser latency objectively.</li>
+
+      <li><b>What fleet design rules prevent New Session Queue starvation and cross-thread corruption in CI?</b><br>
+      Enforce <code>ThreadLocal&lt;WebDriver&gt;</code> isolation in test runners, guarantee <code>driver.quit()</code> in teardown, and match TestNG <code>thread-count</code> to available Grid slots (or autoscale capacity via Grid GraphQL metrics and KEDA). Combined with <code>--shm-size="2g"</code> on Docker nodes and open Event Bus ports <code>4442</code>–<code>4443</code>, remote parallel suites avoid slot leaks, container crashes, and queue timeouts.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <nav class="qa-nav" aria-label="Question bank navigation">
+      <p><a class="qa-chip" href="selenium-grid-modes.html"><span class="tag Selenium">Selenium</span>&larr; Back to S15.1 Concept Page</a></p>
+      <p><a href="interview-sel-14-5-qa.html">&larr; S14.5 Q&amp;A</a> &middot; <a href="interview-sel-15-2-qa.html">S15.2 Q&amp;A &rarr;</a></p>
+    </nav></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

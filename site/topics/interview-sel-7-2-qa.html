@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S7.2 Implicit Wait</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-webdriver-waits-implicit.html">&larr; Back to Concept Page: S7.2 Implicit Wait</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S7.2 Question Bank: Implicit Wait (30 Questions)</h1>
+  <p>This bank covers what an implicit wait is, how the driver retries element searches, why it should not be mixed with explicit waits, and how a senior SDET diagnoses slow or flaky suites caused by it. The Selenium examples were reviewed statically, not executed, and no output or timings are presented as run results.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is an implicit wait?</b><br>
+      It is a time limit for element searches that applies to the whole browser session. When <code>findElement</code> or <code>findElements</code> finds no match, the driver keeps searching until a match appears or the time runs out. For example, with a three-second implicit wait, a search for a result paragraph that a script adds after a short delay can still succeed.</li>
+
+      <li><b>How do you set it in Selenium 4, and what is the default?</b><br>
+      I set it with <code>driver.manage().timeouts().implicitlyWait(Duration.ofSeconds(3))</code>. The default is zero, so a search that finds nothing fails after the first attempt. <code>Duration</code> makes the unit explicit; the older <code>implicitlyWait(long, TimeUnit)</code> form is deprecated in Selenium 4. I can read the current value with <code>driver.manage().timeouts().getImplicitWaitTimeout()</code>.</li>
+
+      <li><b>What exactly does an implicit wait wait for?</b><br>
+      It waits only for a search to find at least one element in the DOM. It does not wait for the element to be visible, enabled, clickable, or to have certain text. For example, a Save button with <code>display:none</code> is found at once, and <code>isDisplayed()</code> still returns <code>false</code>.</li>
+
+      <li><b>What happens when the implicit wait runs out?</b><br>
+      There are two outcomes. 1. <code>findElement</code> throws <code>org.openqa.selenium.NoSuchElementException</code>; ChromeDriver typically reports <code>no such element: Unable to locate element</code>. 2. <code>findElements</code> returns an empty list and throws nothing. So a search for a missing error banner with <code>findElements</code> returns an empty list only after the full timeout.</li>
+
+      <li><b>What is the scope of an implicit wait?</b><br>
+      It belongs to one session and stays in effect until the value is changed again. It applies to every later search in that session, not to one line or one page. Another session, such as a second browser in a parallel run, keeps its own value.</li>
+
+      <li><b>What are the three ways to wait, and how does an implicit wait differ from the other two?</b><br>
+      There are three. 1. A fixed pause such as <code>Thread.sleep(500)</code> waits for elapsed time and never checks the page. 2. An implicit wait retries a search until something matches. 3. An explicit wait with <code>WebDriverWait</code> checks a condition chosen for one step, such as <code>ExpectedConditions.visibilityOfElementLocated(save)</code>. I use an explicit wait whenever the next step needs more than element presence.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Where does the retrying happen: in Java or in the driver?</b><br>
+      It happens on the remote end, meaning the browser driver such as ChromeDriver. Java sends one WebDriver find command, and the driver repeats the search while there are no matches and the timer has not expired. That is why a single <code>findElement</code> call can take seconds to return.</li>
+
+      <li><b>How is the implicit wait sent over the WebDriver protocol?</b><br>
+      Java sends the W3C Set Timeouts command with an <code>implicit</code> value in milliseconds. A new session can also receive it in the <code>timeouts</code> capability, next to <code>pageLoad</code> and <code>script</code>. The driver stores the value with the session, so a three-second setting is sent as <code>"implicit": 3000</code>.</li>
+
+      <li><b>What polling interval does the implicit wait use?</b><br>
+      The W3C protocol does not set a polling interval; each driver chooses its own. A zero timeout still performs the first search. So I never assert exact timings based on an implicit wait, only that the search succeeds or fails.</li>
+
+      <li><b>Does <code>findElements</code> wait for all expected elements to appear?</b><br>
+      No. It returns all matches from the first search that finds at least one. If one row of a report has rendered, it returns that one row and does not wait for the other four. For an exact count I would wait for the report to finish and then assert the count.</li>
+
+      <li><b>Which searches does the implicit wait apply to?</b><br>
+      It applies to searches from the page, from another element such as <code>row.findElement(By.tagName("td"))</code>, and from a shadow root. It also applies to Page Factory fields, because each use of a <code>@FindBy</code> field runs a <code>findElement</code> call. With <code>@CacheLookup</code>, only the first use searches, so only that first search waits. It does not make <code>click()</code>, <code>getText()</code>, or <code>isDisplayed()</code> wait for a state change.</li>
+
+      <li><b>Why should implicit and explicit waits not be mixed?</b><br>
+      An explicit wait checks its condition repeatedly from Java. If one check calls <code>findElement</code> with an implicit wait, that command blocks while the driver searches, and the explicit wait cannot move on. So a five-second <code>WebDriverWait</code> is no longer a promise that the step ends in five seconds. The combined time is hard to predict, and adding or multiplying the two values does not give it.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A test finds the Save button but the click fails with <code>ElementNotInteractableException</code>, even with a ten-second implicit wait. What would you do?</b><br>
+      I would replace the reliance on the implicit wait with <code>wait.until(ExpectedConditions.elementToBeClickable(save))</code>. The implicit wait succeeded as soon as the hidden button existed in the DOM, so it never waited for visibility. The trade-off is one explicit wait per action instead of one global setting. The evidence is <code>isDisplayed()</code> returning <code>false</code> at the moment of the failed click.</li>
+
+      <li><b>After a valid form submit, a test checks that no error popup exists with <code>findElements(...).isEmpty()</code>. It passes in CI but real bugs slip through. What is wrong?</b><br>
+      An empty list proves only that no popup existed at that moment, not that it will never appear. I would first wait for a completion signal, such as the Saved message the page shows after the result renders, and then check the popup. If the popup stays in the DOM when hidden, I would check visibility instead of expecting no match. The trade-off is one extra wait per negative check, which I accept because a false pass hides real bugs. The evidence is a run where the popup appears after the check, which a screenshot taken a moment later shows.</li>
+
+      <li><b>A legacy suite became much slower after someone raised the implicit wait from 0 to 10 seconds. How do you find the cause?</b><br>
+      I would look for searches that are expected to find nothing, such as checks for an optional error banner. Each absent search now costs the full ten seconds every time. I would record the locator, session timeouts, and the time of each WebDriver command, then move a representative flow to zero implicit wait with explicit conditions. The trade-off is rewriting those waits instead of just lowering the global value, which would make slow positive searches flaky. The evidence is the same flow, on the same CI configuration, compared before and after.</li>
+
+      <li><b>A five-second <code>WebDriverWait</code> sometimes takes much longer in CI. How would you diagnose it?</b><br>
+      I would check the session's implicit timeout and what each explicit check calls. A lookup that starts near the deadline can keep running after it, because the driver is still retrying the search. I would time the individual WebDriver commands and rerun the same flow in CI with implicit wait at zero. My decision is to keep implicit wait at zero in any code that uses <code>WebDriverWait</code>. The trade-off is that plain searches no longer tolerate late elements, so those steps need their own explicit waits. The evidence is the command timings: a find command that runs for the full implicit timeout inside the explicit wait. If it is still slow at zero, I would look at the page state or slow commands instead.</li>
+
+      <li><b>In a parallel run, one test lowers the implicit wait and other tests start failing. Why, and what would you change?</b><br>
+      Changing the implicit wait is a session-wide change, so the tests must be sharing one driver session. I would give each test its own session, for example by holding the driver in a <code>ThreadLocal&lt;WebDriver&gt;</code>, so a timeout change cannot leak. If a legacy helper must change the value, it saves the old value with <code>getImplicitWaitTimeout()</code> and restores it in <code>finally</code>. The evidence is the failing tests logging the same session ID as the test that changed the setting.</li>
+
+      <li><b>A results page shows the first row quickly, but the test needs five rows. What should it wait for?</b><br>
+      If the report must contain exactly five rows, I would wait for a finished signal and then assert the count, because seeing five while loading does not rule out a sixth. If the next step needs only at least five, I would wait for that minimum with <code>ExpectedConditions.numberOfElementsToBeMoreThan(rows, 4)</code>. The implicit wait does neither, since <code>findElements</code> returns after the first row. The evidence is a failure message showing the actual row count.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>A test throws <code>NoSuchElementException</code> even with a long implicit wait. What do you check?</b><br>
+      I check three things. 1. Whether the locator is correct. 2. Whether the test is in the right page, frame, or window, because a search runs only in the current browsing context. 3. Whether the element appears later than the timeout or only after some other action. For example, a button inside an iframe is never found until I call <code>driver.switchTo().frame(...)</code>, however long the wait is.</li>
+
+      <li><b>An explicit wait fails with <code>TimeoutException</code>. What does the message tell you?</b><br>
+      It says which condition did not succeed before the wait gave up, for example <code>Expected condition failed: waiting for visibility of element located by By.id: save</code>. I check that condition, the locator, and what the page actually showed. I do not just increase the timeout, because a wrong condition fails at any timeout.</li>
+
+      <li><b>Will a longer implicit wait fix <code>StaleElementReferenceException</code>?</b><br>
+      No. The saved <code>WebElement</code> points to a node the page removed or replaced, and the implicit wait applies only to new searches. I would locate the element again after the expected page update. For example, after a table refresh I search for the row again instead of reusing the old reference.</li>
+
+      <li><b>Will a longer implicit wait fix <code>InvalidSelectorException</code>?</b><br>
+      No. The selector itself is invalid, such as a broken XPath, so the driver reports an error instead of retrying a search with no matches. I correct the selector. A longer timeout changes nothing, because this error is not a "no match yet" case.</li>
+
+      <li><b>A click throws <code>ElementClickInterceptedException</code>. Is the implicit wait involved?</b><br>
+      Not directly. The element was found, but another element, such as a loading overlay, covered the click point. I would wait for the overlay to disappear with <code>ExpectedConditions.invisibilityOfElementLocated(overlay)</code> before clicking. If the overlay can appear after the action starts, I would wait for a reliable completion signal instead.</li>
+
+      <li><b>An <code>invisibilityOfElementLocated</code> wait for a spinner feels very slow. Why?</b><br>
+      The condition searches for the spinner on each check. If the implicit wait is non-zero and the spinner is already gone, each search can block for the full implicit timeout before reporting no match. I would set the implicit wait to zero in a framework that uses explicit waits. The evidence is the step speeding up when the same flow runs with implicit wait at zero.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>What implicit wait value would you choose for a new framework, and why?</b><br>
+      I would keep it at zero and put an explicit wait next to each action that needs one. The trade-off is a little more code per step in exchange for predictable timing and a clear failure message that names the condition. The evidence that confirms the choice is <code>TimeoutException</code> messages that point to the exact state that never arrived, instead of a generic not-found error.</li>
+
+      <li><b>When is an implicit wait an acceptable choice?</b><br>
+      It can suit a small script that needs only element presence and uses no explicit waits. In that case one setting covers every search with little code. I would not use it in a framework that also uses <code>WebDriverWait</code>, or in tests that often check for absent elements. The confirming evidence is a suite where every wait need is presence and no step slows down on negative checks.</li>
+
+      <li><b>You inherit a large suite with a ten-second implicit wait. How would you migrate it?</b><br>
+      I would migrate in steps rather than flip the value for the whole suite at once. 1. Move the page objects to explicit waits for the state each action needs. 2. Set the implicit wait to zero for the migrated flows. 3. Compare pass rate and run time on the same CI setup. The trade-off is a period of mixed code, which I limit by migrating complete flows, so no single flow mixes both waits.</li>
+
+      <li><b>A teammate wants a helper that sets the implicit wait to zero for one negative check. What do you require?</b><br>
+      I require the helper to read the old value with <code>getImplicitWaitTimeout()</code>, set <code>Duration.ZERO</code>, and restore the old value in <code>finally</code>. The change is session-wide, so the session must not be shared with another running test. The trade-off is extra commands per check, and the evidence is that later searches still use the original timeout after the helper throws.</li>
+
+      <li><b>On Selenium Grid, does the implicit wait behave differently?</b><br>
+      The setting still belongs to the session, and the retrying still happens on the node's browser driver, not in the test JVM. The Grid only forwards the find command and the response. So I would set the timeout per session and measure command time on the node side when a lookup is slow. The trade-off of a non-zero value is larger on Grid, because each absent search holds a remote node slot for the full timeout. The evidence is the same <code>implicit</code> value in the session timeouts on local and Grid runs.</li>
+
+      <li><b>How do you report a lookup failure so it can be diagnosed without rerunning?</b><br>
+      I record four things. 1. The locator and the condition that was expected. 2. The session's implicit and explicit timeouts. 3. The current URL and, when relevant, the active frame or window. 4. A screenshot taken before <code>driver.quit()</code>. The trade-off is a few extra commands and larger reports on failure only, which costs far less than a rerun. With that evidence I can tell a wrong locator from a slow page from a wait that checked the wrong state.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-webdriver-waits-implicit.html"><span class="tag Selenium">Selenium</span>&larr; Back to S7.2 Concept Page</a></p>
+    <p><a class="qa-chip" href="interview-sel-7-1-qa.html"><span class="tag Interview">Interview</span>&larr; Previous Question Bank: S7.1</a> <a class="qa-chip" href="interview-sel-7-3-qa.html"><span class="tag Interview">Interview</span>Next Question Bank: S7.3 &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

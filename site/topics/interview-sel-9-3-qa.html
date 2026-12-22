@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S9.3 Shadow DOM</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-shadow-dom.html">&larr; Back to Concept Page: S9.3 Shadow DOM</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S9.3 Question Bank: Shadow DOM (30 Questions)</h1>
+  <p>This bank covers shadow hosts and roots, <code>getShadowRoot()</code>, locators inside a root, nested, closed and late roots, the JavaScript fallback, waits, and framework design for web components. The Selenium examples were reviewed statically, not executed.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a shadow DOM?</b><br>
+      It is a small private tree of elements attached to one page element, called the shadow host. The browser draws its elements on the screen, but they are not part of the main DOM tree. Normal searches and page styles stop at its edge. For example, a <code>&lt;user-card&gt;</code> component can keep its name, input and Save button inside its own shadow tree.</li>
+
+      <li><b>What are the shadow host, the shadow root and the shadow boundary?</b><br>
+      There are three parts. 1. The shadow host is the normal page element that owns the hidden tree, such as <code>&lt;user-card id="card"&gt;</code>. 2. The shadow root is the top node of the hidden tree; it is not an element, so it has no tag, text or size. 3. The shadow boundary is the edge between the main DOM and the shadow tree, and normal searches do not cross it from either side.</li>
+
+      <li><b>What does <code>getShadowRoot()</code> return, and why that type?</b><br>
+      It returns a <code>SearchContext</code>. That interface declares only <code>findElement(By)</code> and <code>findElements(By)</code>, and searching is the only useful thing to do with a root. The real class is <code>org.openqa.selenium.remote.ShadowRoot</code>, which is not public, so I always hold it as <code>SearchContext</code>. The elements it finds are normal <code>WebElement</code> objects that I can click or read.</li>
+
+      <li><b>What is the light DOM, and what is a slot?</b><br>
+      The light DOM is the normal children that the page itself wrote inside the host tag. A <code>&lt;slot&gt;</code> inside the shadow tree only displays those children in a chosen place; it does not move them. So a slotted <code>span#title</code> is found from the driver, not from the shadow root. I check this first when a heading label is "missing" from a root search.</li>
+
+      <li><b>What is the difference between an open and a closed shadow root?</b><br>
+      The component author picks the mode in <code>attachShadow({ mode: ... })</code>, and it cannot change later. With an open root, page JavaScript reads it through <code>host.shadowRoot</code>. With a closed root, <code>host.shadowRoot</code> is <code>null</code>, so no page script can reach in. In Chrome, <code>getShadowRoot()</code> still returns a closed root, because the driver uses the browser's internal record and not that property.</li>
+
+      <li><b>How is a shadow root different from an iframe for Selenium?</b><br>
+      An iframe is a separate document, so I enter it with <code>driver.switchTo().frame(...)</code> and later switch back. A shadow root is part of the same document, so there is nothing to switch to or from. I just start the search from the root, and the next <code>driver.findElement</code> still searches the main page. For example, a payment iframe placed inside a component needs both: root first, then the frame switch.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works / Internals (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>What happens on the wire when Selenium opens a shadow root and searches inside it?</b><br>
+      There are two W3C WebDriver commands. 1. <code>host.getShadowRoot()</code> sends <code>GET /session/{sessionId}/element/{elementId}/shadow</code>, and the driver answers with a reference under the fixed key <code>shadow-6066-11e4-a52e-4f735466cecf</code>. 2. <code>root.findElement(by)</code> sends <code>POST /session/{sessionId}/shadow/{shadowId}/element</code> with a body such as <code>{"using": "css selector", "value": ".name"}</code>. The driver runs the selector inside that shadow tree only and returns normal element references.</li>
+
+      <li><b>Which locators work inside a shadow root in Chrome, and why?</b><br>
+      CSS selectors work, and so do <code>By.id</code>, <code>By.name</code> and <code>By.className</code>, because Selenium sends those three as CSS. <code>By.linkText</code> and <code>By.partialLinkText</code> also work in Chrome. <code>By.xpath</code> and <code>By.tagName</code> are refused with <code>InvalidArgumentException</code> and the message <code>invalid argument: invalid locator</code>. For a tag search I write <code>By.cssSelector("button")</code>, since a bare tag name is valid CSS.</li>
+
+      <li><b>Why does <code>host.findElement(...)</code> not find an element inside the host's shadow tree?</b><br>
+      An element search covers only that element's light DOM descendants. It does not enter the element's own shadow tree. So <code>card.findElement(By.cssSelector(".name"))</code> fails, while <code>card.getShadowRoot().findElement(By.cssSelector(".name"))</code> works. The host search would still find the slotted <code>span#title</code>, because that span is light DOM.</li>
+
+      <li><b>How does Selenium reach an element inside nested shadow roots?</b><br>
+      It opens one root per level, because each root is a separate boundary and a root search stops at the next one. I find the outer host from the driver, open its root, find the inner host from that root, and open its root. For example: <code>driver.findElement(By.cssSelector("app-shell")).getShadowRoot().findElement(By.cssSelector("nav-menu")).getShadowRoot().findElement(By.cssSelector("a.item"))</code>. Each level costs two commands, one to find the host and one to open the root.</li>
+
+      <li><b>Why can no CSS selector pierce shadow roots today?</b><br>
+      Early shadow DOM had piercing combinators, <code>&gt;&gt;&gt;</code> and <code>/deep/</code>, but browsers removed them years ago. A selector such as <code>app-shell &gt;&gt;&gt; a.item</code> is now invalid, so the driver throws <code>InvalidSelectorException</code> with the message <code>invalid selector: An invalid or illegal selector was specified</code>. That is why I open each root with <code>getShadowRoot()</code> instead of looking for one clever selector.</li>
+
+      <li><b>How did testers reach shadow content before <code>getShadowRoot()</code>, and does that still work?</b><br>
+      They used JavaScript on the host's <code>shadowRoot</code> property, which works only for open roots. A script that returns the inner element, such as <code>return document.querySelector('app-shell').shadowRoot.querySelector('nav-menu').shadowRoot.querySelector('a.item')</code>, works on Selenium 3 and 4. A script that returns the root itself works only on Selenium 4, and only when cast to <code>SearchContext</code>. Selenium 3 turns that reply into a Java <code>Map</code>, so the cast throws <code>ClassCastException</code>.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real-World SDET Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A component test passes locally but fails in CI with <code>NoSuchShadowRootException</code>. What do you do?</b><br>
+      I would treat it as a timing problem, because the exception says the host was found but had no root yet; the component was not defined on the slower machine. I move the whole chain of host, root and inner element inside one <code>wait.until(d -&gt; ...)</code> lambda, and I add no <code>Thread.sleep</code>. The trade-off is a slightly longer helper, but it waits only as long as needed. The evidence is the exception class itself: <code>NoSuchShadowRootException</code> and not <code>NoSuchElementException</code>, plus a green rerun loop on the CI agent.</li>
+
+      <li><b>The team's locators are all XPath, and after a move to a web component library many tests throw <code>InvalidArgumentException</code>. How do you handle it?</b><br>
+      I would rewrite every locator inside a component as CSS, link text or partial link text, because Chrome refuses XPath inside a root. I would ask the component team for <code>data-test</code> attributes so the new CSS stays short and stable. Text matching that XPath did with <code>contains(text(), ...)</code> moves to Java: I read the list with <code>findElements</code> and filter it by text. The trade-off is a one-time rewrite cost and slightly longer Java code for text matching, but the locators then work inside every root. The evidence is the message <code>invalid argument: invalid locator</code>, which means the locator kind is not allowed there, not that the element is missing.</li>
+
+      <li><b>The CI failure HTML does not contain the Save button, but the screenshot shows it. How do you diagnose this?</b><br>
+      The button is inside a shadow root, and <code>driver.getPageSource()</code> leaves shadow trees out, so the HTML file proves nothing here. I would log the root's content with <code>executeScript("return arguments[0].shadowRoot.innerHTML", host)</code> for open roots, and add the host path to the wait with <code>withMessage("#save inside the shadow root of user-card")</code>. The trade-off is a bit more logging per failure. The evidence is the logged <code>innerHTML</code> and a <code>TimeoutException</code> message that names exactly where the test looked.</li>
+
+      <li><b>A closed-root PIN test passes on Chrome but fails on Firefox in the Grid. What is your decision?</b><br>
+      I would mark the test as Chrome-only for now, record the reason in the test, and ask the developers for an open root or a test hook. Driver support for closed roots has differed between browsers and versions, and I have verified the closed-root behavior on Chrome only. The trade-off is lower browser coverage for that one component until the hook lands. The evidence is the Grid node's browser name in the failure report and the exception from the <code>getShadowRoot()</code> or input step on Firefox.</li>
+
+      <li><b>An optional cookie banner drawn inside a shadow root sometimes covers the page and later clicks fail. How do you handle it?</b><br>
+      A <code>findElements(...).isEmpty()</code> check right after load is a race, because the banner script loads late. I would wait a short, fixed time with a lambda that opens the banner's root and finds <code>button.accept</code>, click it, and catch <code>TimeoutException</code> to go on when no banner comes. The trade-off is up to that short wait in every test without a banner; setting the consent cookie before the test avoids it when the site allows. The evidence is that <code>ElementClickInterceptedException</code> on later clicks disappears from the CI history.</li>
+
+      <li><b>After a component library upgrade, 40 tests fail at once with <code>NoSuchElementException</code> from a root. What do you do?</b><br>
+      I would compare the old and new structure in DevTools, because the usual cause is changed inner class names or a new nesting level. I fix the CSS in the one page object or component object that holds it, not in 40 tests. Then I ask the component team for <code>data-test</code> attributes so the next upgrade does not break locators. The trade-off is a short pause on the upgrade while I fix one place, instead of quick patches spread across 40 tests. The evidence is that all 40 failures point to the same host path, and the DevTools tree shows the new <code>#shadow-root</code> level or class name.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting, Exceptions &amp; Failure Modes (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>When does <code>NoSuchShadowRootException</code> occur, and how is it different from <code>DetachedShadowRootException</code>?</b><br>
+      <code>NoSuchShadowRootException</code>, message <code>no such shadow root: shadow root not found</code>, means there is no root to open now. The element has no shadow root, it is the wrong host, or the component is not defined yet. <code>DetachedShadowRootException</code>, message <code>detached shadow root: detached shadow root not found</code>, means a root was opened earlier and is gone after a reload, navigation or host replacement. The fix for the first is the right host or a wait; for the second, I open the root again and keep locators, not roots.</li>
+
+      <li><b>Why does <code>getShadowRoot()</code> throw <code>NoSuchShadowRootException</code> on a Salesforce Lightning component?</b><br>
+      Many Salesforce orgs run Lightning Web Components in synthetic shadow mode, where a script fakes the shadow DOM. The inner elements really sit in the normal DOM, so the browser holds no real shadow root. DevTools shows no <code>#shadow-root</code> line, and a normal locator from the driver finds the inner elements. I always check DevTools first and call <code>getShadowRoot()</code> only where that line appears.</li>
+
+      <li><b>An old helper casts <code>executeScript("return arguments[0].shadowRoot", host)</code> to <code>WebElement</code> and now throws <code>ClassCastException</code>. Why?</b><br>
+      Since ChromeDriver 96, the driver returns a shadow root reference, and Selenium 4 turns it into a <code>ShadowRoot</code> object. That object is a <code>SearchContext</code>, not a <code>WebElement</code>, so the message is <code>class org.openqa.selenium.remote.ShadowRoot cannot be cast to class org.openqa.selenium.WebElement</code>. ChromeDriver 95 and older returned an element reference, which is why old blog posts used that cast. I change the cast to <code>SearchContext</code>, or better, replace the script with <code>getShadowRoot()</code>.</li>
+
+      <li><b>A JavaScript chain fails with <code>javascript error: Cannot read properties of null (reading 'querySelector')</code>. What are the causes?</b><br>
+      Selenium reports it as <code>JavascriptException</code>. There are three common causes: 1. a root on the path is closed, so <code>host.shadowRoot</code> is <code>null</code>; 2. a host is missing, so <code>querySelector</code> returned <code>null</code>; 3. the component is not defined yet, so it has no root. The message does not say which step failed, so I test each step in the DevTools Console. I usually replace the chain with <code>getShadowRoot()</code>, which throws a clear Selenium exception at the exact step.</li>
+
+      <li><b>Why does <code>sendKeys</code> throw <code>ElementNotInteractableException</code> on an input inside a closed root in Chrome, and what is the fix?</b><br>
+      Element <code>sendKeys</code> runs checks inside the page before typing, and those checks are page JavaScript that cannot see into a closed root. That is the likely reason; a plain <code>click()</code> on the same input worked in the chapter's run. I would use <code>new Actions(driver).click(pinInput).sendKeys("1234").perform()</code>, which sends real key presses to the focused element. I still try element commands first, because they give clearer exceptions when an element is hidden or disabled.</li>
+
+      <li><b>A shadow wait sometimes ends at once with <code>StaleElementReferenceException</code> instead of <code>TimeoutException</code>. Why?</b><br>
+      <code>WebDriverWait</code> ignores only <code>NotFoundException</code> and its subclasses by default, which covers <code>NoSuchElementException</code> and <code>NoSuchShadowRootException</code>. When the component redraws during one try, the step throws <code>StaleElementReferenceException</code> or <code>DetachedShadowRootException</code>, which are not subclasses, so the wait stops. I add <code>wait.ignoring(StaleElementReferenceException.class, DetachedShadowRootException.class)</code>. I also keep the implicit wait at 0, because a root search uses it too and would stretch every failed try.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices &amp; Rapid-Fire (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>How would you design a framework for an app built entirely from web components?</b><br>
+      I would put one helper in the base page, <code>findInShadow(By target, String... hostCss)</code>, that starts from the driver, opens each host's root in a loop, and finds the target, all inside one <code>wait.until</code> that ignores stale and detached exceptions. Page objects keep host paths and CSS locators as constants, so tests never see a root. The trade-off is that every call re-opens the roots, which costs a few commands but never uses a dead reference. The evidence is that a component redraw or reload no longer produces <code>DetachedShadowRootException</code> in the suite.</li>
+
+      <li><b>The same component appears on many pages. Would you store its shadow root in a field?</b><br>
+      No. I would build a component object that stores the host <code>By</code> locator and opens the root again inside a wait in every method. A stored <code>SearchContext</code> or <code>WebElement</code> belongs to one version of the page and throws <code>DetachedShadowRootException</code> or <code>StaleElementReferenceException</code> after a reload. The trade-off is two extra commands per call, which is small compared to a flaky failure. The evidence is that tests which reload or navigate between pages no longer fail with detached or stale exceptions. For two cards on one page, I pass a more exact host such as <code>By.cssSelector("user-card#billing")</code>.</li>
+
+      <li><b>Would you use PageFactory <code>@FindBy</code> for elements inside shadow roots?</b><br>
+      No. <code>@FindBy</code> searches from the driver, and a driver search never enters a shadow root, so those fields would fail with <code>NoSuchElementException</code>. I keep plain <code>By</code> constants and resolve them through the shadow helper or a component object. The trade-off is giving up the annotation style for component pages. The evidence is a single helper call path that every shadow lookup goes through, which also gives one place to log the host path.</li>
+
+      <li><b>When would you choose the JavaScript fallback over a <code>getShadowRoot()</code> chain?</b><br>
+      Only when every root on the path is open and either the path is deep and used very often, or the project is still on Selenium 3. One script crosses all levels in one command, while a chain costs two commands per level. The trade-offs are that it fails on closed roots, returns <code>null</code> silently when the last step finds nothing, and gives JavaScript errors that do not name the failed step. For a loop over 50 rows, I would rather open the outer roots once outside the loop and keep the readable chain. The evidence for the choice is the measured run time of that test before and after, and clear Selenium exceptions in failure reports.</li>
+
+      <li><b>A deep shadow element must be found in tests running in parallel on a Selenium Grid, and some runs are slow. How do you keep it fast and stable?</b><br>
+      I would keep the implicit wait at 0 and rely on one explicit wait whose lambda runs the full chain, because each command is a remote round trip through the Grid and an implicit wait multiplies every failed try. Each test owns its own driver, and the helper never shares a root between threads. Inside loops, I open the outer roots once per loop, not once per row. The trade-off is that a root opened once can go detached if the page redraws during the loop, so I keep that loop short and re-open the root on <code>DetachedShadowRootException</code>. The evidence is per-test timing in the report and the absence of <code>DetachedShadowRootException</code> and cross-test failures in parallel runs.</li>
+
+      <li><b>A component is hard to test in every way, for example a closed root with fragile inner classes. What would you ask the developers for?</b><br>
+      I would ask for test hooks, as a written team agreement. There are three common ones: 1. <code>mode: 'open'</code> in test builds, or everywhere if closed mode gives no real benefit; 2. stable <code>data-test</code> attributes on inner elements; 3. the state the test needs exposed on the host, such as <code>data-state="locked"</code>, so the test reads it from the main DOM. The trade-off is that a test build must still behave like the real one in every other way. The evidence is that locators survive the next library upgrade without edits.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-shadow-dom.html"><span class="tag Selenium">Selenium</span>&larr; Back to S9.3 Concept Page</a></p>
+    <p><a class="qa-chip" href="interview-sel-9-2-qa.html"><span class="tag Interview">Interview</span>&larr; Previous Question Bank</a> <a class="qa-chip" href="interview-sel-10-1-qa.html"><span class="tag Interview">Interview</span>Next Question Bank &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

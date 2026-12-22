@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S7.4 FluentWait</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-webdriver-waits-fluent.html">&larr; Back to Concept Page: S7.4 FluentWait</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S7.4 Question Bank: FluentWait (30 Questions)</h1>
+  <p>This bank covers <code>FluentWait&lt;T&gt;</code>: its four settings, how <code>until</code> decides success, ignored exceptions, timeout messages, and waits on objects other than the driver, up to design choices for parallel runs and Grid. The Selenium examples were reviewed statically, not executed, and no output is presented as a run result.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is <code>FluentWait</code>?</b><br>
+      <code>FluentWait</code> is the Selenium class for an explicit wait where every setting is chosen in code. It runs a condition again and again until the condition returns a value that is not <code>null</code> or <code>false</code>, or until the timeout ends with <code>TimeoutException</code>. For example, <code>new FluentWait&lt;&gt;(driver).withTimeout(Duration.ofSeconds(10)).pollingEvery(Duration.ofMillis(200))</code> checks every 200 ms for up to 10 seconds.</li>
+
+      <li><b>What are the four main settings of a <code>FluentWait</code>, and which method sets each?</b><br>
+      There are four: 1. <code>withTimeout(Duration)</code> sets the longest time the wait may take, 2. <code>pollingEvery(Duration)</code> sets the pause between two checks, 3. <code>ignoring(Class)</code> names an exception that counts as &ldquo;not yet&rdquo; instead of ending the wait, 4. <code>withMessage(String)</code> adds text to the <code>TimeoutException</code>. Each method returns the same wait object, so the calls chain with a dot. A typical chain ends with <code>.withMessage("Box #box0 did not appear within 10s")</code>.</li>
+
+      <li><b>How are <code>WebDriverWait</code> and <code>FluentWait</code> related?</b><br>
+      <code>WebDriverWait</code> extends <code>FluentWait&lt;WebDriver&gt;</code>. It is a <code>FluentWait</code> with two defaults already set: a 500 ms pause between checks and an ignored <code>NotFoundException</code>, the parent of <code>NoSuchElementException</code>. Because it inherits every method, I can still write <code>new WebDriverWait(driver, Duration.ofSeconds(10)).pollingEvery(Duration.ofMillis(200))</code>.</li>
+
+      <li><b>What does it mean that <code>FluentWait</code> is generic?</b><br>
+      The class takes a type in angle brackets, as in <code>FluentWait&lt;T&gt;</code>, and <code>T</code> is the object passed to the condition on every check. So the wait is not tied to a browser. I can wait on a <code>WebDriver</code>, a <code>WebElement</code>, or a <code>java.io.File</code>, for example <code>new FluentWait&lt;&gt;(file).withTimeout(Duration.ofSeconds(30)).until(f -&gt; f.exists() &amp;&amp; f.length() &gt; 0)</code>. I always set the timeout, because a raw <code>FluentWait</code> defaults to only 500 ms.</li>
+
+      <li><b>Which exceptions does a new <code>FluentWait</code> ignore by default?</b><br>
+      None. A raw <code>new FluentWait&lt;&gt;(driver)</code> ignores nothing until <code>ignoring(...)</code> is called. That is the biggest difference from <code>WebDriverWait</code>, which already ignores <code>NotFoundException</code>. If I locate an element inside the condition, I add <code>.ignoring(NoSuchElementException.class)</code> myself.</li>
+
+      <li><b>Which interface does <code>FluentWait</code> implement, and what does it declare?</b><br>
+      It implements <code>org.openqa.selenium.support.ui.Wait&lt;T&gt;</code>. That interface declares one method, <code>until</code>, which takes a <code>Function</code> from <code>T</code> to some result type <code>V</code> and returns that result. Declaring a field as <code>Wait&lt;WebDriver&gt; wait = new FluentWait&lt;&gt;(driver)</code> keeps calling code tied to the interface, not to the concrete class.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>How does <code>until</code> decide that the condition is satisfied?</b><br>
+      It stops as soon as the function returns a value that is not <code>null</code>, or returns <code>Boolean.TRUE</code> when the result type is <code>Boolean</code>. A <code>null</code> or <code>false</code> result means &ldquo;check again after the polling pause&rdquo;. So <code>wait.until(d -&gt; d.findElement(By.id("box0")))</code> returns the <code>WebElement</code> itself, ready to use.</li>
+
+      <li><b>What happens in one round of the polling loop?</b><br>
+      There are three steps: 1. run the condition with the input object, 2. if the result is a success, return it, and if an ignored exception was thrown, remember it as the last error, 3. if the timeout has passed, throw <code>TimeoutException</code>, otherwise sleep for the polling interval and repeat. Because the condition runs before the time check, it always runs at least once. Even a very short timeout gives one real check.</li>
+
+      <li><b>What happens if the condition throws an exception that is not in the ignored list?</b><br>
+      The wait ends at once and the same exception reaches the test. It does not wait for the timeout. For example, a raw <code>FluentWait</code> without <code>.ignoring(NoSuchElementException.class)</code> fails on the first check with <code>NoSuchElementException</code> if the element is not in the page yet.</li>
+
+      <li><b>What does the <code>TimeoutException</code> from a <code>FluentWait</code> contain?</b><br>
+      Its message starts with <code>Expected condition failed:</code>, followed by the <code>withMessage</code> text if one was set, plus the timeout and polling interval that were used. The last ignored exception is attached as the cause. So the stack trace shows both &ldquo;Box #box0 did not appear within 10s&rdquo; and the <code>NoSuchElementException</code> from the final check, which tells me what was missing.</li>
+
+      <li><b>Why does <code>withMessage</code> also accept a <code>Supplier&lt;String&gt;</code>?</b><br>
+      A <code>Supplier</code> builds the text only when the wait actually times out. That lets the message include the page state at the moment of failure without extra work on passing waits. I would write <code>.withMessage(() -&gt; "Order status never became Paid on " + driver.getCurrentUrl())</code>.</li>
+
+      <li><b>Can <code>ExpectedConditions</code> be used with a <code>FluentWait</code>?</b><br>
+      Yes, with a <code>FluentWait&lt;WebDriver&gt;</code>. <code>ExpectedCondition&lt;T&gt;</code> is a <code>Function</code> that takes a <code>WebDriver</code>, so it matches what <code>until</code> expects. For example, <code>wait.until(ExpectedConditions.visibilityOfElementLocated(By.id("box0")))</code> works on a <code>FluentWait&lt;WebDriver&gt;</code> just like on a <code>WebDriverWait</code>. It does not fit a <code>FluentWait&lt;File&gt;</code>, because the input type is different.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A report export takes 30 to 60 seconds and the test waits for the downloaded file. How would you write that wait?</b><br>
+      I would use <code>new FluentWait&lt;&gt;(file).withTimeout(Duration.ofSeconds(90)).pollingEvery(Duration.ofSeconds(1))</code> and wait until the file exists, has a length above zero, and no partial download file such as Chrome's <code>.crdownload</code> is left. The trade-off is a slower reaction of up to one second in exchange for far fewer checks. The evidence is that I then open the file and assert its content, not just its size.</li>
+
+      <li><b>A grid of rows re-renders while data streams in, and the wait sometimes fails with <code>StaleElementReferenceException</code>. What do you change?</b><br>
+      I would add <code>.ignoring(StaleElementReferenceException.class)</code> and locate the row inside the condition, so every check finds the fresh element. Ignoring it is only safe because the condition re-locates. A saved <code>WebElement</code> from before the wait would stay stale on every check. The trade-off is that a row that keeps re-rendering forever now fails at the timeout instead of at once. The evidence is the CI history: the stale failures stop, and any real timeout still names the row in its message.</li>
+
+      <li><b>The suite runs on a remote Selenium Grid and someone set <code>pollingEvery(Duration.ofMillis(10))</code>. Why do you push back?</b><br>
+      Every check that calls <code>findElement</code> is one HTTP command sent to the Grid. A 10 ms pause means up to about 100 commands per second per waiting test, which loads the node without making the page faster. I would keep remote polling around 250 to 1000 ms. The trade-off is that the test notices the change up to one interval later. The evidence is the Grid node log or command count before and after the change.</li>
+
+      <li><b>Tests run in parallel and a helper class keeps one static <code>FluentWait</code>. What is the problem?</b><br>
+      A <code>FluentWait</code> is bound to the object it was created with, so a shared static wait polls one driver for every thread. A test can then check the wrong browser and pass or fail for another test's page. I would create the wait per test from that thread's own driver, for example from a <code>ThreadLocal&lt;WebDriver&gt;</code>. The trade-off is creating a small object per test, which costs almost nothing. The evidence is that each failure screenshot now matches the test that failed.</li>
+
+      <li><b>A save action shows a spinner, then a &ldquo;Saved&rdquo; message. Do you poll for the spinner to go or for the message to appear?</b><br>
+      I would wait for the &ldquo;Saved&rdquo; message, because that is the result the user cares about. A spinner can disappear on an error too, so its absence does not prove success. The condition would be <code>d -&gt; d.findElement(By.id("status")).getText().equals("Saved")</code> with <code>NoSuchElementException</code> ignored. The trade-off is that an error path now waits the full timeout, so I also check for an error banner in the same condition and fail fast if it appears. The evidence is the assertion on the message text right after the wait.</li>
+
+      <li><b>A CI job also sets <code>implicitlyWait(Duration.ofSeconds(10))</code>, and a <code>FluentWait</code> of 5 seconds takes much longer to fail. Why?</b><br>
+      With an implicit wait set, each <code>findElement</code> inside the condition can block for up to 10 seconds before it throws. The <code>FluentWait</code> only checks its own timeout between calls, so one slow check runs past the 5 seconds. I would set the implicit wait to zero and rely on explicit waits only. The trade-off is that every lookup that needs time must now use an explicit wait. The evidence is the timestamps in the log: failures now arrive close to the configured timeout.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>Why did a <code>FluentWait</code> fail right away with <code>NoSuchElementException</code> instead of waiting 10 seconds?</b><br>
+      The wait was created with <code>new FluentWait&lt;&gt;(driver)</code> and never told to ignore <code>NoSuchElementException</code>. So the first missing element ended the wait at once. The fix is to chain <code>.ignoring(NoSuchElementException.class)</code>. Chrome's message, starting with <code>no such element: Unable to locate element</code>, then appears only as the cause of a <code>TimeoutException</code> if the element truly never comes.</li>
+
+      <li><b>Why did a wait hang for its full 30 seconds on a typo in an XPath?</b><br>
+      In Selenium Java, <code>InvalidSelectorException</code> extends <code>NoSuchElementException</code>. So a wait that ignores <code>NoSuchElementException</code>, or a <code>WebDriverWait</code> that ignores <code>NotFoundException</code>, also swallows the bad-selector error on every check. A broad type such as <code>WebDriverException.class</code> does the same. The real reason is still there: the cause of the <code>TimeoutException</code> starts with <code>invalid selector</code>. I read the cause first. To fail fast, I run each new locator once with <code>findElements</code> outside the wait, where a bad selector throws at once.</li>
+
+      <li><b>A wait on <code>d -&gt; d.findElements(By.cssSelector(".row"))</code> returns at once even though no rows exist. Why?</b><br>
+      <code>findElements</code> returns an empty list when nothing matches, and an empty list is not <code>null</code>. So <code>until</code> treats it as success on the first check. I would return a <code>Boolean</code>, such as <code>d -&gt; !d.findElements(By.cssSelector(".row")).isEmpty()</code>, or return the list only when its size reaches the expected count.</li>
+
+      <li><b>A wait keeps polling after the browser crashed and fails slowly with an unclear error. What went wrong?</b><br>
+      The ignored list contained a parent type that also covers <code>NoSuchSessionException</code>, such as <code>WebDriverException</code>. A dead session can never recover, so every check failed and was swallowed until the timeout. The fix is to remove the broad type. Then <code>NoSuchSessionException</code>, which Chrome reports as <code>invalid session id</code>, ends the wait on the first check.</li>
+
+      <li><b>The <code>TimeoutException</code> says only &ldquo;waiting for ... Lambda&rdquo;. How do you make it useful?</b><br>
+      Without <code>withMessage</code>, the message describes the condition object, and a lambda has no readable name. I would add <code>.withMessage(...)</code> with what was awaited and the expected value. For changing state, I would use the <code>Supplier</code> form so the text includes the actual value at the moment of failure, for example the last status text read from the page.</li>
+
+      <li><b>Why does a <code>FluentWait&lt;File&gt;</code> time out on Grid even though the browser downloaded the file?</b><br>
+      The browser runs on the Grid node, so the file lands on the node machine, not where the test code runs. The local <code>File</code> object never sees it, and every check returns <code>false</code>. I would either run that test locally or use Grid's managed downloads feature, enabled with the <code>se:downloadsEnabled</code> capability and a node started with <code>--enable-managed-downloads true</code>, and then fetch the file before checking it.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>When do you choose <code>FluentWait</code> over <code>WebDriverWait</code> in a framework?</b><br>
+      I use <code>WebDriverWait</code> for normal UI waits, because it is short and already ignores <code>NotFoundException</code>. I choose <code>FluentWait</code> when the input is not a driver, such as a <code>File</code> or an API client, or when a wait needs a different polling profile. The trade-off is more setup code and the risk of forgetting <code>ignoring(...)</code>. The evidence that the choice is right is a short, clear wait helper and timeouts whose messages name what was awaited.</li>
+
+      <li><b>How would you design one wait helper shared by a large suite?</b><br>
+      I would build a factory method that takes the test's own driver and returns a <code>FluentWait</code> with a standard timeout, a polling interval suited to the Grid, a small ignored list, and a message <code>Supplier</code>. Callers pass only the condition and a description. The trade-off is less freedom per test, so I allow an override for known slow steps. The evidence is consistent timeout messages across the CI report.</li>
+
+      <li><b>A test is flaky in CI only. How do you use <code>FluentWait</code> to find the cause with evidence instead of raising the timeout?</b><br>
+      First I make the timeout message include the actual state, such as the current text, URL, or row count, through <code>withMessage(Supplier)</code>. I keep the last ignored exception, which is attached as the cause, and capture a screenshot when the wait fails. Then I compare failing and passing runs. If the actual state is wrong, it is a product or data bug, and a longer timeout would only hide it. The trade-off is a little more code in the message and a screenshot per failure. The evidence is the failing run's message showing the real state next to the expected one.</li>
+
+      <li><b>Which exceptions belong in the ignored list, and which never do?</b><br>
+      There are two groups: 1. temporary exceptions that the next check can fix, such as <code>NoSuchElementException</code> and <code>StaleElementReferenceException</code> when the condition re-locates, 2. permanent ones that no retry fixes, such as <code>NoSuchSessionException</code> and broad parents like <code>WebDriverException</code>. I only ignore the first group. One catch: <code>InvalidSelectorException</code> is permanent but extends <code>NoSuchElementException</code>, so it is swallowed anyway. I accept that and read the timeout cause. The trade-off is that a rare new temporary error fails fast, which I prefer, because the stack trace shows its real name. The evidence is that timeouts in the report carry a clear cause and session crashes fail on the first check.</li>
+
+      <li><b>How do you choose the polling interval for a given wait?</b><br>
+      I match it to how fast the awaited state can change and how expensive one check is. For a local UI element, the 500 ms default or around 200 ms is fine. For a remote Grid, I avoid very short intervals, and for a job that takes a minute, I check every one to three seconds. The evidence is the command count in the Grid logs and the test duration, which should not grow when the interval grows sensibly.</li>
+
+      <li><b>Should a wait condition also retry actions like clicks?</b><br>
+      Usually no. I keep the condition read-only, such as finding an element or reading text, and do the action once after the wait returns. A condition that clicks may click twice if the first click worked but a later step threw an ignored exception. If a retry is truly needed, I write it as a separate step with its own log line, so the report shows how many attempts happened. The trade-off is a few more lines of code. The evidence is that no test log shows a double submit.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-webdriver-waits-fluent.html"><span class="tag Selenium">Selenium</span>&larr; Back to S7.4 Concept Page</a></p>
+    <p><a class="qa-chip" href="interview-sel-7-3-qa.html">&larr; Previous Question Bank: S7.3</a> <a class="qa-chip" href="interview-sel-7-5-qa.html">Next Question Bank: S7.5 &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

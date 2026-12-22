@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>18.2 Complex Web UIs: Virtualized Tables, HTML5 Drag-Drop, SVG, Permissions &amp; Grid Downloads | SDET Explainer</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body class="in-chapter" data-track="Selenium">
+<div class="wrap">
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>18.2 Complex Web UIs: Virtualized Tables, HTML5 Drag-Drop, SVG, Permissions &amp; Grid Downloads</h1>
+
+  <section><h2>1. What makes modern web UI controls fail standard Selenium patterns?</h2>
+    <p class="def"><b>Complex web UIs</b> break standard <code>findElements</code> and click helpers because modern widgets recycle rows or sit outside normal HTML elements. Virtualized tables (like AG Grid or React Window) render only visible viewport rows and reuse those DOM tags while scrolling, so calling <code>findElements()</code> at initial scroll returns only part of the dataset. Inline SVG charts live inside the <code>http://www.w3.org/2000/svg</code> XML namespace rather than HTML, so unprefixed XPath like <code>//svg</code> checks the wrong namespace and misses matches. HTML5 draggable cards rely on <code>DataTransfer</code> drag events rather than plain pointer clicks, and native browser permission bars sit outside the DOM. Finally, remote Selenium Grid containers store exports on remote node disks, requiring Grid's managed downloads API or direct HTTP downloads.</p>
+    <p>Section 2 covers virtualized tables and DOM recycling. Section 3 covers SVG locators, HTML5 drag-and-drop, and browser permissions. Section 4 covers Selenium Grid 4 managed downloads.</p>
+  </section>
+
+  <section><h2>2. Virtualized tables and DOM recycling</h2>
+    <p>A <b>virtualized table</b> renders only ~15&ndash;25 visible rows (plus a small overscan buffer) out of 1,000 total rows and mutates or swaps those DOM nodes as the scroll container moves.</p>
+    <ol>
+      <li><b>Why <code>driver.findElements(By.cssSelector("[role='row']")).size()</code> under-reports total rows:</b> It counts only DOM elements currently mounted inside the scroll viewport, never off-screen dataset rows.</li>
+      <li><b>Destroyed vs recycled row traps:</b> Destroyed rows throw <code>StaleElementReferenceException</code> when accessed after scrolling, whereas <b>recycled</b> rows stay in the DOM with swapped cell contents and silently return another record's text without throwing.</li>
+      <li><b>Scroll-and-collect pattern:</b> Scope queries to the table container, read a stable unique key (<code>data-row-id</code> or <code>aria-rowindex</code>) into an insertion-ordered <code>LinkedHashSet</code>, scroll incrementally using <code>Actions.scrollFromOrigin(WheelInput.ScrollOrigin.fromElement(scroller), 0, 320).perform()</code> or <code>scrollTop</code>, wait briefly for virtualizer rendering to settle (retrying transient stale reads), check horizontal <code>scrollLeft</code> if columns are virtualized too, and scroll matched rows to center (<code>{block: 'center'}</code>) before clicking under sticky headers.</li>
+      <li><b>Senior rule:</b> Never assert 10,000-row sorting or totals by scrolling every row in Selenium. Verify sorting/totals via the backend API and verify rendering plus filter interactions in UI tests.</li>
+    </ol>
+<pre><code>// Scroll the table container with WheelInput rather than whole page body:
+new Actions(driver)
+    .scrollFromOrigin(WheelInput.ScrollOrigin.fromElement(scroller), 0, 320)
+    .perform();</code></pre>
+  </section>
+
+  <section><h2>3. Inline SVG selectors, HTML5 drag-and-drop, and permissions</h2>
+    <table>
+      <tr><th>Control</th><th>Why standard code fails</th><th>Reliable Selenium 4 approach</th></tr>
+      <tr><td>1. Inline SVG (<code>&lt;svg&gt;</code>, <code>&lt;path&gt;</code>, <code>&lt;rect&gt;</code>)</td><td>SVG uses the SVG XML namespace (unprefixed XPath checks fail), zero-area <code>&lt;g&gt;</code> groups, hollow <code>&lt;path&gt;</code> centers miss hits, and tooltip overlays intercept clicks</td><td>Use CSS (<code>svg[data-testid='chart'] rect.bar</code>) or XPath <code>//*[local-name()='svg']//*[local-name()='path']</code>; read labels with <code>textContent</code> when styled hidden; click with <code>new Actions(driver).moveToElement(shape, xOffset, yOffset).click().perform()</code>.</td></tr>
+      <tr><td>2. HTML5 <code>draggable="true"</code></td><td>Pointer-only sequences may not populate HTML5 <code>DataTransfer</code> objects expected by native <code>dragstart</code>/<code>drop</code> handlers; libraries like <code>dnd-kit</code> also expect small pause steps</td><td>Test accessible keyboard reordering controls when supported; try <code>new Actions(driver).clickAndHold(src).moveToElement(dst).pause(Duration.ofMillis(150)).release().perform()</code>. Avoid synthetic JS <code>DragEvent</code> unless native drag cannot otherwise trigger, because synthetic events ignore <code>preventDefault()</code> hit-testing / covering overlays.</td></tr>
+      <tr><td>3. Browser permissions (Notifications, Clipboard, Camera)</td><td>Native browser permission prompts sit outside the DOM, so WebDriver locators throw <code>NoSuchElementException</code></td><td>Set Chromium prefs (<code>0 = ask, 1 = allow, 2 = block</code>), pass <code>--use-fake-ui-for-media-stream</code> for mic/camera, configure Firefox prefs, or use Selenium 4 BiDi <code>Permission</code> module / CDP <code>Browser.setPermission</code> / <code>Browser.grantPermissions</code>.</td></tr>
+    </table>
+<pre><code>// Block browser notifications via Chrome prefs (0=ask, 1=allow, 2=block):
+options.setExperimentalOption("prefs", Map.of("profile.default_content_setting_values.notifications", 2));
+// Click an SVG chart node explicitly with .perform():
+new Actions(driver).moveToElement(svgBar).click().perform();</code></pre>
+  </section>
+
+  <section><h2>4. Selenium Grid 4 managed downloads (no SSH or shared volume needed)</h2>
+    <p>When tests run on remote Selenium Grid containers without SSH access or shared Docker volumes, downloaded files save inside the remote node disk rather than the test container.</p>
+    <ol>
+      <li><b>Node configuration required:</b> Start Grid Nodes with <code>--enable-managed-downloads true</code> (Docker env <code>SE_NODE_ENABLE_MANAGED_DOWNLOADS=true</code>) AND set <code>options.setEnableDownloads(true);</code> (capability <code>se:downloadsEnabled = true</code>). Do not set a conflicting custom Chrome <code>download.default_directory</code> pref; for PDFs set <code>plugins.always_open_pdf_externally = true</code>.</li>
+      <li><b>Wait and pull downloaded file:</b> Cast to <code>(HasDownloads) driver</code> and wait until <code>getDownloadedFiles()</code> (which replaced deprecated <code>getDownloadableFiles()</code> in newer Selenium 4.x) lists the matching filename prefix with non-zero size (avoiding partial <code>.crdownload</code> races).</li>
+      <li><b>Copy and clean safely:</b> Call <code>((HasDownloads) driver).downloadFile(fileName, targetDir)</code> locally, verify file contents, delete the temporary directory, and call <code>((HasDownloads) driver).deleteDownloadableFiles()</code> inside a guarded block. For multi-MB exports, download via HTTP API with session cookies instead of streaming through WebDriver.</li>
+    </ol>
+  </section>
+
+  <section><h2>5. Rules to remember</h2>
+    <ol>
+      <li>In virtualized tables, scope finds to the scroll container, read unique row keys incrementally, and never retain row <code>WebElement</code> handles across scrolls.</li>
+      <li>Use CSS selectors or XPath <code>local-name()</code> with <code>Actions.moveToElement().click().perform()</code> for inline SVG controls.</li>
+      <li>Configure browser permission prompts via browser options or BiDi/CDP <code>Browser.setPermission</code> at startup.</li>
+      <li>Enable both Grid node <code>--enable-managed-downloads true</code> and <code>options.setEnableDownloads(true)</code> before calling <code>HasDownloads</code>.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>6. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><b>Asserting total dataset size via <code>findElements</code> on a virtual table:</b> Captures only visible viewport rows (for example 18 of 500). Assert dataset totals via API or summary badge text.</li>
+      <li><b>Reading <code>Paths.get(System.getProperty("user.home"), "Downloads", ...)</code> on Grid tests:</b> Checks the test runner's home directory while remote Chrome wrote to the node container. Use <code>HasDownloads</code> or direct HTTP checks.</li>
+      <li><b>Trying <code>switchTo().alert()</code> to accept camera or notification permissions:</b> Throws <code>NoAlertPresentException</code> because OS/browser permission prompts are not JS dialogs. Configure browser prefs at launch.</li>
+    </ol>
+    </div></details>
+  </section>
+
+  <section><h2>7. Interview questions</h2>
+    <p><b>Q1. A table has 500 matching items, yet <code>driver.findElements(By.cssSelector("[role='row']")).size()</code> returns 14. Why, and how should a test handle it?</b><br>The table uses DOM virtualization with an overscan buffer rendering only visible rows, and scrolling recycles nodes horizontally and vertically. I assert dataset counts and sorting via API, and when UI lookup is needed I scope lookups to the scroller, collect unique row keys into a <code>LinkedHashSet</code> while scrolling step by step (guarding against stale nodes), and scroll target rows cleanly before interaction.</p>
+    <p><b>Q2. How can a test verify a file exported by the UI when tests run in parallel on a Selenium Grid in Docker?</b><br>I start Grid nodes with <code>--enable-managed-downloads true</code>, enable <code>options.setEnableDownloads(true)</code> (leaving Chrome's default managed directory untouched), wait until <code>((HasDownloads) driver).getDownloadedFiles()</code> matches the non-empty target prefix, copy it to a unique temp directory with <code>downloadFile()</code>, parse it, and clean both node and temp directories in <code>finally</code>. For multi-MB files I fetch via API using browser cookies instead.</p>
+    <p><b>Q3. Why do standard HTML XPath locators often fail on inline SVG charts, and what works reliably?</b><br>Inline SVG sits in the <code>http://www.w3.org/2000/svg</code> namespace rather than HTML, so unprefixed tag XPaths check the wrong namespace, and zero-area groups or hollow shapes fail naive clicks. I use CSS selectors or <code>//*[local-name()='svg']//*[local-name()='rect']</code> paired with <code>Actions.moveToElement().click().perform()</code>.</p>
+    <p><b>Q4. How can automated tests handle browser notifications or clipboard permission prompts during headless CI execution?</b><br>Native permission prompts are not DOM elements or alerts, so drivers configure preferences in the driver factory at session launch (or update them via BiDi <code>Permission</code> / CDP <code>Browser.setPermission</code>).</p>
+    <p><b>Q5. Why does <code>Actions.dragAndDrop</code> sometimes fail on HTML5 <code>draggable="true"</code> widgets, and what is the trade-off of synthetic JS drag events?</b><br>Some JS/HTML5 libraries require <code>clickAndHold</code> with intermediate moves and pauses or read a populated native <code>DataTransfer</code> payload that mouse moves skip. Dispatching synthetic JS <code>DragEvent</code> works only as a last resort when keyboard reordering is unavailable, because synthetic JS bypasses real viewport hit-testing and overlapping banner checks.</p>
+    <p><a class="qa-chip" href="interview-sel-18-2-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Full working example: Virtualized scroll lookup, SVG selector, and Grid managed download</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Demonstrates scoped scrolling in a virtualized container with stale-element recovery, namespace-safe SVG selection, and safe Selenium Grid 4 managed download cleanup.</p>
+<pre><code>import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.openqa.selenium.By;
+import org.openqa.selenium.HasDownloads;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.remote.RemoteWebDriver;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+public class ComplexUiGridDemo {
+    static boolean scrollUntilRowId(WebDriver driver, By scrollerLoc, By rowLoc, String targetId, int maxSteps) {
+        JavascriptExecutor js = (JavascriptExecutor) driver;
+        WebElement scroller = driver.findElement(scrollerLoc);
+        js.executeScript("arguments[0].scrollTop = 0;", scroller);
+        Set&lt;String&gt; seen = new LinkedHashSet&lt;&gt;();
+
+        for (int step = 0; step &lt; maxSteps; step++) {
+            int beforeScan = seen.size();
+            try {
+                for (WebElement row : scroller.findElements(rowLoc)) {
+                    String id = row.getDomAttribute("data-row-id");
+                    if (targetId.equals(id)) {
+                        js.executeScript("arguments[0].scrollIntoView({block:'center'});", row);
+                        return true;
+                    }
+                    if (id != null) seen.add(id);
+                }
+            } catch (StaleElementReferenceException retryAfterVirtualRecycle) {
+                continue;
+            }
+            Number prevTop = (Number) js.executeScript("return arguments[0].scrollTop;", scroller);
+            Boolean atBottom = (Boolean) js.executeScript(
+                    "const el = arguments[0]; el.scrollTop += Math.max(100, el.clientHeight * 0.8);"
+                  + "return el.scrollTop + el.clientHeight &gt;= el.scrollHeight - 2;", scroller);
+            Number nextTop = (Number) js.executeScript("return arguments[0].scrollTop;", scroller);
+            if (Boolean.TRUE.equals(atBottom) &amp;&amp; seen.size() == beforeScan &amp;&amp; nextTop.doubleValue() &lt;= prevTop.doubleValue()) {
+                break;
+            }
+        }
+        return false;
+    }
+
+    public static void main(String[] args) throws Exception {
+        ChromeOptions options = new ChromeOptions();
+        options.setEnableDownloads(true);
+        options.setExperimentalOption("prefs", Map.of(
+                "profile.default_content_setting_values.notifications", 2));
+
+        WebDriver driver = new RemoteWebDriver(java.net.URI.create("http://localhost:4444").toURL(), options);
+        Path tmp = Files.createTempDirectory("grid-dl");
+        try {
+            driver.get("https://staging.example.test/reports");
+            List&lt;WebElement&gt; bars = driver.findElements(By.cssSelector("svg.sales-chart rect.bar"));
+            System.out.println("SVG bars visible: " + bars.size());
+
+            boolean found = scrollUntilRowId(driver, By.id("virtual-grid"), By.cssSelector("[role='row']"), "ORD-490", 80);
+            System.out.println("Found ORD-490: " + found);
+
+            driver.findElement(By.id("export-csv")).click();
+            HasDownloads downloads = (HasDownloads) driver;
+            new WebDriverWait(driver, Duration.ofSeconds(10))
+                    .until(d -&gt; downloads.getDownloadedFiles().stream()
+                            .anyMatch(f -&gt; f.getName().startsWith("report") &amp;&amp; f.getSize() &gt; 0));
+            downloads.downloadFile("report.csv", tmp);
+            System.out.println("Downloaded locally to: " + tmp.resolve("report.csv"));
+        } finally {
+            try { ((HasDownloads) driver).deleteDownloadableFiles(); } catch (Exception ignored) {}
+            try {
+                try (var walk = Files.walk(tmp)) {
+                    walk.sorted(Comparator.reverseOrder()).forEach(p -&gt; { try { Files.deleteIfExists(p); } catch (Exception ignored) {} });
+                }
+            } catch (Exception ignored) {}
+            driver.quit();
+        }
+    }
+}</code></pre>
+    <p><b>Verification status:</b> Reviewed statically against Selenium 4 APIs; uses a placeholder Grid URL and app domain and was not executed against a live browser here.</p>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><code>scrollUntilRowId</code> resets scroll to top, searches inside <code>scroller.findElements(rowLoc)</code> (rather than whole-page <code>driver</code>), reads <code>getDomAttribute("data-row-id")</code> (raw HTML attribute rather than JS property heuristics), recovers cleanly on <code>StaleElementReferenceException</code> during DOM recycling, and stops only when both <code>scrollTop</code> and <code>scrollHeight - clientHeight - 2</code> stop advancing without new IDs (avoiding infinite scroll loops). <code>Boolean.TRUE.equals(atBottom)</code> avoids null unboxing.</li>
+      <li><code>Map.of(...)</code> passes Chromium pref <code>2</code> (block) cleanly, <code>URI.create("http://localhost:4444").toURL()</code> opens the Grid session, and <code>HasDownloads</code> waits on <code>getDownloadedFiles()</code> (non-zero byte check) before calling <code>downloadFile</code> into <code>Files.createTempDirectory("grid-dl")</code> / <code>tmp.resolve(...)</code>.</li>
+      <li>Guarded <code>finally</code> blocks ensure failed remote node cleanup or local temp removal never skips <code>driver.quit()</code> or masks test exceptions.</li>
+    </ol>
+    </div></details>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

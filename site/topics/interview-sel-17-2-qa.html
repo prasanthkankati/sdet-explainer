@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: 17.2 API + UI Hybrid</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-api-ui-hybrid.html">&larr; Back to Concept Page: 17.2 API + UI Hybrid</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S17.2 Question Bank: API + UI Hybrid (30 Questions)</h1>
+  <p>The questions cover REST Assured data seeding and cleanup, cookie and <code>localStorage</code> token injection, proxy and BiDi header injection, direct JDBC database verification, UI vs API scope selection, and hybrid framework structure. Grounded in the chapter's technical walkthrough and <code>HybridDemo</code> reference program (reviewed statically from the chapter source).</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is an API + UI hybrid test, and what are its three core layers?</b><br>
+      An API + UI hybrid test delegates setup, authentication, and backend persistence checks to faster non-browser layers while reserving Selenium WebDriver strictly for the UI behavior under test. Its three parts are REST Assured for HTTP data seeding, login, and cleanup, Selenium WebDriver for session injection and browser interaction, and JDBC for direct SQL database assertions.</li>
+
+      <li><b>Why do pure UI test suites become slow and fragile as they grow?</b><br>
+      Pure UI suites spend roughly 80% of runtime loading JavaScript bundles, stylesheets, tracking pixels, and third-party widgets just to step through repetitive login forms and setup wizards, adding 15 to 30 seconds per test. That reliance also triggers cascading failures when a single login button CSS class changes or a rate-limiter delays authentication, while UI-chained setup creates order dependencies that block parallel runs.</li>
+
+      <li><b>What is REST Assured, and what role does it play in a hybrid test suite?</b><br>
+      REST Assured is a Java library with a fluent Domain Specific Language (DSL) for sending HTTP requests to backend endpoints and validating responses. In a hybrid suite, it posts JSON payloads to seed entities, calls login endpoints to capture tokens or cookies via JSONPath or cookie helpers, and triggers fast cleanup endpoints during teardown.</li>
+
+      <li><b>What is token injection (or cookie injection) in Selenium WebDriver?</b><br>
+      Token injection is the practice of obtaining a session cookie or token from an authentication API response and inserting it directly into the browser session through Selenium. Once injected, the browser skips the UI login screen and opens protected pages as an authenticated user.</li>
+
+      <li><b>What role does JDBC play in an API + UI hybrid architecture?</b><br>
+      JDBC (Java Database Connectivity) is the standard Java API for running SQL queries directly against a relational database. Hybrid tests use JDBC to verify exact column values, foreign key constraints, and timestamps in milliseconds after a UI action, rather than clicking through extra confirmation screens.</li>
+
+      <li><b>What are the four authentication injection techniques used to bypass UI login forms in Selenium?</b><br>
+      Teams choose among four techniques depending on how the application stores sessions: HTTP cookie injection via <code>driver.manage().addCookie(...)</code>, browser <code>localStorage</code> or <code>sessionStorage</code> injection via <code>JavascriptExecutor</code>, custom request header injection through a proxy or BiDi network interceptor, and Basic Auth credential embedding in the URL.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Walk through the exact execution sequence of an API + UI hybrid test using cookie injection, as shown in <code>HybridDemo</code>.</b><br>
+      First, REST Assured sends <code>POST /api/seed</code> to populate database state and <code>POST /api/login</code> to extract the <code>session_token</code> cookie in milliseconds. Next, Selenium loads a URL on the target host to establish domain context, calls <code>driver.manage().addCookie(cookie)</code>, and navigates to <code>/dashboard.html</code> so the browser sends the cookie and renders the authenticated view. Finally, the test asserts UI elements with TestNG and runs a JDBC <code>SELECT</code> query to confirm database persistence.</li>
+
+      <li><b>Why must Selenium navigate to a URL on the target domain before calling <code>driver.manage().addCookie()</code>?</b><br>
+      A newly launched WebDriver browser starts on a blank origin rather than the application's domain, and Selenium enforces browser cookie-domain rules. Navigating to a page on the target domain first—such as a lightweight <code>/blank.html</code> route—establishes domain context so <code>addCookie()</code> attaches the cookie successfully.</li>
+
+      <li><b>How does Java inject a JWT authentication token into browser <code>localStorage</code> for a Single Page Application (SPA)?</b><br>
+      After opening the application origin, the test casts the driver to <code>JavascriptExecutor</code> and writes the token directly into storage: <code>((JavascriptExecutor) driver).executeScript("window.localStorage.setItem('jwt_token', arguments[0]);", token);</code>. Subsequent SPA route navigations then read the stored JWT automatically without touching the login UI.</li>
+
+      <li><b>Why can Selenium not attach custom <code>Authorization</code> HTTP headers to initial page requests on its own, and how do teams solve it?</b><br>
+      Standard WebDriver APIs do not provide a built-in method to inject custom HTTP request headers onto initial browser navigation calls. For enterprise OAuth or OIDC flows that mandate an <code>Authorization</code> header on every request, teams route traffic through a proxy such as BrowserMob Proxy or use WebDriver BiDi network interceptors.</li>
+
+      <li><b>Why should <code>implicitlyWait</code> be configured to <code>Duration.ofSeconds(0)</code> when combining API setup with UI verification?</b><br>
+      Setting implicit wait to zero prevents hidden polling delays when tests inspect optional UI elements or validate immediate post-injection state transitions. Explicit waits remain the clean way to handle targeted asynchronous UI conditions without slowing down negative or instant checks.</li>
+
+      <li><b>How do API login and pure UI login compare in speed, flakiness, and verification scope?</b><br>
+      Pure UI login takes 5 to 15 seconds for form entry and redirects, stretching full tests to 30 to 60 seconds with high timing and CSS flakiness and UI-only validation. API login plus cookie injection finishes under 100 milliseconds, shrinks full tests to 3 to 8 seconds with low flakiness, and pairs UI presentation checks with direct JDBC persistence assertions.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A 50-test e-commerce checkout suite takes 45 minutes because every test signs in and adds cart items via UI clicks. How does a hybrid redesign reduce runtime to a few minutes?</b><br>
+      Move user account creation, cart item insertion, and authentication out of Selenium into REST Assured setup calls executed before the browser opens the checkout screen. Injecting the authenticated cookie lets every test start directly on the pre-seeded checkout page, cutting that 45-minute suite down to roughly 4 minutes.</li>
+
+      <li><b>A team needs to test UI permission boundaries across Admin, Manager, and Regular User roles in parallel. How should authentication be handled?</b><br>
+      Instead of running fragile UI logout-and-login loops between roles, request separate session tokens for Admin, Manager, and Regular User accounts through the authentication API. Each parallel test injects its assigned role's cookie or token independently and immediately validates allowed or restricted UI views.</li>
+
+      <li><b>Which behaviors belong in Selenium UI tests versus fast API-only tests when designing coverage for a web application?</b><br>
+      Reserve Selenium UI tests for complex client-side JavaScript behavior, drag-and-drop widgets, CSS layout rendering, multi-step checkout wizards, form validation error styling, and critical end-to-end user journeys. Push account creation, bulk data seeding, background job verification, RBAC permission matrices, search filtering backend logic, and standard CRUD operations down to API tests.</li>
+
+      <li><b>Why is validating a checkout or profile update through both UI text assertions and JDBC queries stronger than checking UI confirmation popups alone?</b><br>
+      A confirmation banner in the browser only proves the frontend displayed success text; silent database corruption, missing columns, or wrong foreign keys can still happen behind the scenes. Running a direct JDBC query confirms exact database row values, constraints, and timestamps in milliseconds alongside the UI check.</li>
+
+      <li><b>How should an isolated test harness like <code>HybridDemo</code> avoid port collisions and external DB dependencies during local or CI verification?</b><br>
+      Use an embedded JDK <code>HttpServer</code> bound with <code>new InetSocketAddress(0)</code> so the OS assigns a free ephemeral port dynamically, and spin up an in-memory H2 database via <code>jdbc:h2:mem:hybriddb;DB_CLOSE_DELAY=-1</code>. Tests then verify real HTTP endpoints, cookies, headless Chrome rendering, and JDBC queries with zero external infrastructure.</li>
+
+      <li><b>When running hybrid tests concurrently against a shared staging database, how should seeded records and auth sessions be kept isolated?</b><br>
+      Generate unique entity identifiers—such as timestamps or random UUIDs—for every test invocation's REST Assured seeding payload and obtain fresh dynamic session tokens per test. Pair that isolation with deterministic cleanup inside <code>@AfterMethod</code> or <code>@AfterClass</code> hooks so parallel runs never collide.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>Calling <code>driver.manage().addCookie(...)</code> throws <code>InvalidCookieDomainException</code> right after browser launch. Why does this happen and what is the fix?</b><br>
+      The driver has not yet navigated to the target domain, or the cookie specifies a domain different from the active browser URL. Fix it by calling <code>driver.get(baseUrl + "/blank.html")</code> (or another route on the target host) to establish domain context before invoking <code>addCookie()</code>.</li>
+
+      <li><b>After injecting a session cookie from REST Assured, navigating to <code>/dashboard.html</code> still returns <code>401 Unauthorized</code> or redirects to login. What causes this?</b><br>
+      The injected cookie value is wrong or expired, or the Selenium <code>Cookie</code> object is missing required server attributes such as <code>Path</code> or <code>HttpOnly</code> flags. Inspect the exact cookie name, value, and attributes returned by the login endpoint and mirror them accurately when constructing the Selenium cookie.</li>
+
+      <li><b>A test seeds a new order via REST Assured while the browser already sits on the dashboard, resulting in missing items or <code>StaleElementReferenceException</code>. Why?</b><br>
+      Seeding backend data after the page has already rendered leaves the browser holding stale DOM elements that do not reflect the updated database state. Seed data via API before opening the target URL, or trigger a full browser page refresh after seeding completes.</li>
+
+      <li><b>A hybrid suite passes locally in single-threaded runs but fails intermittently in parallel CI runs due to colliding user records and expired tokens. Which two common mistakes explain this?</b><br>
+      Hardcoding static authentication tokens causes expiration failures and session conflicts across parallel threads, while reusing fixed entity IDs lets one test overwrite another's database rows. Generate dynamic session tokens per run via API login and stamp seeded records with unique UUIDs or timestamps.</li>
+
+      <li><b>A test suite skips backend cleanup in <code>@AfterMethod</code> when an assertion fails mid-test. What impact does that have on downstream tests, and how is it prevented?</b><br>
+      Leftover seeded rows pollute the shared database state and cause unrelated downstream tests to fail on unexpected counts or duplicate keys. Run cleanup API DELETE calls or SQL deletes unconditionally inside <code>@AfterMethod</code> or <code>@AfterClass</code> teardown hooks (and stop the server/driver in cleanup blocks).</li>
+
+      <li><b>An API-injected cookie shows up in <code>driver.manage().getCookies()</code>, yet a React or Angular SPA still renders as logged out. Where should an engineer look first?</b><br>
+      Open browser DevTools and inspect the Application storage panel to see whether the SPA authenticates via a JWT in <code>localStorage</code> or <code>sessionStorage</code> instead of an HTTP cookie. Many SPAs ignore cookies for client-side auth state until the expected token key is written via <code>JavascriptExecutor</code> and the page loads with it.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Architecture &amp; Framework Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>How should an enterprise Selenium framework separate responsibilities across <code>ApiHelper</code>, <code>DatabaseHelper</code>, <code>TestBase</code>, and Page Objects?</b><br>
+      <code>ApiHelper</code> owns REST Assured request specifications, base URIs, seeding, login, and cleanup endpoints, while <code>DatabaseHelper</code> manages JDBC connections, validation queries, and SQL teardown scripts. <code>TestBase</code> orchestrates API seeding and cookie injection in <code>@BeforeMethod</code> before initializing Page Objects and triggers cleanup in <code>@AfterMethod</code>, keeping UI test classes and Page Objects free of raw HTTP or SQL code.</li>
+
+      <li><b>How does a team guarantee that API data-seeding endpoints used by hybrid tests never expose security risks or pollute production?</b><br>
+      Restrict test-seeding endpoints strictly to test and staging profiles at deployment time so they are disabled in production builds. Guard any active seeding route with environment checks and privileged authentication tokens rather than leaving open administrative endpoints.</li>
+
+      <li><b>When choosing between Cookie Injection, <code>localStorage</code> Injection, Proxy/BiDi Header Injection, and Basic Auth URL embedding, what determines the right mechanism?</b><br>
+      Match the injection method directly to how the application stores and transmits credentials, verified in browser DevTools. Use cookies for HTTP session-cookie apps, <code>JavascriptExecutor</code> storage writes for SPA JWT apps, a proxy or BiDi interceptor when initial requests require custom <code>Authorization</code> headers, and Basic Auth URLs (<code>https://user:pass@host</code>) only for staging basic-auth gates.</li>
+
+      <li><b>Why should pure UI login tests still be kept in a small smoke suite even after migrating 95% of tests to API token injection?</b><br>
+      Bypassing the login page via REST Assured skips rendering of username/password inputs, submit button bindings, client-side validation styling, and browser redirect behavior. Keeping a focused set of UI login smoke tests ensures real users can still sign in through the browser.</li>
+
+      <li><b>How can an engineering team objectively measure the performance payoff of migrating a pure UI test flow to an API + UI hybrid workflow?</b><br>
+      Instrument setup and end-to-end execution timestamps around both flows (as <code>HybridDemo</code> measures API setup and login duration in milliseconds) and compare average test duration, failure rates, and CI suite runtime across identical scenarios. Tracking both speed (e.g., 30-60s dropping to 3-8s) and reduced login-related flake quantifies the ROI clearly.</li>
+
+      <li><b>What mandatory review criteria should block a PR adding a new API + UI hybrid test to the repository?</b><br>
+      Reject PRs that place raw REST Assured or JDBC boilerplate inside <code>@Test</code> or Page Object classes instead of <code>ApiHelper</code> and <code>DatabaseHelper</code>, hardcode auth tokens or non-unique test IDs, or call <code>addCookie()</code> before establishing browser domain context. Also require unconditional teardown cleanup in <code>@AfterMethod</code>/<code>@AfterClass</code> and verify that the test asserts UI behavior worth driving a browser for.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <nav class="qa-nav" aria-label="Question bank navigation">
+      <p><a class="qa-chip" href="selenium-api-ui-hybrid.html"><span class="tag Selenium">Selenium</span>&larr; Back to S17.2 Concept Page</a></p>
+      <p><a href="interview-sel-17-1-qa.html">&larr; Prev Q&amp;A (S17.1)</a> &middot; <a href="selenium-api-ui-hybrid.html">S17.2 Concept</a> &middot; <a href="interview-sel-17-3-qa.html">Next Q&amp;A (S17.3) &rarr;</a></p>
+    </nav>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

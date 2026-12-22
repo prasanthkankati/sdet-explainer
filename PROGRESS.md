@@ -1,19 +1,27 @@
-﻿# Progress Tracker (Current Version: `v5.10.36`)
+﻿# Progress Tracker (Current Version: `v5.10.37`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
-## Selenium / UI Automation Track: 93 of 93 Chapters Complete Locally; 41 Linked Question Banks
-The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fundamentals to CI/CD and hybrid automation. Linked banks cover S1–S4, all S5–S6 chapters, and 16.6; the remaining banks are separate work. The existing Cheat Sheet covers 92 chapters and does not yet have a 16.6 card.
-- **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 ✓ · 1.3 ✓ · 1.4 ✓ · 1.5 ✓ — all in story format + 30-Q banks
-- **S2 Project Setup & Structure (6):** 2.1 ✓ · 2.2 ✓ · 2.3 ✓ · 2.4 ✓ · 2.5 ✓ · 2.6 ✓ — all in story format + 30-Q banks
-- **S3 Launching & Configuring the Driver (7):** 3.1–3.7 ✓ — all in story format + 30-Q banks
-- **S4 Locators (9):** 4.1–4.9 ✓ — all in story format + 30-Q banks
-- **S5 Element Interaction (7):** 5.1 ✓ (basics-to-advanced rewrite, 2026-11-26; bank pending) · 5.2 ✓ · 5.3 ✓ · 5.4 ✓ · 5.5 ✓ · 5.6 ✓ · 5.7 ✓
-- **S6 Browser Interaction (6):** 6.1 ✓ · 6.2 ✓ · 6.3 ✓ · 6.4 ✓ · 6.5 ✓ · 6.6 ✓
-- **S7 Synchronisation (6):** 7.1 ✓ · 7.2 ✓ · 7.3 ✓ · 7.4 ✓ · 7.5 ✓ · 7.6 ✓
-- **S8 Actions (4):** 8.1 ✓ · 8.2 ✓ · 8.3 ✓ · 8.4 ✓
-- **S9 JavaScript & Shadow DOM (3)** · **S10 BiDi/CDP (4):** 10.1 ✓ · 10.3 ✓ · **S11 Exceptions/Debugging/Migration (4):** 11.2 ✓
-- **S12 Framework Design (8):** 12.1 ✓ · **S13 Code Quality (4)** · **S14 Build & Run (5)** · **S15 Grid/Docker (5):** 15.1 ✓ · **S16 CI/CD (6)** · **S17 Strategy (4)**
+## Selenium / UI Automation Track: 97 of 97 Chapters Complete Locally; 97 Linked Question Banks (2,910 Bank Qs)
+The S1–S18 concept syllabus in `site/topics.js` is complete, from Selenium fundamentals to Senior Browser & Fleet Engineering (`S18.1–S18.4`, plus rewritten `11.2`). All 97 chapters have connected 30-question banks (`interview-sel-*-qa.html`), unified `1.`-numbered headings/prerequisites, deduplicated category explanations, zero second-person phrasing in prose/answers, and a 606-card Cheat Sheet with Revision Mode.
+- **S1 Platform & Protocol (5):** 1.1 ✓ · 1.2 ✓ · 1.3 ✓ · 1.4 ✓ · 1.5 ✓ — chapters + 30-Q banks
+- **S2 Project Setup & Structure (6):** 2.1 ✓ · 2.2 ✓ · 2.3 ✓ · 2.4 ✓ · 2.5 ✓ · 2.6 ✓ — chapters + 30-Q banks
+- **S3 Launching & Configuring the Driver (7):** 3.1–3.7 ✓ — chapters + 30-Q banks
+- **S4 Locators (9):** 4.1–4.9 ✓ — chapters + 30-Q banks
+- **S5 Element Interaction (7):** 5.1–5.7 ✓ — chapters + 30-Q banks
+- **S6 Browser Interaction (6):** 6.1–6.6 ✓ — chapters + 30-Q banks
+- **S7 Synchronisation (6):** 7.1–7.6 ✓ — chapters + 30-Q banks
+- **S8 Actions (4):** 8.1–8.4 ✓ — chapters + 30-Q banks
+- **S9 JavaScript & Shadow DOM (3):** 9.1–9.3 ✓ — chapters + 30-Q banks
+- **S10 BiDi/CDP (4):** 10.1–10.4 ✓ — chapters + 30-Q banks
+- **S11 Exceptions, Debugging, Practices & Migration (4):** 11.1–11.4 ✓ — chapters + 30-Q banks
+- **S12 Framework Design (8):** 12.1–12.8 ✓ — chapters + 30-Q banks
+- **S13 Code Quality & Collaboration (4):** 13.1–13.4 ✓ — chapters + 30-Q banks
+- **S14 Build & Run (5):** 14.1–14.5 ✓ — chapters + 30-Q banks
+- **S15 Grid, Docker & Parallel at Scale (5):** 15.1–15.5 ✓ — chapters + 30-Q banks
+- **S16 CI/CD for UI Automation (6):** 16.1–16.6 ✓ — chapters + 30-Q banks
+- **S17 Automation Strategy & Hybrid (4):** 17.1–17.4 ✓ — chapters + 30-Q banks
+- **S18 Senior Browser & Fleet Engineering (4):** 18.1–18.4 ✓ — chapters + 30-Q banks (reviewed by 4 roles; `GridShardingDemo` compiled & ran locally; browser demos reviewed statically)
 
 ## Manual Testing Track: 100% Complete (15/15 Concept Pages + 15 Question Banks = 525 Questions!)
 - **M1 (1.1&ndash;1.4):** Done + 140 Q&amp;As (`v1.1.0`–`v1.3.0`)
@@ -22,13 +30,19 @@ The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fun
 - **M4 (4.1&ndash;4.3):** Done + 105 Q&amp;As (`v1.8.0`)
 - **M5 (5.1&ndash;5.2):** Done + 70 Q&amp;As (`v1.8.0`)
 
-## Java Track: 100% Complete (30/30 Pages Republished — Story Format: One Program + Commented Code + Code Details Explained + 30 Connected Question Banks = 679 Questions!)
+## Java Track: 100% Complete (36/36 Chapters Across J1–J7 + 36 Connected Question Banks = 868 Bank Questions + 435 Chapter Questions!)
 - **J1. JVM Architecture &amp; Memory Internals (`1.1`&ndash;`1.4`):** `java-jdk-jre-jvm.html`, `java-jvm-architecture.html`, `java-stack-vs-heap.html`, `java-metaspace-jit-gc.html`
 - **J2. Core Java Fundamentals (`2.1`&ndash;`2.6`):** `java-program-structure-main.html`, `java-variables-primitives-casting.html`, `java-wrapper-autoboxing-cache.html`, `java-operators-control-flow-loops.html`, `java-arrays-1d-2d-dataprovider.html`, `java-methods-parameters-varargs.html`
 - **J3. Strings &amp; Text Manipulation (`3.1`&ndash;`3.3`):** `java-string-immutability-pool.html`, `java-string-stringbuilder-stringbuffer.html`, `java-string-methods-regex.html`
 - **J4. Object-Oriented Programming (`4.1`&ndash;`4.7`):** `java-object.html`, `java-constructors-chaining-singleton.html`, `java-access-modifiers-encapsulation.html`, `java-keywords-static-final-this-super.html`, `java-inheritance-vs-composition.html`, `java-polymorphism-overloading-overriding.html`, `java-abstraction-abstract-interface.html`
 - **J5. Collections, Generics &amp; Streams (`5.1`&ndash;`5.6`):** `java-collections-hierarchy-generics.html`, `java-list-arraylist-linkedlist.html`, `java-set-hashset-linkedhashset-treeset.html`, `java-map-hashmap-internals.html`, `java-sorting-comparable-comparator-iterators.html`, `java-lambdas-streams-optional.html`
 - **J6. Exceptions, File I/O &amp; Multithreading (`6.1`&ndash;`6.4`):** `java-exception-hierarchy.html`, `java-try-catch-finally-resources.html`, `java-file-io-properties-json-poi.html`, `java-multithreading-threadlocal.html`
+- **J7. Modern Java, Generics Deep Dive, Concurrency, Dates &amp; SDET Patterns (`7.1`&ndash;`7.6`):** `java-enums-records-modern-java.html`, `java-generics-wildcards-pecs.html`, `java-executors-completablefuture-locks.html`, `java-date-time-api.html`, `java-reflection-annotations-proxies.html`, `java-design-patterns-sdet.html` (all 6 demos compiled &amp; executed cleanly on JDK)
+
+## Interview Hub, Cheat Sheets &amp; Mobile UI
+- **Interview Hub (`tools/build_interview_hub.py`):** Rebuilt `interview-all.html` + 6 per-track hubs (`interview-java-all.html`, `interview-selenium-all.html`, `interview-testng-all.html`, `interview-playwright-all.html`, `interview-manual-all.html`, `interview-typescript-all.html`) surfacing `6,347` distinct Q&amp;As across 170 chapters and 153 bank pages (`4,392` bank questions total).
+- **Cheat Sheets:** Upgraded `java-cheatsheet.html` (`133` cards, `J1–J7`) and `selenium-cheatsheet.html` (`606` cards, `S1–S18`) with reference matrices and interactive Revision Mode (`Reveal`, `Mark revised`, `Unrevised Only`).
+- **Mobile (`iPhone 16 Pro Max`, `440x956`, DPR 3, touch):** Audited all 340 site pages with headless Chrome for zero horizontal overflow, readable body text (`>= 13px`), and accessible tap targets.
 
 ## JavaScript / TypeScript, Playwright &amp; Interview Pages
 - The original indexed backlog is complete locally: three JS/TS chapters, four added Playwright chapters, and four new rapid recall or interview practice pages. The three curriculum additions are also indexed: Node/npm tooling, Playwright web actions, and Playwright debugging/CI.

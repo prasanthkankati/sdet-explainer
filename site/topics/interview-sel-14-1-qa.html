@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S14.1 Maven Deep Dive (Surefire &amp; Failsafe)</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-maven-deep-dive.html">&larr; Back to Concept Page: S14.1 Maven Deep Dive (Surefire &amp; Failsafe)</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S14.1 Question Bank: Maven Deep Dive (Surefire &amp; Failsafe) (30 Questions)</h1>
+  <p>The questions cover the Maven lifecycle, Surefire versus Failsafe, <code>suiteXmlFiles</code>, property precedence and forwarding, profiles, <code>settings.xml</code>, and CI failure diagnosis. Core Maven runs were executed offline with Surefire/Failsafe 3.5.2 and headless Chrome; <code>help:effective-pom</code>, <code>mvnw</code>, and <code>dependency:tree</code> commands were reviewed against Maven documentation.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is the difference between a Maven lifecycle, a phase, and a goal?</b><br>
+      A Maven lifecycle is a fixed sequence of named build steps called phases, such as <code>compile</code>, <code>test</code>, and <code>verify</code>. A phase performs no work on its own; instead, plugins bind individual tasks called goals—written as <code>plugin:goal</code>, like <code>surefire:test</code>—to specific phases. Running a phase executes every earlier phase in that lifecycle in order.</li>
+
+      <li><b>What is the difference between Surefire and Failsafe?</b><br>
+      Surefire runs fast checks matching <code>Test*</code>, <code>*Test</code>, <code>*Tests</code>, or <code>*TestCase</code> in the <code>test</code> phase and stops the build immediately after that phase on any failure. Failsafe runs integration or browser tests matching <code>IT*</code>, <code>*IT</code>, or <code>*ITCase</code> in <code>integration-test</code>, records failures so <code>post-integration-test</code> cleanup can still execute, and fails the build in <code>verify</code>. Unlike Surefire, Failsafe is not bound by default and does nothing until its goals are bound inside <code>&lt;executions&gt;</code>.</li>
+
+      <li><b>What are Maven coordinates, the Super POM, and the effective POM?</b><br>
+      Coordinates uniquely identify a project or artifact using <code>groupId</code>, <code>artifactId</code>, and <code>version</code>. The Super POM is Maven's built-in base configuration that supplies standard defaults such as <code>src/test/java</code>, the <code>target</code> output folder, and Maven Central. The effective POM is the merged configuration combining the project's <code>pom.xml</code>, any parent POM, the Super POM, and active profiles with all <code>${...}</code> placeholders resolved.</li>
+
+      <li><b>What are the three types of properties in a Maven test project?</b><br>
+      POM properties sit inside <code>&lt;properties&gt;</code> in <code>pom.xml</code> and exist only inside Maven for <code>${...}</code> substitution. User properties come from <code>-Dname=value</code> on the command line, while Java system properties live inside a running JVM and are read by test code via <code>System.getProperty</code>. Keeping these three distinct explains why a POM property never reaches a test unless explicitly forwarded.</li>
+
+      <li><b>What is <code>suiteXmlFiles</code> in Surefire?</b><br>
+      <code>suiteXmlFiles</code> is a Surefire configuration setting that points to one or more TestNG XML suite files, such as <code>src/test/resources/testng-smoke.xml</code>. When configured, Surefire stops scanning for <code>*Test</code> classes by name pattern and hands control to TestNG to run the classes, groups, listeners, and parallel settings declared in that file. Teams often parameterize the path with <code>${suite}</code> so a profile or <code>-Dsuite</code> flag can swap suites without editing code.</li>
+
+      <li><b>What is <code>settings.xml</code>, and why is it kept separate from <code>pom.xml</code>?</b><br>
+      <code>settings.xml</code> stores user- or machine-specific Maven settings—such as the local repository path, company repository mirrors, server credentials, HTTP proxies, offline mode, and machine-wide profiles—merged from <code>~/.m2/settings.xml</code> and global Maven settings. Because <code>pom.xml</code> is committed to Git for every developer and CI agent, keeping network details and credentials in <code>settings.xml</code> prevents secrets from leaking into version control and lets each environment download artifacts through its own infrastructure.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Why do browser tests under Failsafe require <code>mvn verify</code> rather than <code>mvn integration-test</code> or <code>mvn test</code>?</b><br>
+      Running <code>mvn test</code> stops after Surefire's <code>test</code> phase and never reaches <code>integration-test</code>, so <code>*IT</code> browser classes never run. Running <code>mvn integration-test</code> executes the browser tests through Failsafe's <code>integration-test</code> goal, which intentionally never fails the build by itself, and stops before <code>post-integration-test</code> cleanup and <code>verify</code>. Only <code>mvn verify</code> or a later phase runs cleanup and lets Failsafe's <code>verify</code> goal fail the build on test failures.</li>
+
+      <li><b>Why does <code>System.getProperty("team")</code> return <code>null</code> when <code>&lt;team&gt;checkout&lt;/team&gt;</code> is defined in <code>&lt;properties&gt;</code>?</b><br>
+      Surefire and Failsafe launch tests inside a forked JVM, which is a separate Java process from the Maven process itself. POM <code>&lt;properties&gt;</code> exist only inside Maven's JVM, so the test JVM never sees them unless they are forwarded through <code>&lt;systemPropertyVariables&gt;</code> in each plugin's configuration. In contrast, command-line <code>-D</code> user properties are copied into the forked JVM by Surefire and override <code>systemPropertyVariables</code> with a warning when both define the same key.</li>
+
+      <li><b>In what order does Maven resolve property precedence across <code>-D</code>, profiles, and <code>pom.xml</code>?</b><br>
+      Maven picks the first value it finds in this order: 1. a <code>-D</code> user property from the command line (including an empty value like <code>-Dbrowser=</code>), 2. an active profile in <code>settings.xml</code>, 3. an active profile in <code>pom.xml</code>, and 4. the main <code>&lt;properties&gt;</code> block. When two active profiles in <code>pom.xml</code> define the same property, the one declared later in the file wins regardless of the order listed after <code>-P</code>.</li>
+
+      <li><b>How do Maven profiles activate automatically in CI, and why is <code>activeByDefault</code> risky for test defaults?</b><br>
+      A profile activates automatically via an <code>&lt;activation&gt;</code> block checking an environment variable such as <code>&lt;name&gt;env.CI&lt;/name&gt;</code> (or <code>env.JENKINS_URL</code> on Jenkins), or checking negation with <code>!env.CI</code> for local runs. Property activation reads only <code>-D</code> flags, system properties, and environment variables because profiles are selected before POM properties load. Placing defaults inside an <code>activeByDefault</code> profile is risky because activating any other profile in the same POM disables the default profile, dropping defaults like <code>baseUrl</code>; defaults belong in the main <code>&lt;properties&gt;</code> block.</li>
+
+      <li><b>How do <code>-Dtest</code> and <code>-Dgroups</code> interact with <code>suiteXmlFiles</code>?</b><br>
+      Passing <code>-Dtest=SomeClass</code> replaces <code>suiteXmlFiles</code> completely in Surefire, so TestNG suite settings like listeners and parallel options are ignored, and <code>-Dtest</code> has no effect on Failsafe (which uses <code>-Dit.test</code>). By contrast, in Surefire 3.5.2, <code>-Dgroups=smoke</code> still applies on top of <code>suiteXmlFiles</code>, keeping only methods carrying that TestNG group label from the configured suite.</li>
+
+      <li><b>What is the difference between <code>-DskipTests</code>, <code>-DskipITs</code>, a custom <code>skipUnitTests</code> property, and <code>-Dmaven.test.skip=true</code>?</b><br>
+      <code>-DskipTests</code> compiles <code>src/test</code> but skips running tests in both Surefire and Failsafe, while <code>-Dmaven.test.skip=true</code> skips compiling test code as well—risking uncompilable tests being merged. <code>-DskipITs</code> compiles tests, runs Surefire, and skips only Failsafe. Because Maven has no built-in switch to skip Surefire alone, teams define a property like <code>skipUnitTests</code> set to <code>${skipTests}</code> and bind Surefire's <code>&lt;skipTests&gt;${skipUnitTests}&lt;/skipTests&gt;</code> so <code>-DskipUnitTests=true</code> skips unit tests while keeping <code>-DskipTests</code> working for both plugins.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>How should a CI pipeline trigger a clean staging browser run on Firefox and archive all test results?</b><br>
+      The pipeline runs <code>mvn -B -ntp clean verify -Pstaging -Dbrowser=firefox -s ci-settings.xml</code>, where <code>-B</code> disables prompts and colors, <code>-ntp</code> suppresses noisy download logs, <code>clean</code> clears stale classes and reports, <code>-Pstaging</code> switches environment properties, and <code>-Dbrowser=firefox</code> overrides the browser. After the command finishes—even on test failure—an always-run CI reporting step collects both <code>**/surefire-reports/*.xml</code> and <code>**/failsafe-reports/*.xml</code>.</li>
+
+      <li><b>An engineer wants to rerun only one failing integration test <code>HomePageIT</code> without running all Surefire unit checks. Which command handles that?</b><br>
+      The engineer runs <code>mvn verify -DskipUnitTests=true -Dit.test=HomePageIT</code> (assuming the POM wires Surefire's <code>&lt;skipTests&gt;</code> to <code>${skipUnitTests}</code> with <code>&lt;skipUnitTests&gt;${skipTests}&lt;/skipUnitTests&gt;</code>). Running <code>-DskipTests</code> instead would skip Failsafe too, and passing <code>-Dtest=HomePageIT</code> would leave Surefire running while Failsafe still executed every <code>*IT</code> class. In PowerShell, dotted properties like <code>"-Dit.test=HomePageIT"</code> must be double-quoted so the argument is not split.</li>
+
+      <li><b>After a failed TestNG run, how does a team rerun only the failed methods using Maven without editing the main suite file?</b><br>
+      TestNG writes <code>target/surefire-reports/testng-failed.xml</code> containing only the failed test classes and methods. Because <code>mvn clean</code> deletes <code>target</code>, the team copies <code>testng-failed.xml</code> out to a location such as <code>src/test/resources/testng-rerun.xml</code>, runs <code>mvn test -Dsuite=testng-rerun.xml</code> (when <code>suiteXmlFiles</code> uses <code>${suite}</code>), and removes the temporary file afterward so it is never committed. Note that <code>-Dsurefire.rerunFailingTestsCount</code> works only for JUnit 4 and JUnit 5, not TestNG.</li>
+
+      <li><b>A build runs in a corporate office where Maven Central is blocked, or on an air-gapped CI agent with no internet. How does a team handle each case?</b><br>
+      Behind a corporate firewall, the team configures <code>~/.m2/settings.xml</code> (or a CI settings file via <code>-s</code>) with a <code>&lt;mirror&gt;</code> using <code>&lt;mirrorOf&gt;*&lt;/mirrorOf&gt;</code> pointing to Nexus or Artifactory, a matching <code>&lt;server&gt;</code> entry with credentials from environment variables, and a <code>&lt;proxy&gt;</code> with <code>&lt;nonProxyHosts&gt;</code> if required. On an air-gapped CI agent, the team seeds a local repository on an online machine using the exact target commands, copies it to the agent, runs with <code>-o -Dmaven.repo.local=...</code>, and pre-installs browsers and drivers on <code>PATH</code> because Maven offline mode does not cover Selenium Manager driver downloads.</li>
+
+      <li><b>A Jenkins job runs <code>mvn verify -Pstaging</code>, yet tests should mark the build UNSTABLE rather than FAILURE when assertions fail, while still publishing reports. How is that wired?</b><br>
+      The team either runs Maven with <code>-Dmaven.test.failure.ignore=true</code> and lets a mandatory CI post-step parse <code>**/surefire-reports/*.xml</code> and <code>**/failsafe-reports/*.xml</code> to set the build status, or runs Maven normally and ensures the CI report-publishing step is configured to run always even after a non-zero exit code. Never use <code>-Dmaven.test.failure.ignore=true</code> without a report-checking step, or failing tests will stay silently green.</li>
+
+      <li><b>Why would a team disable <code>maven-jar-plugin</code>'s <code>default-jar</code> execution in a standalone UI test repository, and when should that NOT be done?</b><br>
+      A standalone UI test repository ships no production library, so setting <code>&lt;phase&gt;none&lt;/phase&gt;</code> on the <code>default-jar</code> execution lets <code>mvn verify</code> skip jar packaging and move directly from <code>test</code> to Failsafe's <code>integration-test</code> phase (which falls back to <code>target/classes</code>). However, if the repository is a shared framework library whose jar is consumed by other projects via <code>mvn install</code> or <code>mvn deploy</code>, disabling <code>default-jar</code> breaks those commands because no build artifact file is produced.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>A CI build printed <code>BUILD SUCCESS</code> with <code>Tests run: 0</code> after someone passed <code>-Dgroups=Smoke</code> or an unmatched <code>-Dtest=NoSuchTest</code> alongside <code>suiteXmlFiles</code>. Why did it pass, and how is it prevented?</b><br>
+      TestNG group names are case-sensitive (<code>Smoke</code> differs from <code>smoke</code>), and when <code>suiteXmlFiles</code> is configured in Surefire 3.5.2, neither an unmatched <code>-Dtest</code> nor a non-matching <code>-Dgroups</code> fails by default—the build succeeds with zero tests executed. Prevent this by setting <code>&lt;failIfNoTests&gt;true&lt;/failIfNoTests&gt;</code> in Surefire (or passing <code>-DfailIfNoTests=true</code>, not <code>-Dsurefire.failIfNoTests=true</code>, which had no effect in testing) and adding a CI report check that fails on zero executed tests.</li>
+
+      <li><b>A Jenkins parameterized job runs <code>mvn verify -Dbrowser=${BROWSER} -P${ENV}</code> and fails either with <code>Unsupported browser: </code> or <code>Missing argument for option: P</code>. What caused both failures?</b><br>
+      When <code>BROWSER</code> is empty, the shell passes <code>-Dbrowser=</code>, and an empty <code>-D</code> user property still overrides the <code>&lt;properties&gt;</code> default in <code>pom.xml</code> so the test reads an empty string. When <code>ENV</code> is empty, the shell passes a bare <code>-P</code> with no profile name, failing Maven option parsing with <code>Missing argument for option: P</code>. Fix both by supplying shell defaults such as <code>-P"${ENV:-qa}" -Dbrowser="${BROWSER:-chrome}"</code> and validating non-empty values inside the framework's config class.</li>
+
+      <li><b>Tests pass on a developer laptop, but CI fails with <code>java.lang.NoSuchMethodError</code>, or suddenly logs <code>Tests run: 0</code> right after adding a new dependency. What happened in each case?</b><br>
+      <code>NoSuchMethodError</code> in CI usually means different Maven versions, stale agent caches, or transitive dependency conflicts resolved a different jar version than the laptop; compare <code>mvn dependency:tree</code> across environments, align Selenium modules with the Selenium BOM, and adopt the Maven Wrapper (<code>mvnw</code>). Sudden <code>Tests run: 0</code> after adding a library often means a JUnit 5 transitive dependency caused Surefire to auto-detect its JUnit provider instead of <code>TestNGProvider</code>; check the <code>Using auto detected provider</code> log line and exclude the JUnit artifact or add <code>surefire-testng</code> to Surefire's plugin dependencies.</li>
+
+      <li><b>A nightly job hits <code>The forked VM terminated without properly saying goodbye. VM crash or System.exit called?</code> What causes it and how is it resolved?</b><br>
+      This error means the forked test JVM died unexpectedly before finishing—typically from running out of heap memory, a test or library calling <code>System.exit</code>, or the CI agent killing the process for resource or time limits. Inspect the <code>*.dumpstream</code> files in <code>target/surefire-reports</code> or <code>target/failsafe-reports</code>, remove any <code>System.exit</code> calls, raise memory via <code>&lt;argLine&gt;-Xmx2g&lt;/argLine&gt;</code>, and configure <code>forkedProcessTimeoutInSeconds</code> so hung runs terminate cleanly.</li>
+
+      <li><b>Tests run against QA even though <code>-Pstaging</code> was passed, or a run fails with <code>Cannot access central (...) in offline mode</code>. How should each be diagnosed?</b><br>
+      For the wrong target server, check the build log for <code>[WARNING] The requested profile "stagin" could not be activated because it does not exist</code>, run <code>mvn help:effective-pom -Pstaging</code> or <code>mvn -X</code> to inspect resolved <code>systemPropertyVariables</code>, and verify the framework's config class lets system properties override config files. For the offline mode error, a required plugin or artifact is missing from the local repository (or its <code>_remote.repositories</code> marker came from a different mirror ID); run the exact commands once online to populate or refresh the cache.</li>
+
+      <li><b>Why do typos in a TestNG suite XML class name or an invalid suite path fail Surefire differently?</b><br>
+      If a suite file path in <code>suiteXmlFiles</code> or <code>-Dsuite</code> does not exist relative to the project folder, Surefire fails immediately with <code>Suite file ... is not a valid file</code>. If the file exists but a <code>&lt;class name="..."&gt;</code> inside it has a typo or wrong package, TestNG cannot load the class, producing <code>Cannot find class in classpath: ...</code> and <code>There was an error in the forked process</code> with <code>Tests run: 0</code>. Checking the class name and package against <code>src/test/java</code> fixes the mismatch.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Design Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Why must test secrets like passwords or API tokens never be passed via <code>pom.xml</code>, <code>-D</code> flags, or <code>systemPropertyVariables</code>?</b><br>
+      Values in <code>pom.xml</code> sit in Git history permanently, and any value passed via <code>-D</code> or <code>systemPropertyVariables</code> becomes a Java system property in the forked JVM. Surefire and Failsafe write all system properties into the <code>&lt;properties&gt;</code> block of every <code>TEST-*.xml</code> report archived by CI, and both <code>mvn -X</code> and <code>mvn help:effective-pom</code> print them in plain text. Test code should read secrets directly via <code>System.getenv</code> from CI secret environment variables, while repository logins belong in <code>settings.xml</code> referencing environment variables.</li>
+
+      <li><b>When should a team split tests across Surefire and Failsafe versus running everything through Surefire with a single TestNG suite file?</b><br>
+      Splitting fast unit or helper checks into <code>*Test</code> (Surefire) and browser tests into <code>*IT</code> (Failsafe) fails broken utilities in seconds before launching browsers and guarantees <code>post-integration-test</code> cleanup runs—such as stopping a local app server or Selenium Grid—before <code>verify</code> fails the build. If a repository holds only browser tests without pre/post lifecycle hooks and uses one TestNG suite XML, running everything through Surefire keeps configuration simpler.</li>
+
+      <li><b>How should a senior SDET design properties and profiles in a framework <code>pom.xml</code> so builds stay predictable locally, in IDEs, and in CI?</b><br>
+      Define safe, complete defaults for <code>browser</code>, <code>env</code>, <code>baseUrl</code>, <code>headless</code>, and <code>suite</code> directly in the main <code>&lt;properties&gt;</code> block rather than an <code>activeByDefault</code> profile, and forward every one identically in both Surefire and Failsafe <code>systemPropertyVariables</code>. Use profiles for cohesive multi-property sets like <code>staging</code>, <code>regression</code>, or an <code>env.CI</code>-triggered headless profile, keep per-run knobs like <code>-Dbrowser</code> as command-line properties, and include fallback defaults in <code>System.getProperty(key, default)</code> so tests still run directly from an IDE.</li>
+
+      <li><b>Which reproducibility and safety settings belong in every production Maven UI test POM?</b><br>
+      Pin explicit versions for Java release, the Selenium BOM, TestNG, and both Surefire and Failsafe plugins, and commit the Maven Wrapper (<code>mvnw</code>) plus <code>.mvn/maven.config</code> (for common flags like <code>-B</code> or <code>-ntp</code>) so laptops and CI agents run identical tooling. Enable <code>&lt;failIfNoTests&gt;true&lt;/failIfNoTests&gt;</code> to catch zero-test builds and configure <code>&lt;forkedProcessTimeoutInSeconds&gt;</code> on both Surefire and Failsafe so hung browsers cannot stall CI agents indefinitely.</li>
+
+      <li><b>How should a framework config loader resolve settings across CLI flags, config files, and defaults?</b><br>
+      A centralized config class should check <code>System.getProperty</code> first, fall back to its properties file, and finally apply a safe default—while rejecting empty strings or unknown browser/environment values immediately with a clear exception. Because both Maven <code>-D</code>/<code>systemPropertyVariables</code> and IDE VM options populate Java system properties, this precedence ensures CLI overrides always win without coupling Java test classes to Maven.</li>
+
+      <li><b>Why is relying on <code>-Dmaven.test.failure.ignore=true</code> or <code>-Dmaven.test.skip=true</code> dangerous without strict pipeline rules?</b><br>
+      <code>-Dmaven.test.skip=true</code> skips even compiling <code>src/test</code>, allowing syntax-broken test code to pass builds and get merged into main; when skipping execution is legitimate, <code>-DskipTests</code> or <code>-DskipITs</code> keeps compilation active. Likewise, <code>-Dmaven.test.failure.ignore=true</code> forces Maven to exit zero on failing tests, so without a guaranteed CI report-parsing step that flips the build to unstable or failed, regressions ship silently on a green pipeline.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-maven-deep-dive.html"><span class="tag Selenium">Selenium</span>&larr; Back to S14.1 Concept Page</a></p>
+    <p><a href="interview-sel-13-4-qa.html">&larr; Prev Q&amp;A</a> &middot; <a href="interview-sel-14-2-qa.html">Next Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

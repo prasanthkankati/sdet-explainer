@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: 16.4 GitLab CI &amp; Azure Pipelines</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-gitlab-azure.html">&larr; Back to Concept Page: 16.4 GitLab CI &amp; Azure Pipelines</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S16.4 Question Bank: GitLab CI &amp; Azure Pipelines (30 Questions)</h1>
+  <p>The questions cover <code>.gitlab-ci.yml</code> and <code>azure-pipelines.yml</code> syntax, sidecar service containers, network hostname vs <code>localhost</code> addressing, <code>RemoteWebDriver</code> URL parameterization, <code>shm_size</code> sizing, artifact retention, and YAML validation. Pipeline configurations were reviewed statically, while YAML parsing and headless Chrome checks match the chapter's <code>GitlabAzureDemo</code> program.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What are <code>.gitlab-ci.yml</code> and <code>azure-pipelines.yml</code>, and how do their CI systems use them?</b><br>
+      Both are YAML configuration files stored in the repository root that instruct the CI platform how to build and test code whenever changes arrive. GitLab CI reads the hidden dotfile <code>.gitlab-ci.yml</code> on pushes and merge requests, whereas Azure Pipelines reads <code>azure-pipelines.yml</code> on pushes and pull requests.</li>
+
+      <li><b>How do a <code>stage</code> and a <code>job</code> differ in GitLab CI and Azure Pipelines?</b><br>
+      A stage defines a phase in the pipeline run order, such as <code>test</code> in GitLab or <code>Test</code> in Azure. A job is a named task inside that stage, such as <code>selenium_tests</code> or <code>SeleniumTests</code>, that starts a container or VM, attaches sidecar services, and runs build steps.</li>
+
+      <li><b>What is a service container in a CI pipeline, and why is <code>selenium/standalone-chrome</code> used as one?</b><br>
+      A service container is a secondary container that runs alongside the main test-runner job and is reachable over HTTP. Running <code>selenium/standalone-chrome:latest</code> as a service bundles Chrome, chromedriver, and the Selenium server together so tests get a consistent browser grid without installing Chrome or Xvfb onto the CI runner.</li>
+
+      <li><b>Why must Selenium test code connect to a pipeline service container with <code>RemoteWebDriver</code> rather than <code>ChromeDriver</code>?</b><br>
+      <code>ChromeDriver</code> expects a browser binary installed inside the same container or VM executing Java, which images like <code>maven:3.9.6-eclipse-temurin-17</code> do not include. Because the browser lives inside the separate sidecar service container, Java test code uses <code>RemoteWebDriver</code> to send W3C WebDriver JSON commands over HTTP to the Grid port <code>4444</code>.</li>
+
+      <li><b>What roles do <code>trigger</code> and <code>pool</code> serve in an <code>azure-pipelines.yml</code> pipeline?</b><br>
+      The <code>trigger</code> block specifies which Git branches start the pipeline automatically on push, such as <code>main</code>. The <code>pool</code> block selects the Microsoft-hosted virtual machine image that runs the jobs, such as <code>vmImage: 'ubuntu-latest'</code>.</li>
+
+      <li><b>What are the three Selenium execution strategies teams choose between in GitLab CI and Azure Pipelines?</b><br>
+      Teams choose either a standalone service container (<code>selenium/standalone-chrome</code>) for small suites, a distributed Hub-and-Node service configuration for parallel execution, or pre-installed browser tools directly on the CI VM for faster startup at the risk of browser version drift.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Trace what happens when GitLab CI runs a job configured with <code>image: maven:3.9.6-eclipse-temurin-17</code> and a <code>services</code> entry with <code>alias: selenium</code>.</b><br>
+      When code is pushed, GitLab assigns a runner that pulls the Maven image, launches the <code>selenium/standalone-chrome:latest</code> container, and assigns that sidecar the network hostname <code>selenium</code>. The runner then executes <code>mvn clean test -Dselenium.remote.url=http://selenium:4444/wd/hub</code> inside the Maven container, routing WebDriver HTTP calls to the sidecar.</li>
+
+      <li><b>Trace what happens when Azure Pipelines executes a job with <code>pool: vmImage: 'ubuntu-latest'</code>, <code>services</code>, and <code>task: Maven@3</code>.</b><br>
+      Azure provisions an Ubuntu virtual machine, pulls and starts the <code>selenium/standalone-chrome:latest</code> service container bound to the VM's <code>localhost</code>, and runs the <code>Maven@3</code> task against <code>pom.xml</code>. Because the container binds to the agent host, Maven passes <code>-Dselenium.remote.url=http://localhost:4444/wd/hub</code>.</li>
+
+      <li><b>Why does the Selenium Grid URL differ between GitLab CI and Azure Pipelines?</b><br>
+      GitLab CI assigns each sidecar service container a network hostname matching its <code>alias</code>, requiring <code>http://selenium:4444/wd/hub</code>. Azure Pipelines binds job service containers directly to the agent host, making the Grid reachable at <code>http://localhost:4444/wd/hub</code>.</li>
+
+      <li><b>How should Java Selenium code read the Grid URL so one codebase works locally, on GitLab CI, and on Azure Pipelines?</b><br>
+      Read the address from a system property with a fallback default using <code>String gridUrl = System.getProperty("selenium.remote.url", "http://localhost:4444/wd/hub");</code> and pass it to <code>RemoteWebDriver</code>. Local runs and Azure Pipelines use the default or localhost override, while GitLab CI passes <code>-Dselenium.remote.url=http://selenium:4444/wd/hub</code> without any Java edits.</li>
+
+      <li><b>How does the test runner container communicate with the Selenium service container once both are running?</b><br>
+      The CI orchestrator bridges the network between the runner and the sidecar container. Java's <code>RemoteWebDriver</code> client sends JSON payloads defined by the W3C WebDriver protocol over HTTP to port <code>4444</code> on the service address.</li>
+
+      <li><b>How does the chapter's <code>GitlabAzureDemo</code> validate both pipeline configs and prove browser execution in Java?</b><br>
+      <code>GitlabAzureDemo</code> loads both YAML strings into nested Java maps using SnakeYAML (<code>new Yaml().load(...)</code>) to verify top-level keys like <code>stages</code> and <code>pool</code> programmatically. It then writes a temporary HTML file via <code>Files.createTempFile</code> and executes a click verification in headless Chrome using <code>--headless=new</code> inside a <code>try-finally</code> block calling <code>driver.quit()</code>.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A team migrates a Maven Selenium suite from GitLab CI to Azure Pipelines without modifying any Java test files. Which configuration changes are required?</b><br>
+      Translate <code>.gitlab-ci.yml</code> into <code>azure-pipelines.yml</code> by replacing root <code>stages</code> and <code>image</code> with <code>trigger</code>, <code>pool</code> (<code>ubuntu-latest</code>), <code>stages</code>, <code>jobs</code>, and <code>steps</code> using <code>Maven@3</code>. Crucially, change the Maven argument from <code>-Dselenium.remote.url=http://selenium:4444/wd/hub</code> to <code>-Dselenium.remote.url=http://localhost:4444/wd/hub</code>.</li>
+
+      <li><b>A 25-test smoke suite needs fast, clean browser runs on every pull request, while a 400-test regression suite must execute in parallel. How should service architectures differ?</b><br>
+      The small smoke suite fits a single <code>selenium/standalone-chrome</code> sidecar container because setup requires only one service line. The large parallel regression suite should switch to a distributed Selenium Grid pattern deploying separate Hub and Node service containers to handle concurrent browser sessions cleanly.</li>
+
+      <li><b>When UI tests fail in CI, engineers need Allure results and screenshots preserved after the runner finishes. How do GitLab CI and Azure Pipelines retain them?</b><br>
+      Configure artifact retention on every pipeline so reports and failure screenshots survive job completion. In GitLab CI, declare <code>artifacts: paths: [target/allure-results]</code> on the job; in Azure Pipelines, use the <code>PublishTestResults</code> task.</li>
+
+      <li><b>An organization wants local laptops to run tests directly without starting Docker, while CI pipelines target containerized Grid services automatically. How should configuration be structured?</b><br>
+      Externalize URLs and execution modes inside configuration properties such as <code>config.properties</code> or Owner library interfaces backed by system properties or environment variables. When <code>selenium.remote.url</code> is provided by GitLab CI or Azure Pipelines, the factory creates a <code>RemoteWebDriver</code>; otherwise it runs locally.</li>
+
+      <li><b>To shave startup seconds, an engineer proposes installing Chrome directly on the CI VM pool instead of pulling <code>selenium/standalone-chrome</code>. What risk does that create?</b><br>
+      Relying on pre-installed runner tools exposes the suite to browser version drift whenever the VM updates Chrome out of sync with chromedriver or Xvfb. Service containers bundle matching Chrome, chromedriver, and Selenium server binaries together for reproducible builds.</li>
+
+      <li><b>In Java 17 or newer, how should a driver factory convert the externalized Grid URL string into a <code>URL</code> for <code>RemoteWebDriver</code>?</b><br>
+      Parse the string with <code>URI.create(gridUrl).toURL()</code> and pass that result alongside <code>new ChromeOptions()</code> into <code>new RemoteWebDriver(...)</code>. Constructing the URL through <code>URI.create</code> avoids hardcoding hosts and works cleanly with modern JDK APIs.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>A test suite fails immediately on GitLab CI with <code>UnreachableBrowserException: Could not start a new session. Possible cause: server not reachable.</code> even though the exact Java code works on Azure Pipelines. Why?</b><br>
+      The Java suite defaulted to or hardcoded <code>http://localhost:4444/wd/hub</code>, which works on Azure Pipelines where services bind to <code>localhost</code>. On GitLab CI, the sidecar runs in a separate container reachable only by its service alias hostname such as <code>http://selenium:4444/wd/hub</code>.</li>
+
+      <li><b>Tests connect to the <code>selenium/standalone-chrome</code> service container, yet Chrome crashes during session creation with <code>SessionNotCreatedException: Could not start a new session. Response code 500.</code> What is the likely cause and fix?</b><br>
+      Docker gives containers only 64 MB of <code>/dev/shm</code> shared memory by default, which Chrome exhausts quickly and crashes with a 500 response. Increase shared memory allocation on the service container to <code>shm_size: '2gb'</code> and confirm port <code>4444</code> mapping is intact.</li>
+
+      <li><b>An Azure Pipelines job copied a GitLab Maven option verbatim (<code>-Dselenium.remote.url=http://selenium:4444/wd/hub</code>) and fails with <code>UnreachableBrowserException</code>. Why?</b><br>
+      Unlike GitLab CI, Azure Pipelines binds job service containers to the agent host rather than assigning a separate container alias hostname like <code>selenium</code>. Changing the option to <code>http://localhost:4444/wd/hub</code> resolves the unreachable-server error.</li>
+
+      <li><b>Tests pass on a developer workstation with a monitor, yet fail in a minimal Linux CI container when launched without headless flags. What is missing?</b><br>
+      Standard Linux CI containers have no graphical display server running by default. Either run Chrome with <code>--headless=new</code> via <code>ChromeOptions</code> or target a Grid container such as <code>selenium/standalone-chrome</code> that bundles Xvfb.</li>
+
+      <li><b>When a test throws an exception mid-step against a CI service container, browser sessions remain open and block later tests. What Java mistake causes this?</b><br>
+      Calling <code>driver.quit()</code> only at the end of a test method skips cleanup whenever an assertion or WebDriver call throws earlier. Wrap driver execution in a <code>try { ... } finally { driver.quit(); }</code> block so sessions always terminate.</li>
+
+      <li><b>A YAML indentation mistake in <code>.gitlab-ci.yml</code> or <code>azure-pipelines.yml</code> breaks a pipeline only after pushing and waiting for CI runners. How can a Java team validate YAML structure locally first?</b><br>
+      Teams can parse both pipeline files programmatically in a quick unit check or script using SnakeYAML (<code>new Yaml().load(...)</code>), verifying expected top-level keys like <code>stages</code> and <code>pool</code> before pushing to the repository.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Architecture &amp; Framework Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>How should an architect design a framework configuration layer so moving between Jenkins, GitLab CI, and Azure Pipelines requires zero Java code changes?</b><br>
+      Abstract environment settings such as the Grid URL into <code>config.properties</code> or Owner library interfaces backed by system properties and environment variables. Every CI pipeline then passes its own Grid URL via <code>-Dselenium.remote.url</code> at runtime while test and Page Object classes stay unchanged.</li>
+
+      <li><b>Why do senior SDETs prefer Docker service containers over pre-installed browser tools on CI runners despite slightly longer image pull times?</b><br>
+      Pre-installed runner VMs drift over time as OS packages or browsers auto-update, producing non-reproducible failures between builds. A <code>selenium/standalone-chrome</code> container encapsulates Chrome, chromedriver, Xvfb, and the Grid server as one immutable artifact per build.</li>
+
+      <li><b>When does a team outgrow a single <code>selenium/standalone-chrome</code> service container and need a distributed Grid service block in CI?</b><br>
+      A standalone sidecar works best for small test suites running one browser container. For parallel test execution, deploying separate Hub and Node containers in the pipeline service block provides distributed Selenium Grid capacity.</li>
+
+      <li><b>Compare GitLab CI and Azure Pipelines across pipeline hierarchy, variables, triggers, and sidecar networking.</b><br>
+      GitLab CI keeps <code>.gitlab-ci.yml</code> centered on <code>stages</code>, <code>variables</code>, and jobs, triggering on pushes or merge requests and routing <code>services:</code> through alias hostnames like <code>selenium</code>. Azure Pipelines uses <code>azure-pipelines.yml</code> nesting steps inside jobs, stages, <code>pool</code>, and <code>trigger</code> (with <code>variables:</code> or template parameters), running on pushes or pull requests and binding <code>services:</code> to <code>localhost</code>.</li>
+
+      <li><b>How does the W3C WebDriver protocol allow a test suite to switch seamlessly from local <code>ChromeDriver</code> to CI <code>RemoteWebDriver</code> containers?</b><br>
+      Both local drivers and Grid service containers speak the exact same W3C WebDriver JSON-over-HTTP protocol. Once the driver factory instantiates <code>RemoteWebDriver</code> pointing to the CI service endpoint instead of a local browser driver, every Page Object, locator, and assertion executes identically.</li>
+
+      <li><b>What non-negotiable review checklist items must pass before approving a PR that adds or updates <code>.gitlab-ci.yml</code> or <code>azure-pipelines.yml</code> for Selenium?</b><br>
+      Verify that the Grid URL is injected via <code>-Dselenium.remote.url</code> matching the platform's addressing model (service alias in GitLab, <code>localhost</code> in Azure), confirm <code>shm_size: '2gb'</code> is configured for Chrome containers, ensure browser cleanup runs inside <code>finally</code> blocks, and check that failure reports and screenshots upload via <code>artifacts</code> or <code>PublishTestResults</code>.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <nav class="qa-nav" aria-label="Question bank navigation">
+      <p><a class="qa-chip" href="selenium-gitlab-azure.html"><span class="tag Selenium">Selenium</span>&larr; Back to S16.4 Concept Page</a></p>
+      <p><a href="interview-sel-16-3-qa.html">&larr; Prev Q&amp;A (S16.3)</a> &middot; <a href="selenium-gitlab-azure.html">S16.4 Concept</a> &middot; <a href="interview-sel-16-5-qa.html">Next Q&amp;A (S16.5) &rarr;</a></p>
+    </nav>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

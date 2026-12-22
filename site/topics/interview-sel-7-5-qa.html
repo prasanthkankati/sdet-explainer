@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S7.5 Wait Utility Styles</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-wait-utility-styles.html">&larr; Back to Concept Page: S7.5 Wait Utility Styles</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S7.5 Question Bank: Wait Utility Styles (30 Questions)</h1>
+  <p>This bank covers the seven wait utility styles a framework uses: static helpers, BasePage wrappers, bounded retries, page-ready checks, AJAX waits, retry decorators and Awaitility, plus the exceptions and design choices around them. The Selenium examples were reviewed statically, not executed, and nothing here is presented as execution evidence.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a wait utility, and why do frameworks centralise waiting?</b><br>
+      A wait utility is shared framework code that makes a test wait until the page is ready for its next step. The test team writes it, usually on top of <code>WebDriverWait</code>; it is not a Selenium class. Centralising gives one timeout setting, one failure message format and one place to fix a bug. For example, tests call <code>Waits.visible(driver, by)</code> instead of creating their own <code>WebDriverWait</code> or calling <code>Thread.sleep(3000)</code>.</li>
+
+      <li><b>Name the common wait utility styles.</b><br>
+      There are seven: 1. a static helper class, 2. BasePage wrapper methods, 3. a bounded retry loop, 4. a page-ready check, 5. a wait for AJAX, 6. a retry decorator, 7. Awaitility. Each solves a different problem, so a good framework combines several. For example, <code>BasePage.click()</code> holds the wait, and <code>Retry.onStale</code> is used only for content that redraws by itself.</li>
+
+      <li><b>What makes the <code>Waits</code> helper a utility class?</b><br>
+      It is <code>final</code>, it has a <code>private</code> constructor, and it has only <code>static</code> methods. So nobody can extend it or create it, and callers write <code>Waits.visible(driver, by)</code> without <code>new</code>, the same way <code>java.lang.Math</code> is used. Each method creates a <code>WebDriverWait</code>, which is cheap because it sends nothing to the browser until <code>until</code> runs. The driver is passed in, never stored in a static field, because parallel tests would then share one browser.</li>
+
+      <li><b>What is the difference between a bounded retry loop and a retry decorator?</b><br>
+      A bounded retry loop runs an action again, at most a fixed number of times, when a named exception happens. For example, <code>Retry.onStale(3, () -&gt; driver.findElement(priceBy).getText())</code> retries only <code>StaleElementReferenceException</code>. A decorator takes an action and returns a new action that does the same job with retries added. <code>retrying(click, 3, Duration.ofSeconds(1), ElementClickInterceptedException.class)</code> returns a <code>Runnable</code>, and nothing is clicked until <code>run()</code> is called.</li>
+
+      <li><b>What are the values of <code>document.readyState</code>, and what does &ldquo;complete&rdquo; promise?</b><br>
+      There are three, always in this order: 1. <code>loading</code>, the HTML is still being read, 2. <code>interactive</code>, the DOM is built but images, style sheets and frames may still load, 3. <code>complete</code>, everything the HTML asked for has loaded and the load event fires next. It does not cover requests that scripts start after the load event. With the default <code>NORMAL</code> page load strategy, <code>driver.get()</code> already returns only at <code>complete</code>, so a readyState check right after <code>get()</code> adds nothing.</li>
+
+      <li><b>What is Awaitility, and when does it belong in a Selenium framework?</b><br>
+      Awaitility is a small Java library that waits for any Java condition; it knows nothing about browsers. I use it for things outside the browser: a downloaded file, a database row, a queue message, an email or an API status. If nothing is set, it waits at most 10 seconds and checks every 100 milliseconds, and it throws <code>ConditionTimeoutException</code> when time runs out. For page conditions I keep <code>WebDriverWait</code>, because it ignores <code>NoSuchElementException</code> and its messages name the locator.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>How does a page-ready check ask the browser for <code>readyState</code>?</b><br>
+      It casts the driver to <code>JavascriptExecutor</code> and calls <code>executeScript("return document.readyState")</code>, because <code>WebDriver</code> does not declare <code>executeScript</code>. Selenium sends <code>POST /session/{sessionId}/execute/sync</code> with a JSON body holding the script and an empty <code>args</code> list. The browser wraps the text in a function, runs it in the page, and the <code>return</code> value comes back as JSON. Without <code>return</code>, Java receives <code>null</code>, so the helper compares with <code>"complete".equals(...)</code> to stay null-safe.</li>
+
+      <li><b>Which Java types does <code>executeScript</code> return, and why does that matter for an AJAX counter?</b><br>
+      The return type is <code>Object</code>: a whole number becomes <code>Long</code>, a number with a fractional part becomes <code>Double</code>, text <code>String</code>, a boolean <code>Boolean</code>, an array a <code>List</code>, an object a <code>Map</code>, an element a <code>WebElement</code>, and <code>null</code> or <code>undefined</code> become <code>null</code>. Even <code>2.0</code> arrives as a <code>Long</code>, because JavaScript does not keep the decimal point. A counter of 0 therefore arrives as a <code>Long</code>, not an <code>Integer</code>. That is why I compare with <code>Long.valueOf(0).equals(...)</code>, or cast to <code>Number</code> and call <code>intValue()</code> only after a null check.</li>
+
+      <li><b>Which exceptions does <code>WebDriverWait</code> swallow while polling?</b><br>
+      There are three cases: 1. <code>NotFoundException</code> and its subclasses, such as <code>NoSuchElementException</code>, are ignored by default and reported inside the final <code>TimeoutException</code>, 2. most <code>By</code>-based <code>ExpectedConditions</code>, such as <code>visibilityOfElementLocated</code>, catch <code>StaleElementReferenceException</code> themselves and return <code>null</code>, which means &ldquo;not yet&rdquo;, 3. any other exception, such as a <code>NullPointerException</code> from a script result, stops the wait at once. To ignore more, I create a new wait and call <code>ignoring(...)</code> on it.</li>
+
+      <li><b>How does the BasePage <code>click()</code> wrapper wait for an overlay and the button in one wait?</b><br>
+      It calls <code>wait.until(ExpectedConditions.and(invisibilityOfElementLocated(OVERLAY), elementToBeClickable(by)))</code>, which is true only when both are true in the same check. <code>invisibilityOfElementLocated</code> is true at once when no overlay exists, so the extra check costs almost nothing. <code>and()</code> returns <code>true</code>, not the element, so the wrapper finds the button again and clicks it. One wait means one time budget; two stacked 10-second waits would let one failing click take 20 seconds.</li>
+
+      <li><b>How do the guarded jQuery and Angular checks avoid errors on other pages?</b><br>
+      They check that the name exists before using it. The jQuery script is <code>return (typeof jQuery === 'undefined') || jQuery.active === 0</code>; <code>typeof</code> gives <code>'undefined'</code> for a missing name without an error, and <code>||</code> stops at the first true part. The Angular script first checks <code>typeof window.getAllAngularTestabilities !== 'function'</code>, then requires <code>every(t =&gt; t.isStable())</code>. The trade-off is that both return <code>true</code> on a page without the library, so I confirm once in the DevTools Console with <code>typeof jQuery</code> that the signal really exists.</li>
+
+      <li><b>How does an app-provided request counter work, and how should the test read it?</b><br>
+      The developers add a counter, such as <code>window.__pending</code>, that goes up when a request starts and down when it ends, in the one place all requests pass through, such as an HTTP interceptor. The test waits with <code>Long.valueOf(0).equals(executeScript("return window.__pending"))</code> and a <code>withMessage</code> text. A missing counter returns <code>null</code>, so the check is simply false and the wait ends with a readable <code>TimeoutException</code>. The counter misses any request made outside the counted place.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>An admin app shows a full-page &ldquo;Saving...&rdquo; layer after every save, and CI fails with <code>ElementClickInterceptedException</code> about once in twenty runs. What is the fix?</b><br>
+      I fix <code>BasePage.click()</code> so it waits for the overlay to be gone in the same wait as <code>elementToBeClickable</code>. I do not add a retry decorator to every click, because that would also hide a save that hangs. The trade-off is one more condition per click, which is true at once when no overlay exists. The evidence is the exception message itself: &ldquo;Other element would receive the click&rdquo; names the overlay <code>div</code>, which is exactly what the wrapper now waits for.</li>
+
+      <li><b>A search test waits for the spinner to be gone, but about 1 run in 10 reads the old results. What happened, and what is the decision?</b><br>
+      The spinner had not appeared yet when the wait ran, so &ldquo;gone&rdquo; was true at once. I wait for the result instead, for example <code>stalenessOf(oldRow)</code> or <code>textToBe</code> on the new value. If there is no clear result, I use <code>appearsThenGone</code>, which costs up to its short appear-timeout extra when no spinner shows. The evidence is a timing log: the gone-wait returns almost immediately, and the spinner becomes visible only after it.</li>
+
+      <li><b>The AJAX wait passes locally but times out only on staging. How do I diagnose it?</b><br>
+      I open the DevTools Network tab on staging and look for a request that stays pending, such as notification polling every 5 seconds. That keeps the counter above 0, and the <code>TimeoutException</code> message, &ldquo;requests still running, window.__pending is not 0&rdquo;, matches it. I agree with the developers that background polling is not counted, and until then I wait for the spinner or the element. The trade-off is losing the &ldquo;page is quiet&rdquo; check for a while, but the element wait still proves what the step needs.</li>
+
+      <li><b>In a parallel run, one test clicks in another test's browser. The <code>Waits</code> helper keeps the driver in a static field. What do I change?</b><br>
+      I remove the static driver field and pass the driver into each helper call, or keep it in a <code>ThreadLocal</code> so each thread has its own copy. <code>BasePage</code> already holds its own driver per page object, so wrappers are safe. Passing the driver is noisier but explicit, while a <code>ThreadLocal</code> must be cleared with <code>remove()</code> at teardown so a reused thread does not keep an old session. The evidence is in the logs: the failing step's session id belongs to a different test than the one that reported it.</li>
+
+      <li><b>A test passes locally but fails only in CI with &ldquo;Other element would receive the click: &lt;div class="cookie-banner"&gt;&rdquo;. What is the decision?</b><br>
+      Headless Chrome in CI starts with a small window, so a sticky banner covers the button. I set <code>options.addArguments("--window-size=1920,1080")</code> and close the banner once in setup, or set the cookie that hides it. I do not switch to a JavaScript click, because it clicks through a banner that blocks real users. The trade-off is that a large fixed window no longer covers small screens, so I keep a separate small-window test for those. The evidence is logging <code>driver.manage().window().getSize()</code> in CI, which shows a much smaller window than the local run.</li>
+
+      <li><b>A CSV export test passes locally but fails on Selenium Grid. How do I fix it?</b><br>
+      On Grid the browser saves the file on the remote node, not where the test runs. I turn on managed downloads with <code>options.setEnableDownloads(true)</code>, the nodes run with <code>--enable-managed-downloads true</code>, and I copy the file with <code>HasDownloads.downloadFile(name, folder)</code> after <code>getDownloadedFiles()</code> lists it. The trade-off is extra Grid setup; checking the export through the API is simpler but skips the browser download path. The evidence is that <code>getDownloadedFiles()</code> lists <code>report.csv</code> while the local folder stays empty.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>How do I read a <code>TimeoutException</code> from <code>Waits.visible</code>?</b><br>
+      The first line names the condition and the locator, for example &ldquo;Expected condition failed: waiting for visibility of element found by By.id: missing&rdquo;. It then shows the last ignored exception, here <code>NoSuchElementException</code> with &ldquo;no such element: Unable to locate element&rdquo;. The next line, &ldquo;(tried for 1 second with 500 milliseconds interval)&rdquo;, gives the timeout and polling pause. A <code>NoSuchElementException</code> inside means the element never existed, so I check the locator in DevTools first.</li>
+
+      <li><b>An AJAX wait throws <code>JavascriptException</code> with &ldquo;javascript error: jQuery is not defined&rdquo;. Why?</b><br>
+      The script read <code>jQuery.active</code> on a page that has no jQuery, so the browser raised an error. <code>WebDriverWait</code> does not ignore <code>JavascriptException</code>, so the wait stopped at once. I guard the name: <code>return (typeof jQuery === 'undefined') || jQuery.active === 0</code>. I also test every script in the DevTools Console before putting it in a helper.</li>
+
+      <li><b>A counter wait throws <code>NullPointerException</code>: &ldquo;Cannot invoke "java.lang.Number.intValue()" because the return value of "org.openqa.selenium.JavascriptExecutor.executeScript(String, Object[])" is null&rdquo;. What happened?</b><br>
+      The page had no <code>window.__pending</code>, for example <code>about:blank</code> or a page loaded without the counter, so the script returned <code>null</code>. The cast and <code>intValue()</code> then threw, and the wait stopped at once because <code>NullPointerException</code> is not a <code>NotFoundException</code>. I compare with <code>Long.valueOf(0).equals(...)</code> and add <code>withMessage</code>. Then a missing counter fails after the timeout with a clear message instead.</li>
+
+      <li><b>A retry still fails with &ldquo;stale element reference: stale element not found in the current frame&rdquo; on every attempt. What do I check?</b><br>
+      First I check whether the <code>findElement</code> call is inside the lambda. If the element was found outside, every attempt reuses the same dead reference and fails the same way. If the find is inside and all attempts still fail, the page never settles, and the loop correctly throws the last real exception. I treat that as a real problem, such as a component redrawing in a loop, and I do not raise the bound to hide it.</li>
+
+      <li><b><code>elementToBeClickable</code> returned the button, but <code>click()</code> threw <code>ElementClickInterceptedException</code>. Why?</b><br>
+      <code>elementToBeClickable</code> checks only that the element is displayed and enabled; it does not check what covers it. The message names the target, the click point and the element that &ldquo;would receive the click&rdquo;. I wait for that element with <code>invisibilityOfElementLocated</code>, or for the request behind it to finish. A JavaScript click, <code>executeScript("arguments[0].click()", button)</code>, would pass while a real user is blocked.</li>
+
+      <li><b>Someone added <code>ignoring(StaleElementReferenceException.class)</code> in one page method, and now unrelated waits on that page hide stale errors. Why?</b><br>
+      <code>ignoring(...)</code> changes the wait object it is called on and returns that same object. It was called on the shared <code>wait</code> field of <code>BasePage</code>, so every later wait of that page ignores stale references too. I create a new <code>WebDriverWait(driver, Timeouts.WAIT).ignoring(...)</code> for the special case. The shared field stays unchanged for all other waits.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>A team asks me to design the waiting layer of a new framework. What do I build?</b><br>
+      Four small classes: 1. <code>Timeouts</code>, reading <code>System.getProperty("wait.seconds", "10")</code>, 2. a static <code>Waits</code> helper on <code>WebDriverWait</code> with <code>withMessage</code> texts, 3. a <code>BasePage</code> whose <code>find</code>, <code>click</code> and <code>type</code> wait, including for overlays in one wait, 4. a <code>Retry</code> class with bounded, exception-specific retries. Awaitility handles non-browser checks, and the implicit wait stays at 0. The trade-off is more structure up front in exchange for one place to fix every wait. The evidence is that test methods contain no <code>WebDriverWait</code> or <code>Thread.sleep</code>, and <code>mvn test -Dwait.seconds=20</code> changes every wait at once.</li>
+
+      <li><b>Before a release, the lead wants three TestNG retries on every test. What do I answer?</b><br>
+      I push back: a retry analyzer reruns the whole test, so it hides the most, including a button that works only on the second click. I allow only temporary, logged retries for named causes, and every &ldquo;passed on retry&rdquo; is reported separately and gets a ticket. The trade-off is a less green dashboard now against bugs reaching customers. The evidence is a retry report listing which tests passed on retry, which shows whether the flakiness is shrinking or hiding.</li>
+
+      <li><b>CI is slower than laptops and some waits time out. Do I raise the timeout?</b><br>
+      I raise it in one place with <code>-Dwait.seconds=20</code> through the <code>Timeouts</code> class, not by editing numbers in tests. A condition wait returns as soon as the condition is true, so a longer timeout mainly slows failing runs, not passing ones. The risk is hiding a real slowdown, so I also check which steps get close to the limit. The evidence is that passing run times barely change after the increase, while the failing steps now pass or fail with the same condition named.</li>
+
+      <li><b>Should the framework wrap every click in a retry decorator that retries any exception?</b><br>
+      No. A wrong locator or a real bug would then be retried too, failing slower or passing after a retry. I retry only named exceptions, bound it to 2 or 3 attempts, and never wrap actions that change data, such as &ldquo;Place order&rdquo;, because a retry could order twice. The trade-off is a few more red runs at first, but each one points to a missing wait instead of hiding it. The evidence I watch is the retry log line, such as &ldquo;Retry 1 after ElementClickInterceptedException&rdquo;; a retry that appears in every run means a missing wait for the cause.</li>
+
+      <li><b>In a single page app, clicking &ldquo;Orders&rdquo; changes the URL but no new page loads. Which waits do I use?</b><br>
+      <code>readyState</code> stays <code>complete</code> the whole time, so a page-ready check proves nothing there. I wait for the URL with <code>ExpectedConditions.urlContains("/orders")</code>, then for the AJAX signal, then for the orders table itself. The trade-off is three conditions instead of one, but each proves a different thing. The evidence is that <code>executeScript("return document.readyState")</code> returns <code>complete</code> both before and after the click, while the table wait is what actually changes.</li>
+
+      <li><b>After &ldquo;Load&rdquo;, the test sometimes reads half the data even though the AJAX counter was 0. How do I make the wait trustworthy?</b><br>
+      The page probably chains two requests, and the counter was 0 for a moment between them. I wait for the final state instead: the expected row count with <code>numberOfElementsToBe(by, 3)</code>, or a &ldquo;loaded&rdquo; marker such as <code>attributeToBe(by, "data-loaded", "true")</code>. The AJAX wait stays as a &ldquo;page is quiet&rdquo; check, not as proof that the data is complete. The trade-off is that the final-state wait must know the expected data, such as the row count, but it proves what the test actually reads. The evidence is the Network tab showing the second request starting after the first one ends.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-wait-utility-styles.html"><span class="tag Selenium">Selenium</span>&larr; Back to S7.5 Concept Page</a></p>
+    <p><a class="qa-chip" href="interview-sel-7-4-qa.html"><span class="tag Interview">Interview</span>&larr; Previous: S7.4 Question Bank</a> <a class="qa-chip" href="interview-sel-7-6-qa.html"><span class="tag Interview">Interview</span>Next: S7.6 Question Bank &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

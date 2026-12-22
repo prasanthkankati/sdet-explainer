@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S9.1 JavascriptExecutor</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-javascript-executor.html">&larr; Back to Concept Page: S9.1 JavascriptExecutor</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S9.1 Question Bank: JavascriptExecutor (30 Questions)</h1>
+  <p>This bank covers JavascriptExecutor in Selenium 4: <code>executeScript</code>, <code>executeAsyncScript</code>, <code>arguments[]</code>, return types, the script timeout, pinned scripts, script exceptions, and how a framework wraps them. Results described as seen in a Chrome run, such as exact exception messages, come from the program in the S9.1 concept chapter. The other examples in this bank were reviewed statically, not executed.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is <code>JavascriptExecutor</code>?</b><br>
+      It is a Selenium interface in <code>org.openqa.selenium</code> that lets a Java test run JavaScript inside the page open in the browser. It has two main methods: <code>executeScript</code>, which returns when the script ends, and <code>executeAsyncScript</code>, which returns when the script calls a callback. <code>RemoteWebDriver</code> implements it, so <code>ChromeDriver</code>, <code>FirefoxDriver</code>, <code>EdgeDriver</code>, <code>SafariDriver</code> and a Grid <code>RemoteWebDriver</code> all can run scripts. For example, I read the page title in one call with <code>(String) js.executeScript("return document.title;")</code>.</li>
+
+      <li><b>Why does a driver declared as <code>WebDriver</code> need a cast before running a script?</b><br>
+      The <code>WebDriver</code> interface does not declare <code>executeScript</code>, and the compiler only knows the variable's type. The cast <code>(JavascriptExecutor) driver</code> gives a new view of the same object; it creates nothing and sends nothing to the browser. If the object does not implement the interface, such as a test double in a unit test, the cast throws <code>ClassCastException</code>. A <code>WebElement</code> is not a <code>JavascriptExecutor</code> either, so I always run scripts on the driver and pass the element in as an argument.</li>
+
+      <li><b>What does <code>arguments[0]</code> mean inside a script?</b><br>
+      It is the first value passed after the script in <code>executeScript(script, a, b)</code>. The driver turns the script into the body of a function and calls that function with the Java values in the same order, so <code>arguments</code> is simply that function's input list. I pass test data this way instead of joining it into the script with <code>+</code>. A name like O'Brien joined into the text breaks the script with a syntax error, while an argument travels as data.</li>
+
+      <li><b>Why does <code>executeScript("document.title")</code> return <code>null</code>?</b><br>
+      The script has no <code>return</code>. The driver runs the script as a function body, and a function without <code>return</code> gives back <code>undefined</code>, which arrives in Java as <code>null</code>. <code>"return document.title;"</code> returns the title. A script can still change the page without <code>return</code>: setting <code>document.title</code> works, but the value that comes back is <code>null</code>.</li>
+
+      <li><b>Which Java types can be passed as script arguments?</b><br>
+      There are seven: 1. <code>String</code>, 2. <code>Integer</code>, <code>Long</code>, <code>Double</code> and other <code>Number</code> types, 3. <code>Boolean</code>, 4. <code>null</code>, 5. <code>WebElement</code>, 6. a <code>List</code>, <code>Set</code> or other <code>Collection</code>, and Java arrays, 7. a <code>Map</code> with <code>String</code> keys. Anything else is rejected in Java before anything is sent, with <code>IllegalArgumentException</code> and a message such as <code>Argument is of an illegal type: java.lang.Object</code>. For a <code>LocalDate</code> or my own <code>User</code> class, I send <code>date.toString()</code> or convert the object to a <code>Map</code> first.</li>
+
+      <li><b>What Java types come back from a script?</b><br>
+      There are eight common cases: 1. a whole number becomes <code>Long</code>, 2. a number with a fraction becomes <code>Double</code>, 3. a string becomes <code>String</code>, 4. a boolean becomes <code>Boolean</code>, 5. <code>null</code>, <code>undefined</code> or no <code>return</code> become <code>null</code>, 6. an array becomes a <code>List</code>, 7. a plain object becomes a <code>Map&lt;String, Object&gt;</code>, 8. a DOM element becomes a <code>WebElement</code>. The same rules apply at every level of nesting, and a NodeList from <code>querySelectorAll</code> also becomes a <code>List</code> of <code>WebElement</code>. Integer, Float and Short never come back, and even <code>return 2.0;</code> gives <code>Long 2</code>, because JavaScript has one number type.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>What happens on the wire when a test calls <code>executeScript</code> with an element argument?</b><br>
+      It is one HTTP round trip that follows the W3C WebDriver standard.
+      <ol>
+        <li>Selenium turns the arguments into JSON. An element travels as its element reference under the fixed key <code>element-6066-11e4-a52e-4f735466cecf</code>.</li>
+        <li>Selenium sends <code>POST /session/{sessionId}/execute/sync</code> with a body holding <code>script</code> and <code>args</code>.</li>
+        <li>The driver makes the script the body of a new function, turns the reference back into the real DOM element, and calls the function in the current window and frame.</li>
+        <li>The return value goes back as JSON, and Selenium turns it into Java objects.</li>
+      </ol>
+      Because each call creates a new function, a <code>var</code> from one call is gone in the next, so I store values on <code>window</code> or return them to Java.</li>
+
+      <li><b>What is the real difference between <code>executeScript</code> and <code>executeAsyncScript</code>?</b><br>
+      The difference is when the call returns. <code>executeScript</code> returns when the script function ends, or when a returned Promise settles. <code>executeAsyncScript</code> goes to <code>/execute/async</code>, adds one extra argument, a callback, after the test's own arguments, and returns only when the script calls it. I get the callback with <code>arguments[arguments.length - 1]</code>; with two Java arguments, <code>arguments.length</code> is 3. Only the value passed to the callback counts, so a plain <code>return 5;</code> in an async script ends in a timeout, not in 5.</li>
+
+      <li><b>How can <code>executeScript</code> wait for work that finishes later?</b><br>
+      The script returns a Promise, and the W3C standard says the driver then waits for it to settle. A resolved value comes back as the result, and a rejected Promise throws <code>JavascriptException</code>, for example <code>javascript error: rejected</code> in Chrome. The word <code>return</code> must stand in front of the Promise; without it the driver never sees the Promise and returns <code>null</code> at once. For example, I read a health check with <code>return fetch(arguments[0]).then(function (r) { return r.status; });</code> and cast the result to <code>Number</code>.</li>
+
+      <li><b>What is the script timeout and what does it cover?</b><br>
+      It is the longest time the driver lets a script run, one of the three W3C timeouts next to the implicit wait and the page load timeout. The default is 30 seconds, read with <code>driver.manage().timeouts().getScriptTimeout()</code> (it prints as <code>PT30S</code>) and changed with <code>scriptTimeout(Duration.ofSeconds(10))</code>. It covers both methods: the callback in <code>executeAsyncScript</code> and a returned Promise in <code>executeScript</code>. When it runs out, Java gets <code>ScriptTimeoutException</code> with the message <code>script timeout</code>, but the page keeps running, so a timer the script started can still fire later.</li>
+
+      <li><b>What happens when a test passes a <code>List&lt;WebElement&gt;</code> to a script?</b><br>
+      It arrives as a real JavaScript array of real elements, so <code>map</code> and <code>filter</code> work on <code>arguments[0]</code> directly. Elements can also come back: a script that filters the list by <code>checkVisibility({visibilityProperty: true})</code> returns a <code>List</code> of <code>WebElement</code> that Java can click or read. One trap is varargs: passing <code>list.toArray()</code> as the only argument spreads the items into separate arguments, so <code>arguments[0]</code> is only the first item. I pass the <code>List</code> itself, or cast the array with <code>(Object) list.toArray()</code>.</li>
+
+      <li><b>What is a pinned script and how does Chrome implement it?</b><br>
+      <code>js.pin(script)</code> returns a <code>ScriptKey</code>, and <code>js.executeScript(key, args)</code> runs that script later. On <code>ChromeDriver</code> and <code>EdgeDriver</code>, Selenium uses the Chrome DevTools Protocol to define the script once as a function on <code>window</code> and to register it for every new document, so it survives a reload. Later calls send only a short line that calls that function with the arguments. Drivers without DevTools, such as <code>FirefoxDriver</code>, keep the text in Java and resend it each time. After <code>unpin</code>, running the key on Chrome threw <code>JavascriptException</code> with <code>Unable to find script key matching 1</code>.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A script step passes locally but fails in CI with <code>javascript error: Cannot read properties of null (reading 'textContent')</code>. What do you do?</b><br>
+      I wait for the element with <code>WebDriverWait</code> first and then pass the element into the script as an argument. The message itself is the evidence: <code>querySelector</code> found nothing and returned <code>null</code>, because the slower CI machine had not rendered the element yet. Scripts do not wait, and the implicit wait does not apply to them. The trade-off is one extra wait line, which is cheaper than a flaky step; if the element is truly optional, I check for it inside the script and return <code>null</code> instead.</li>
+
+      <li><b>A report test reads 2,000 table cells with <code>getText()</code> and is very slow on a remote Grid. How do you speed it up?</b><br>
+      I read the whole table with one <code>executeScript</code> that returns a <code>List&lt;List&lt;String&gt;&gt;</code>, built with <code>Array.from(...)</code> and <code>map</code>. Each <code>getText()</code> is one round trip to the browser, so 2,000 calls become one. The trade-off is that <code>textContent</code> also returns hidden text, so when the check must match what the user sees I use <code>innerText</code>. The evidence is the step duration in the CI report before and after the change, and the same cell values in both versions.</li>
+
+      <li><b>A developer fixed a flaky <code>ElementClickInterceptedException</code> by replacing <code>click()</code> with a JavaScript click. Do you approve it?</b><br>
+      Not for the step the test is checking. A JavaScript click skips the visibility and overlap checks, so the test can pass while a real user cannot click the button. I read the exception message to see which element would receive the click, such as an overlay or a sticky header, then wait for that overlay to go away or scroll the button clear. The trade-off is a little more wait code against hiding a real bug; I accept a JavaScript click only as a last resort, outside the checked step, once the cause is known. The evidence is the exception message naming the other element, plus the failure screenshot showing the overlay over the button.</li>
+
+      <li><b>In a parallel TestNG run, a script sometimes returns data from a different test's page. What is the likely cause?</b><br>
+      A <code>JavascriptExecutor</code> or a <code>Js</code> helper is stored in a <code>static</code> field, so all threads share one browser's executor. I keep the driver in a <code>ThreadLocal</code> and build the helper from the current thread's driver, as a base page constructor does. The cost is one small helper object per page object, which is nothing against cross-test pollution. The evidence is that the wrong values match another test's page, and the failures disappear when the same suite runs with one thread.</li>
+
+      <li><b>An order ID read through JavaScript is sometimes off by one in the last digit compared with the database. Why, and what is the fix?</b><br>
+      The ID is larger than 9,007,199,254,740,991 (2<sup>53</sup> &minus; 1), the largest whole number a JavaScript number holds exactly, so its last digits change. Once the ID is stored as a JavaScript number, the digits are already lost, and <code>String(order.id)</code> cannot bring them back. So I return the ID from a place that still holds it as text, such as the element's <code>textContent</code> or a string field in the API response, and compare strings in Java. The trade-off is that I cannot do arithmetic on it, which an ID never needs. The evidence is that only IDs above that limit mismatch, and only in the last digits.</li>
+
+      <li><b>After a click that opens a new page, a <code>document.readyState</code> wait passes but the next step fails on old content. What is wrong?</b><br>
+      The wait read <code>"complete"</code> from the old page before the new page started to load. I first wait with <code>ExpectedConditions.stalenessOf(oldHeading)</code> until the old page is gone, then wait for <code>readyState</code>, then wait for the element the new data produces. The trade-off is three waits instead of one, which costs a few lines but removes the race. <code>"complete"</code> only says the HTML, images and styles have loaded, not that later server calls have finished. The evidence is the failure screenshot or page source showing the previous page's content at the moment the step failed.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>When does <code>JavascriptException</code> occur, and how do you read it?</b><br>
+      It occurs when the script fails in the browser: 1. a name that is not defined, such as <code>javascript error: missingVariable is not defined</code>, 2. reading a property of <code>null</code>, 3. a syntax error, such as <code>javascript error: Unexpected token ';'</code>, 4. an error thrown on purpose, 5. a rejected Promise, 6. a return value that refers to itself, which gives <code>javascript error: circular reference</code>. The text after <code>javascript error:</code> is the browser's own error, and other browsers word it differently, so a test checks the exception type, not the full message. To debug, I paste the script into the DevTools Console with <code>return</code> removed and <code>arguments[0]</code> replaced by <code>$0</code>.</li>
+
+      <li><b>An <code>executeAsyncScript</code> call sometimes fails after exactly 30 seconds. What is wrong?</b><br>
+      Some path never calls the callback, so the driver waits for the full script timeout and throws <code>ScriptTimeoutException</code> with <code>script timeout</code>. Common causes are an error path of a server call that skips <code>done</code>, or an event such as <code>app:ready</code> that fired before the listener was added. I call <code>done</code> on every path, passing an error object on failure, and check a flag like <code>window.appReady</code> first, calling <code>done(true); return;</code> if it is already set. The evidence is the duration matching the script timeout exactly.</li>
+
+      <li><b>A test that read a discount with <code>(Double) js.executeScript(...)</code> passed for months and now throws <code>ClassCastException</code>. Why?</b><br>
+      The discount became a whole number, such as 10, so Selenium returned a <code>Long</code>, and a <code>Long</code> cannot be cast to <code>Double</code>. Nothing in the product is wrong. The same happens with an <code>(Integer)</code> cast, whose message is <code>class java.lang.Long cannot be cast to class java.lang.Integer</code>. I cast every number to <code>Number</code> and call <code>doubleValue()</code> or <code>longValue()</code>.</li>
+
+      <li><b>Why does <code>boolean ready = (Boolean) js.executeScript(...)</code> throw <code>NullPointerException</code>?</b><br>
+      The script returned <code>null</code> or <code>undefined</code>, or had no <code>return</code>, and Java cannot unbox <code>null</code> into a plain <code>boolean</code>. First I check that the script has its <code>return</code>. Then I write <code>Boolean.TRUE.equals(result)</code>, which treats <code>null</code> as <code>false</code>. For a value I need to tell apart, I return <code>typeof x</code> as a string, because Java cannot distinguish <code>null</code> from <code>undefined</code>.</li>
+
+      <li><b>Why does passing an element to a script throw <code>StaleElementReferenceException</code>?</b><br>
+      The element was found before a reload or a redraw, so its reference points to a DOM node that no longer exists. Passing it to a script fails exactly like calling <code>getText()</code> on it. I find the element again just before the script, ideally through a wait. A pinned script is different: on Chrome it survives a reload, but the element argument still has to be fresh.</li>
+
+      <li><b>A script returns <code>null</code> for an element visible on screen, or throws <code>NoSuchElementException</code>. What do you check?</b><br>
+      I check frames, because a script runs only in the current frame. If the element is inside an <code>&lt;iframe&gt;</code> and the script ran in the main page, <code>querySelector</code> returns <code>null</code>; I switch with <code>driver.switchTo().frame(...)</code> first. The opposite case, passing an element found in the main page while switched into a frame, threw <code>NoSuchElementException</code> with <code>no such element: element not found</code> in Chrome. The fix is to switch to the element's frame or find it again in the current one.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>How would you design the JavaScript layer of a test framework?</b><br>
+      I put every script behind one small <code>final</code> class, such as <code>Js</code>, with typed methods: <code>run</code>, <code>asLong</code>, <code>asString</code>, <code>asBoolean</code>, <code>asStrings</code> and <code>async</code>. <code>run</code> catches <code>JavascriptException</code> and throws a new one whose message starts with the first 100 characters of the script, keeping the original as the cause. <code>asLong</code> hides the <code>Long</code>/<code>Double</code> rule and <code>asBoolean</code> turns <code>null</code> into <code>false</code>, so no page object repeats those casts. The trade-off is one more class to maintain; the evidence that it pays off is a CI log that names the failing script instead of only "Cannot read properties of null".</li>
+
+      <li><b>When do you keep a script inline, in a <code>.js</code> file, or pinned?</b><br>
+      There are three choices: 1. inline for one short line, 2. a <code>.js</code> file under test resources, loaded once into a <code>static final</code> field, for anything longer than a few lines, so the editor checks syntax and nobody escapes quotes, 3. pinned with <code>ScriptKey</code> for a long script run many times in one session. The trade-off with pinning is that the first <code>pin</code> on Chrome opens a DevTools connection, and a plain <code>RemoteWebDriver</code> on Grid is not a <code>ChromeDriver</code>, so it resends the full text and saves nothing. I confirm the choice by checking which driver class the suite really uses, and whether a CDP version warning such as <code>Unable to find an exact match for CDP version</code> appears in the log.</li>
+
+      <li><b>One step needs a 5-second script timeout. How do you set it safely?</b><br>
+      I save the old value with <code>getScriptTimeout()</code>, set the short one, run the script, and put the old value back in a <code>finally</code> block. Without <code>finally</code>, a failed step leaves the short timeout in the session, and later unrelated scripts fail with <code>ScriptTimeoutException</code>. Saving the old value also means I never hard-code 30 seconds. The trade-off is extra code around one step, instead of lowering the timeout for the whole suite and breaking slower scripts elsewhere. The evidence of a leak is a chain of timeouts in one session that all start right after one failed step.</li>
+
+      <li><b>What is your rule for when a test may use JavaScript instead of WebDriver commands?</b><br>
+      I use JavaScript to read, check and set up, and WebDriver commands for the user actions the test is about. A WebDriver command proves a user could do it; JavaScript skips the visibility checks and often sends only one event. For example, setting <code>arguments[0].value</code> sends no <code>input</code> event, so a form that validates while typing never sees the change, while <code>sendKeys()</code> does trigger it. App test hooks such as <code>window.__test.resetCart()</code> are fine for setup, but only in test builds and never for the checked step. The trade-off is speed against realism: JavaScript setup is fast, but it skips the UI. The evidence I look for in review is a checked user action done through <code>executeScript</code>, and in the concept chapter's run the page saw 0 <code>input</code> events after a JavaScript value change.</li>
+
+      <li><b>For an async page API, do you choose a callback with <code>executeAsyncScript</code> or a Promise with <code>executeScript</code>?</b><br>
+      I choose by the API: a callback API gets <code>executeAsyncScript</code>, and an API that already returns a Promise, such as <code>fetch</code>, gets <code>executeScript</code> with <code>return</code>. The Promise style handles late errors better, because a rejected Promise ends the call at once with <code>JavascriptException</code>, while a late error in a callback script waits the full timeout unless the code catches it and calls <code>done</code>. I never rely on returning a Promise inside <code>executeAsyncScript</code>; in a Chrome run it still ended in a timeout. Both styles are limited by the same script timeout.</li>
+
+      <li><b>Selenium 4 also has WebDriver BiDi and CDP. Why keep using <code>JavascriptExecutor</code>?</b><br>
+      For running a script and getting a value back, <code>JavascriptExecutor</code> is the simple W3C-standard choice and works on every browser and on Grid. BiDi and CDP are better for listening to the browser, such as console messages and JavaScript errors, and CDP's <code>Runtime.evaluate</code> works only on Chromium browsers. The trade-off is coupling: CDP support is tied to browser versions, which shows up as the CDP version warning when Chrome is newer than the Selenium release. So I use <code>JavascriptExecutor</code> for values and add BiDi listeners only where the suite needs browser events. The evidence I check is whether the same script steps pass on every browser in the CI matrix, and whether CDP warnings appear in the Chromium logs.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-javascript-executor.html"><span class="tag Selenium">Selenium</span>&larr; Back to S9.1 Concept Page</a></p>
+    <p><a class="qa-chip" href="interview-sel-8-4-qa.html"><span class="tag Interview">Interview</span>&larr; Previous Question Bank: S8.4</a> <a class="qa-chip" href="interview-sel-9-2-qa.html"><span class="tag Interview">Interview</span>Next Question Bank: S9.2 &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
 <title>Selenium 15.4: Parallel at Scale: TestNG Parallel + Grid Sizing, ThreadLocal Drivers, Isolation, Shared-State Failures, Video/VNC</title>
-<link rel="stylesheet" href="../style.css?v=5.9.1">
+<link rel="stylesheet" href="../style.css?v=5.10.37">
 </head>
 <body>
 <div class="wrap">
@@ -16,28 +16,14 @@
   <span class="tag Selenium">Selenium</span>
   <h1>15.4 Parallel at Scale: TestNG Parallel + Grid Sizing, ThreadLocal Drivers, Isolation, Shared-State Failures, Video/VNC</h1>
 
-  <section><h2>1. Parallel at scale in one minute</h2>
-    <p class="def">Running tests <b>in parallel</b> means running several tests at the same time instead of one after another. Each test gets its own browser. A suite that takes 60 minutes with one browser can take about 6 minutes with ten browsers.</p>
-    <p>Four words appear in every part of this chapter.</p>
-    <ul>
-      <li>A <b>thread</b> is one line of work inside a running Java program. A program with four threads can do four things at the same moment. TestNG runs parallel tests on threads.</li>
-      <li>A <b>session</b> is one browser that Selenium controls. It starts when you create a driver and ends when you call <code>quit()</code>. Each session has an ID.</li>
-      <li>A <b>slot</b> is a place on a Selenium Grid where one session can run. A Grid with 2 slots runs at most 2 browsers at the same time.</li>
-      <li><b>Shared state</b> is any data that two threads can both read and change, for example a <code>static</code> variable that holds the driver.</li>
-    </ul>
-    <p>Scaling up safely needs three things to be right.</p>
-    <ol>
-      <li><b>TestNG must start several tests at once.</b> You turn this on in the suite file with <code>parallel="methods"</code> and <code>thread-count="4"</code>.</li>
-      <li><b>Every thread must use its own driver.</b> A driver stored in a <code>static</code> field is shared by all threads, and tests then use each other's browsers. A <code>ThreadLocal</code> gives each thread its own driver.</li>
-      <li><b>The Grid must have enough slots.</b> If you start 4 tests but the Grid allows only 2 sessions, the other 2 wait in a queue.</li>
-    </ol>
-    <p>The program in Section 9 proves all three on a real Grid. The broken version reads the wrong page, uses a browser that another thread has already closed, and leaves a browser running after the suite ends. The fixed version passes, and the output shows two tests waiting in the Grid queue.</p>
+  <section><h2>1. What is parallel testing at scale?</h2>
+    <p class="def">Running tests <b>in parallel</b> means running several tests at the same time instead of one after another. TestNG runs each test on its own thread, and each test gets its own browser. Teams do this to cut suite time: a suite that takes about 6 hours 40 minutes with one browser takes about 20 minutes with 20 browsers. Parallel execution depends on three parts: TestNG settings (Section 3), one driver per thread (Sections 4 and 5), and enough Grid slots (Section 6). A <code>WebDriver</code> object is not thread-safe, so a shared driver makes tests read the wrong page and fail at random. Sections 2 to 6 explain threads, shared state, TestNG modes, <code>ThreadLocal</code>, and Grid sizing, and Section 20 proves all three parts on a real Grid.</p>
   </section>
 
   <section><h2>2. The basics: programs, threads and shared memory</h2>
-    <p><b>What a process is.</b> When you run <code>java ...</code>, the operating system starts a <b>process</b>. A process is one running program with its own memory. Two processes cannot see each other's variables.</p>
+    <p><b>What a process is.</b> When <code>java ...</code> runs, the operating system starts a <b>process</b>. A process is one running program with its own memory. Two processes cannot see each other's variables.</p>
     <p><b>What a thread is.</b> Inside one process, Java can run several <b>threads</b>. Each thread runs its own code, step by step, at the same time as the others. Every Java program starts with one thread, called <code>main</code>. A library such as TestNG can create more.</p>
-    <p><b>Threads share memory.</b> This is the most important fact in this chapter. All threads in one process see the same objects and the same <code>static</code> fields.</p>
+    <p><b>Threads share memory.</b> This is the most important fact in this chapter. All threads in one process see the same objects and the same <code>static</code> fields. Any data that two threads can both read and change, such as a <code>static</code> field holding the driver, is <b>shared state</b>.</p>
     <ul>
       <li>A <b>local variable</b> is declared inside a method. Each call of the method gets its own copy, so a local variable is never shared between threads.</li>
       <li>A <b>static field</b> belongs to the class, not to an object. There is exactly one copy in the whole process. Every thread reads and writes that one copy.</li>
@@ -68,11 +54,11 @@
       <li><code>methods</code> runs every <code>@Test</code> method on any free thread. Two methods of the same class can run at the same moment.</li>
       <li><code>classes</code> runs each class on one thread. All methods of one class run one after another on that thread. Different classes run at the same time.</li>
       <li><code>tests</code> runs each <code>&lt;test&gt;</code> group on its own thread. Everything inside one group runs one after another.</li>
-      <li><code>instances</code> runs each object of a class on its own thread. It matters only when you create several objects of one class with <code>@Factory</code>.</li>
+      <li><code>instances</code> runs each object of a class on its own thread. It matters only when <code>@Factory</code> creates several objects of one class.</li>
     </ul>
-    <p><b>Setup methods run on the test's own thread.</b> With <code>parallel="methods"</code>, TestNG runs <code>@BeforeMethod</code>, then the <code>@Test</code> method, then <code>@AfterMethod</code>, all on the same thread. This is why you can create the driver in <code>@BeforeMethod</code> and store it per thread. <code>@BeforeClass</code> is different. It runs once, on one thread, before the methods of the class start.</p>
-    <p><b>TestNG creates one object per class.</b> Unless you use <code>@Factory</code>, TestNG creates exactly one object of each test class. With <code>parallel="methods"</code>, all threads call methods on that one object. So even an <b>instance field</b> such as <code>private WebDriver driver;</code> is shared by all threads. Making the field non-static does not fix the bug in this mode.</p>
-    <p><b>What TestNG does not do.</b> TestNG only decides which method runs on which thread. It does not protect your fields, and it does not know about browsers. Keeping each thread's data separate is your job.</p>
+    <p><b>Setup methods run on the test's own thread.</b> With <code>parallel="methods"</code>, TestNG runs <code>@BeforeMethod</code>, then the <code>@Test</code> method, then <code>@AfterMethod</code>, all on the same thread. This is why tests can create the driver in <code>@BeforeMethod</code> and store it per thread. <code>@BeforeClass</code> is different. It runs once, on one thread, before the methods of the class start.</p>
+    <p><b>TestNG creates one object per class.</b> Unless <code>@Factory</code> is used, TestNG creates exactly one object of each test class. With <code>parallel="methods"</code>, all threads call methods on that one object. So even an <b>instance field</b> such as <code>private WebDriver driver;</code> is shared by all threads. Making the field non-static does not fix the bug in this mode.</p>
+    <p><b>What TestNG does not do.</b> TestNG only decides which method runs on which thread. It does not protect class fields, and it does not know about browsers. Keeping each thread's data separate is the test framework's job.</p>
   </section>
 
   <section><h2>4. Why one driver cannot serve two threads</h2>
@@ -80,7 +66,7 @@
 <pre><code>POST /session/df4c2858.../url      {"url": "data:text/html,..."}   (driver.get)
 GET  /session/df4c2858.../title                                    (driver.getTitle)
 DELETE /session/df4c2858...                                        (driver.quit)</code></pre>
-    <p>One session is one browser. That browser has one current page. So when two threads send commands with the same session ID, they control the same browser.</p>
+    <p>A <b>session</b> is one browser controlled by Selenium. It starts when a test creates a driver, ends when the test calls <code>quit()</code>, and has a unique <b>session ID</b>. That browser has one current page. So when two threads send commands with the same session ID, they control the same browser.</p>
     <ol>
       <li>Thread 1 opens the checkout page.</li>
       <li>Thread 2 opens the profile page in the same browser.</li>
@@ -102,7 +88,7 @@ DELETE /session/df4c2858...                                        (driver.quit)
   </section>
 
   <section><h2>5. ThreadLocal: one value per thread</h2>
-    <p><code>ThreadLocal</code> is a class in the <code>java.lang</code> package, so you do not need an import. A <code>ThreadLocal</code> object looks like one variable, but it keeps a separate value for every thread.</p>
+    <p><code>ThreadLocal</code> is a class in the <code>java.lang</code> package, so no import is needed. A <code>ThreadLocal</code> object looks like one variable, but it keeps a separate value for every thread.</p>
 <pre><code>private static final ThreadLocal&lt;WebDriver&gt; DRIVER = new ThreadLocal&lt;&gt;();</code></pre>
     <ul>
       <li><code>&lt;WebDriver&gt;</code> is a <b>type parameter</b>. It says that this <code>ThreadLocal</code> holds <code>WebDriver</code> values.</li>
@@ -116,34 +102,34 @@ DELETE /session/df4c2858...                                        (driver.quit)
       <li><code>DRIVER.remove()</code> deletes this thread's value.</li>
       <li><code>ThreadLocal.withInitial(() -&gt; ...)</code> creates a <code>ThreadLocal</code> that builds a first value on the first <code>get()</code> of each thread.</li>
     </ul>
-    <p><b>How it works inside.</b> Every Java <code>Thread</code> object has a small private map. The <code>ThreadLocal</code> is the key, and your driver is the value. <code>set</code> writes into the current thread's map. <code>get</code> reads from the current thread's map. Thread 2 has a different map, so it can never see Thread 1's driver. No locking is needed.</p>
+    <p><b>How it works inside.</b> Every Java <code>Thread</code> object has a small private map. The <code>ThreadLocal</code> is the key, and the thread's driver is the value. <code>set</code> writes into the current thread's map. <code>get</code> reads from the current thread's map. Thread 2 has a different map, so it can never see Thread 1's driver. No locking is needed.</p>
     <p><b>Why remove() matters.</b> TestNG runs tests on a thread pool (Section 2). The same thread runs many tests. If test A sets a driver and never removes it, the next test on that thread can find A's old, already quit driver with <code>get()</code>. It then fails with <code>NoSuchSessionException</code>, in a test that did nothing wrong. Always call <code>remove()</code> after <code>quit()</code>, inside a <code>finally</code> block.</p>
     <p><b>Where to call set().</b> Call it in <code>@BeforeMethod</code>, because that runs on the same thread as the test. Do not call it in <code>@BeforeClass</code> or <code>@BeforeSuite</code> with <code>parallel="methods"</code>. Those run on one thread only, so the other threads get <code>null</code>.</p>
     <p><b>What ThreadLocal does not do.</b></p>
     <ul>
       <li>It does not make the driver thread-safe. It only makes sure each thread has its own driver.</li>
-      <li>It does not pass the value to new threads you create yourself. A thread started inside a test sees <code>null</code>. <code>InheritableThreadLocal</code> copies the value to child threads, but a framework rarely needs it.</li>
-      <li>It does not close the browser. You still call <code>quit()</code>.</li>
+      <li>It does not pass the value to child threads created inside a test. A thread started inside a test sees <code>null</code>. <code>InheritableThreadLocal</code> copies the value to child threads, but a framework rarely needs it.</li>
+      <li>It does not close the browser. Test code still calls <code>quit()</code>.</li>
     </ul>
     <p>Chapter 3.6 compares ThreadLocal with the other ways to build a driver factory. This chapter focuses on what happens at scale.</p>
   </section>
 
   <section><h2>6. Where the browsers come from: Grid slots and the queue</h2>
-    <p>A <b>Selenium Grid</b> is a server that starts browsers for your tests, on one machine or many. Your test creates a <code>RemoteWebDriver</code> with the Grid's address instead of a <code>ChromeDriver</code>. Chapters 3.5, 15.1 and 15.2 cover the Grid itself. This section covers only the parts that limit parallel runs.</p>
+    <p>A <b>Selenium Grid</b> is a server that starts browsers for tests, on one machine or many. A test creates a <code>RemoteWebDriver</code> with the Grid's address instead of a <code>ChromeDriver</code>. Chapters 3.5, 15.1 and 15.2 cover the Grid itself. This section covers only the parts that limit parallel runs.</p>
     <p><b>Node.</b> A node is the part of the Grid that actually runs browsers. In <b>standalone</b> mode, one Java process is the whole Grid and also the only node.</p>
-    <p><b>Slots.</b> When a node starts, it finds the browsers installed on the machine and creates slots for them. The log of the Grid used in this chapter says <code>Adding Chrome ... 2 times</code>, <code>Adding Edge ... 2 times</code> and <code>Adding Firefox ... 2 times</code>.</p>
-    <p><b>max-sessions.</b> This flag limits how many sessions the node runs at the same time, across all its slots. With <code>--max-sessions 2</code>, the node above has 6 slots but runs at most 2 browsers at once. The default is the number of CPU cores of the machine. To set a higher number than that, you must also pass <code>--override-max-sessions true</code>. The Grid's own help text says the reason: one browser per CPU core is the recommended value.</p>
+    <p><b>Slots.</b> A <b>slot</b> is a place on a Selenium Grid where one session can run; a Grid with 2 slots runs at most 2 browsers at the same time. When a node starts, it finds the browsers installed on the machine and creates slots for them. The log of the Grid used in this chapter says <code>Adding Chrome ... 2 times</code>, <code>Adding Edge ... 2 times</code> and <code>Adding Firefox ... 2 times</code>.</p>
+    <p><b>max-sessions.</b> This flag limits how many sessions the node runs at the same time, across all its slots. With <code>--max-sessions 2</code>, the node above has 6 slots but runs at most 2 browsers at once. The default is the number of CPU cores of the machine. Setting a higher number than that requires passing <code>--override-max-sessions true</code> as well. The Grid's own help text says the reason: one browser per CPU core is the recommended value.</p>
     <p><b>The new-session queue.</b> When a test asks for a session and no slot is free, the Grid does not refuse. It puts the request into a queue and retries it. The test thread waits inside <code>new RemoteWebDriver(...)</code>. As soon as another test calls <code>quit()</code>, a slot becomes free and the next request in the queue gets it.</p>
     <p>Three timeouts control waiting and cleanup. Each one protects against a different problem.</p>
     <table>
       <tr><th>Setting</th><th>Where</th><th>Default</th><th>What happens when it runs out</th></tr>
       <tr><td><code>--session-request-timeout</code></td><td>Grid</td><td>300 seconds</td><td>A request that waited in the queue this long fails with <code>SessionNotCreatedException</code></td></tr>
       <tr><td><code>--session-timeout</code></td><td>Grid</td><td>300 seconds</td><td>A session with no command for this long is closed, and its slot is freed</td></tr>
-      <tr><td>Client read timeout</td><td>Your test (<code>ClientConfig</code>)</td><td>3 minutes</td><td>Your <code>RemoteWebDriver</code> stops waiting for an answer, even if the Grid is still queueing</td></tr>
+      <tr><td>Client read timeout</td><td>Test client (<code>ClientConfig</code>)</td><td>3 minutes</td><td><code>RemoteWebDriver</code> stops waiting for an answer, even if the Grid is still queueing</td></tr>
     </table>
     <p><b>Request timeout.</b> This is the longest time a test may wait for a free browser. A long queue means the Grid is too small for the thread count.</p>
     <p><b>Session timeout.</b> This is the Grid's safety net for leaked browsers. A leaked browser is a session that no test will ever quit. Without this timeout, it would hold its slot forever. With the default, it holds the slot for 5 minutes, which is still long enough to slow a whole suite.</p>
-    <p><b>Client read timeout.</b> The HTTP client inside <code>RemoteWebDriver</code> waits at most 3 minutes for any answer by default. The Grid may be willing to queue for 5 minutes, but your client gives up first. If your tests must queue that long, raise it. Section 16.3 shows how.</p>
+    <p><b>Client read timeout.</b> The HTTP client inside <code>RemoteWebDriver</code> waits at most 3 minutes for any answer by default. The Grid may be willing to queue for 5 minutes, but the test client gives up first. When tests must queue that long, raise it (Section 14.3).</p>
   </section>
 
   <section><h2>7. Sizing: how many browsers, and how big a Grid</h2>
@@ -155,42 +141,560 @@ DELETE /session/df4c2858...                                        (driver.quit)
       <li>The total work is 400 × 60 = 24,000 browser-seconds.</li>
       <li>With 1 browser, the suite takes 24,000 seconds, which is about 6 hours 40 minutes.</li>
       <li>With 20 browsers, it takes about 24,000 ÷ 20 = 1,200 seconds, which is 20 minutes.</li>
-      <li>To finish in 10 minutes, you need about 40 browsers running at the same time.</li>
+      <li>To finish in 10 minutes, the suite needs about 40 browsers running at the same time.</li>
     </ol>
     <p><b>Why the real time is a bit longer.</b> The sum assumes that every browser is busy all the time. Three things break that.</p>
     <ul>
-      <li><b>The longest test sets a floor.</b> A 9-minute test keeps the suite running for at least 9 minutes, however many browsers you add.</li>
+      <li><b>The longest test sets a floor.</b> A 9-minute test keeps the suite running for at least 9 minutes, no matter how many browsers are added.</li>
       <li><b>The end of the run is uneven.</b> When only 3 tests are left, 17 of the 20 browsers have nothing to do.</li>
-      <li><b>Each session costs start-up time.</b> Starting Chrome on a Grid takes a few seconds, and Section 9 shows how long. With 400 tests that is 400 starts.</li>
+      <li><b>Each session costs start-up time.</b> Starting Chrome on a Grid takes a few seconds, and Section 20 shows how long. With 400 tests that is 400 starts.</li>
     </ul>
-    <p><b>Resources per browser.</b> Use these numbers to plan, then measure on your own application.</p>
+    <p><b>Resources per browser.</b> Use these numbers to plan, then measure on the actual application.</p>
     <ul>
       <li><b>CPU.</b> Plan one CPU core per browser. This is also the Grid's default for <code>--max-sessions</code>. Heavy pages with video or large scripts need more.</li>
       <li><b>Memory.</b> Plan about 1 GB of memory per Chrome session, plus about 1 GB for the node itself. Single-page applications that stay open for a long time can use much more.</li>
-      <li><b>Shared memory in Docker.</b> Chrome keeps page data in <code>/dev/shm</code>, a small in-memory folder in Linux. Docker gives a container only 64 MB there by default, and Chrome then crashes. Give each browser container <code>shm_size: 2gb</code> (Section 15).</li>
+      <li><b>Shared memory in Docker.</b> Chrome keeps page data in <code>/dev/shm</code>, a small in-memory folder in Linux. Docker gives a container only 64 MB there by default, and Chrome then crashes. Give each browser container <code>shm_size: 2gb</code> (Section 13).</li>
     </ul>
-    <p>A worked node size follows from these numbers. A machine with 4 CPU cores and 8 GB of memory can run about 4 Chrome sessions. To reach 40 browsers, you need about 10 such nodes.</p>
+    <p>A worked node size follows from these numbers. A machine with 4 CPU cores and 8 GB of memory can run about 4 Chrome sessions. Reaching 40 browsers requires about 10 such nodes.</p>
     <p><b>Match thread-count to the slots.</b> The total number of browsers is the sum of <code>max-sessions</code> over all nodes. Set the TestNG <code>thread-count</code> to the same number.</p>
     <ul>
-      <li>If <code>thread-count</code> is lower, some slots stay idle and you paid for them for nothing.</li>
+      <li>If <code>thread-count</code> is lower, some slots stay idle and capacity goes unused.</li>
       <li>If <code>thread-count</code> is higher, the extra threads wait in the Grid queue. That does not speed anything up. If the wait is longer than a timeout from Section 6, tests fail before they start.</li>
     </ul>
     <p><b>Do not forget the application.</b> Twenty browsers are twenty users. A small test environment with one database can become the slowest part. When failures and response times rise at 20 browsers but not at 10, the application or the test data is the limit, not the Grid.</p>
-    <p><b>How to find your number.</b> Run the same suite with 1, 2, 4, 8 and 16 threads, on a Grid with enough slots. Write down the wall time and the number of failures. The wall time drops quickly at first, then flattens. Stop at the point where it no longer drops, or where failures start to rise. Watch CPU on the nodes. If it stays above about 80 percent, the browsers are fighting for CPU and timing-related failures follow (Chapter 7.1).</p>
+    <p><b>How to find the right thread count.</b> Run the same suite with 1, 2, 4, 8 and 16 threads, on a Grid with enough slots. Write down the wall time and the number of failures. The wall time drops quickly at first, then flattens. Stop at the point where it no longer drops, or where failures start to rise. Watch CPU on the nodes. If it stays above about 80 percent, the browsers are fighting for CPU and timing-related failures follow (Chapter 7.1).</p>
   </section>
 
   <section><h2>8. How to prove a thread-safety bug</h2>
-    <p>A parallel bug is hard to see because the failure moves. A test that failed in one run passes in the next. You need evidence, not guesses. Four steps give it to you.</p>
+    <p>A parallel bug is hard to see because the failure moves. A test that failed in one run passes in the next. Debugging requires evidence, not guesses. Four steps provide it.</p>
     <ol>
-      <li><b>Log the thread and the session on every step.</b> Print the thread name and the session ID next to every action. If one test's step uses another test's session ID, you have found shared state.</li>
+      <li><b>Log the thread and the session on every step.</b> Print the thread name and the session ID next to every action. If one test's step uses another test's session ID, shared state is the cause.</li>
       <li><b>Run the same suite with one thread.</b> Set <code>thread-count="1"</code> or <code>parallel="none"</code>. If every test passes alone but some fail in parallel, the cause is shared state or a shared resource, not the application.</li>
-      <li><b>Make the tests overlap on purpose.</b> Shared-state bugs appear when two tests are inside the same lines at the same time. Run more threads than usual, or let each test keep the browser a little longer, as the program in Section 9 does.</li>
+      <li><b>Make the tests overlap on purpose.</b> Shared-state bugs appear when two tests are inside the same lines at the same time. Run more threads than usual, or let each test keep the browser a little longer, as the program in Section 20 does.</li>
       <li><b>Ask the Grid what is still open.</b> After the suite ends, every session should be closed. The Grid's <code>/status</code> address lists every slot and its session. A session that is still there after the suite is a leak.</li>
     </ol>
-    <p>The program in the next section does all four.</p>
+    <p>The full working example in Section 20 does all four.</p>
   </section>
 
-  <section><h2>9. A complete program</h2>
+  <section><h2>9. Comparisons</h2>
+    <h3>9.1 The values of parallel</h3>
+    <table>
+      <tr><th><code>parallel=</code></th><th>Runs at the same time</th><th>Methods of one class</th><th>Instance fields</th><th>Typical use</th></tr>
+      <tr><td><code>none</code></td><td>Nothing</td><td>One after another</td><td>Safe</td><td>Debugging, tests that must not overlap</td></tr>
+      <tr><td><code>methods</code></td><td>Every test method</td><td>At the same time</td><td>Shared by all threads</td><td>Large suites of independent tests</td></tr>
+      <tr><td><code>classes</code></td><td>Whole classes</td><td>One after another, on one thread</td><td>Safe inside one class</td><td>Classes whose methods share a login or a flow</td></tr>
+      <tr><td><code>tests</code></td><td>Whole <code>&lt;test&gt;</code> groups</td><td>One after another</td><td>Safe inside one group</td><td>One group per browser, for example Chrome and Firefox</td></tr>
+      <tr><td><code>instances</code></td><td>Each object from <code>@Factory</code></td><td>One after another per object</td><td>Safe per object</td><td>The same class run for several users or data sets</td></tr>
+    </table>
+    <p>Use <code>none</code> when debugging to get an ordered log, and <code>methods</code> for the shortest wall time when every test isolates its own driver and data. Choose <code>classes</code> only when methods in a class share setup or sequence, remembering that the largest class sets the total run time and <code>static</code> fields are still shared across classes.</p>
+
+    <h3>9.2 Where the driver is stored</h3>
+    <table>
+      <tr><th>Storage</th><th><code>parallel="methods"</code></th><th><code>parallel="classes"</code></th><th>Leaks a browser when overwritten</th></tr>
+      <tr><td><code>static</code> field</td><td>Broken</td><td>Broken</td><td>Yes</td></tr>
+      <tr><td>Instance field</td><td>Broken</td><td>Works</td><td>Yes, in methods mode</td></tr>
+      <tr><td>Local variable inside the test</td><td>Works</td><td>Works</td><td>No, but setup and teardown cannot reach it</td></tr>
+      <tr><td><code>ThreadLocal</code></td><td>Works</td><td>Works</td><td>No, if <code>remove()</code> is called</td></tr>
+    </table>
+    <p>Suite 1 of Section 20 proves that a <code>static</code> field fails as soon as two tests overlap, while an instance field works only in <code>classes</code> mode and silently breaks if switched to <code>methods</code>. A local variable protects the driver but blocks <code>@AfterMethod</code> and listeners from reaching it, leaving <code>ThreadLocal</code> via <code>DriverManager.get()</code> as the only choice safe across all modes and hooks.</p>
+
+    <h3>9.3 thread-count compared with Grid slots</h3>
+    <table>
+      <tr><th>Situation</th><th>What happens</th><th>Observed symptom</th></tr>
+      <tr><td><code>thread-count</code> lower than slots</td><td>Some slots are never used</td><td>The Grid console shows idle slots. Wall time is longer than it needs to be</td></tr>
+      <tr><td><code>thread-count</code> equal to slots</td><td>Every slot is busy, nobody waits</td><td>Session start takes only the browser start time</td></tr>
+      <tr><td><code>thread-count</code> higher than slots</td><td>Extra requests wait in the queue</td><td>Long gaps before "got session", as in Suite 2 of Section 20</td></tr>
+      <tr><td>Queue wait longer than a timeout</td><td>The request fails</td><td><code>SessionNotCreatedException</code> or a client timeout (Section 15)</td></tr>
+    </table>
+    <p>Matching <code>thread-count</code> to the slots available to the pipeline prevents idle capacity and queue delays. In Suite 2 of Section 20, running 4 threads against 2 slots forced threads T2 and T4 to wait 8 of their 11 seconds in the queue without speeding up the run. If the queue wait exceeds a timeout, setup fails before any test step runs and reports show repeated session errors.</p>
+  </section>
+
+  <section><h2>10. All the ways to run tests in parallel</h2>
+    <p>TestNG and Maven provide eight ways to run tests at the same time.</p>
+    <ol>
+      <li><code>parallel="methods"</code> in the suite file</li>
+      <li><code>parallel="classes"</code> in the suite file</li>
+      <li><code>parallel="tests"</code>, one <code>&lt;test&gt;</code> group per browser</li>
+      <li><code>parallel="instances"</code> with <code>@Factory</code></li>
+      <li>A parallel <code>@DataProvider</code></li>
+      <li><code>@Test(threadPoolSize = ..., invocationCount = ...)</code></li>
+      <li>Settings from the command line or from Surefire</li>
+      <li>Several JVMs or several CI jobs, called sharding</li>
+    </ol>
+    <p>Ways 1 to 6 use threads inside one Java process, so everything in Sections 2 to 5 applies. Way 8 uses separate processes, which share no memory at all.</p>
+
+    <h3>10.1 parallel="methods"</h3>
+<pre><code>&lt;suite name="regression" parallel="methods" thread-count="8"&gt;</code></pre>
+    <p><b>How it works.</b> TestNG puts every test method into one list. Each of the 8 threads takes the next method, runs its <code>@BeforeMethod</code>, the test and its <code>@AfterMethod</code>, then takes another.</p>
+    <p><b>Use it when</b> every test is independent and creates its own driver in <code>@BeforeMethod</code>. It spreads the work most evenly, so it gives the shortest wall time.</p>
+    <p><b>Do not use it when</b> methods of one class depend on each other, for example "create order" followed by "cancel that order".</p>
+    <p><b>Watch out.</b> All fields of the class are shared, including instance fields (Section 3). Methods linked with <code>dependsOnMethods</code> still run in order, but TestNG may run them on different threads, so a <code>ThreadLocal</code> value set in one is not visible in the other.</p>
+
+    <h3>10.2 parallel="classes"</h3>
+<pre><code>&lt;suite name="regression" parallel="classes" thread-count="4"&gt;</code></pre>
+    <p><b>How it works.</b> Each class is given to one thread. That thread runs all the methods of the class, one after another.</p>
+    <p><b>Use it when</b> the methods of a class share an expensive setup, such as one login in <code>@BeforeClass</code>, or must run in order.</p>
+    <p><b>Do not use it when</b> classes have very different sizes. One class with 60 tests keeps one thread busy long after the others are idle.</p>
+    <p><b>Watch out.</b> Static fields are still shared between classes. A static driver in a base class breaks here too.</p>
+
+    <h3>10.3 parallel="tests", one group per browser</h3>
+<pre><code>&lt;suite name="cross-browser" parallel="tests" thread-count="2"&gt;
+  &lt;test name="chrome"&gt;
+    &lt;parameter name="browser" value="chrome"/&gt;
+    &lt;classes&gt;&lt;class name="tests.CheckoutTest"/&gt;&lt;/classes&gt;
+  &lt;/test&gt;
+  &lt;test name="firefox"&gt;
+    &lt;parameter name="browser" value="firefox"/&gt;
+    &lt;classes&gt;&lt;class name="tests.CheckoutTest"/&gt;&lt;/classes&gt;
+  &lt;/test&gt;
+&lt;/suite&gt;</code></pre>
+    <p><b>How it works.</b> Each <code>&lt;test&gt;</code> group runs on its own thread. A <code>&lt;parameter&gt;</code> tag passes a value to the tests. A method reads it with <code>@Parameters("browser")</code> on a setup method, for example <code>@BeforeMethod @Parameters("browser") public void start(String browser)</code>.</p>
+    <p><b>Use it when</b> running the same tests on several browsers or environments at once.</p>
+    <p><b>Do not use it when</b> there is only one group. Then nothing runs in parallel.</p>
+    <p><b>Watch out.</b> Inside one group, tests run one after another. Combining it with a second level is possible only by splitting into more groups.</p>
+
+    <h3>10.4 parallel="instances" with @Factory</h3>
+<pre><code>public class CheckoutAsUserTest {
+    private final String user;
+
+    @Factory(dataProvider = "users")
+    public CheckoutAsUserTest(String user) {
+        this.user = user;
+    }
+
+    @DataProvider
+    public static Object[][] users() {
+        return new Object[][] {{"standard_user"}, {"problem_user"}};
+    }
+
+    @Test
+    public void checkout() {
+        // log in as this.user and check out
+    }
+}</code></pre>
+    <p><b>How it works.</b> <code>@Factory</code> on the constructor tells TestNG to create one object per row of the data provider. With <code>parallel="instances"</code>, each object runs on its own thread, so the field <code>user</code> is private to that thread.</p>
+    <p><b>Use it when</b> the same class must run for several users, roles or languages.</p>
+    <p><b>Do not use it when</b> plain data-driven test methods are enough. Way 5 is simpler.</p>
+    <p><b>Watch out.</b> Static fields are still shared between the objects.</p>
+
+    <h3>10.5 A parallel @DataProvider</h3>
+<pre><code>@DataProvider(parallel = true)
+public Object[][] searchTerms() {
+    return new Object[][] {{"backpack"}, {"bike light"}, {"onesie"}};
+}
+
+@Test(dataProvider = "searchTerms")
+public void search(String term) {
+    DriverManager.get().get(baseUrl + "/search?q=" + term);
+}</code></pre>
+    <p><b>How it works.</b> Normally, the rows of a data provider run one after another. With <code>parallel = true</code>, TestNG runs the rows on a separate pool. Its size is set by <code>data-provider-thread-count</code> on the <code>&lt;suite&gt;</code> tag, and the default is 10.</p>
+    <p><b>Use it when</b> one test method has many independent data rows.</p>
+    <p><b>Do not use it when</b> the rows change the same server data, for example the same user's cart.</p>
+    <p><b>Watch out.</b> This pool is separate from <code>thread-count</code>. With <code>thread-count="8"</code> and the default of 10, a suite can try to open 80 browsers at once. Set <code>data-provider-thread-count</code> on purpose.</p>
+
+    <h3>10.6 threadPoolSize and invocationCount</h3>
+<pre><code>@Test(invocationCount = 20, threadPoolSize = 5)
+public void loginUnderLoad() {
+    // runs 20 times in total, at most 5 at the same time
+}</code></pre>
+    <p><b>How it works.</b> <code>invocationCount</code> runs one method many times. <code>threadPoolSize</code> runs those calls on a small pool of its own.</p>
+    <p><b>Use it when</b> repeating one test many times to catch a flaky failure, or proving that the framework is thread-safe.</p>
+    <p><b>Do not use it when</b> a load test is needed. Twenty browsers are a very expensive way to create load. API tools do it better (Chapter 17.2).</p>
+    <p><b>Watch out.</b> <code>@BeforeMethod</code> runs before every call, so each call still gets its own driver.</p>
+
+    <h3>10.7 Settings from the command line or from Surefire</h3>
+<pre><code class="bash">java -cp "..." org.testng.TestNG -parallel methods -threadcount 8 testng.xml</code></pre>
+<pre><code>&lt;!-- maven-surefire-plugin, when you do not use a suite file --&gt;
+&lt;configuration&gt;
+  &lt;parallel&gt;methods&lt;/parallel&gt;
+  &lt;threadCount&gt;8&lt;/threadCount&gt;
+&lt;/configuration&gt;</code></pre>
+    <p><b>How it works.</b> TestNG's own command line has the options <code>-parallel</code> and <code>-threadcount</code>, and they replace the values in the suite file. Surefire has <code>parallel</code> and <code>threadCount</code> settings that it passes to TestNG when it finds the test classes by itself, without a suite file.</p>
+    <p><b>Use it when</b> CI needs a different thread count than a laptop, for example 2 locally and 16 on the Grid.</p>
+    <p><b>Do not use it when</b> a suite file already sets the values and the team expects that file to be the single source of truth.</p>
+    <p><b>Watch out.</b> When both a suite file and other settings exist, it is easy to be unsure which one won. Print the thread names in the log once and count them.</p>
+
+    <h3>10.8 Several JVMs or CI jobs (sharding)</h3>
+<pre><code>&lt;!-- maven-surefire-plugin: two JVMs, each running a part of the test classes --&gt;
+&lt;configuration&gt;
+  &lt;forkCount&gt;2&lt;/forkCount&gt;
+  &lt;reuseForks&gt;true&lt;/reuseForks&gt;
+&lt;/configuration&gt;</code></pre>
+    <p><b>How it works.</b> <code>forkCount</code> tells Surefire to start several Java processes and share the test classes between them. A CI system can do the same at a larger scale. It starts several jobs, and each job runs one part of the suite. That is called <b>sharding</b>. Chapter 16.5 covers pipelines that run tests against a Grid.</p>
+    <p><b>Use it when</b> one machine cannot drive all the browsers, or when isolating tests that rely on static state that cannot be changed.</p>
+    <p><b>Do not use it when</b> threads are enough. Each JVM costs start-up time and memory.</p>
+    <p><b>Watch out.</b> Processes share no memory, so a static field is safe between them. They still share the Grid, the test environment and the test accounts. Reports from each process must be merged at the end.</p>
+  </section>
+
+  <section><h2>11. All the ways to give each test its own driver</h2>
+    <p>There are four safe ways, and one that looks safe but is not.</p>
+    <ol>
+      <li>A <code>ThreadLocal</code> in a driver manager</li>
+      <li>A lazy <code>ThreadLocal.withInitial</code></li>
+      <li>An instance field with <code>parallel="classes"</code></li>
+      <li>A helper that creates, uses and quits the driver in one call</li>
+      <li>A <code>synchronized</code> shared driver, which is not a real fix</li>
+    </ol>
+
+    <h3>11.1 ThreadLocal in a driver manager</h3>
+    <p>This is Block 4 of the full working example (Section 20). Setup calls <code>DriverManager.start()</code>, every step calls <code>DriverManager.get()</code>, and teardown calls <code>DriverManager.quit()</code>.</p>
+    <p><b>Use it</b> as the default in any framework that may ever run in parallel.</p>
+    <p><b>Watch out.</b> Call <code>start()</code> in <code>@BeforeMethod</code>, not in <code>@BeforeClass</code>. Always call <code>remove()</code>. Page objects must ask for the driver of the current thread, which they get when the test creates them inside the test method.</p>
+
+    <h3>11.2 A lazy ThreadLocal.withInitial</h3>
+<pre><code>private static final ThreadLocal&lt;WebDriver&gt; DRIVER =
+        ThreadLocal.withInitial(DriverFactory::newRemoteDriver);
+
+public static WebDriver get() {
+    return DRIVER.get();          // first call on a thread creates the browser
+}</code></pre>
+    <p><b>How it works.</b> <code>withInitial</code> takes a function that builds the first value. <code>DriverFactory::newRemoteDriver</code> is a <b>method reference</b>, a short way to pass that method as the function. The first <code>get()</code> on each thread calls it.</p>
+    <p><b>Use it when</b> some tests need no browser at all, so a browser starts only when a test really asks for one.</p>
+    <p><b>Do not use it when</b> browser startup needs to show up as a clear setup step. With lazy creation, a Grid queue timeout appears in the middle of a test step.</p>
+    <p><b>Watch out.</b> After <code>quit()</code>, code must call <code>remove()</code>. Otherwise the next <code>get()</code> on that thread returns the old, closed driver instead of building a new one.</p>
+
+    <h3>11.3 An instance field with parallel="classes"</h3>
+<pre><code>public class CartTest {
+    private WebDriver driver;      // safe only because the suite uses parallel="classes"
+
+    @BeforeClass
+    public void start() { driver = DriverFactory.newRemoteDriver(); }
+
+    @AfterClass(alwaysRun = true)
+    public void stop() { driver.quit(); }
+}</code></pre>
+    <p><b>How it works.</b> In classes mode, one thread runs the whole class, so the field is used by one thread only. One browser serves all methods of the class.</p>
+    <p><b>Use it when</b> the methods of a class form one flow that should share one browser.</p>
+    <p><b>Do not use it when</b> the suite may switch to methods mode. The code gives no warning. It just starts sharing.</p>
+    <p><b>Watch out.</b> Cookies and pages carry over from one method to the next, so the methods are not isolated from each other.</p>
+
+    <h3>11.4 A helper that creates, uses and quits the driver</h3>
+<pre><code>public static void withBrowser(Consumer&lt;WebDriver&gt; steps) {
+    WebDriver driver = DriverFactory.newRemoteDriver();
+    try {
+        steps.accept(driver);
+    } finally {
+        driver.quit();
+    }
+}
+
+@Test
+public void homeTitle() {
+    withBrowser(driver -&gt; {
+        driver.get(DriverFactory.page("Home"));
+        Assert.assertEquals(driver.getTitle(), "Home");
+    });
+}</code></pre>
+    <p><b>How it works.</b> <code>Consumer&lt;WebDriver&gt;</code> is a Java interface for "a function that takes a driver and returns nothing". The test passes its steps as a lambda (<code>driver -&gt; { ... }</code>). The helper creates the driver as a local variable, runs the steps and always quits. Nothing is stored in a field, so nothing can be shared or leaked.</p>
+    <p><b>Use it when</b> writing small utilities or checks outside a full framework.</p>
+    <p><b>Do not use it when</b> listeners need the driver, for example to take a screenshot on failure. They cannot reach a local variable.</p>
+    <p><b>Watch out.</b> Do not pass the driver out of the lambda into a field. That brings the sharing back.</p>
+
+    <h3>11.5 A synchronized shared driver</h3>
+<pre><code>public static synchronized void click(By by) {
+    driver.findElement(by).click();       // only one thread at a time
+}</code></pre>
+    <p><b>Why it looks right.</b> <code>synchronized</code> stops two threads from sending a command at the same moment.</p>
+    <p><b>Why it is wrong.</b> It protects one command, not one test. Thread 1 can open a page, then Thread 2 can open another page in the same browser, then Thread 1 reads the wrong title. And because all threads wait for one browser, the suite is no faster than running tests one by one. Never use it.</p>
+  </section>
+
+  <section><h2>12. Isolation: everything else tests must not share</h2>
+    <p>A separate driver per thread fixes the browser. Tests can still collide through other shared things. <b>Isolation</b> means that a test gives the same result whether it runs alone, first, last or next to any other test.</p>
+
+    <h3>12.1 Test data and user accounts</h3>
+    <p>Two tests log in as <code>qa_user1</code> at the same time. Many applications allow one active login per user, so the second login ends the first. Two tests that add items to the same user's cart see each other's items.</p>
+    <p>There are two fixes.</p>
+    <ul>
+      <li><b>Create unique data per test.</b> Build names with a random part, for example <code>"order-" + UUID.randomUUID()</code>. <code>UUID.randomUUID()</code> returns a random ID that is practically never repeated. Chapter 12.5 covers test data.</li>
+      <li><b>Lend each test its own account from a pool.</b> When accounts cannot be created on demand, keep a fixed list and lend one account to one test at a time.</li>
+    </ul>
+<pre><code>public final class AccountPool {
+    private static final BlockingQueue&lt;String&gt; FREE =
+            new LinkedBlockingQueue&lt;&gt;(List.of("qa_user1", "qa_user2", "qa_user3", "qa_user4"));
+
+    private AccountPool() {
+    }
+
+    public static String borrow() throws InterruptedException {
+        return FREE.take();               // waits if all accounts are in use
+    }
+
+    public static void giveBack(String user) {
+        FREE.add(user);
+    }
+}</code></pre>
+    <p>A <code>BlockingQueue</code> is a thread-safe queue from <code>java.util.concurrent</code>. <code>take()</code> removes the first item, and waits if the queue is empty. <code>add()</code> puts an item back. So no two threads ever hold the same account. Borrow the account in <code>@BeforeMethod</code> and give it back in <code>@AfterMethod(alwaysRun = true)</code>. Keep at least as many accounts as threads.</p>
+
+    <h3>12.2 Helper objects that are not thread-safe</h3>
+    <ul>
+      <li>A <code>static SimpleDateFormat</code> used by many threads produces wrong dates now and then. Use <code>java.time.format.DateTimeFormatter</code>, which is thread-safe.</li>
+      <li>A <code>static WebDriverWait</code> is built around one driver. Create the wait from the current thread's driver, for example inside a page object.</li>
+      <li>A page object created once in <code>@BeforeClass</code> holds the driver of the thread that created it. Create page objects inside the test method.</li>
+    </ul>
+
+    <h3>12.3 Shared lists, maps and counters</h3>
+    <p>A <code>static List&lt;String&gt; results = new ArrayList&lt;&gt;()</code> that many threads add to can lose items or throw <code>ConcurrentModificationException</code>. A <code>static int count</code> with <code>count++</code> can lose updates (Section 21.1). Use <code>ConcurrentHashMap</code>, <code>CopyOnWriteArrayList</code> or <code>AtomicInteger</code> from <code>java.util.concurrent</code>, or better, avoid shared collections in tests.</p>
+
+    <h3>12.4 Reports and logs</h3>
+    <p>Report libraries keep "the current test" somewhere. If that is a static field, steps from one test appear under another test in the report. Keep the current report entry in a <code>ThreadLocal</code>, the same way as the driver (Chapter 12.8). For log files, put the test name into every line, so the lines of parallel tests can be told apart (Chapter 12.7).</p>
+
+    <h3>12.5 Files and folders</h3>
+    <p>Two tests that download into one folder can read each other's file. Two screenshots named <code>failure.png</code> overwrite each other. Give each test its own download folder, and put the test name and session ID into every file name (Chapter 5.7).</p>
+
+    <h3>12.6 Order between tests</h3>
+    <p>A test that needs another test to run first is not isolated. <code>priority</code> only orders tests on one thread, and gives no promise across threads. <code>dependsOnMethods</code> does keep the order, but it also ties the two tests together, so a failure in the first skips the second. Prefer tests that set up their own starting point, for example through an API call (Chapter 17.2).</p>
+  </section>
+
+  <section><h2>13. Watching and recording browsers: VNC and video in a Docker Grid</h2>
+    <p>When a parallel test fails on a remote machine, a screenshot shows only the last moment. Two tools show more.</p>
+    <ul>
+      <li><b>VNC</b> is a protocol for watching and using another computer's screen over the network. It lets engineers watch a test while it runs.</li>
+      <li><b>Video recording</b> saves the whole run of a session as a video file for playback after the run.</li>
+    </ul>
+    <p><b>Some terms first.</b></p>
+    <ul>
+      <li><b>Docker</b> runs programs in <b>containers</b>, small isolated Linux environments. A container starts from an <b>image</b>, a packaged file system with the program already installed. Chapter 15.3 covers Docker for test suites.</li>
+      <li><b>docker-selenium</b> is the official set of Selenium images, such as <code>selenium/hub</code>, <code>selenium/node-chrome</code> and <code>selenium/video</code>.</li>
+      <li>Inside a node container, Chrome draws on a <b>virtual screen</b>, made by a program called Xvfb. There is no monitor, but there is a screen in memory. VNC and video both read this screen.</li>
+      <li><b>noVNC</b> is a VNC viewer that runs inside a normal web page. The node images serve it on port 7900, so engineers can watch in a browser without installing extra tools.</li>
+    </ul>
+    <p><b>Headless shows nothing.</b> With <code>--headless=new</code>, Chrome draws nothing on the virtual screen. VNC and video then show an empty desktop. When watching or recording is needed, do not pass <code>--headless</code> to browsers in docker-selenium containers. The container already has a virtual screen, so a normal browser runs fine there.</p>
+
+    <h3>13.1 A Grid with VNC and video</h3>
+    <p>The file below is a <b>Docker Compose</b> file. Compose starts several containers together from one file. The file is written in <b>YAML</b>, a text format where indentation shows structure.</p>
+    <ul>
+      <li>A line such as <code>image: selenium/hub:4.52.0</code> is a <b>key</b>, here <code>image</code>, followed by its value.</li>
+      <li>A line indented under a key belongs to that key.</li>
+      <li>A line that starts with <code>- </code> is one item of a list.</li>
+      <li>Text after <code>#</code> is a comment.</li>
+    </ul>
+<pre><code># docker-compose.yml: a hub, one Chrome node with VNC, and a video recorder
+services:
+  selenium-hub:
+    image: selenium/hub:4.52.0          # use one Selenium version for hub and nodes
+    ports:
+      - "4444:4444"                     # tests connect to http://localhost:4444
+
+  chrome:
+    image: selenium/node-chrome:4.52.0
+    shm_size: 2gb                       # Chrome needs a large /dev/shm (Section 7)
+    depends_on:
+      - selenium-hub
+    environment:
+      - SE_EVENT_BUS_HOST=selenium-hub  # where the node registers
+      - SE_EVENT_BUS_PUBLISH_PORT=4442
+      - SE_EVENT_BUS_SUBSCRIBE_PORT=4443
+      - SE_NODE_MAX_SESSIONS=1          # one browser per screen, so one test per video
+      - SE_VNC_NO_PASSWORD=true         # local only: no VNC password
+    ports:
+      - "7900:7900"                     # noVNC: open http://localhost:7900
+
+  chrome_video:
+    image: selenium/video:latest        # pin the tag listed in the same docker-selenium release
+    depends_on:
+      - chrome
+    environment:
+      - DISPLAY_CONTAINER_NAME=chrome   # record the screen of the "chrome" container
+      - SE_NODE_GRID_URL=http://selenium-hub:4444
+      - SE_VIDEO_FILE_NAME=auto         # one file per session
+    volumes:
+      - ./videos:/videos                # the videos appear in ./videos on your machine</code></pre>
+    <p>Here is what each part does.</p>
+    <ol>
+      <li><code>services:</code> lists the containers. Each name under it, such as <code>chrome</code>, is also the host name other containers use to reach it.</li>
+      <li><code>image:</code> names the image. Use the same Selenium version for the hub and every node.</li>
+      <li><code>ports:</code> with <code>"4444:4444"</code> connects port 4444 on the host machine to port 4444 in the container.</li>
+      <li><code>shm_size: 2gb</code> gives Chrome 2 GB of shared memory. Without it, Chrome tabs crash under load.</li>
+      <li><code>depends_on:</code> starts the listed container first.</li>
+      <li><code>environment:</code> sets settings that the images read. The <code>SE_EVENT_BUS_...</code> lines tell the node how to register with the hub. <code>SE_NODE_MAX_SESSIONS</code> is the container form of <code>--max-sessions</code>.</li>
+      <li><code>SE_VNC_NO_PASSWORD=true</code> turns off the VNC password. Without it, the password is <code>secret</code>. Keep a password on any shared or public machine.</li>
+      <li><code>chrome_video</code> runs the recorder. <code>DISPLAY_CONTAINER_NAME</code> says whose screen to record. With <code>SE_VIDEO_FILE_NAME=auto</code> and <code>SE_NODE_GRID_URL</code>, recent images start a new file for each session, named after the session (or a name set in the capabilities, depending on the image version).</li>
+      <li><code>volumes:</code> with <code>./videos:/videos</code> makes the container's <code>/videos</code> folder appear as <code>./videos</code> next to the compose file.</li>
+    </ol>
+    <p><b>Why one session per node is needed when recording.</b> The recorder films the whole virtual screen of one container. With two sessions on one node, both browsers appear in the same video, making it impossible to tell which test did what. So recording setups use <code>SE_NODE_MAX_SESSIONS=1</code> and scale by adding containers, for example <code>docker compose up --scale chrome=4</code>. Each scaled node then needs its own recorder, unless Dynamic Grid is used below.</p>
+    <p><b>Watching live.</b> Start it with <code>docker compose up -d</code>, run a test without <code>--headless</code>, and open <code>http://localhost:7900/?autoconnect=1&amp;resize=scale</code>. <code>autoconnect=1</code> connects at once, and <code>resize=scale</code> fits the screen into the browser window. The Grid page at <code>http://localhost:4444/ui</code> also shows a camera icon next to each running session that opens the same view. Stop everything with <code>docker compose down</code>.</p>
+    <p><b>Dynamic Grid.</b> docker-selenium also has a node, <code>selenium/node-docker</code>, that starts a fresh browser container for every session and removes it afterwards. There, a test asks for video through a capability.</p>
+<pre><code>ChromeOptions options = new ChromeOptions();
+options.setCapability("se:recordVideo", true);              // record this session
+options.setCapability("se:screenResolution", "1920x1080");  // size of the virtual screen</code></pre>
+    <p>Each session gets its own container, so each video holds exactly one test.</p>
+    <p><b>Finding the video of a failed test.</b> Write the session ID into the test report, as <code>sessionOf()</code> does in the full working example (Section 20). With file names based on the session, the ID leads straight to the right video.</p>
+    <p><b>Cost.</b> Recording uses CPU on the node and disk space for every session. Many teams record every session and delete the videos of passed tests at the end of the run, or turn recording on only for nightly runs.</p>
+    <p>Docker is not installed on the machine used for this chapter, so this compose file was not run here. Running <code>docker compose up -d</code> starts three containers. The noVNC page shows a Linux desktop, and Chrome appears on it while a test runs. After a session ends, a video file appears in the <code>videos</code> folder.</p>
+  </section>
+
+  <section><h2>14. Real situations at work</h2>
+    <h3>14.1 Tests fail at random after someone turned on parallel</h3>
+    <p>The suite was green for months. Someone set <code>parallel="methods"</code> to save time, and now 5 to 15 different tests fail in every run. Failures include wrong page titles, <code>NoSuchSessionException</code> and elements "not found" on pages that obviously have them.</p>
+    <p>This is the pattern of Suite 1 in the full working example (Section 20). Search the code for <code>static WebDriver</code> and for a <code>WebDriver</code> instance field in base classes. Replace them with a <code>DriverManager</code> like Block 4 of Section 20. Then follow Section 8: log the thread and session on every step, and run the suite once with one thread to confirm the tests themselves are fine.</p>
+
+    <h3>14.2 The suite got slower after raising thread-count</h3>
+    <p>Moving from 8 to 32 threads made the run longer, not shorter. There are three usual causes.</p>
+    <ul>
+      <li>The Grid has only 8 slots, so 24 threads wait in the queue. Count the slots with the <code>/status</code> address, as Block 7 of Section 20 does, and match <code>thread-count</code> to them.</li>
+      <li>The node machines are at full CPU. Browsers become slow, waits time out, and retries add more time. Lower <code>max-sessions</code> or add nodes.</li>
+      <li>The test environment cannot serve 32 users at once. Response times rise for every test. Check the application's own monitoring during the run.</li>
+    </ul>
+
+    <h3>14.3 Tests fail after waiting 3 minutes for a browser</h3>
+    <p>On a busy shared Grid, some tests fail during setup after exactly 3 minutes, even though the Grid allows 5 minutes in the queue. The 3 minutes is the read timeout of the HTTP client inside <code>RemoteWebDriver</code> (Section 6). The client gives up before the Grid does. If long queue waits are expected, raise the client timeout above the Grid's request timeout.</p>
+<pre><code>ClientConfig config = ClientConfig.defaultConfig()          // org.openqa.selenium.remote.http.ClientConfig
+        .baseUri(URI.create(DriverFactory.GRID_URL))
+        .readTimeout(Duration.ofMinutes(6));                 // longer than the Grid's 5-minute queue limit
+
+WebDriver driver = RemoteWebDriver.builder()
+        .oneOf(new ChromeOptions())
+        .config(config)
+        .build();</code></pre>
+    <p><code>RemoteWebDriver.builder()</code> creates the driver step by step. <code>oneOf</code> sets the browser options, <code>config</code> sets the HTTP client settings, and <code>build()</code> asks the Grid for the session. A long wait is still a sign that the Grid is too small. The real fix is more slots or fewer threads.</p>
+
+    <h3>14.4 The Grid fills up with browsers that nobody uses</h3>
+    <p>The Grid console shows all slots busy, but no tests are running. New runs wait in the queue. These are leaked sessions. The common causes are a shared driver field that was overwritten (Suite 1 in Section 20), an <code>@AfterMethod</code> without <code>alwaysRun = true</code>, so a failed test never quits, and CI jobs that were cancelled in the middle.</p>
+    <p>Fix the code first, as in Blocks 4 and 5 of Section 20. Then lower <code>--session-timeout</code> on the Grid, for example to 120 seconds, so the Grid cleans up a lost browser quickly. Choose a value longer than the longest pause in any test step.</p>
+
+    <h3>14.5 The failure screenshot shows another test's page</h3>
+    <p>The test failed on the cart page, but its screenshot shows the login page. The screenshot listener uses a static driver, so it photographed another thread's browser. Make the listener call <code>DriverManager.get()</code>. TestNG calls <code>onTestFailure</code> on the failing test's own thread, before <code>@AfterMethod</code>. Section 20 shows this order: the <code>FAIL checkoutPage</code> line comes before <code>stop()</code>, and both are on thread T1.</p>
+
+    <h3>14.6 Chrome crashes only in Docker, only under load</h3>
+    <p>Tests pass with 2 browsers but fail with 8 browsers in containers. The error mentions a crashed tab. Docker's default <code>/dev/shm</code> is 64 MB, and Chrome runs out of it. Set <code>shm_size: 2gb</code> on the node container (Section 13).</p>
+
+    <h3>14.7 Two tests fight over one test account</h3>
+    <p>Login tests pass alone but fail in parallel with messages such as <code>You have been logged out</code>. Both tests used <code>qa_user1</code>. Give each thread its own account with the pool in Section 12.1, or create a user per test through an API.</p>
+  </section>
+
+  <section><h2>15. Exceptions and failures</h2>
+    <p>Some of these come from shared state, some from the Grid's limits. Two of them show no exception at all.</p>
+    <table>
+      <tr><th>Symptom</th><th>When</th><th>Why</th><th>Fix</th></tr>
+      <tr><td><code>AssertionError: page title expected [Checkout] but found [Profile]</code></td><td>A check reads a value from another test's page</td><td>Two threads share one driver. One opened another page in the same browser</td><td>One driver per thread with <code>ThreadLocal</code></td></tr>
+      <tr><td><code>NoSuchSessionException: Session ID is null. Using WebDriver after calling quit()?</code></td><td>Any command on a driver object after <code>quit()</code></td><td>Another thread quit the shared driver. Or an old driver was left in a <code>ThreadLocal</code> without <code>remove()</code></td><td><code>ThreadLocal</code>, and <code>remove()</code> after <code>quit()</code></td></tr>
+      <tr><td><code>NoSuchSessionException</code> with a message from the server, for example "invalid session id" or "Unable to find session with ID"</td><td>A command reaches the Grid for a session that is gone</td><td>The Grid closed an idle session after <code>--session-timeout</code>, the browser crashed, or another driver object deleted the session</td><td>Find out who closed it. Keep steps active, or raise the session timeout for slow steps</td></tr>
+      <tr><td><code>SessionNotCreatedException: Could not start a new session. Response code 500. Message: Could not start a new session. New session request timed out</code></td><td>In <code>new RemoteWebDriver(...)</code></td><td>The request waited in the Grid queue longer than <code>--session-request-timeout</code></td><td>Match <code>thread-count</code> to the slots, add nodes, or raise the timeout</td></tr>
+      <tr><td>A timeout exception from the HTTP client, after about 3 minutes</td><td>In <code>new RemoteWebDriver(...)</code> on a busy Grid</td><td>The client's read timeout ran out before the Grid answered</td><td>Raise <code>readTimeout</code> in <code>ClientConfig</code> (Section 14.3), and fix the queue</td></tr>
+      <tr><td><code>IllegalStateException: No driver for thread ...</code></td><td><code>DriverManager.get()</code> from Block 4 (Section 20)</td><td>This thread never called <code>start()</code>. Usually the driver was created in <code>@BeforeClass</code>, which ran on another thread</td><td>Create the driver in <code>@BeforeMethod</code></td></tr>
+      <tr><td><code>NullPointerException</code> on the driver</td><td>A <code>ThreadLocal.get()</code> without the check in Block 4</td><td>Same cause as the line above, but with no clear message</td><td>Add the check, and create the driver in <code>@BeforeMethod</code></td></tr>
+      <tr><td><code>WebDriverException</code> with "session deleted because of page crash" or "tab crashed"</td><td>Under load, in Docker</td><td><code>/dev/shm</code> is too small, or the node has too little memory</td><td><code>shm_size: 2gb</code>, fewer sessions per node</td></tr>
+      <tr><td><code>ConcurrentModificationException</code> or missing items</td><td>Several threads use one <code>ArrayList</code> or <code>HashMap</code></td><td>These collections are not thread-safe</td><td>Thread-safe collections, or no shared collections</td></tr>
+      <tr><td>No exception, but slots stay busy</td><td>After the suite ends</td><td>A leaked session: a driver that nobody quit</td><td><code>alwaysRun = true</code> on teardown, <code>ThreadLocal</code>, a shorter <code>--session-timeout</code></td></tr>
+      <tr><td>No exception, but steps of one test appear under another in the report</td><td>Parallel runs with a report library</td><td>The "current test" is kept in a static field</td><td>Keep it in a <code>ThreadLocal</code></td></tr>
+    </table>
+    <p>The first two messages, and the <code>SessionNotCreatedException</code> message, are real. The first two come from the program in Section 20. The <code>SessionNotCreatedException</code> came from a separate check for this chapter. A Grid was started with <code>--max-sessions 1 --session-request-timeout 5</code>, one session was opened, and a second request failed after about 5 seconds with exactly that first line.</p>
+    <p><b>Read the exception name first.</b> <code>NoSuchSessionException</code> means "the browser is gone". <code>SessionNotCreatedException</code> means "a browser was never started". A wrong value with no Selenium exception, in a test that passes alone, points to shared state.</p>
+  </section>
+
+  <section><h2>16. Parallel running in a framework</h2>
+    <p>In a framework, the pieces of the full working example (Section 20) move into a few shared classes. Tests never touch threads or the Grid directly.</p>
+    <p><b>The base test.</b> Every test class extends it. It starts and quits the driver per method.</p>
+<pre><code>public abstract class BaseTest {
+
+    @BeforeMethod(alwaysRun = true)
+    public void startBrowser() {
+        DriverManager.start();
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void stopBrowser() {
+        DriverManager.quit();
+    }
+
+    protected WebDriver driver() {
+        return DriverManager.get();       // always this thread's driver
+    }
+}</code></pre>
+    <p><code>alwaysRun = true</code> on <code>@BeforeMethod</code> makes it run even when running only a subset of TestNG groups. On <code>@AfterMethod</code>, it makes teardown run even after a failure, so no browser leaks.</p>
+    <p><b>The failure listener.</b> It takes a screenshot of the failing test's own browser and names the file after the test and the session.</p>
+<pre><code>public class FailureScreenshotListener implements ITestListener {
+
+    @Override
+    public void onTestFailure(ITestResult result) {
+        WebDriver driver = DriverManager.get();              // same thread as the failing test
+        byte[] png = ((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES);
+        Path file = Path.of("target", "screenshots",
+                result.getName() + "-" + DriverFactory.sessionOf(driver) + ".png");
+        try {
+            Files.createDirectories(file.getParent());
+            Files.write(file, png);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}</code></pre>
+    <p><code>TakesScreenshot</code> is the Selenium interface for screenshots (Chapter 6.6). The file name holds the session ID, which also leads to the video from Section 13. Register the listener in the suite file with <code>&lt;listeners&gt;&lt;listener class-name="framework.FailureScreenshotListener"/&gt;&lt;/listeners&gt;</code>.</p>
+    <p><b>The suite files.</b> Keep the parallel settings in the suite file, next to the classes they apply to.</p>
+<pre><code>&lt;suite name="regression" parallel="methods" thread-count="16" data-provider-thread-count="4"&gt;
+  &lt;listeners&gt;
+    &lt;listener class-name="framework.FailureScreenshotListener"/&gt;
+  &lt;/listeners&gt;
+  &lt;test name="regression"&gt;
+    &lt;packages&gt;
+      &lt;package name="tests.*"/&gt;
+    &lt;/packages&gt;
+  &lt;/test&gt;
+&lt;/suite&gt;</code></pre>
+    <p><code>&lt;package name="tests.*"/&gt;</code> runs every test class in the package <code>tests</code> and the packages below it. <code>thread-count="16"</code> matches a Grid with 16 slots. <code>data-provider-thread-count="4"</code> limits the extra pool of Section 10.5.</p>
+    <p><b>A checklist for a framework that scales.</b></p>
+    <ol>
+      <li>No <code>static WebDriver</code> and no <code>WebDriver</code> instance field anywhere. Search the code for both.</li>
+      <li>The driver is created in <code>@BeforeMethod</code> and quit in <code>@AfterMethod(alwaysRun = true)</code>, with <code>remove()</code>.</li>
+      <li>Page objects are created inside the test, from <code>DriverManager.get()</code>.</li>
+      <li>Every test creates or borrows its own data and account.</li>
+      <li>Reports and logs keep the current test per thread.</li>
+      <li>File names include the test name and session ID.</li>
+      <li>The Grid address and thread count come from configuration, not from code (Chapter 12.4).</li>
+    </ol>
+  </section>
+
+  <section><h2>17. Rules to remember</h2>
+    <ol>
+      <li>WebDriver is not thread-safe: every parallel test needs its own driver and browser, and in <code>parallel="methods"</code> an instance field is shared just like a <code>static</code> field.</li>
+      <li>Store the driver in a <code>ThreadLocal</code>, create it in <code>@BeforeMethod</code>, and call <code>quit()</code> plus <code>remove()</code> inside <code>@AfterMethod(alwaysRun = true)</code>.</li>
+      <li>When a test passes alone but fails in parallel, log the thread name and session ID on every step to prove shared state.</li>
+      <li>Set <code>thread-count</code> equal to the Grid slots available to the suite, configure <code>data-provider-thread-count</code> explicitly, and plan roughly 1 CPU core and 1 GB of memory per browser.</li>
+      <li>Isolate everything outside the browser too: test data, user accounts, files, reports, and logs.</li>
+      <li>Verify that zero open sessions remain on the Grid after a suite finishes; any session still there is a leak.</li>
+      <li>For VNC and video recording, run browsers headed in docker-selenium containers with one session per recorded screen and log the session ID.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>18. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <table>
+      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+      <tr><td>Forgetting <code>data-provider-thread-count</code></td><td>Far more browsers than planned try to start at once</td><td>Set <code>data-provider-thread-count</code> explicitly on <code>&lt;suite&gt;</code></td></tr>
+      <tr><td>Passing <code>--headless</code> when VNC or video is needed</td><td>An empty desktop in the viewer and in the video</td><td>Run headed inside docker-selenium containers</td></tr>
+      <tr><td>Several sessions per node while recording</td><td>Several tests in one video</td><td>Set <code>SE_NODE_MAX_SESSIONS=1</code>, or use Dynamic Grid</td></tr>
+      <tr><td>Using <code>synchronized</code> around a shared driver</td><td>Still wrong data between steps, and no speed gain</td><td>Replace locking with one <code>ThreadLocal</code> driver per thread</td></tr>
+      <tr><td>Adding browsers without watching the nodes and the application</td><td>Slower runs and timing failures</td><td>Measure wall time and CPU at each step up and stop below 80% CPU (Section 7)</td></tr>
+    </table>
+    </div></details>
+  </section>
+
+  <section><h2>19. Interview questions</h2>
+    <p><b>Q1. Is WebDriver thread-safe?</b><br>No. One driver controls one session, and one session is one browser with one current page. If two threads use one driver, they send commands to the same browser and read each other's pages. Each thread needs its own driver.</p>
+    <p><b>Q2. What does parallel="methods" with thread-count="4" do in TestNG?</b><br>TestNG creates a pool of 4 threads. Each thread takes the next test method, runs its <code>@BeforeMethod</code>, the test and its <code>@AfterMethod</code>, then takes another. At most 4 test methods run at the same moment.</p>
+    <p><b>Q3. What is the difference between parallel methods, classes, tests and instances?</b><br>Methods runs every test method on any thread. Classes runs each class on one thread. Tests runs each <code>&lt;test&gt;</code> group on one thread. Instances runs each object created by <code>@Factory</code> on one thread.</p>
+    <p><b>Q4. Why does a static WebDriver break parallel runs?</b><br>There is one static field for the whole process. Each thread's setup overwrites it, so all tests use the last browser created. Tests read the wrong page, one test's teardown quits another test's browser, and the overwritten browsers are never quit, so they leak.</p>
+    <p><b>Q5. Is a non-static WebDriver field safe in parallel?</b><br>Only with <code>parallel="classes"</code> or <code>"instances"</code>. TestNG creates one object per class, so in <code>parallel="methods"</code> every thread uses the same object and shares the field.</p>
+    <p><b>Q6. How does ThreadLocal work?</b><br>Each thread keeps a small private map, with the <code>ThreadLocal</code> as the key. <code>set()</code> writes into the current thread's map and <code>get()</code> reads from it. Another thread can never see that value.</p>
+    <p><b>Q7. Why must remove() be called on a ThreadLocal driver?</b><br>TestNG reuses pool threads for many tests. Without <code>remove()</code>, the next test on that thread can get the old, closed driver and fail with <code>NoSuchSessionException</code>. It also keeps the old object in memory.</p>
+    <p><b>Q8. The ThreadLocal driver is set in @BeforeClass while running parallel="methods". What happens?</b><br><code>@BeforeClass</code> runs once on one thread. Only that thread has a driver. Tests on other threads get <code>null</code>, which causes a <code>NullPointerException</code>, or a clear error if the manager checks for it. The driver must be created in <code>@BeforeMethod</code>.</p>
+    <p><b>Q9. A Grid has 10 slots and thread-count is 30. What happens?</b><br>Ten tests get browsers. Twenty requests wait in the Grid's new-session queue and get slots as others quit. The suite is no faster than with 10 threads. If a request waits longer than <code>--session-request-timeout</code>, or than the client's read timeout, it fails with a session error.</p>
+    <p><b>Q10. How does a team size a Grid for a suite?</b><br>I multiply the number of tests by the average test time to get browser-seconds, then divide by the target wall time to get the number of browsers. I plan about one CPU core and 1 GB of memory per browser, and 2 GB of shared memory in Docker. Then I measure with 1, 2, 4, 8 and 16 threads and stop where the time stops dropping or failures rise.</p>
+    <p><b>Q11. Tests pass alone but fail in parallel. How is the cause found?</b><br>I run the suite with one thread to confirm the tests pass. Then I log the thread name and session ID on every step. If one test's step uses another test's session, it is a shared driver. If sessions are separate, I look at shared data, such as one user account, a static helper or a shared download folder.</p>
+    <p><b>Q12. What is a leaked session and how is it detected?</b><br>It is a browser that no test will ever quit, so it holds a Grid slot until the Grid's session timeout closes it. After a suite, I ask the Grid's <code>/status</code> for open sessions. Any session still there is a leak. The usual causes are an overwritten shared driver field and teardown without <code>alwaysRun = true</code>.</p>
+    <p><b>Q13. Why does a screenshot of a failed parallel test sometimes show the wrong page?</b><br>The listener uses a shared driver. TestNG calls <code>onTestFailure</code> on the failing test's own thread, before <code>@AfterMethod</code>, so a listener that calls the <code>ThreadLocal</code> manager photographs the right browser.</p>
+    <p><b>Q14. How are test accounts handled in parallel runs?</b><br>Each test either creates its own user through an API, or borrows one from a thread-safe pool, such as a <code>BlockingQueue</code>, and gives it back in teardown. Two tests never use the same account at the same time.</p>
+    <p><b>Q15. How can tests on a Docker Grid be watched or recorded?</b><br>docker-selenium node images run a VNC server, and serve noVNC on port 7900, so I can watch in a browser. For video, I add the <code>selenium/video</code> container, or use Dynamic Grid with the <code>se:recordVideo</code> capability. Browsers must run headed, and I keep one session per recorded screen.</p>
+    <p><b>Q16. Why is a synchronized shared driver not a fix?</b><br>It protects one command at a time, not one test. Another thread can still change the page between two steps of my test. And all threads wait for one browser, so there is no speed gain.</p>
+    <p><b>Q17. Tests fail in setup after exactly 3 minutes on a busy Grid. Why?</b><br>The HTTP client inside <code>RemoteWebDriver</code> has a 3-minute read timeout by default, while the Grid keeps requests in its queue for up to 5 minutes. The client gives up first. I raise <code>readTimeout</code> with <code>ClientConfig</code> if long waits are expected, but the real fix is to match threads to slots.</p>
+    <p><b>Q18. What is the risk of @DataProvider(parallel = true)?</b><br>It uses a separate pool, sized by <code>data-provider-thread-count</code>, which defaults to 10. Together with <code>thread-count</code>, it can start far more browsers than the Grid has slots. I set it explicitly.</p>
+    <p><b>Q19. Raising thread-count made the suite slower. What should be checked?</b><br>I check the number of Grid slots, because extra threads only queue. I check CPU and memory on the nodes, because overloaded browsers are slow and cause timeouts. And I check the application, because more browsers mean more users at once.</p>
+    <p><b>Q20. Why do Chrome tabs crash only in Docker under load?</b><br>Docker gives containers 64 MB of <code>/dev/shm</code> by default, and Chrome keeps page data there. With several tabs it runs out and the tab crashes. I set <code>shm_size: 2gb</code> on the node container.</p>
+      <p><a class="qa-chip" href="interview-sel-15-4-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>20. Full working example: static driver vs ThreadLocal driver on a 2-session Grid</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
     <p>The program is a small Maven project. It runs two TestNG suites against a local Grid in standalone mode that allows only 2 sessions at once.</p>
     <ul>
       <li><b>Suite 1</b> is the broken one. One <code>static</code> field holds the driver, and 2 test methods run at the same time.</li>
@@ -210,7 +714,7 @@ DELETE /session/df4c2858...                                        (driver.quit)
     ThreadLocalDriverTest.java  Block 5: the safe class
     ResultPrinter.java          Block 6: a TestNG listener that prints results
     RunParallelDemo.java        Block 7: runs both suites and checks the Grid</code></pre>
-    <h3>9.1 Start a Grid with 2 sessions</h3>
+    <h3>20.1 Start a Grid with 2 sessions</h3>
     <p>Download <code>selenium-server-4.52.0.jar</code> as Chapter 15.2 explains, then start it in its own terminal window.</p>
 <pre><code class="bash">java -jar selenium-server-4.52.0.jar standalone --port 4444 --max-sessions 2</code></pre>
     <ul>
@@ -219,7 +723,7 @@ DELETE /session/df4c2858...                                        (driver.quit)
       <li><code>--max-sessions 2</code> allows 2 browsers at the same time.</li>
     </ul>
     <p>The Grid finds Chrome and chromedriver by itself, through Selenium Manager (Chapter 1.4). Leave the window open while the tests run.</p>
-    <h3>9.2 The files</h3>
+    <h3>20.2 The files</h3>
 <pre data-file="pom.xml" data-run="parallel-scale"><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
 &lt;project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -659,8 +1163,8 @@ public class RunParallelDemo {
         return ids;
     }
 }</code></pre>
-    <h3>9.3 Run it</h3>
-    <p>Run these commands from the <code>parallel-demo</code> folder, while the Grid from Section 9.1 is running.</p>
+    <h3>20.3 Run it</h3>
+    <p>Run these commands from the <code>parallel-demo</code> folder, while the Grid from Section 20.1 is running.</p>
 <pre><code class="bash">mvn -q test-compile
 mvn -q dependency:build-classpath -Dmdep.outputFile=cp.txt
 java -Dgrid.url=http://localhost:4444 -cp "target/test-classes:$(cat cp.txt)" scale.RunParallelDemo</code></pre>
@@ -669,7 +1173,7 @@ java -Dgrid.url=http://localhost:4444 -cp "target/test-classes:$(cat cp.txt)" sc
       <li><code>dependency:build-classpath</code> writes the paths of all dependency jars into the file <code>cp.txt</code>.</li>
       <li><code>java ... scale.RunParallelDemo</code> starts the program. <code>-Dgrid.url=...</code> sets a Java <b>system property</b>, a name and value that the program reads with <code>System.getProperty</code>. <code>-cp</code> is the classpath, the list of places where Java looks for classes. <code>$(cat cp.txt)</code> is shell syntax. It inserts the contents of <code>cp.txt</code> into the command. On Windows, use <code>;</code> instead of <code>:</code> between paths.</li>
     </ol>
-    <p>To run one suite in the normal way instead, use <code>mvn test -Dsuite=testng-broken.xml -Dgrid.url=http://localhost:4444</code>. Surefire, Maven's test runner, then runs that suite file. You get TestNG's normal report, but not the Grid checks from Block 7.</p>
+    <p>To run one suite in the normal way instead, use <code>mvn test -Dsuite=testng-broken.xml -Dgrid.url=http://localhost:4444</code>. Surefire, Maven's test runner, then runs that suite file. Maven produces TestNG's normal report, without the Grid checks from Block 7.</p>
     <p>For this chapter, the same files were compiled with <code>javac --release 17</code> against Selenium 4.52.0 and TestNG 7.10.2. They were run against a Grid standalone started from the same Selenium 4.52.0 jars with <code>--port 47154 --max-sessions 2</code>, using headless Chrome 158. That is why the first line shows port 47154.</p>
     <p>What it prints:</p>
 <pre data-output="parallel-scale" data-main="scale.RunParallelDemo"><code class="bash">Grid http://localhost:47154 allows 2 sessions at once
@@ -710,11 +1214,13 @@ Suite 2: ThreadLocal driver, parallel=methods, thread-count=4
   [11s] T4  PASS searchPage
 Result: 4 passed, 0 failed, wall time 11s
 Sessions still open on the Grid after suite 2: 0</code></pre>
-    <p>Your run will show other session IDs, and the lines of different threads can appear in a slightly different order. In Suite 1, which test fails in which way depends on which thread stores its driver last. Section 10.3 explains this run and the other possible order.</p>
+    <p>Another run will show other session IDs, and the lines of different threads can appear in a slightly different order. In Suite 1, which test fails in which way depends on which thread stores its driver last. Section 21.3 explains this run and the other possible order.</p>
+    </div></details>
   </section>
 
-  <section><h2>10. Code details explained</h2>
-    <h3>10.1 The Java and XML syntax first</h3>
+  <section class="code-details-section"><details class="code-details"><summary><h2>21. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <h3>21.1 The Java and XML syntax first</h3>
     <ul>
       <li><b>package.</b> <code>package scale;</code> puts every class into the package <code>scale</code>. That is why the suite files write <code>scale.SharedStaticDriverTest</code>, the full name of the class.</li>
       <li><b>static field.</b> <code>static WebDriver driver;</code> creates one variable that belongs to the class. The whole program has exactly one copy (Section 2).</li>
@@ -733,7 +1239,7 @@ Sessions still open on the Grid after suite 2: 0</code></pre>
       <li><b>Maven property.</b> In <code>pom.xml</code>, <code>&lt;suite&gt;testng-safe.xml&lt;/suite&gt;</code> defines a property named <code>suite</code>, and <code>${suite}</code> reads it. <code>-Dsuite=...</code> on the command line replaces the value. Chapter 14.1 covers the POM.</li>
     </ul>
 
-    <h3>10.2 Each block</h3>
+    <h3>21.2 Each block</h3>
     <p><b>Block 1, DriverFactory.</b> <code>newRemoteDriver()</code> builds <code>ChromeOptions</code> and creates a <code>RemoteWebDriver</code> with the Grid address.</p>
     <ul>
       <li><code>--headless=new</code> runs Chrome without a window. <code>--window-size=1280,800</code> gives it a normal desktop size, because headless Chrome starts small.</li>
@@ -783,7 +1289,7 @@ Sessions still open on the Grid after suite 2: 0</code></pre>
       <li>For each leaked session, the program sends <code>DELETE /session/{id}</code> to the Grid. That is the same message <code>quit()</code> sends. Without it, the leaked browser would hold a slot until <code>--session-timeout</code> closes it, 300 seconds by default, and Suite 2 would have only 1 free slot.</li>
     </ol>
 
-    <h3>10.3 Each output line</h3>
+    <h3>21.3 Each output line</h3>
     <p><b>The first line shows the Grid size.</b> The Grid answered that it allows 2 sessions at once, the <code>--max-sessions 2</code> it was started with.</p>
     <p><b>Suite 1, the first two lines show two threads starting together.</b> T1 and T2 both entered <code>start()</code> at second 0. TestNG ran <code>checkoutPage</code> and <code>profilePage</code> at the same time, as <code>parallel="methods"</code> asks.</p>
     <p><b>The next four lines show two private sessions, but one shared field.</b> At second 3, T1 got session <code>df4c2858</code> and T2 got session <code>bb025d80</code>. Each thread opened its page through its own session, because each read the field just after writing it. But T2 wrote last. From that moment the static field held <code>bb025d80</code> for both threads.</p>
@@ -801,545 +1307,11 @@ Sessions still open on the Grid after suite 2: 0</code></pre>
     <p><b>The next four lines show the last two tests passing.</b> At second 11, Profile and Search passed on their own sessions.</p>
     <p><b>The result line matches the sizing sum.</b> 4 tests passed in 11 seconds. Each test needed about 2 seconds to start a browser and 3 seconds of work, so about 5 seconds. That is 4 × 5 = 20 browser-seconds. Divided by 2 slots, that gives 10 seconds. The measured 11 seconds is close, as Section 7 predicts. One at a time it would take about 20 seconds. With 4 slots it would take about 5.</p>
     <p><b>The last line shows a clean Grid.</b> 0 sessions were open after Suite 2. Every <code>@AfterMethod</code> quit its own browser.</p>
-  </section>
-
-  <section><h2>11. Comparisons</h2>
-    <h3>11.1 The values of parallel</h3>
-    <table>
-      <tr><th><code>parallel=</code></th><th>Runs at the same time</th><th>Methods of one class</th><th>Instance fields</th><th>Typical use</th></tr>
-      <tr><td><code>none</code></td><td>Nothing</td><td>One after another</td><td>Safe</td><td>Debugging, tests that must not overlap</td></tr>
-      <tr><td><code>methods</code></td><td>Every test method</td><td>At the same time</td><td>Shared by all threads</td><td>Large suites of independent tests</td></tr>
-      <tr><td><code>classes</code></td><td>Whole classes</td><td>One after another, on one thread</td><td>Safe inside one class</td><td>Classes whose methods share a login or a flow</td></tr>
-      <tr><td><code>tests</code></td><td>Whole <code>&lt;test&gt;</code> groups</td><td>One after another</td><td>Safe inside one group</td><td>One group per browser, for example Chrome and Firefox</td></tr>
-      <tr><td><code>instances</code></td><td>Each object from <code>@Factory</code></td><td>One after another per object</td><td>Safe per object</td><td>The same class run for several users or data sets</td></tr>
-    </table>
-    <p><b>none.</b> This is the default. It is the right setting when you are looking for a bug and want a clean, ordered log.</p>
-    <p><b>methods.</b> This gives the most parallel work and the shortest wall time. It is also the strictest. Any field in the class, static or not, is shared. Use it only when every test creates its own driver and its own data.</p>
-    <p><b>classes.</b> Each class stays on one thread, so methods of one class can share a field safely. Static fields are still shared between classes. Wall time depends on the largest class, so one class with 80 tests can keep the suite running long after the others finish.</p>
-    <p><b>tests.</b> Each <code>&lt;test&gt;</code> group runs on its own thread. Cross-browser suites often use one group per browser, with a <code>&lt;parameter name="browser" value="chrome"/&gt;</code> inside each group.</p>
-    <p><b>instances.</b> With <code>@Factory</code>, TestNG creates several objects of one class, for example one per user. Each object then runs on its own thread, so instance fields are safe.</p>
-
-    <h3>11.2 Where the driver is stored</h3>
-    <table>
-      <tr><th>Storage</th><th><code>parallel="methods"</code></th><th><code>parallel="classes"</code></th><th>Leaks a browser when overwritten</th></tr>
-      <tr><td><code>static</code> field</td><td>Broken</td><td>Broken</td><td>Yes</td></tr>
-      <tr><td>Instance field</td><td>Broken</td><td>Works</td><td>Yes, in methods mode</td></tr>
-      <tr><td>Local variable inside the test</td><td>Works</td><td>Works</td><td>No, but setup and teardown cannot reach it</td></tr>
-      <tr><td><code>ThreadLocal</code></td><td>Works</td><td>Works</td><td>No, if you call <code>remove()</code></td></tr>
-    </table>
-    <p><b>Static field.</b> One copy for the whole process. Suite 1 proved that it fails as soon as two tests overlap, in any mode.</p>
-    <p><b>Instance field.</b> TestNG has one object per class. In methods mode, all threads use that object, so the field is shared just like a static one. In classes mode, only one thread uses the object, so it works. It breaks again the day someone switches the suite to methods mode.</p>
-    <p><b>Local variable.</b> It is always safe, but only the test method can see it. <code>@AfterMethod</code> cannot quit it, and a failure listener cannot take a screenshot with it. So it suits only tiny scripts.</p>
-    <p><b>ThreadLocal.</b> Safe in every mode. Setup, test, teardown and listeners all run on the same thread, so all of them reach the same driver through <code>DriverManager.get()</code>.</p>
-
-    <h3>11.3 thread-count compared with Grid slots</h3>
-    <table>
-      <tr><th>Situation</th><th>What happens</th><th>What you see</th></tr>
-      <tr><td><code>thread-count</code> lower than slots</td><td>Some slots are never used</td><td>The Grid console shows idle slots. Wall time is longer than it needs to be</td></tr>
-      <tr><td><code>thread-count</code> equal to slots</td><td>Every slot is busy, nobody waits</td><td>Session start takes only the browser start time</td></tr>
-      <tr><td><code>thread-count</code> higher than slots</td><td>Extra requests wait in the queue</td><td>Long gaps before "got session", as in Suite 2</td></tr>
-      <tr><td>Queue wait longer than a timeout</td><td>The request fails</td><td><code>SessionNotCreatedException</code> or a client timeout (Section 17)</td></tr>
-    </table>
-    <p><b>Lower.</b> You pay for browsers that do nothing.</p>
-    <p><b>Equal.</b> This is the goal. If several pipelines share one Grid, count the slots that your suite can really get, not the total.</p>
-    <p><b>Higher.</b> Suite 2 had 4 threads and 2 slots. It still passed, but T2 and T4 spent 8 of their 11 seconds waiting. More threads did not make it faster.</p>
-    <p><b>Timeout.</b> When the queue is very long, requests start to fail before any test step runs. The test report then shows many failures in setup, all with the same session error.</p>
-  </section>
-
-  <section><h2>12. All the ways to run tests in parallel</h2>
-    <p>TestNG and Maven give you eight ways to run tests at the same time.</p>
-    <ol>
-      <li><code>parallel="methods"</code> in the suite file</li>
-      <li><code>parallel="classes"</code> in the suite file</li>
-      <li><code>parallel="tests"</code>, one <code>&lt;test&gt;</code> group per browser</li>
-      <li><code>parallel="instances"</code> with <code>@Factory</code></li>
-      <li>A parallel <code>@DataProvider</code></li>
-      <li><code>@Test(threadPoolSize = ..., invocationCount = ...)</code></li>
-      <li>Settings from the command line or from Surefire</li>
-      <li>Several JVMs or several CI jobs, called sharding</li>
-    </ol>
-    <p>Ways 1 to 6 use threads inside one Java process, so everything in Sections 2 to 5 applies. Way 8 uses separate processes, which share no memory at all.</p>
-
-    <h3>12.1 parallel="methods"</h3>
-<pre><code>&lt;suite name="regression" parallel="methods" thread-count="8"&gt;</code></pre>
-    <p><b>How it works.</b> TestNG puts every test method into one list. Each of the 8 threads takes the next method, runs its <code>@BeforeMethod</code>, the test and its <code>@AfterMethod</code>, then takes another.</p>
-    <p><b>Use it when</b> every test is independent and creates its own driver in <code>@BeforeMethod</code>. It spreads the work most evenly, so it gives the shortest wall time.</p>
-    <p><b>Do not use it when</b> methods of one class depend on each other, for example "create order" followed by "cancel that order".</p>
-    <p><b>Watch out.</b> All fields of the class are shared, including instance fields (Section 3). Methods linked with <code>dependsOnMethods</code> still run in order, but TestNG may run them on different threads, so a <code>ThreadLocal</code> value set in one is not visible in the other.</p>
-
-    <h3>12.2 parallel="classes"</h3>
-<pre><code>&lt;suite name="regression" parallel="classes" thread-count="4"&gt;</code></pre>
-    <p><b>How it works.</b> Each class is given to one thread. That thread runs all the methods of the class, one after another.</p>
-    <p><b>Use it when</b> the methods of a class share an expensive setup, such as one login in <code>@BeforeClass</code>, or must run in order.</p>
-    <p><b>Do not use it when</b> your classes have very different sizes. One class with 60 tests keeps one thread busy long after the others are idle.</p>
-    <p><b>Watch out.</b> Static fields are still shared between classes. A static driver in a base class breaks here too.</p>
-
-    <h3>12.3 parallel="tests", one group per browser</h3>
-<pre><code>&lt;suite name="cross-browser" parallel="tests" thread-count="2"&gt;
-  &lt;test name="chrome"&gt;
-    &lt;parameter name="browser" value="chrome"/&gt;
-    &lt;classes&gt;&lt;class name="tests.CheckoutTest"/&gt;&lt;/classes&gt;
-  &lt;/test&gt;
-  &lt;test name="firefox"&gt;
-    &lt;parameter name="browser" value="firefox"/&gt;
-    &lt;classes&gt;&lt;class name="tests.CheckoutTest"/&gt;&lt;/classes&gt;
-  &lt;/test&gt;
-&lt;/suite&gt;</code></pre>
-    <p><b>How it works.</b> Each <code>&lt;test&gt;</code> group runs on its own thread. A <code>&lt;parameter&gt;</code> tag passes a value to the tests. A method reads it with <code>@Parameters("browser")</code> on a setup method, for example <code>@BeforeMethod @Parameters("browser") public void start(String browser)</code>.</p>
-    <p><b>Use it when</b> you run the same tests on several browsers or environments at once.</p>
-    <p><b>Do not use it when</b> you have only one group. Then nothing runs in parallel.</p>
-    <p><b>Watch out.</b> Inside one group, tests run one after another. You can combine it with a second level only by splitting into more groups.</p>
-
-    <h3>12.4 parallel="instances" with @Factory</h3>
-<pre><code>public class CheckoutAsUserTest {
-    private final String user;
-
-    @Factory(dataProvider = "users")
-    public CheckoutAsUserTest(String user) {
-        this.user = user;
-    }
-
-    @DataProvider
-    public static Object[][] users() {
-        return new Object[][] {{"standard_user"}, {"problem_user"}};
-    }
-
-    @Test
-    public void checkout() {
-        // log in as this.user and check out
-    }
-}</code></pre>
-    <p><b>How it works.</b> <code>@Factory</code> on the constructor tells TestNG to create one object per row of the data provider. With <code>parallel="instances"</code>, each object runs on its own thread, so the field <code>user</code> is private to that thread.</p>
-    <p><b>Use it when</b> the same class must run for several users, roles or languages.</p>
-    <p><b>Do not use it when</b> plain data-driven test methods are enough. Way 5 is simpler.</p>
-    <p><b>Watch out.</b> Static fields are still shared between the objects.</p>
-
-    <h3>12.5 A parallel @DataProvider</h3>
-<pre><code>@DataProvider(parallel = true)
-public Object[][] searchTerms() {
-    return new Object[][] {{"backpack"}, {"bike light"}, {"onesie"}};
-}
-
-@Test(dataProvider = "searchTerms")
-public void search(String term) {
-    DriverManager.get().get(baseUrl + "/search?q=" + term);
-}</code></pre>
-    <p><b>How it works.</b> Normally, the rows of a data provider run one after another. With <code>parallel = true</code>, TestNG runs the rows on a separate pool. Its size is set by <code>data-provider-thread-count</code> on the <code>&lt;suite&gt;</code> tag, and the default is 10.</p>
-    <p><b>Use it when</b> one test method has many independent data rows.</p>
-    <p><b>Do not use it when</b> the rows change the same server data, for example the same user's cart.</p>
-    <p><b>Watch out.</b> This pool is separate from <code>thread-count</code>. With <code>thread-count="8"</code> and the default of 10, a suite can try to open 80 browsers at once. Set <code>data-provider-thread-count</code> on purpose.</p>
-
-    <h3>12.6 threadPoolSize and invocationCount</h3>
-<pre><code>@Test(invocationCount = 20, threadPoolSize = 5)
-public void loginUnderLoad() {
-    // runs 20 times in total, at most 5 at the same time
-}</code></pre>
-    <p><b>How it works.</b> <code>invocationCount</code> runs one method many times. <code>threadPoolSize</code> runs those calls on a small pool of its own.</p>
-    <p><b>Use it when</b> you want to repeat one test many times to catch a flaky failure, or to prove that your framework is thread-safe.</p>
-    <p><b>Do not use it when</b> you want a load test. Twenty browsers are a very expensive way to create load. API tools do it better (Chapter 17.2).</p>
-    <p><b>Watch out.</b> <code>@BeforeMethod</code> runs before every call, so each call still gets its own driver.</p>
-
-    <h3>12.7 Settings from the command line or from Surefire</h3>
-<pre><code class="bash">java -cp "..." org.testng.TestNG -parallel methods -threadcount 8 testng.xml</code></pre>
-<pre><code>&lt;!-- maven-surefire-plugin, when you do not use a suite file --&gt;
-&lt;configuration&gt;
-  &lt;parallel&gt;methods&lt;/parallel&gt;
-  &lt;threadCount&gt;8&lt;/threadCount&gt;
-&lt;/configuration&gt;</code></pre>
-    <p><b>How it works.</b> TestNG's own command line has the options <code>-parallel</code> and <code>-threadcount</code>, and they replace the values in the suite file. Surefire has <code>parallel</code> and <code>threadCount</code> settings that it passes to TestNG when it finds the test classes by itself, without a suite file.</p>
-    <p><b>Use it when</b> CI needs a different thread count than a laptop, for example 2 locally and 16 on the Grid.</p>
-    <p><b>Do not use it when</b> a suite file already sets the values and the team expects that file to be the single source of truth.</p>
-    <p><b>Watch out.</b> When both a suite file and other settings exist, it is easy to be unsure which one won. Print the thread names in the log once and count them.</p>
-
-    <h3>12.8 Several JVMs or CI jobs (sharding)</h3>
-<pre><code>&lt;!-- maven-surefire-plugin: two JVMs, each running a part of the test classes --&gt;
-&lt;configuration&gt;
-  &lt;forkCount&gt;2&lt;/forkCount&gt;
-  &lt;reuseForks&gt;true&lt;/reuseForks&gt;
-&lt;/configuration&gt;</code></pre>
-    <p><b>How it works.</b> <code>forkCount</code> tells Surefire to start several Java processes and share the test classes between them. A CI system can do the same at a larger scale. It starts several jobs, and each job runs one part of the suite. That is called <b>sharding</b>. Chapter 16.5 covers pipelines that run tests against a Grid.</p>
-    <p><b>Use it when</b> one machine cannot drive all the browsers, or when you must isolate tests that use static state you cannot change.</p>
-    <p><b>Do not use it when</b> threads are enough. Each JVM costs start-up time and memory.</p>
-    <p><b>Watch out.</b> Processes share no memory, so a static field is safe between them. They still share the Grid, the test environment and the test accounts. Reports from each process must be merged at the end.</p>
-  </section>
-
-  <section><h2>13. All the ways to give each test its own driver</h2>
-    <p>There are four safe ways, and one that looks safe but is not.</p>
-    <ol>
-      <li>A <code>ThreadLocal</code> in a driver manager</li>
-      <li>A lazy <code>ThreadLocal.withInitial</code></li>
-      <li>An instance field with <code>parallel="classes"</code></li>
-      <li>A helper that creates, uses and quits the driver in one call</li>
-      <li>A <code>synchronized</code> shared driver, which is not a real fix</li>
-    </ol>
-
-    <h3>13.1 ThreadLocal in a driver manager</h3>
-    <p>This is Block 4 of the program. Setup calls <code>DriverManager.start()</code>, every step calls <code>DriverManager.get()</code>, and teardown calls <code>DriverManager.quit()</code>.</p>
-    <p><b>Use it</b> as the default in any framework that may ever run in parallel.</p>
-    <p><b>Watch out.</b> Call <code>start()</code> in <code>@BeforeMethod</code>, not in <code>@BeforeClass</code>. Always call <code>remove()</code>. Page objects must ask for the driver of the current thread, which they get when the test creates them inside the test method.</p>
-
-    <h3>13.2 A lazy ThreadLocal.withInitial</h3>
-<pre><code>private static final ThreadLocal&lt;WebDriver&gt; DRIVER =
-        ThreadLocal.withInitial(DriverFactory::newRemoteDriver);
-
-public static WebDriver get() {
-    return DRIVER.get();          // first call on a thread creates the browser
-}</code></pre>
-    <p><b>How it works.</b> <code>withInitial</code> takes a function that builds the first value. <code>DriverFactory::newRemoteDriver</code> is a <b>method reference</b>, a short way to pass that method as the function. The first <code>get()</code> on each thread calls it.</p>
-    <p><b>Use it when</b> some tests need no browser at all, so a browser starts only when a test really asks for one.</p>
-    <p><b>Do not use it when</b> you want the start of the browser to show up as a clear setup step. With lazy creation, a Grid queue timeout appears in the middle of a test step.</p>
-    <p><b>Watch out.</b> After <code>quit()</code> you must call <code>remove()</code>. Otherwise the next <code>get()</code> on that thread returns the old, closed driver instead of building a new one.</p>
-
-    <h3>13.3 An instance field with parallel="classes"</h3>
-<pre><code>public class CartTest {
-    private WebDriver driver;      // safe only because the suite uses parallel="classes"
-
-    @BeforeClass
-    public void start() { driver = DriverFactory.newRemoteDriver(); }
-
-    @AfterClass(alwaysRun = true)
-    public void stop() { driver.quit(); }
-}</code></pre>
-    <p><b>How it works.</b> In classes mode, one thread runs the whole class, so the field is used by one thread only. One browser serves all methods of the class.</p>
-    <p><b>Use it when</b> the methods of a class form one flow and you want one browser for the whole class.</p>
-    <p><b>Do not use it when</b> the suite may switch to methods mode. The code gives no warning. It just starts sharing.</p>
-    <p><b>Watch out.</b> Cookies and pages carry over from one method to the next, so the methods are not isolated from each other.</p>
-
-    <h3>13.4 A helper that creates, uses and quits the driver</h3>
-<pre><code>public static void withBrowser(Consumer&lt;WebDriver&gt; steps) {
-    WebDriver driver = DriverFactory.newRemoteDriver();
-    try {
-        steps.accept(driver);
-    } finally {
-        driver.quit();
-    }
-}
-
-@Test
-public void homeTitle() {
-    withBrowser(driver -&gt; {
-        driver.get(DriverFactory.page("Home"));
-        Assert.assertEquals(driver.getTitle(), "Home");
-    });
-}</code></pre>
-    <p><b>How it works.</b> <code>Consumer&lt;WebDriver&gt;</code> is a Java interface for "a function that takes a driver and returns nothing". The test passes its steps as a lambda (<code>driver -&gt; { ... }</code>). The helper creates the driver as a local variable, runs the steps and always quits. Nothing is stored in a field, so nothing can be shared or leaked.</p>
-    <p><b>Use it when</b> you write small utilities or checks outside a full framework.</p>
-    <p><b>Do not use it when</b> listeners need the driver, for example to take a screenshot on failure. They cannot reach a local variable.</p>
-    <p><b>Watch out.</b> Do not pass the driver out of the lambda into a field. That brings the sharing back.</p>
-
-    <h3>13.5 A synchronized shared driver</h3>
-<pre><code>public static synchronized void click(By by) {
-    driver.findElement(by).click();       // only one thread at a time
-}</code></pre>
-    <p><b>Why it looks right.</b> <code>synchronized</code> stops two threads from sending a command at the same moment.</p>
-    <p><b>Why it is wrong.</b> It protects one command, not one test. Thread 1 can open a page, then Thread 2 can open another page in the same browser, then Thread 1 reads the wrong title. And because all threads wait for one browser, the suite is no faster than running tests one by one. Never use it.</p>
-  </section>
-
-  <section><h2>14. Isolation: everything else tests must not share</h2>
-    <p>A separate driver per thread fixes the browser. Tests can still collide through other shared things. <b>Isolation</b> means that a test gives the same result whether it runs alone, first, last or next to any other test.</p>
-
-    <h3>14.1 Test data and user accounts</h3>
-    <p>Two tests log in as <code>qa_user1</code> at the same time. Many applications allow one active login per user, so the second login ends the first. Two tests that add items to the same user's cart see each other's items.</p>
-    <p>There are two fixes.</p>
-    <ul>
-      <li><b>Create unique data per test.</b> Build names with a random part, for example <code>"order-" + UUID.randomUUID()</code>. <code>UUID.randomUUID()</code> returns a random ID that is practically never repeated. Chapter 12.5 covers test data.</li>
-      <li><b>Lend each test its own account from a pool.</b> When accounts cannot be created on demand, keep a fixed list and lend one account to one test at a time.</li>
-    </ul>
-<pre><code>public final class AccountPool {
-    private static final BlockingQueue&lt;String&gt; FREE =
-            new LinkedBlockingQueue&lt;&gt;(List.of("qa_user1", "qa_user2", "qa_user3", "qa_user4"));
-
-    private AccountPool() {
-    }
-
-    public static String borrow() throws InterruptedException {
-        return FREE.take();               // waits if all accounts are in use
-    }
-
-    public static void giveBack(String user) {
-        FREE.add(user);
-    }
-}</code></pre>
-    <p>A <code>BlockingQueue</code> is a thread-safe queue from <code>java.util.concurrent</code>. <code>take()</code> removes the first item, and waits if the queue is empty. <code>add()</code> puts an item back. So no two threads ever hold the same account. Borrow the account in <code>@BeforeMethod</code> and give it back in <code>@AfterMethod(alwaysRun = true)</code>. Keep at least as many accounts as threads.</p>
-
-    <h3>14.2 Helper objects that are not thread-safe</h3>
-    <ul>
-      <li>A <code>static SimpleDateFormat</code> used by many threads produces wrong dates now and then. Use <code>java.time.format.DateTimeFormatter</code>, which is thread-safe.</li>
-      <li>A <code>static WebDriverWait</code> is built around one driver. Create the wait from the current thread's driver, for example inside a page object.</li>
-      <li>A page object created once in <code>@BeforeClass</code> holds the driver of the thread that created it. Create page objects inside the test method.</li>
-    </ul>
-
-    <h3>14.3 Shared lists, maps and counters</h3>
-    <p>A <code>static List&lt;String&gt; results = new ArrayList&lt;&gt;()</code> that many threads add to can lose items or throw <code>ConcurrentModificationException</code>. A <code>static int count</code> with <code>count++</code> can lose updates (Section 10.1). Use <code>ConcurrentHashMap</code>, <code>CopyOnWriteArrayList</code> or <code>AtomicInteger</code> from <code>java.util.concurrent</code>, or better, avoid shared collections in tests.</p>
-
-    <h3>14.4 Reports and logs</h3>
-    <p>Report libraries keep "the current test" somewhere. If that is a static field, steps from one test appear under another test in the report. Keep the current report entry in a <code>ThreadLocal</code>, the same way as the driver (Chapter 12.8). For log files, put the test name into every line, so the lines of parallel tests can be told apart (Chapter 12.7).</p>
-
-    <h3>14.5 Files and folders</h3>
-    <p>Two tests that download into one folder can read each other's file. Two screenshots named <code>failure.png</code> overwrite each other. Give each test its own download folder, and put the test name and session ID into every file name (Chapter 5.7).</p>
-
-    <h3>14.6 Order between tests</h3>
-    <p>A test that needs another test to run first is not isolated. <code>priority</code> only orders tests on one thread, and gives no promise across threads. <code>dependsOnMethods</code> does keep the order, but it also ties the two tests together, so a failure in the first skips the second. Prefer tests that set up their own starting point, for example through an API call (Chapter 17.2).</p>
-  </section>
-
-  <section><h2>15. Watching and recording browsers: VNC and video in a Docker Grid</h2>
-    <p>When a parallel test fails on a remote machine, a screenshot shows only the last moment. Two tools show more.</p>
-    <ul>
-      <li><b>VNC</b> is a protocol for watching and using another computer's screen over the network. It lets you watch a test while it runs.</li>
-      <li><b>Video recording</b> saves the whole run of a session as a video file, so you can watch it after the run.</li>
-    </ul>
-    <p><b>Some terms first.</b></p>
-    <ul>
-      <li><b>Docker</b> runs programs in <b>containers</b>, small isolated Linux environments. A container starts from an <b>image</b>, a packaged file system with the program already installed. Chapter 15.3 covers Docker for test suites.</li>
-      <li><b>docker-selenium</b> is the official set of Selenium images, such as <code>selenium/hub</code>, <code>selenium/node-chrome</code> and <code>selenium/video</code>.</li>
-      <li>Inside a node container, Chrome draws on a <b>virtual screen</b>, made by a program called Xvfb. There is no monitor, but there is a screen in memory. VNC and video both read this screen.</li>
-      <li><b>noVNC</b> is a VNC viewer that runs inside a normal web page. The node images serve it on port 7900, so you can watch in your browser without installing anything.</li>
-    </ul>
-    <p><b>Headless shows nothing.</b> With <code>--headless=new</code>, Chrome draws nothing on the virtual screen. VNC and video then show an empty desktop. When you want to watch or record, do not pass <code>--headless</code> to browsers in docker-selenium containers. The container already has a virtual screen, so a normal browser runs fine there.</p>
-
-    <h3>15.1 A Grid with VNC and video</h3>
-    <p>The file below is a <b>Docker Compose</b> file. Compose starts several containers together from one file. The file is written in <b>YAML</b>, a text format where indentation shows structure.</p>
-    <ul>
-      <li>A line such as <code>image: selenium/hub:4.52.0</code> is a <b>key</b>, here <code>image</code>, followed by its value.</li>
-      <li>A line indented under a key belongs to that key.</li>
-      <li>A line that starts with <code>- </code> is one item of a list.</li>
-      <li>Text after <code>#</code> is a comment.</li>
-    </ul>
-<pre><code># docker-compose.yml: a hub, one Chrome node with VNC, and a video recorder
-services:
-  selenium-hub:
-    image: selenium/hub:4.52.0          # use one Selenium version for hub and nodes
-    ports:
-      - "4444:4444"                     # tests connect to http://localhost:4444
-
-  chrome:
-    image: selenium/node-chrome:4.52.0
-    shm_size: 2gb                       # Chrome needs a large /dev/shm (Section 7)
-    depends_on:
-      - selenium-hub
-    environment:
-      - SE_EVENT_BUS_HOST=selenium-hub  # where the node registers
-      - SE_EVENT_BUS_PUBLISH_PORT=4442
-      - SE_EVENT_BUS_SUBSCRIBE_PORT=4443
-      - SE_NODE_MAX_SESSIONS=1          # one browser per screen, so one test per video
-      - SE_VNC_NO_PASSWORD=true         # local only: no VNC password
-    ports:
-      - "7900:7900"                     # noVNC: open http://localhost:7900
-
-  chrome_video:
-    image: selenium/video:latest        # pin the tag listed in the same docker-selenium release
-    depends_on:
-      - chrome
-    environment:
-      - DISPLAY_CONTAINER_NAME=chrome   # record the screen of the "chrome" container
-      - SE_NODE_GRID_URL=http://selenium-hub:4444
-      - SE_VIDEO_FILE_NAME=auto         # one file per session
-    volumes:
-      - ./videos:/videos                # the videos appear in ./videos on your machine</code></pre>
-    <p>Here is what each part does.</p>
-    <ol>
-      <li><code>services:</code> lists the containers. Each name under it, such as <code>chrome</code>, is also the host name other containers use to reach it.</li>
-      <li><code>image:</code> names the image. Use the same Selenium version for the hub and every node.</li>
-      <li><code>ports:</code> with <code>"4444:4444"</code> connects port 4444 on your machine to port 4444 in the container.</li>
-      <li><code>shm_size: 2gb</code> gives Chrome 2 GB of shared memory. Without it, Chrome tabs crash under load.</li>
-      <li><code>depends_on:</code> starts the listed container first.</li>
-      <li><code>environment:</code> sets settings that the images read. The <code>SE_EVENT_BUS_...</code> lines tell the node how to register with the hub. <code>SE_NODE_MAX_SESSIONS</code> is the container form of <code>--max-sessions</code>.</li>
-      <li><code>SE_VNC_NO_PASSWORD=true</code> turns off the VNC password. Without it, the password is <code>secret</code>. Keep a password on any shared or public machine.</li>
-      <li><code>chrome_video</code> runs the recorder. <code>DISPLAY_CONTAINER_NAME</code> says whose screen to record. With <code>SE_VIDEO_FILE_NAME=auto</code> and <code>SE_NODE_GRID_URL</code>, recent images start a new file for each session, named after the session (or a name you set in the capabilities, depending on the image version).</li>
-      <li><code>volumes:</code> with <code>./videos:/videos</code> makes the container's <code>/videos</code> folder appear as <code>./videos</code> next to the compose file.</li>
-    </ol>
-    <p><b>Why one session per node when you record.</b> The recorder films the whole virtual screen of one container. With two sessions on one node, both browsers appear in the same video, and you cannot tell which test did what. So recording setups use <code>SE_NODE_MAX_SESSIONS=1</code> and scale by adding containers, for example <code>docker compose up --scale chrome=4</code>. Each scaled node then needs its own recorder, or you use Dynamic Grid below.</p>
-    <p><b>Watching live.</b> Start it with <code>docker compose up -d</code>, run a test without <code>--headless</code>, and open <code>http://localhost:7900/?autoconnect=1&amp;resize=scale</code>. <code>autoconnect=1</code> connects at once, and <code>resize=scale</code> fits the screen into your browser window. The Grid page at <code>http://localhost:4444/ui</code> also shows a camera icon next to each running session that opens the same view. Stop everything with <code>docker compose down</code>.</p>
-    <p><b>Dynamic Grid.</b> docker-selenium also has a node, <code>selenium/node-docker</code>, that starts a fresh browser container for every session and removes it afterwards. There, a test asks for video through a capability.</p>
-<pre><code>ChromeOptions options = new ChromeOptions();
-options.setCapability("se:recordVideo", true);              // record this session
-options.setCapability("se:screenResolution", "1920x1080");  // size of the virtual screen</code></pre>
-    <p>Each session gets its own container, so each video holds exactly one test.</p>
-    <p><b>Finding the video of a failed test.</b> Write the session ID into the test report, as <code>sessionOf()</code> does in the program. With file names based on the session, the ID leads straight to the right video.</p>
-    <p><b>Cost.</b> Recording uses CPU on the node and disk space for every session. Many teams record every session and delete the videos of passed tests at the end of the run, or turn recording on only for nightly runs.</p>
-    <p>Docker is not installed on the machine used for this chapter, so this compose file was not run here. When you run it, <code>docker compose up -d</code> starts three containers. The noVNC page shows a Linux desktop, and Chrome appears on it while a test runs. After a session ends, a video file appears in the <code>videos</code> folder.</p>
-  </section>
-
-  <section><h2>16. Real situations at work</h2>
-    <h3>16.1 Tests fail at random after someone turned on parallel</h3>
-    <p>The suite was green for months. Someone set <code>parallel="methods"</code> to save time, and now 5 to 15 different tests fail in every run. Failures include wrong page titles, <code>NoSuchSessionException</code> and elements "not found" on pages that obviously have them.</p>
-    <p>This is the pattern of Suite 1. Search the code for <code>static WebDriver</code> and for a <code>WebDriver</code> instance field in base classes. Replace them with a <code>DriverManager</code> like Block 4. Then follow Section 8: log the thread and session on every step, and run the suite once with one thread to confirm the tests themselves are fine.</p>
-
-    <h3>16.2 The suite got slower after raising thread-count</h3>
-    <p>Moving from 8 to 32 threads made the run longer, not shorter. There are three usual causes.</p>
-    <ul>
-      <li>The Grid has only 8 slots, so 24 threads wait in the queue. Count the slots with the <code>/status</code> address, as Block 7 does, and match <code>thread-count</code> to them.</li>
-      <li>The node machines are at full CPU. Browsers become slow, waits time out, and retries add more time. Lower <code>max-sessions</code> or add nodes.</li>
-      <li>The test environment cannot serve 32 users at once. Response times rise for every test. Check the application's own monitoring during the run.</li>
-    </ul>
-
-    <h3>16.3 Tests fail after waiting 3 minutes for a browser</h3>
-    <p>On a busy shared Grid, some tests fail during setup after exactly 3 minutes, even though the Grid allows 5 minutes in the queue. The 3 minutes is the read timeout of the HTTP client inside <code>RemoteWebDriver</code> (Section 6). The client gives up before the Grid does. If long queue waits are expected, raise the client timeout above the Grid's request timeout.</p>
-<pre><code>ClientConfig config = ClientConfig.defaultConfig()          // org.openqa.selenium.remote.http.ClientConfig
-        .baseUri(URI.create(DriverFactory.GRID_URL))
-        .readTimeout(Duration.ofMinutes(6));                 // longer than the Grid's 5-minute queue limit
-
-WebDriver driver = RemoteWebDriver.builder()
-        .oneOf(new ChromeOptions())
-        .config(config)
-        .build();</code></pre>
-    <p><code>RemoteWebDriver.builder()</code> creates the driver step by step. <code>oneOf</code> sets the browser options, <code>config</code> sets the HTTP client settings, and <code>build()</code> asks the Grid for the session. A long wait is still a sign that the Grid is too small. The real fix is more slots or fewer threads.</p>
-
-    <h3>16.4 The Grid fills up with browsers that nobody uses</h3>
-    <p>The Grid console shows all slots busy, but no tests are running. New runs wait in the queue. These are leaked sessions. The common causes are a shared driver field that was overwritten (Suite 1), an <code>@AfterMethod</code> without <code>alwaysRun = true</code>, so a failed test never quits, and CI jobs that were cancelled in the middle.</p>
-    <p>Fix the code first, as in Blocks 4 and 5. Then lower <code>--session-timeout</code> on the Grid, for example to 120 seconds, so the Grid cleans up a lost browser quickly. Choose a value longer than the longest pause in any test step.</p>
-
-    <h3>16.5 The failure screenshot shows another test's page</h3>
-    <p>The test failed on the cart page, but its screenshot shows the login page. The screenshot listener uses a static driver, so it photographed another thread's browser. Make the listener call <code>DriverManager.get()</code>. TestNG calls <code>onTestFailure</code> on the failing test's own thread, before <code>@AfterMethod</code>. Section 9 shows this order: the <code>FAIL checkoutPage</code> line comes before <code>stop()</code>, and both are on thread T1.</p>
-
-    <h3>16.6 Chrome crashes only in Docker, only under load</h3>
-    <p>Tests pass with 2 browsers but fail with 8 browsers in containers. The error mentions a crashed tab. Docker's default <code>/dev/shm</code> is 64 MB, and Chrome runs out of it. Set <code>shm_size: 2gb</code> on the node container (Section 15).</p>
-
-    <h3>16.7 Two tests fight over one test account</h3>
-    <p>Login tests pass alone but fail in parallel with messages such as "You have been logged out". Both tests used <code>qa_user1</code>. Give each thread its own account with the pool in Section 14.1, or create a user per test through an API.</p>
-  </section>
-
-  <section><h2>17. Exceptions and failures</h2>
-    <p>Some of these come from shared state, some from the Grid's limits. Two of them show no exception at all.</p>
-    <table>
-      <tr><th>What you see</th><th>When</th><th>Why</th><th>Fix</th></tr>
-      <tr><td><code>AssertionError: page title expected [Checkout] but found [Profile]</code></td><td>A check reads a value from another test's page</td><td>Two threads share one driver. One opened another page in the same browser</td><td>One driver per thread with <code>ThreadLocal</code></td></tr>
-      <tr><td><code>NoSuchSessionException: Session ID is null. Using WebDriver after calling quit()?</code></td><td>Any command on a driver object after <code>quit()</code></td><td>Another thread quit the shared driver. Or an old driver was left in a <code>ThreadLocal</code> without <code>remove()</code></td><td><code>ThreadLocal</code>, and <code>remove()</code> after <code>quit()</code></td></tr>
-      <tr><td><code>NoSuchSessionException</code> with a message from the server, for example "invalid session id" or "Unable to find session with ID"</td><td>A command reaches the Grid for a session that is gone</td><td>The Grid closed an idle session after <code>--session-timeout</code>, the browser crashed, or another driver object deleted the session</td><td>Find out who closed it. Keep steps active, or raise the session timeout for slow steps</td></tr>
-      <tr><td><code>SessionNotCreatedException: Could not start a new session. Response code 500. Message: Could not start a new session. New session request timed out</code></td><td>In <code>new RemoteWebDriver(...)</code></td><td>The request waited in the Grid queue longer than <code>--session-request-timeout</code></td><td>Match <code>thread-count</code> to the slots, add nodes, or raise the timeout</td></tr>
-      <tr><td>A timeout exception from the HTTP client, after about 3 minutes</td><td>In <code>new RemoteWebDriver(...)</code> on a busy Grid</td><td>The client's read timeout ran out before the Grid answered</td><td>Raise <code>readTimeout</code> in <code>ClientConfig</code> (Section 16.3), and fix the queue</td></tr>
-      <tr><td><code>IllegalStateException: No driver for thread ...</code></td><td><code>DriverManager.get()</code> from Block 4</td><td>This thread never called <code>start()</code>. Usually the driver was created in <code>@BeforeClass</code>, which ran on another thread</td><td>Create the driver in <code>@BeforeMethod</code></td></tr>
-      <tr><td><code>NullPointerException</code> on the driver</td><td>A <code>ThreadLocal.get()</code> without the check in Block 4</td><td>Same cause as the line above, but with no clear message</td><td>Add the check, and create the driver in <code>@BeforeMethod</code></td></tr>
-      <tr><td><code>WebDriverException</code> with "session deleted because of page crash" or "tab crashed"</td><td>Under load, in Docker</td><td><code>/dev/shm</code> is too small, or the node has too little memory</td><td><code>shm_size: 2gb</code>, fewer sessions per node</td></tr>
-      <tr><td><code>ConcurrentModificationException</code> or missing items</td><td>Several threads use one <code>ArrayList</code> or <code>HashMap</code></td><td>These collections are not thread-safe</td><td>Thread-safe collections, or no shared collections</td></tr>
-      <tr><td>No exception, but slots stay busy</td><td>After the suite ends</td><td>A leaked session: a driver that nobody quit</td><td><code>alwaysRun = true</code> on teardown, <code>ThreadLocal</code>, a shorter <code>--session-timeout</code></td></tr>
-      <tr><td>No exception, but steps of one test appear under another in the report</td><td>Parallel runs with a report library</td><td>The "current test" is kept in a static field</td><td>Keep it in a <code>ThreadLocal</code></td></tr>
-    </table>
-    <p>The first two messages, and the <code>SessionNotCreatedException</code> message, are real. The first two come from the program in Section 9. The <code>SessionNotCreatedException</code> came from a separate check for this chapter. A Grid was started with <code>--max-sessions 1 --session-request-timeout 5</code>, one session was opened, and a second request failed after about 5 seconds with exactly that first line.</p>
-    <p><b>Read the exception name first.</b> <code>NoSuchSessionException</code> means "the browser is gone". <code>SessionNotCreatedException</code> means "you never got a browser". A wrong value with no Selenium exception, in a test that passes alone, points to shared state.</p>
-  </section>
-
-  <section><h2>18. Parallel running in a framework</h2>
-    <p>In a framework, the pieces of the program move into a few shared classes. Tests never touch threads or the Grid directly.</p>
-    <p><b>The base test.</b> Every test class extends it. It starts and quits the driver per method.</p>
-<pre><code>public abstract class BaseTest {
-
-    @BeforeMethod(alwaysRun = true)
-    public void startBrowser() {
-        DriverManager.start();
-    }
-
-    @AfterMethod(alwaysRun = true)
-    public void stopBrowser() {
-        DriverManager.quit();
-    }
-
-    protected WebDriver driver() {
-        return DriverManager.get();       // always this thread's driver
-    }
-}</code></pre>
-    <p><code>alwaysRun = true</code> on <code>@BeforeMethod</code> makes it run even when you run only some TestNG groups. On <code>@AfterMethod</code>, it makes teardown run even after a failure, so no browser leaks.</p>
-    <p><b>The failure listener.</b> It takes a screenshot of the failing test's own browser and names the file after the test and the session.</p>
-<pre><code>public class FailureScreenshotListener implements ITestListener {
-
-    @Override
-    public void onTestFailure(ITestResult result) {
-        WebDriver driver = DriverManager.get();              // same thread as the failing test
-        byte[] png = ((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES);
-        Path file = Path.of("target", "screenshots",
-                result.getName() + "-" + DriverFactory.sessionOf(driver) + ".png");
-        try {
-            Files.createDirectories(file.getParent());
-            Files.write(file, png);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
-}</code></pre>
-    <p><code>TakesScreenshot</code> is the Selenium interface for screenshots (Chapter 6.6). The file name holds the session ID, which also leads to the video from Section 15. Register the listener in the suite file with <code>&lt;listeners&gt;&lt;listener class-name="framework.FailureScreenshotListener"/&gt;&lt;/listeners&gt;</code>.</p>
-    <p><b>The suite files.</b> Keep the parallel settings in the suite file, next to the classes they apply to.</p>
-<pre><code>&lt;suite name="regression" parallel="methods" thread-count="16" data-provider-thread-count="4"&gt;
-  &lt;listeners&gt;
-    &lt;listener class-name="framework.FailureScreenshotListener"/&gt;
-  &lt;/listeners&gt;
-  &lt;test name="regression"&gt;
-    &lt;packages&gt;
-      &lt;package name="tests.*"/&gt;
-    &lt;/packages&gt;
-  &lt;/test&gt;
-&lt;/suite&gt;</code></pre>
-    <p><code>&lt;package name="tests.*"/&gt;</code> runs every test class in the package <code>tests</code> and the packages below it. <code>thread-count="16"</code> matches a Grid with 16 slots. <code>data-provider-thread-count="4"</code> limits the extra pool of Section 12.5.</p>
-    <p><b>A checklist for a framework that scales.</b></p>
-    <ol>
-      <li>No <code>static WebDriver</code> and no <code>WebDriver</code> instance field anywhere. Search the code for both.</li>
-      <li>The driver is created in <code>@BeforeMethod</code> and quit in <code>@AfterMethod(alwaysRun = true)</code>, with <code>remove()</code>.</li>
-      <li>Page objects are created inside the test, from <code>DriverManager.get()</code>.</li>
-      <li>Every test creates or borrows its own data and account.</li>
-      <li>Reports and logs keep the current test per thread.</li>
-      <li>File names include the test name and session ID.</li>
-      <li>The Grid address and thread count come from configuration, not from code (Chapter 12.4).</li>
-    </ol>
-  </section>
-
-  <section><h2>19. Common mistakes</h2>
-    <table>
-      <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
-      <tr><td><code>static WebDriver driver</code> in a base class</td><td>Tests read each other's pages, quit each other's browsers and leak sessions</td><td>A <code>ThreadLocal</code> driver manager</td></tr>
-      <tr><td>Making the field non-static and thinking it is fixed</td><td>Still shared in <code>parallel="methods"</code>, because TestNG has one object per class</td><td><code>ThreadLocal</code></td></tr>
-      <tr><td>Setting the <code>ThreadLocal</code> in <code>@BeforeClass</code> or <code>@BeforeSuite</code></td><td>Only one thread has a driver. The others get <code>null</code></td><td>Set it in <code>@BeforeMethod</code></td></tr>
-      <tr><td>No <code>remove()</code> after <code>quit()</code></td><td>The next test on that pool thread finds a closed driver</td><td><code>remove()</code> in a <code>finally</code> block</td></tr>
-      <tr><td><code>@AfterMethod</code> without <code>alwaysRun = true</code></td><td>A failed test never quits its browser</td><td>Add <code>alwaysRun = true</code></td></tr>
-      <tr><td><code>thread-count</code> much higher than the Grid slots</td><td>Long queue waits, then <code>SessionNotCreatedException</code></td><td>Match <code>thread-count</code> to the slots</td></tr>
-      <tr><td>Forgetting <code>data-provider-thread-count</code></td><td>Far more browsers than planned try to start at once</td><td>Set it on purpose</td></tr>
-      <tr><td>Passing <code>--headless</code> when you want VNC or video</td><td>An empty desktop in the viewer and in the video</td><td>Run headed inside docker-selenium containers</td></tr>
-      <tr><td>Several sessions per node while recording</td><td>Several tests in one video</td><td><code>SE_NODE_MAX_SESSIONS=1</code>, or Dynamic Grid</td></tr>
-      <tr><td>One test account for all threads</td><td>Logouts and mixed carts between tests</td><td>An account pool or unique data per test</td></tr>
-      <tr><td>Using <code>synchronized</code> around a shared driver</td><td>Still wrong data between steps, and no speed gain</td><td>One driver per thread</td></tr>
-      <tr><td>A static screenshot or report helper</td><td>Evidence of the wrong test</td><td>Use <code>DriverManager.get()</code> and a per-thread report entry</td></tr>
-      <tr><td>Adding browsers without watching the nodes and the application</td><td>Slower runs and timing failures</td><td>Measure wall time and CPU at each step up (Section 7)</td></tr>
-    </table>
-  </section>
-
-  <section><h2>20. Rules to remember</h2>
-    <ol>
-      <li>WebDriver is not thread-safe, so every parallel test needs its own driver and its own browser.</li>
-      <li>A <code>static</code> driver field is shared by every thread, and in <code>parallel="methods"</code> an instance field is shared too.</li>
-      <li>Keep the driver in a <code>ThreadLocal</code>, create it in <code>@BeforeMethod</code>, and quit and <code>remove()</code> it in <code>@AfterMethod(alwaysRun = true)</code>.</li>
-      <li>A test that passes alone but fails in parallel points to shared state. Prove it by logging the thread and the session ID on every step.</li>
-      <li>The Grid runs at most <code>max-sessions</code> browsers per node, and extra requests wait in a queue until a timeout.</li>
-      <li>Set <code>thread-count</code> equal to the slots your suite can really use, and remember that a parallel data provider has its own pool.</li>
-      <li>Plan with the sum: tests times average seconds, divided by browsers, and size nodes at about one CPU core and 1 GB of memory per browser.</li>
-      <li>Isolate everything else too: test data, accounts, files, reports and logs.</li>
-      <li>After a suite, the Grid must have no open sessions. Any session left is a leak.</li>
-      <li>For VNC and video, run browsers headed in docker-selenium containers, with one session per recorded screen, and log the session ID so you can find the video.</li>
-    </ol>
-  </section>
-
-  <section><h2>21. Interview questions</h2>
-    <p><b>Q1. Is WebDriver thread-safe?</b><br>No. One driver controls one session, and one session is one browser with one current page. If two threads use one driver, they send commands to the same browser and read each other's pages. Each thread needs its own driver.</p>
-    <p><b>Q2. What does parallel="methods" with thread-count="4" do in TestNG?</b><br>TestNG creates a pool of 4 threads. Each thread takes the next test method, runs its <code>@BeforeMethod</code>, the test and its <code>@AfterMethod</code>, then takes another. At most 4 test methods run at the same moment.</p>
-    <p><b>Q3. What is the difference between parallel methods, classes, tests and instances?</b><br>Methods runs every test method on any thread. Classes runs each class on one thread. Tests runs each <code>&lt;test&gt;</code> group on one thread. Instances runs each object created by <code>@Factory</code> on one thread.</p>
-    <p><b>Q4. Why does a static WebDriver break parallel runs?</b><br>There is one static field for the whole process. Each thread's setup overwrites it, so all tests use the last browser created. Tests read the wrong page, one test's teardown quits another test's browser, and the overwritten browsers are never quit, so they leak.</p>
-    <p><b>Q5. Is a non-static WebDriver field safe in parallel?</b><br>Only with <code>parallel="classes"</code> or <code>"instances"</code>. TestNG creates one object per class, so in <code>parallel="methods"</code> every thread uses the same object and shares the field.</p>
-    <p><b>Q6. How does ThreadLocal work?</b><br>Each thread keeps a small private map, with the <code>ThreadLocal</code> as the key. <code>set()</code> writes into the current thread's map and <code>get()</code> reads from it. Another thread can never see that value.</p>
-    <p><b>Q7. Why must you call remove() on a ThreadLocal driver?</b><br>TestNG reuses pool threads for many tests. Without <code>remove()</code>, the next test on that thread can get the old, closed driver and fail with <code>NoSuchSessionException</code>. It also keeps the old object in memory.</p>
-    <p><b>Q8. You set the ThreadLocal driver in @BeforeClass and run parallel="methods". What happens?</b><br><code>@BeforeClass</code> runs once on one thread. Only that thread has a driver. Tests on other threads get <code>null</code>, which causes a <code>NullPointerException</code>, or a clear error if the manager checks for it. The driver must be created in <code>@BeforeMethod</code>.</p>
-    <p><b>Q9. Your Grid has 10 slots and thread-count is 30. What happens?</b><br>Ten tests get browsers. Twenty requests wait in the Grid's new-session queue and get slots as others quit. The suite is no faster than with 10 threads. If a request waits longer than <code>--session-request-timeout</code>, or than the client's read timeout, it fails with a session error.</p>
-    <p><b>Q10. How do you size a Grid for a suite?</b><br>I multiply the number of tests by the average test time to get browser-seconds, then divide by the target wall time to get the number of browsers. I plan about one CPU core and 1 GB of memory per browser, and 2 GB of shared memory in Docker. Then I measure with 1, 2, 4, 8 and 16 threads and stop where the time stops dropping or failures rise.</p>
-    <p><b>Q11. Tests pass alone but fail in parallel. How do you find the cause?</b><br>I run the suite with one thread to confirm the tests pass. Then I log the thread name and session ID on every step. If one test's step uses another test's session, it is a shared driver. If sessions are separate, I look at shared data, such as one user account, a static helper or a shared download folder.</p>
-    <p><b>Q12. What is a leaked session and how do you detect it?</b><br>It is a browser that no test will ever quit, so it holds a Grid slot until the Grid's session timeout closes it. After a suite, I ask the Grid's <code>/status</code> for open sessions. Any session still there is a leak. The usual causes are an overwritten shared driver field and teardown without <code>alwaysRun = true</code>.</p>
-    <p><b>Q13. Why does a screenshot of a failed parallel test sometimes show the wrong page?</b><br>The listener uses a shared driver. TestNG calls <code>onTestFailure</code> on the failing test's own thread, before <code>@AfterMethod</code>, so a listener that calls the <code>ThreadLocal</code> manager photographs the right browser.</p>
-    <p><b>Q14. How do you handle test accounts in parallel runs?</b><br>Each test either creates its own user through an API, or borrows one from a thread-safe pool, such as a <code>BlockingQueue</code>, and gives it back in teardown. Two tests never use the same account at the same time.</p>
-    <p><b>Q15. How do you watch or record tests on a Docker Grid?</b><br>docker-selenium node images run a VNC server, and serve noVNC on port 7900, so I can watch in a browser. For video, I add the <code>selenium/video</code> container, or use Dynamic Grid with the <code>se:recordVideo</code> capability. Browsers must run headed, and I keep one session per recorded screen.</p>
-    <p><b>Q16. Why is a synchronized shared driver not a fix?</b><br>It protects one command at a time, not one test. Another thread can still change the page between two steps of my test. And all threads wait for one browser, so there is no speed gain.</p>
-    <p><b>Q17. Tests fail in setup after exactly 3 minutes on a busy Grid. Why?</b><br>The HTTP client inside <code>RemoteWebDriver</code> has a 3-minute read timeout by default, while the Grid keeps requests in its queue for up to 5 minutes. The client gives up first. I raise <code>readTimeout</code> with <code>ClientConfig</code> if long waits are expected, but the real fix is to match threads to slots.</p>
-    <p><b>Q18. What is the risk of @DataProvider(parallel = true)?</b><br>It uses a separate pool, sized by <code>data-provider-thread-count</code>, which defaults to 10. Together with <code>thread-count</code>, it can start far more browsers than the Grid has slots. I set it explicitly.</p>
-    <p><b>Q19. You raised thread-count and the suite got slower. What do you check?</b><br>I check the number of Grid slots, because extra threads only queue. I check CPU and memory on the nodes, because overloaded browsers are slow and cause timeouts. And I check the application, because more browsers mean more users at once.</p>
-    <p><b>Q20. Why do Chrome tabs crash only in Docker under load?</b><br>Docker gives containers 64 MB of <code>/dev/shm</code> by default, and Chrome keeps page data there. With several tabs it runs out and the tab crashes. I set <code>shm_size: 2gb</code> on the node container.</p>
+    </div></details>
   </section>
 </article>
 </div>
 <footer>SDET Explainer</footer>
-<script src="../app.js?v=5.9.1"></script>
+<script src="../app.js?v=5.10.37"></script>
 </body>
 </html>

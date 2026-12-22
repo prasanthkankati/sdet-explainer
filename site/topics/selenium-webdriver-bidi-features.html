@@ -6,41 +6,50 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
-<title>8.2 Log & Network Interception with BiDi | SDET Explainer</title>
-<link rel="stylesheet" href="../style.css?v=5.9.1">
+<title>10.3 Network: Intercept, Block, Mock Responses, Add Headers, Basic Auth, Capture Requests | SDET Explainer</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
 </head>
 <body class="in-chapter" data-track="Selenium">
 <div class="wrap">
 <article>
   <span class="tag Selenium">Selenium</span>
-  <h1>8.2 Log & Network Interception with BiDi</h1>
+  <h1>10.3 Network: Intercept, Block, Mock Responses, Add Headers, Basic Auth, Capture Requests</h1>
   <div class="se-lead">Streaming console.log and uncaught JavaScript exceptions with LogInspector, intercepting HTTP traffic with Network, and handling Basic Auth.</div>
 
-  <p>With WebDriver BiDi enabled, Selenium 4 provides high-level Java APIs to observe and control internal browser activity in real time. LogInspector captures console logs (console.log, console.error) and uncaught JavaScript page exceptions, while the BiDi Network module intercepts HTTP requests/responses and injects Basic Authentication credentials automatically.</p>
+  <section id="what-is">
+    <h2>1. What is log and network interception with BiDi?</h2>
+    <p class="def">With WebDriver BiDi enabled, Selenium 4 offers Java classes that watch and control what happens inside the browser while a test runs. <code>LogInspector</code> receives console messages, such as <code>console.error</code>, and uncaught JavaScript exceptions. <code>Network</code> sees each HTTP request and response, can intercept requests, and can answer login challenges. <code>HasAuthentication</code> is a separate, simpler Selenium 4 interface: the test registers a user name and password once, and the driver sends them to a site protected by HTTP Basic Authentication. Tests use these classes to fail on hidden page errors and broken API calls, and to log in to protected test sites. Events arrive on a background thread a moment after the action, so a test stores them in a thread-safe list and waits for them before it checks.</p>
+    <p>The terms in that summary:</p>
+    <ul>
+      <li>An <b>uncaught JavaScript exception</b> is an error in the page's code that no code handled. The page does not show it, but part of the page stops working.</li>
+      <li>To <b>intercept</b> a request means to stop it on its way out, so the test can inspect it or decide what happens to it.</li>
+      <li><b>HTTP Basic Authentication</b> is a login where the server answers with status 401 and the browser shows a user name and password prompt.</li>
+      <li>A <b>thread-safe list</b> is a list that two threads can use at the same time without errors, such as <code>CopyOnWriteArrayList</code>.</li>
+    </ul>
+  </section>
 
   <section id="before-you-start">
-    <h2>Before you start</h2>
-    <p>Prerequisite: <a href="selenium-webdriver-bidi-overview.html">8.1 WebDriver BiDi Architecture & Setup</a></p>
+    <h2>2. Prerequisites</h2>
+    <p>Prerequisite: <a href="selenium-browser-logs.html">10.2 Logs: Console, JavaScript Exceptions, Driver Logs, LogEntries &amp; BiDi LogInspector</a></p>
   </section>
 
   <section id="where-it-fits">
-    <h2>Where it fits</h2>
-    <p>BiDi listeners are registered in @BeforeMethod or inside specialized test methods to fail tests automatically on uncaught JS errors or to authenticate against protected endpoints.</p>
+    <h2>3. Where it fits</h2>
+    <p>Tests register BiDi listeners in <code>@BeforeMethod</code> for suite-wide monitoring or inside individual test methods for targeted network and auth checks.</p>
   </section>
 
   <section id="key-points">
-    <h2>Key points</h2>
+    <h2>4. Key points</h2>
     <ol>
-      <li>LogInspector (org.openqa.selenium.bidi.module.LogInspector) subscribes to browser console logs via onConsoleEntry() and uncaught JS errors via onJavaScriptException().</li>
-      <li>LogInspector implements AutoCloseable and should be closed in teardown (or via try-with-resources) to unsubscribe WebSocket listeners.</li>
-      <li>Network (org.openqa.selenium.bidi.module.Network) intercepts traffic via onBeforeRequestSent(), onResponseCompleted(), and addIntercept().</li>
-      <li>HTTP Basic Authentication popups are handled cleanly via network.onAuthRequired() or ((HasAuthentication) driver).register(UsernameAndPassword.of(user, pass)).</li>
-      <li>Capturing uncaught JavaScript exceptions during UI regression runs catches silent frontend React/Angular crashes that do not throw a WebDriver exception.</li>
+      <li><code>LogInspector</code> (<code>org.openqa.selenium.bidi.module.LogInspector</code>) implements <code>AutoCloseable</code>; closing it unsubscribes its WebSocket listeners.</li>
+      <li><code>Network</code> (<code>org.openqa.selenium.bidi.module.Network</code>) can pause and modify traffic with <code>addIntercept()</code> and answer auth prompts with <code>onAuthRequired()</code>.</li>
+      <li><code>((HasAuthentication) driver).register(UsernameAndPassword.of(user, pass))</code> registers Basic Auth credentials directly without a BiDi network listener.</li>
+      <li>Capturing uncaught JavaScript exceptions during UI regression runs catches silent frontend React or Angular crashes that do not throw a WebDriver exception.</li>
     </ol>
   </section>
 
   <section id="comparison-table">
-    <h2>Comparison table</h2>
+    <h2>5. Comparison table</h2>
     <table>
       <thead>
         <tr><th>BiDi Module / API</th><th>Method</th><th>Event Captured / Action</th><th>Primary QA Use Case</th></tr>
@@ -56,97 +65,68 @@
   </section>
 
   <section id="how-it-works">
-    <h2>How it works</h2>
+    <h2>6. How it works</h2>
     <ol>
       <li>Enable BiDi on the browser options via options.enableBiDi() and launch the driver.</li>
       <li>Instantiate LogInspector(driver) inside a try-with-resources block (or close it in @AfterMethod).</li>
       <li>Register callbacks with logInspector.onConsoleEntry(...) and logInspector.onJavaScriptException(...) to collect logs into a thread-safe CopyOnWriteArrayList.</li>
       <li>Trigger the UI actions in the browser and assert on the captured console messages or zero JS exceptions.</li>
     </ol>
-    <p>Capturing console logs and uncaught JavaScript errors with BiDi LogInspector:</p>
-<pre><code>package dev.selenium.bidi; // Declares package
-
-import org.openqa.selenium.By; // Imports By locator class
-import org.openqa.selenium.WebDriver; // Imports WebDriver interface
-import org.openqa.selenium.bidi.log.ConsoleLogEntry; // Imports ConsoleLogEntry model
-import org.openqa.selenium.bidi.log.JavascriptLogEntry; // Imports JavascriptLogEntry model
-import org.openqa.selenium.bidi.module.LogInspector; // Imports W3C BiDi LogInspector
-import org.openqa.selenium.chrome.ChromeDriver; // Imports ChromeDriver
-import org.openqa.selenium.chrome.ChromeOptions; // Imports ChromeOptions
-import java.util.List; // Imports List interface
-import java.util.concurrent.CopyOnWriteArrayList; // Imports thread-safe list for async callbacks
-
-public class BiDiFeaturesExample { // Declares class
-    public static void main(String[] args) { // Main method
-        ChromeOptions options = new ChromeOptions(); // Creates ChromeOptions
-        options.enableBiDi(); // Enables W3C WebDriver BiDi WebSocket
-
-        WebDriver driver = new ChromeDriver(options); // Starts BiDi-enabled Chrome session
-        List&lt;ConsoleLogEntry&gt; consoleLogs = new CopyOnWriteArrayList&lt;&gt;(); // Thread-safe list for console logs
-        List&lt;JavascriptLogEntry&gt; jsExceptions = new CopyOnWriteArrayList&lt;&gt;(); // Thread-safe list for JS errors
-
-        try (LogInspector logInspector = new LogInspector(driver)) { // Opens auto-closeable LogInspector
-            logInspector.onConsoleEntry(consoleLogs::add); // Subscribes to all console.* entries
-            logInspector.onJavaScriptException(jsExceptions::add); // Subscribes to uncaught JS exceptions
-
-            driver.get("https://www.selenium.dev/selenium/web/bidi/logEntryAdded.html"); // Loads BiDi test page
-            driver.findElement(By.id("consoleLog")).click(); // Clicks button that logs to console
-            driver.findElement(By.id("jsException")).click(); // Clicks button that throws JS Error
-
-            System.out.println("Console logs captured: " + consoleLogs.size()); // Prints captured log count
-            System.out.println("JS exceptions captured: " + jsExceptions.size()); // Prints captured exception count
-        } finally { // Teardown block
-            driver.quit(); // Closes browser and WebSocket
-        } // Ends finally
-    } // Ends main
-} // Ends class</code></pre>
-  </section>
-
-  <section id="common-mistakes">
-    <h2>Common mistakes</h2>
-    <ol>
-      <li>Using a standard non-thread-safe ArrayList inside async BiDi callbacks (onConsoleEntry / onResponseCompleted), which can cause ConcurrentModificationException because WebSocket events arrive on a background thread; fix by using CopyOnWriteArrayList or CompletableFuture.</li>
-      <li>Asserting on the consoleLogs list zero milliseconds after click() before the async WebSocket frame arrives; use WebDriverWait or CompletableFuture.get(5, TimeUnit.SECONDS) to await the event.</li>
-      <li>Using URL credentials (https://user:pass@site.com) on modern browsers that block embedded credentials in sub-resource requests; fix by using HasAuthentication or BiDi Network auth handlers.</li>
-    </ol>
   </section>
 
   <section id="terms-to-know">
-    <h2>Terms to know</h2>
+    <h2>7. Terms to know</h2>
     <table>
       <thead>
         <tr><th>Term</th><th>Meaning</th></tr>
       </thead>
       <tbody>
-        <tr><td><b>LogInspector</b></td><td>The Selenium 4 BiDi module for listening to browser console logs and uncaught JavaScript exceptions.</td></tr>
         <tr><td><b>ConsoleLogEntry</b></td><td>Data object representing a browser console message (text, level, timestamp, args, stackTrace).</td></tr>
         <tr><td><b>JavascriptLogEntry</b></td><td>Data object representing an uncaught runtime JavaScript Error or unhandled Promise rejection.</td></tr>
-        <tr><td><b>HasAuthentication</b></td><td>Selenium 4 interface implemented by drivers to supply credentials for HTTP Basic/Digest authentication challenges.</td></tr>
       </tbody>
     </table>
   </section>
 
+  <section id="rules-to-remember">
+    <h2>8. Rules to remember</h2>
+    <ul>
+      <li>Use thread-safe collections (<code>CopyOnWriteArrayList</code>) or <code>CompletableFuture</code> for BiDi callbacks because events arrive on a background WebSocket thread.</li>
+      <li>Wait deterministically with <code>CompletableFuture.get(...)</code> or <code>WebDriverWait</code> rather than asserting on event lists immediately after an action.</li>
+      <li>Scope <code>HasAuthentication.register(predicate, ...)</code> to trusted hosts and close <code>LogInspector</code> / <code>Network</code> via try-with-resources or <code>@AfterMethod</code>.</li>
+    </ul>
+  </section>
+
+  <section class="code-details-section" id="common-mistakes"><details class="code-details"><summary><h2>9. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li>Using a standard non-thread-safe ArrayList inside async BiDi callbacks (onConsoleEntry / onResponseCompleted), which can cause ConcurrentModificationException because WebSocket events arrive on a background thread; fix by using CopyOnWriteArrayList or CompletableFuture.</li>
+      <li>Asserting on the consoleLogs list zero milliseconds after click() before the async WebSocket frame arrives; use WebDriverWait or CompletableFuture.get(5, TimeUnit.SECONDS) to await the event.</li>
+      <li>Using URL credentials (https://user:pass@site.com) on modern browsers that block embedded credentials in sub-resource requests; fix by using HasAuthentication or BiDi Network auth handlers.</li>
+    </ol>
+    </div></details>
+  </section>
+
   <section id="interview-questions">
-    <h2>Interview questions</h2>
-    
+    <h2>10. Interview questions</h2>
+
     <h3>Basics</h3>
-    <p><b>How do you capture browser console.log and console.error messages in Selenium 4?</b><br>
+    <p><b>How does Selenium 4 capture browser console.log and console.error messages?</b><br>
     Enable BiDi with options.enableBiDi(), instantiate new LogInspector(driver), and register a callback via logInspector.onConsoleEntry(entry -&gt; System.out.println(entry.getText())).</p>
 
-    <p><b>How do you detect uncaught JavaScript exceptions thrown by the web application during a Selenium test?</b><br>
+    <p><b>How are uncaught JavaScript exceptions detected during a Selenium test?</b><br>
     Use LogInspector.onJavaScriptException(entry -&gt; ...). Whenever the page throws an uncaught TypeError or ReferenceError in the browser console, the callback receives a JavascriptLogEntry with the message and stack trace.</p>
 
-    <p><b>How do you handle an HTTP Basic Authentication dialog in Selenium 4?</b><br>
+    <p><b>How does Selenium 4 handle an HTTP Basic Authentication dialog?</b><br>
     Cast driver to HasAuthentication and register credentials before navigating: ((HasAuthentication) driver).register(UsernameAndPassword.of("admin", "secret")); driver.get("https://...");.</p>
 
     <h3>How it works</h3>
     <p><b>Why should lists that collect BiDi events use CopyOnWriteArrayList instead of ArrayList?</b><br>
-    BiDi WebSocket callbacks execute asynchronously on a background listener thread while your @Test method runs on the main test thread. CopyOnWriteArrayList prevents ConcurrentModificationException when iterating or asserting on the list.</p>
+    BiDi WebSocket callbacks execute asynchronously on a background listener thread while the @Test method runs on the main test thread. CopyOnWriteArrayList prevents ConcurrentModificationException when iterating or asserting on the list.</p>
 
-    <p><b>How do you wait deterministically for a single BiDi console log or network event in a test?</b><br>
+    <p><b>How does a test wait deterministically for a single BiDi console log or network event?</b><br>
     Create a CompletableFuture&lt;ConsoleLogEntry&gt; future = new CompletableFuture&lt;&gt;(); pass future::complete to logInspector.onConsoleEntry(future::complete), trigger the click, and call ConsoleLogEntry entry = future.get(5, TimeUnit.SECONDS).</p>
 
-    <p><b>How do you restrict HasAuthentication credentials so they are only sent to a specific domain?</b><br>
+    <p><b>How are HasAuthentication credentials restricted so they are only sent to a specific domain?</b><br>
     Use the overloaded register(Predicate&lt;URI&gt;, Supplier&lt;Credentials&gt;) method, such as ((HasAuthentication) driver).register(uri -&gt; uri.getHost().contains("staging.example.com"), UsernameAndPassword.of("user", "pass")).</p>
 
     <h3>Real situations</h3>
@@ -156,15 +136,15 @@ public class BiDiFeaturesExample { // Declares class
     <p><b>Why is LogInspector preferred over the legacy driver.manage().logs().get(LogType.BROWSER) API?</b><br>
     The legacy LogType.BROWSER API was never part of the W3C standard, did not work in Firefox, and required polling. BiDi LogInspector is an official W3C standard that streams logs in real time across Chrome, Firefox, and Edge.</p>
 
-    <p><b>How do you filter ConsoleLogEntry events to capture only console.error messages?</b><br>
-    Either pass a FilterBy.logLevel(LogLevel.ERROR) to onConsoleEntry, or check if (entry.getLevel() == LogLevel.ERROR) inside your consumer lambda.</p>
+    <p><b>How are ConsoleLogEntry events filtered to capture only console.error messages?</b><br>
+    Either pass a FilterBy.logLevel(LogLevel.ERROR) to onConsoleEntry, or check if (entry.getLevel() == LogLevel.ERROR) inside the consumer lambda.</p>
 
     <h3>Troubleshooting</h3>
-    <p><b>Why was my consoleLogs list still empty immediately after clicking the button that calls console.log()?</b><br>
-    WebSocket frames arrive asynchronously a few milliseconds after the click command returns. Wrap your assertion in new WebDriverWait(driver, Duration.ofSeconds(5)).until(d -&gt; !consoleLogs.isEmpty()).</p>
+    <p><b>Why can consoleLogs still be empty immediately after clicking the button that calls console.log()?</b><br>
+    WebSocket frames arrive asynchronously a few milliseconds after the click command returns. Wrap the assertion in new WebDriverWait(driver, Duration.ofSeconds(5)).until(d -&gt; !consoleLogs.isEmpty()).</p>
 
     <p><b>Why did LogInspector throw BiDiException when running on Firefox or Chrome?</b><br>
-    You forgot to call options.enableBiDi() on FirefoxOptions or ChromeOptions before instantiating the driver.</p>
+    This occurs when options.enableBiDi() was omitted on FirefoxOptions or ChromeOptions before instantiating the driver.</p>
 
     <p><b>What happens if LogInspector or Network is not closed at the end of a test?</b><br>
     If the browser session remains open across multiple operations, unclosed listeners continue firing callbacks and accumulating objects in memory. Always close them via try-with-resources or in @AfterMethod.</p>
@@ -173,31 +153,78 @@ public class BiDiFeaturesExample { // Declares class
     <p><b>Why did LogInspector and Network implement AutoCloseable in Java?</b><br>
     Implementing AutoCloseable allows engineers to scope event interception cleanly to a specific try (LogInspector inspector = new LogInspector(driver)) { ... } block, automatically unsubscribing the listener on exit.</p>
 
-    <p><b>When should you use BiDi Network interception vs a dedicated API test in RestAssured?</b><br>
-    Use RestAssured to test backend API contracts directly. Use BiDi Network interception in Selenium when you need to verify how the frontend UI reacts to a slow network, a 503 error, or specific API payloads.</p>
+    <p><b>When should a team use BiDi Network interception vs a dedicated API test in RestAssured?</b><br>
+    Use RestAssured to test backend API contracts directly. Use BiDi Network interception in Selenium when verifying how the frontend UI reacts to a slow network, a 503 error, or specific API payloads.</p>
 
     <p><b>Why is registering HasAuthentication better than embedding https://user:pass@host in the URL?</b><br>
     Modern browsers strip embedded URL credentials when fetching sub-resources (XHR/fetch requests) for security, causing AJAX calls to fail with 401. HasAuthentication supplies credentials on every challenge automatically.</p>
+      <p><a class="qa-chip" href="interview-sel-10-3-qa.html">Open the 30-question bank &rarr;</a></p>
   </section>
 
-  <section id="quick-answers">
-    <h2>Quick answers</h2>
-    <ol>
-      <li><b>Which class captures console logs and JS errors in Selenium 4 BiDi?</b> org.openqa.selenium.bidi.module.LogInspector.</li>
-      <li><b>Which method subscribes to uncaught JS errors?</b> logInspector.onJavaScriptException(consumer).</li>
-      <li><b>Which interface handles HTTP Basic Auth popups?</b> HasAuthentication via ((HasAuthentication) driver).register(UsernameAndPassword.of(u, p)).</li>
-      <li><b>Which thread-safe List should hold async BiDi events?</b> CopyOnWriteArrayList (or synchronize with CompletableFuture).</li>
-      <li><b>Which BiDi module monitors HTTP status codes?</b> org.openqa.selenium.bidi.module.Network.</li>
-    </ol>
+  <section class="code-details-section"><details class="code-details"><summary><h2>11. Full working example: Log and network interception with BiDi</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Capturing console logs and uncaught JavaScript errors deterministically with BiDi LogInspector (checked statically; BiDi coverage varies by browser and driver release, and this program was not executed here):</p>
+<pre><code>package dev.selenium.bidi; // Declares package
+
+import org.openqa.selenium.By; // Imports By locator class
+import org.openqa.selenium.WebDriver; // Imports WebDriver interface
+import org.openqa.selenium.bidi.log.ConsoleLogEntry; // Imports ConsoleLogEntry model
+import org.openqa.selenium.bidi.log.JavascriptLogEntry; // Imports JavascriptLogEntry model
+import org.openqa.selenium.bidi.module.LogInspector; // Imports W3C BiDi LogInspector
+import org.openqa.selenium.chrome.ChromeDriver; // Imports ChromeDriver
+import org.openqa.selenium.chrome.ChromeOptions; // Imports ChromeOptions
+import java.util.concurrent.CompletableFuture; // Imports CompletableFuture for deterministic async wait
+import java.util.concurrent.TimeUnit; // Imports TimeUnit
+
+public class BiDiFeaturesExample { // Declares class
+    public static void main(String[] args) throws Exception { // Main method
+        ChromeOptions options = new ChromeOptions(); // Creates ChromeOptions
+        options.enableBiDi(); // Enables W3C WebDriver BiDi WebSocket
+
+        WebDriver driver = new ChromeDriver(options); // Starts BiDi-enabled Chrome session
+        CompletableFuture&lt;ConsoleLogEntry&gt; consoleEvent = new CompletableFuture&lt;&gt;();
+        CompletableFuture&lt;JavascriptLogEntry&gt; jsEvent = new CompletableFuture&lt;&gt;();
+
+        try (LogInspector logInspector = new LogInspector(driver)) { // Opens auto-closeable LogInspector
+            logInspector.onConsoleEntry(consoleEvent::complete); // Completes future when console.* fires
+            logInspector.onJavaScriptException(jsEvent::complete); // Completes future when JS throws
+
+            driver.get("https://www.selenium.dev/selenium/web/bidi/logEntryAdded.html"); // Loads BiDi test page
+            driver.findElement(By.id("consoleLog")).click(); // Triggers console.log
+            driver.findElement(By.id("jsException")).click(); // Triggers uncaught JS Error
+
+            // Wait deterministically for the async WebSocket frames instead of reading immediately
+            ConsoleLogEntry log = consoleEvent.get(5, TimeUnit.SECONDS);
+            JavascriptLogEntry err = jsEvent.get(5, TimeUnit.SECONDS);
+            System.out.println("Console log: " + log.getText());
+            System.out.println("JS exception: " + err.getText());
+        } finally { // Teardown block
+            driver.quit(); // Closes browser and WebSocket
+        } // Ends finally
+    } // Ends main
+} // Ends class</code></pre>
+    <p><b>Verification status:</b> Reviewed statically; not executed against a live browser here.</p>
+    </div></details>
   </section>
+
+  <section class="code-details-section" id="how-example-works"><details class="code-details"><summary><h2>12. How the full example works</h2><span class="code-details-hint">Optional. Step-by-step explanation of async BiDi event capture.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><b>Enable BiDi and create futures:</b> Calling <code>options.enableBiDi()</code> opens the WebSocket channel, while two <code>CompletableFuture</code> holders prepare deterministic synchronization slots.</li>
+      <li><b>Register listeners in try-with-resources:</b> <code>LogInspector</code> attaches <code>onConsoleEntry</code> and <code>onJavaScriptException</code> callbacks that complete their respective futures as frames arrive, and unsubscribes on exit.</li>
+      <li><b>Trigger and await:</b> Clicking <code>#consoleLog</code> and <code>#jsException</code> fires the browser events, and <code>get(5, TimeUnit.SECONDS)</code> awaits both payloads cleanly before printing and closing.</li>
+    </ol>
+    </div></details>
+  </section>
+
 
   <section id="next-topic" class="qa-footer-nav" style="margin-top:28px;border-top:1px solid var(--border);padding-top:20px;">
-    <p><b>Next topic:</b> <a href="selenium-manager-guide.html">9.1 Automated Driver & Browser Management &rarr;</a></p>
+    <p><b>Next topic:</b> <a href="selenium-cdp-emulation.html">10.4 Emulation: Geolocation, Device/Mobile, Network Throttling, Timezone, Performance Metrics, Download Behaviour &rarr;</a></p>
     <a class="qa-chip" href="../index.html#Selenium">&larr; Back to Selenium Track</a>
   </section>
 </article>
 </div>
 <footer></footer>
-<script src="../app.js?v=5.9.1"></script>
+<script src="../app.js?v=5.10.37"></script>
 </body>
 </html>

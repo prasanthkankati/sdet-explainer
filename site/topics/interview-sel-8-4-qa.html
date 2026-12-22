@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S8.4 Actions Composition</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-actions-composition.html">&larr; Back to Concept Page: S8.4 Actions Composition</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S8.4 Question Bank: Actions Composition (30 Questions)</h1>
+  <p>This bank covers how Selenium composes input: <code>build()</code> and <code>perform()</code>, ticks, <code>pause</code> and <code>tick</code>, hand-built <code>Sequence</code>, <code>PointerInput</code> and <code>KeyInput</code>, pen and touch, and resetting the input state. The Selenium examples were reviewed statically, not executed, and no output here is presented as execution evidence.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What does composition mean in Selenium Actions?</b><br>
+      Composition means joining small input steps into one gesture, such as &ldquo;press Shift&rdquo; and &ldquo;click this row&rdquo;. Selenium turns the steps into one list of actions per input source. It sends all the lists to the browser in one Perform Actions request. For example, <code>new Actions(driver).keyDown(Keys.SHIFT).click(row).keyUp(Keys.SHIFT).perform()</code> is one Shift+click gesture.</li>
+
+      <li><b>What is an input source, and which types exist?</b><br>
+      An input source is one pretend device that the browser keeps for the session. The W3C standard has four types: 1. <code>key</code>, a keyboard, 2. <code>pointer</code>, 3. <code>wheel</code>, a scroll wheel, 4. <code>none</code>, which can only pause. A pointer also has a pointer type: mouse, pen or touch. Each source has an id, and the <code>Actions</code> class uses the fixed ids <code>default keyboard</code>, <code>default mouse</code> and <code>default wheel</code>.</li>
+
+      <li><b>What is a tick?</b><br>
+      A tick is one moment in the gesture. The actions at the same position in every source's list form one tick, and each source does at most one action per tick. The tick lasts as long as its longest action. For example, in a Shift+click, tick 1 is <code>keyDown</code> Shift for the keyboard and a pause of 0 for the mouse.</li>
+
+      <li><b>What is the difference between <code>Actions</code> and <code>Action</code>?</b><br>
+      <code>Actions</code>, with an s, is the builder class. Each method, such as <code>click</code> or <code>keyDown</code>, adds steps and returns the same object, so calls can be chained. <code>Action</code>, without an s, is the interface for a finished gesture, with one method, <code>perform()</code>. <code>build()</code> returns it, and in Selenium 4.52 the real class is <code>Actions.BuiltAction</code>, which holds a copy of the lists and the driver.</li>
+
+      <li><b>What is the difference between <code>build()</code> and <code>perform()</code>?</b><br>
+      <code>build()</code> copies the lists into an <code>Action</code>, clears the <code>Actions</code> object, and sends nothing to the browser. <code>perform()</code> calls <code>build().perform()</code>, which sends one Perform Actions request. So <code>actions.build().perform()</code> does the same as <code>actions.perform()</code>. I write <code>perform()</code> and use <code>build()</code> only when I need to keep the gesture.</li>
+
+      <li><b>What is the input state?</b><br>
+      The input state is what the browser session remembers between commands. For each source id, it remembers which keys and buttons are pressed and where the pointer is. It belongs to the session, not to the Java <code>Actions</code> object. For example, if one chain pressed Shift and never released it, a brand-new <code>Actions</code> object still clicks with Shift held.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>What does <code>keyDown(SHIFT).click(el).keyUp(SHIFT)</code> send to the driver?</b><br>
+      It sends one <code>POST /session/{sessionId}/actions</code> request, which the standard calls Perform Actions. The body has a key list and a pointer list, five actions each. The keyboard list is <code>keyDown</code> <code>"\uE008"</code>, three pauses, and <code>keyUp</code>. The mouse list is a pause, a <code>pointerMove</code> to the element, <code>pointerDown</code> button 0, <code>pointerUp</code> button 0, and a pause. Because the lists line up, Shift is held during the click.</li>
+
+      <li><b>How does the browser run the actions inside one tick, and why does it matter for modifier keys?</b><br>
+      It runs them one by one, without waiting, in the order the sources are listed in the request. If <code>keyDown</code> and <code>pointerDown</code> share a tick and the mouse is listed first, the press arrives with <code>shiftKey</code> false. <code>Actions</code> keeps its lists in a map with no fixed order, so that order can change between runs. So I always press the modifier one tick earlier than the click. A normal chain already does this, because <code>keyDown</code> gets its own tick.</li>
+
+      <li><b>What does <code>pause(Duration)</code> do, and how is it different from an explicit wait?</b><br>
+      <code>pause(Duration)</code> adds one tick in which the active pointer waits for that time and every other source pauses for 0. The browser checks nothing during the pause. An explicit wait checks a page condition again and again until it is true or the timeout ends. So I use <code>pause</code> only when time is part of the gesture, such as a long press. I put a <code>WebDriverWait</code> between two <code>perform()</code> calls when the page needs time.</li>
+
+      <li><b>What is the padding trap with <code>tick()</code>?</b><br>
+      In Selenium 4.52, when a source gets its first action, Selenium creates its list and pads it with pauses up to the longest list so far. Inside one <code>tick()</code> call the actions are added one by one. So in a first tick with a key action and a pointer action, the pointer move lands in tick 2. <code>getSequences()</code> shows <code>keyDown</code> for the keyboard and <code>pause(0), pointerMove(0)</code> for the mouse. I fix it by starting with <code>pause(Duration.ZERO)</code>, or by using hand-built <code>Sequence</code> objects.</li>
+
+      <li><b>How do <code>KeyInput</code>, <code>PointerInput</code> and <code>Sequence</code> fit together?</b><br>
+      <code>KeyInput</code> and <code>PointerInput</code> are sources. I create them with an id, plus a <code>PointerInput.Kind</code> for a pointer, and they create the actions, such as <code>createKeyDown</code>, <code>createPointerMove</code> and <code>createPointerDown</code>. A <code>Sequence</code> is the list for one source: <code>new Sequence(source, 0)</code>, then <code>addAction(...)</code>. I send all lists in one request with <code>((Interactive) driver).perform(List.of(seq1, seq2))</code>. A two-finger pinch is two touch <code>PointerInput</code> objects with different ids and one <code>Sequence</code> each.</li>
+
+      <li><b>What does <code>resetInputState()</code> do?</b><br>
+      It sends <code>DELETE /session/{sessionId}/actions</code>, which the standard calls Release Actions. The browser releases every key and button that is still pressed, in reverse order, so the page gets real <code>keyup</code> and <code>pointerup</code> events. Then it forgets all sources. It is safe to call when nothing is pressed, but it throws <code>NoSuchSessionException</code> after <code>quit()</code>. For example, after a stuck Shift the page receives <code>keyup Shift</code>, and the next click arrives with <code>shift=false</code>.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>In a suite that shares one browser, every test after a failed multi-select test opens links in new tabs or types capitals. What do you do?</b><br>
+      I treat it as a leaked modifier: a click inside the failed chain threw, so its <code>keyUp</code> never ran and Ctrl or Shift stayed down in the session. I add <code>resetInputState()</code> to an <code>@AfterMethod(alwaysRun = true)</code> teardown, before <code>quit()</code>. The trade-off is one extra command per test, which is far cheaper than a new browser per test. The evidence is an event logger: before the fix, plain clicks arrive with the modifier flag true, and after the fix they arrive with it false.</li>
+
+      <li><b>In a parallel run on Grid with <code>ThreadLocal</code> drivers, one test leaves Ctrl pressed. Which other tests can break?</b><br>
+      Only the later tests that use the same browser session. Input state belongs to one session, and every thread has its own driver and session. So I do not add locks or serialize the suite. I keep the per-test reset in the teardown. The trade-off is that I keep full parallel speed, but every test must own its driver, so I never share a driver across threads. The evidence is the session id: I log <code>((RemoteWebDriver) driver).getSessionId()</code> per test, and the broken tests share the session of the test that failed first.</li>
+
+      <li><b>A long-press menu test passes locally but is flaky in CI. How do you make it reliable?</b><br>
+      I hold the finger with a <code>new Pause(finger, Duration.ofMillis(800))</code> between <code>pointerDown</code> and <code>pointerUp</code>, using the hold time the page needs. After the gesture, I wait for the menu to become visible with an explicit wait instead of a fixed sleep. I do not wait for a <code>contextmenu</code> event, because headless desktop Chrome sent <code>pointerdown</code>, <code>pointerup</code> and <code>click</code> but no <code>contextmenu</code>. The trade-off is a slightly slower test, and the evidence is the visible menu plus an event log that shows the touch events arrived.</li>
+
+      <li><b>A pinch-to-zoom test works on a laptop but throws <code>MoveTargetOutOfBoundsException</code> in headless CI. What is the fix?</b><br>
+      Headless Chrome starts with a small window, so fixed offsets such as -100 and +100 end outside the viewport. I set the window size and work out the offsets from <code>element.getRect()</code>, so every move stays inside the map, as a <code>pinchOut</code> helper does. Then I wait for the zoom level shown on the page to change. The trade-off is a few lines of maths in one helper. The evidence is the element width and the computed start and end offsets logged in the CI report, all inside the element.</li>
+
+      <li><b>Multi-select passes on the Windows and Linux nodes but fails on the Mac nodes of the Grid. What do you change?</b><br>
+      On macOS, Ctrl+click opens the right-click menu, and multi-select uses Command. I pick the key from the browser's platform: <code>((HasCapabilities) driver).getCapabilities().getPlatformName()</code>, then <code>Keys.COMMAND</code> if <code>platform.is(Platform.MAC)</code>, else <code>Keys.CONTROL</code>. I do not use the platform of the machine running Java, because on Grid the browser runs on another node. The trade-off is one capabilities lookup and a branch inside the helper, which I keep in one place, <code>Gestures.multiSelect</code>. The evidence is the logged platform name and the selected-row count from <code>findElements</code> on each node.</li>
+
+      <li><b>Touch input reaches a page, but it stays in its desktop layout. What do you check?</b><br>
+      Many pages check <code>(pointer: coarse)</code> or <code>ontouchstart</code> before they use the touch layout, and desktop Chrome answers no to both. I turn on mobile emulation with <code>options.setExperimentalOption("mobileEmulation", Map.of("deviceName", "Pixel 7"))</code>. The trade-off is that it is a Chrome-only option, the device name must be known to that Chrome version, and it is still not a real phone. The evidence comes from <code>executeScript</code>: <code>(pointer: coarse)</code> turns true and <code>navigator.maxTouchPoints</code> turns 1.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>Which exceptions are thrown while building the lists, before anything reaches the browser?</b><br>
+      There are four: 1. <code>IllegalStateException</code> &ldquo;<code>You may only add one action per input source per tick: [...]</code>&rdquo; when <code>tick()</code> gets two actions of one source, 2. <code>IllegalStateException</code> &ldquo;Only one code point is allowed at a time: ab&rdquo; for <code>keyDown("ab")</code>, 3. <code>IllegalArgumentException</code> &ldquo;Duration of pause must be 0 or greater&rdquo; for a negative pause, 4. <code>IllegalArgumentException</code> &ldquo;... is for wrong kind of input device&rdquo; when <code>Sequence.addAction</code> gets an action of another input type. They come from Java, so the page receives nothing. The fixes are one action per source per tick, one key per <code>keyDown</code>, durations of 0 or more, and actions made by the sequence's own source.</li>
+
+      <li><b>What does <code>InvalidArgumentException</code> with &ldquo;invalid argument: 'id' already exists&rdquo; mean?</b><br>
+      The request contains two sources with the same id, and the page gets no events at all. There are two common causes: 1. two <code>Sequence</code> objects were built from one <code>PointerInput</code>, 2. interactions made from the sources of one <code>Actions</code> object were added to another, and both have their own &ldquo;default mouse&rdquo;. I give each finger its own <code>PointerInput</code> with a unique id. I take the sources from the <code>Actions</code> object that I perform, with <code>getActiveKeyboard()</code> and <code>getActivePointer()</code>.</li>
+
+      <li><b>A gesture is repeated with a second <code>perform()</code> on the same <code>Actions</code> object, and nothing happens. No exception is thrown. Why?</b><br>
+      The first <code>perform()</code> called <code>build()</code>, which cleared the lists. In Selenium 4.52 the second call still sends a Perform Actions request, but with no actions, so the page gets nothing. I confirm it by printing <code>getSequences()</code>, which is empty, and by checking an event log. I fix it by calling a helper method twice, so each call builds a fresh chain.</li>
+
+      <li><b>Why does a saved, built <code>Action</code> throw <code>StaleElementReferenceException</code> on its second run?</b><br>
+      The built <code>Action</code> holds the element references used in <code>Origin.fromElement</code>. If the page reloads or redraws those elements, as React and Angular grids often do after a selection, the references go stale. Performing the same <code>Action</code> again cannot fix that. I put the chain in a helper method that finds fresh elements and builds a new chain on every call.</li>
+
+      <li><b>The teardown's <code>resetInputState()</code> throws <code>NoSuchSessionException</code> with &ldquo;Session ID is null. Using WebDriver after calling quit()?&rdquo;. What went wrong?</b><br>
+      The session was already closed when the reset ran. This happens when quit lives in another <code>@AfterMethod</code>: TestNG does not promise an order between two after-methods of one class, and a subclass's after-method runs before the base class's one. I put reset and quit in one teardown method. The reset goes in a <code>try</code> with a logged <code>catch (WebDriverException e)</code>, and the quit goes in <code>finally</code>.</li>
+
+      <li><b>Casting the driver for <code>perform(List.of(...))</code> throws <code>ClassCastException</code>. What do you check?</b><br>
+      The object is not of the cast type, usually because it is a wrapper class that holds the real driver. I cast to <code>Interactive</code>, not <code>RemoteWebDriver</code>, because a driver from Selenium's <code>EventFiringDecorator</code> is <code>Interactive</code> but not a <code>RemoteWebDriver</code>. For an in-house wrapper, I unwrap it with <code>((WrapsDriver) driver).getWrappedDriver()</code> until I reach an <code>Interactive</code> driver.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>A team has 40 tests with copy-pasted <code>Actions</code> chains, and a tick fix had to be made in 12 files. How would you restructure it?</b><br>
+      I put gestures in a helper class with named static methods, such as <code>Gestures.shiftClickRange</code>, <code>multiSelect</code> and <code>pinchOut</code>, with a private constructor. Tests call the gesture and then wait for the page's result with an explicit wait, outside the gesture. The trade-off is one more layer, but the tick details live in one place, so one fix repairs every test. The evidence is that tests read as intent, and a gesture's lists can be logged from that single place when it fails.</li>
+
+      <li><b>The suite keeps one browser per class for speed, and stuck keys keep leaking between tests. How would you design the teardown?</b><br>
+      I use one <code>@AfterMethod(alwaysRun = true)</code> method that resets input first and quits second, with the quit in <code>finally</code>. If one browser is kept for a whole class, I keep the reset in <code>@AfterMethod</code> and move the quit to <code>@AfterClass</code>. The trade-off is a new browser per test, which clears all state but costs start-up time, against a shared browser, which is faster but needs the reset. The evidence is that the teardown logs a warning when a reset fails, and no <code>NoSuchSessionException</code> appears from the reset.</li>
+
+      <li><b>The shared reset helper casts to <code>RemoteWebDriver</code>, and it breaks when another team wraps the driver for logging. What do you change?</b><br>
+      I cast to <code>Interactive</code> instead. <code>Interactive</code> covers every driver that can perform actions, including a driver wrapped by <code>EventFiringDecorator</code>. My helper unwraps in-house wrappers through <code>WrapsDriver</code>, and logs a warning if no <code>Interactive</code> driver is found instead of skipping the reset silently. The trade-off is a few lines of unwrap logic. The evidence is that the same helper releases a stuck Shift for a plain <code>ChromeDriver</code>, a decorated driver and a wrapped one.</li>
+
+      <li><b>A new feature needs Shift+click, a two-finger pinch and a pen signature. Which API do you pick for each: an <code>Actions</code> chain, <code>tick()</code> or hand-built <code>Sequence</code> objects?</b><br>
+      There are three choices: 1. a chain for one mouse and one keyboard, which reads best but can forget a <code>keyUp</code>, 2. <code>tick()</code> when two default sources must act in exactly the same tick, with the padding trap as its risk, 3. <code>Sequence</code> for several fingers, pen pressure or tilt, and custom ids, with miscounted lists as its risk. So Shift+click gets a chain, and the pinch and the pen signature get <code>Sequence</code> objects. I default to the chain and hide the other two inside named helpers. The trade-off is more code in the <code>Sequence</code> helpers, in return for exact control of every tick. The evidence I check before trusting a new helper is the <code>getSequences()</code> output, or the hand-built lists, compared with the ticks I intended.</li>
+
+      <li><b>A slider ignores fast moves. Would you use <code>new Actions(driver, Duration)</code> to slow it down?</b><br>
+      No. In Selenium 4.52 that constructor changes only the wheel methods <code>scrollToElement</code>, <code>scrollByAmount</code> and <code>scrollFromOrigin</code>, and <code>moveToElement</code> still uses 100 ms. I build the move myself with <code>createPointerMove(Duration.ofMillis(800), origin, x, y)</code> between the press and the release, so the browser sends several move events. The trade-off is a slower step that runs only where the feature needs it. The evidence is the move duration shown by <code>getSequences()</code> and the slider value the page shows afterwards.</li>
+
+      <li><b>A gesture &ldquo;does nothing&rdquo; in CI and throws no exception. What evidence do you collect?</b><br>
+      I collect two things: 1. the <code>getSequences()</code> lists logged before <code>perform()</code>, which show what was sent, 2. an event log added with <code>executeScript</code>, using capture-phase listeners for <code>pointerdown</code>, <code>pointerup</code>, <code>click</code>, <code>keydown</code> and <code>keyup</code>, which shows what arrived. If nothing arrived, I look for a missing or repeated <code>perform()</code>. If the wrong <code>pointerType</code> arrived, I switch to a pen or touch source. If <code>shiftKey</code> is false, I check the tick order of the modifier. The trade-off is a few extra lines of logging, but it needs no change to the app's code, and it turns a silent failure into a clear sent-versus-received comparison.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-actions-composition.html"><span class="tag Selenium">Selenium</span>&larr; Back to S8.4 Concept Page</a></p>
+    <p><a class="qa-chip" href="interview-sel-8-3-qa.html"><span class="tag Interview">Interview</span>&larr; Previous Bank: S8.3</a> <a class="qa-chip" href="interview-sel-9-1-qa.html"><span class="tag Interview">Interview</span>Next Bank: S9.1 &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

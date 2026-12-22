@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Java 7.1: Enums, Records, Sealed Types &amp; Modern Java (17/21)</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Java">Java</span>
+  <h1>7.1 Enums, Records, Sealed Types &amp; Modern Java (17/21)</h1>
+
+  <section><h2>1. What are enums, records, sealed types, and modern Java features?</h2>
+    <p class="def"><b>Enums</b>, <b>records</b>, <b>sealed types</b>, and modern Java expressions let an automation framework model fixed choices, unmodifiable data, and closed outcomes without repetitive setup code (boilerplate). An <code>enum</code> defines a fixed list of named constants, such as supported browsers, and can hold fields and methods. A <code>record</code> is a compact class for shallowly immutable data holders (objects whose fields cannot be reassigned after creation and are exposed by generated read methods) such as test users or API data payloads. A <code>sealed</code> class or interface lists the exact child classes or implementations allowed to inherit from it, so the compiler checks that a <code>switch</code> expression or statement handles every case. Java 14&ndash;21 also add <code>switch</code> expressions that return a value without <code>break</code>, pattern matching in <code>switch</code> that checks an object's type and binds a typed variable, text blocks (multiline strings wrapped in <code>"""</code>), unmodifiable collection factories (<code>List.of</code>, <code>Map.of</code>), and local <code>var</code>. Together, these features catch invalid states at compile time instead of failing late in Continuous Integration (CI).</p>
+    <p>Each construct solves a different modeling problem in automation code. Section 2 explains enums with fields and behavior. Section 3 explains records and sealed hierarchies. Section 4 covers switch expressions, pattern matching, text blocks, and unmodifiable collection factories.</p>
+  </section>
+
+  <section><h2>2. Enums: fixed choices with fields and methods</h2>
+    <p><b>What:</b> An <code>enum</code> is a special Java class whose instances are a fixed list of constants declared at the top of the type. Every enum automatically extends <code>java.lang.Enum</code> (without writing <code>extends</code>), so it cannot extend another class, though it can implement interfaces.</p>
+    <p><b>Why:</b> Passing raw strings such as <code>"chorme"</code> or <code>"Chrome "</code> silently triggers runtime errors. Replacing raw strings with an enum turns typos into compile errors and centralizes input cleanup (trimming spaces and ignoring letter case) in one lookup method.</p>
+    <p><b>How:</b> Enum constructors are automatically <code>private</code> and run once per constant when the enum class initializes. The compiler adds two static methods: <code>values()</code>, which returns a new array of all constants in declaration order, and <code>valueOf(String)</code>, which looks up a constant by its exact case-sensitive name (and throws <code>IllegalArgumentException</code> if no match exists). Compare enum variables with <code>==</code> (which is null-safe, unlike <code>equals()</code>) and switch on them without a <code>default</code> branch.</p>
+    <ol>
+      <li><b>Plain constants:</b> <code>enum Env { DEV, QA, STAGE }</code> models simple labels with zero fields.</li>
+      <li><b>Enums with fields, constructors, and normalized lookup:</b> When constants carry fields, put a semicolon (<code>;</code>) after the last constant. A static helper trims input and checks <code>values()</code> before failing fast.</li>
+      <li><b>Per-constant behavior:</b> Declare an abstract method overridden by each constant (or pass a lambda function to the enum constructor) to replace long <code>if/else</code> chains.</li>
+    </ol>
+<pre><code>enum Browser {
+    CHROME("chrome", true) {
+        @Override String driverFlag() { return "--headless=new"; }
+    },
+    SAFARI("safari", false) {
+        @Override String driverFlag() { return ""; }
+    }; // semicolon required before fields when constants have constructors
+
+    private final String key;
+    private final boolean supportsHeadless;
+    Browser(String key, boolean supportsHeadless) {
+        this.key = key;
+        this.supportsHeadless = supportsHeadless;
+    }
+    abstract String driverFlag();
+
+    static Browser fromInput(String raw) {
+        if (raw == null || raw.isBlank()) throw new IllegalArgumentException("Empty browser");
+        for (Browser b : values()) {
+            if (b.key.equalsIgnoreCase(raw.trim())) return b;
+        }
+        throw new IllegalArgumentException("Valid browsers: " + java.util.Arrays.toString(values()));
+    }
+}
+// Reads -Dbrowser=... launch flag cleanly; == is null-safe for enum comparison
+Browser chosen = Browser.fromInput(System.getProperty("browser", "  Chrome "));
+boolean same = (chosen == Browser.CHROME);
+int priority = switch (chosen) { case CHROME -&gt; 1; case SAFARI -&gt; 2; };</code></pre>
+    <p><b>Concurrency boundary:</b> Because each enum constant is a JVM-wide singleton initialized once per classloader and shared across all parallel test threads, keep all enum fields <code>private final</code> and immutable. Never store per-test <code>WebDriver</code> instances or mutable state inside an enum.</p>
+  </section>
+
+  <section><h2>3. Records and sealed types: immutable data and closed outcomes</h2>
+    <h3>1. Records</h3>
+    <p><b>What:</b> Introduced as a standard feature in Java 16, a <code>record</code> declares a <b>shallowly immutable</b> data carrier (fields cannot be reassigned, though a mutable object inside a field like a caller-owned <code>List</code> could still change unless copied) in one line: <code>record TestUser(String username, String role) {}</code>.</p>
+    <p><b>Why:</b> Writing a plain Java POJO (Plain Old Java Object holding data) or API DTO (Data Transfer Object) manually requires <code>private final</code> fields, a constructor, read methods, <code>equals()</code>, <code>hashCode()</code>, and <code>toString()</code>. Omitting <code>equals()</code> or <code>hashCode()</code> leaves <code>Object.equals()</code> checking memory identity, breaking assertions and <code>Map</code> lookups.</p>
+    <p><b>How:</b> A record implicitly extends <code>java.lang.Record</code> and is implicitly <code>final</code> (cannot be subclassed or extend another class, though it can implement interfaces and declare <code>static</code> fields, never extra instance fields). The compiler generates <code>private final</code> fields, a <b>canonical constructor</b> (taking every component in header order), accessor methods named without <code>get</code> (<code>user.username()</code>), and value-based <code>equals</code>, <code>hashCode</code>, and <code>toString</code>.</p>
+    <ul>
+      <li><b>Compact constructors validate and copy inputs:</b> Omit the parameter list to trim, normalize, reject <code>null</code>, or make a defensive copy before Java implicitly assigns the parameters to <code>this.field</code> when the constructor block ends.</li>
+      <li><b>Shallow immutability &amp; thread-safety:</b> A record is safe to share across parallel test threads only if every component is immutable. Guard defensive copies against <code>null</code> (<code>items = items == null ? List.of() : List.copyOf(items);</code>, because <code>List.copyOf</code> rejects <code>null</code> lists and elements with <code>NullPointerException</code>), and avoid array components (<code>String[]</code>, <code>byte[]</code>) because arrays remain mutable and <code>equals()</code> compares them by reference identity rather than contents.</li>
+    </ul>
+<pre><code>record TestUser(String username, String role, java.util.List&lt;String&gt; tags) {
+    // Compact constructor: inspects parameters, then assigns fields automatically
+    TestUser {
+        if (username == null || username.isBlank()) throw new IllegalArgumentException("username required");
+        role = (role == null || role.isBlank()) ? "buyer" : role.trim();
+        tags = tags == null ? java.util.List.of() : java.util.List.copyOf(tags);
+    }
+}</code></pre>
+
+    <h3>2. Sealed interfaces and classes</h3>
+    <p><b>What:</b> Standard since Java 17, <code>sealed</code> restricts which classes may extend or implement a type&mdash;or which records and enums may implement a sealed interface&mdash;by listing allowed variants after <code>permits</code>.</p>
+    <p><b>Why:</b> In an open interface, any package can add a new implementation later, forcing callers to keep fallback <code>default</code> branches in every <code>switch</code> that silently mask new unhandled states.</p>
+    <p><b>How:</b> Permitted subtypes must live in the same Java 9+ module (or the same package when no <code>module-info.java</code> module exists) and each class subtype must declare itself <code>final</code>, <code>sealed</code>, or explicitly <code>non-sealed</code> (which re-opens that branch so arbitrary classes can extend it again). Records are implicitly <code>final</code>, so they work directly as permitted variants.</p>
+<pre><code>sealed interface StepResult permits Passed, Failed, CustomResult {}
+record Passed(String step) implements StepResult {}
+record Failed(String step, String reason) implements StepResult {}
+non-sealed class CustomResult implements StepResult {} // re-opens this branch</code></pre>
+  </section>
+
+  <section><h2>4. Modern Java syntax: switch, patterns, text blocks, and collection factories</h2>
+    <table>
+      <tr><th>Feature (Release)</th><th>What it replaces</th><th>Key rule for test code</th></tr>
+      <tr><td>1. Switch expressions with arrows (Java 14)</td><td>Fall-through <code>switch</code> statements requiring <code>break</code> (omitting <code>break</code> ran into the next <code>case</code>)</td><td>Arrows (<code>-&gt;</code>) never fall through; when returning a value, every possible input must be covered.</td></tr>
+      <tr><td>2. Pattern matching for <code>switch</code> (Java 21)</td><td>Chained <code>if (x instanceof A) ... else if</code></td><td>Tests type, binds a typed variable, and allows <code>when</code> guards; exhaustive on sealed types without <code>default</code>.</td></tr>
+      <tr><td>3. Text blocks <code>"""</code> (Java 15)</td><td>Escaped multiline JSON, SQL, or HTML strings</td><td>Opening <code>"""</code> requires a newline after it; closing <code>"""</code> position controls leading indentation stripped by the compiler.</td></tr>
+      <tr><td>4. <code>List.of</code> / <code>Set.of</code> / <code>Map.of</code> (Java 9)</td><td><code>Arrays.asList</code> or verbose static initializer blocks</td><td>Returned collections throw <code>UnsupportedOperationException</code> on writes and reject <code>null</code> elements/keys/values; <code>Map.of</code> holds at most 10 pairs (use <code>Map.ofEntries</code> beyond 10) and rejects duplicate keys/elements; <code>Set.of</code>/<code>Map.of</code> randomize iteration order across JVM runs.</td></tr>
+      <tr><td>5. Local <code>var</code> (Java 10)</td><td>Repeated long generic type names on local variables</td><td>Allowed only on initialized local variables and (since Java 11) lambda parameters; locks in one fixed compile-time type; never allowed on fields, method/constructor parameters, return types, or <code>null</code> alone. Avoid <code>var</code> when the right-hand return type is unclear.</td></tr>
+    </table>
+    <ol>
+      <li><b>Switch expression returning a value:</b> Use <code>-&gt;</code> (and <code>{ yield value; }</code> for multi-line blocks), ending the expression with a semicolon (<code>};</code>).</li>
+      <li><b>Pattern matching dominance &amp; nulls:</b> Put narrower <code>when</code>-guarded branches before unguarded branches of the same type (otherwise the compiler rejects the unreachable branch). Handle <code>case null -&gt; ...</code> explicitly when inputs can be null; otherwise <code>switch</code> throws <code>NullPointerException</code>.</li>
+      <li><b>Text blocks &amp; collection factories:</b> Inside <code>"""</code>, plain double quotes <code>"</code> need no backslash escaping. For collections, <code>Arrays.asList(array)</code> aliases the caller's array (mutating either mutates both) and permits <code>set()</code> and <code>null</code>, whereas <code>List.of(...)</code> returns an unmodifiable snapshot.</li>
+    </ol>
+<pre><code>// 1-2. Pattern matching switch with null handling and guarded dominance order
+String msg = switch (result) {
+    case null -&gt; "Missing result";
+    case Retried r when r.attempt() &gt; 1 -&gt; { yield "High retry: " + r.attempt(); }
+    case Retried r -&gt; "First retry: " + r.step();
+    case Passed p -&gt; "OK: " + p.step();
+    case Failed f -&gt; "ERR: " + f.reason();
+};
+
+// 3-4. Text block (newline after """ required) + Map.ofEntries for &gt;10 pairs + clear var
+String json = """
+        {
+          "user": "standard_user"
+        }
+        """;
+var extra = java.util.Map.ofEntries(java.util.Map.entry("env", "qa"));</code></pre>
+  </section>
+
+  <section><h2>5. Automation framework decisions (Java 17 and 21)</h2>
+    <ul>
+      <li><b>Driver selection:</b> Model supported browsers as an <code>enum</code> paired with an exhaustive <code>switch</code> expression that omits <code>default</code>. Adding a new enum constant then forces a compile error until the factory creates a driver for it. Avoid enums for open-ended runtime values such as dynamic preview URLs or external cloud device matrices; keep validated config strings there instead.</li>
+      <li><b>DTOs and test data:</b> Use <code>record</code> types for immutable environment configs, API responses, and TestNG <code>@DataProvider</code> rows. Do not use records for mutable Page Objects holding a live <code>WebDriver</code>, types needing class inheritance, wide optional-field request payloads (unless paired with a Builder or <code>with*</code> copy helper), or libraries requiring no-arg constructors and <code>get*</code> getters.</li>
+      <li><b>Result modeling:</b> Use a <code>sealed interface</code> with record variants for step outcomes or retry outcomes instead of boolean flags plus nullable error strings.</li>
+    </ul>
+  </section>
+
+  <section><h2>6. Rules to remember</h2>
+    <ol>
+      <li>Use enums instead of hardcoded magic strings for fixed choices like browsers, environments, and test roles, and omit <code>default</code> in exhaustive enum switches.</li>
+      <li>Use records for immutable data carriers; copy mutable collections defensively with null guards in a compact constructor.</li>
+      <li>Use sealed types when the set of variants is fixed so the compiler enforces exhaustive switches.</li>
+      <li>Remember that <code>List.of</code>, <code>Set.of</code>, and <code>Map.of</code> reject <code>null</code> and throw <code>UnsupportedOperationException</code> on writes.</li>
+      <li>Keep <code>var</code> for local variables whose right-hand type is obvious; note <code>var list = new ArrayList&lt;&gt;()</code> infers <code>ArrayList&lt;Object&gt;</code>, so supply the element type explicitly.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>7. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><b>Calling <code>Browser.valueOf(input)</code> directly on user config:</b> Passing <code>"chrome"</code> throws <code>IllegalArgumentException</code> when the constant is <code>CHROME</code>. Use a custom lookup helper with <code>trim()</code> and case-insensitive matching.</li>
+      <li><b>Putting a mutable <code>List</code> in a record without copying:</b> Callers can add or remove items later. Guard against <code>null</code> and wrap incoming lists with <code>List.copyOf(items)</code> in the compact constructor.</li>
+      <li><b>Passing <code>null</code> to <code>List.of(...)</code> or <code>Map.of(...)</code>:</b> Throws <code>NullPointerException</code> immediately. When nulls must stay legal, copy into a new <code>ArrayList</code> (with diamond <code>&lt;&gt;</code> inference) and wrap with <code>Collections.unmodifiableList(new ArrayList&lt;&gt;(list))</code>.</li>
+      <li><b>Adding a catch-all <code>default</code> branch on a sealed or enum <code>switch</code>:</b> A <code>default</code> branch silently hides newly added permitted subtypes or enum constants instead of letting the compiler flag missing cases.</li>
+    </ol>
+    </div></details>
+  </section>
+
+  <section><h2>8. Interview questions</h2>
+    <p><b>Q1. What makes a Java <code>record</code> different from a regular class?</b><br>A record is an implicitly <code>final</code>, shallowly immutable data carrier that implicitly extends <code>java.lang.Record</code>. The compiler generates private final fields, a canonical constructor, accessor methods, <code>equals</code>, <code>hashCode</code>, and <code>toString</code>. Unlike a regular class, it cannot extend another class or declare any extra instance fields (only <code>static</code> fields are allowed).</p>
+    <p><b>Q2. When should an automation framework use a <code>record</code> versus an ordinary class?</b><br>I use records for immutable test inputs, environment settings, and API deserialization DTOs where equality is defined by data. For wide optional API payloads I pair records with a Builder, and I use ordinary classes for Page Objects holding a live <code>WebDriver</code>, mutable helpers, or libraries requiring no-arg constructors.</p>
+    <p><b>Q3. How do <code>sealed</code> classes improve <code>switch</code> statements in Java 21?</b><br>A sealed parent lists all allowed subtypes via <code>permits</code>. A pattern-matching <code>switch</code> over that parent checks every variant without needing a <code>default</code> branch, and if a new permitted variant is added later, the compiler fails every unhandled switch until it is updated.</p>
+    <p><b>Q4. Why does <code>List.of("a", null)</code> fail while <code>Arrays.asList("a", null)</code> succeeds?</b><br>The Java 9 collection factories disallow <code>null</code> elements by design to catch missing values immediately with <code>NullPointerException</code>. <code>Arrays.asList</code> backs directly onto the caller's array (mutating either mutates both) and permits nulls and <code>set()</code> replacement, though not resizing.</p>
+    <p><b>Q5. Why is an <code>enum</code> safer than <code>public static final String</code> constants for browser selection?</b><br>String constants accept arbitrary text at compile time, so a misspelled argument fails only at run time. An enum limits callers to valid constants, supports fields like headless capability, and works in exhaustive switches. For open-ended runtime values like dynamic URLs, validated config strings stay in configuration files rather than recompiling an enum.</p>
+    <p><a class="qa-chip" href="interview-j7-1-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. Full working example: Enum config, validated record, and sealed switch in Java 21</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Save as <code>ModernJavaDemo.java</code> and run with JDK 21 or later (<code>javac --release 21 ModernJavaDemo.java &amp;&amp; java ModernJavaDemo</code>).</p>
+<pre data-file="ModernJavaDemo.java" data-run="all"><code>import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+public class ModernJavaDemo {
+    // 1. Enum with configuration values and behavior per browser.
+    enum Browser {
+        CHROME("chrome", true),
+        FIREFOX("firefox", true),
+        SAFARI("safari", false);
+
+        private final String capabilityName;
+        private final boolean supportsHeadless;
+
+        Browser(String capabilityName, boolean supportsHeadless) {
+            this.capabilityName = capabilityName;
+            this.supportsHeadless = supportsHeadless;
+        }
+
+        String capabilityName() {
+            return capabilityName;
+        }
+
+        boolean supportsHeadless() {
+            return supportsHeadless;
+        }
+
+        static Browser fromInput(String raw) {
+            if (raw == null || raw.isBlank()) {
+                throw new IllegalArgumentException("Browser name is required");
+            }
+            for (Browser value : values()) {
+                if (value.capabilityName.equalsIgnoreCase(raw.trim())) {
+                    return value;
+                }
+            }
+            throw new IllegalArgumentException("Unsupported browser: " + raw + " (valid: " + Arrays.toString(values()) + ")");
+        }
+    }
+
+    // 2. Record: immutable test user with validation in a compact constructor.
+    record TestUser(String username, String role) {
+        TestUser {
+            if (username == null || username.isBlank()) {
+                throw new IllegalArgumentException("username is required");
+            }
+            if (role == null || role.isBlank()) {
+                role = "buyer";
+            }
+        }
+    }
+
+    // 3. Sealed hierarchy: every possible step outcome is known at compile time.
+    sealed interface StepResult permits Passed, Retried, Failed {}
+    record Passed(String step) implements StepResult {}
+    record Retried(String step, int attempt) implements StepResult {
+        Retried {
+            if (attempt &lt; 1) {
+                throw new IllegalArgumentException("attempt must be &gt;= 1");
+            }
+        }
+    }
+    record Failed(String step, String reason) implements StepResult {}
+
+    static String formatResult(StepResult result) {
+        // Pattern matching switch checks all permitted subtypes exhaustively.
+        return switch (result) {
+            case null -&gt; "FAIL: missing step result";
+            case Passed p -&gt; "PASS: " + p.step();
+            case Retried r when r.attempt() &gt; 1 -&gt; "RETRY(" + r.attempt() + "): " + r.step();
+            case Retried r -&gt; "RETRY(" + r.attempt() + "): " + r.step();
+            case Failed f -&gt; "FAIL: " + f.step() + " -&gt; " + f.reason();
+        };
+    }
+
+    public static void main(String[] args) {
+        Browser chosen = Browser.fromInput("  Chrome ");
+        System.out.println("Browser: " + chosen.capabilityName() + ", headless=" + chosen.supportsHeadless());
+
+        TestUser first = new TestUser("standard_user", "");
+        TestUser second = new TestUser("standard_user", "buyer");
+        System.out.println("Record: " + first + ", equal=" + first.equals(second));
+
+        var config = Map.of("env", "staging", "retries", "2");
+        List&lt;StepResult&gt; results = List.of(
+                new Passed("open login page"),
+                new Retried("click checkout", 2),
+                new Failed("verify order", "Timeout after 10s"));
+        System.out.println("Config env: " + config.get("env"));
+        for (StepResult r : results) {
+            System.out.println(formatResult(r));
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="all" data-main="ModernJavaDemo"><code class="bash">Browser: chrome, headless=true
+Record: TestUser[username=standard_user, role=buyer], equal=true
+Config env: staging
+PASS: open login page
+RETRY(2): click checkout
+FAIL: verify order -&gt; Timeout after 10s</code></pre>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>10. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><code>Browser.fromInput("  Chrome ")</code> trims spaces and checks each constant ignoring case (note the semicolon <code>;</code> after enum constants because fields follow, and <code>isBlank()</code> rejecting empty or whitespace strings).</li>
+      <li><code>TestUser</code> assigns a default role to its parameter in the compact constructor before Java assigns fields implicitly, so <code>first</code> and <code>second</code> hold identical values and <code>first.equals(second)</code> returns <code>true</code>.</li>
+      <li><code>StepResult</code> permits only <code>Passed</code>, <code>Retried</code>, and <code>Failed</code>. Inside <code>formatResult</code>, <code>case null</code> handles missing inputs safely, the guarded branch <code>when r.attempt() &gt; 1</code> precedes the unguarded <code>Retried</code> branch (dominance order), the switch expression ends with <code>};</code>, and no <code>default</code> branch is needed because all permitted variants are covered.</li>
+    </ol>
+    </div></details>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

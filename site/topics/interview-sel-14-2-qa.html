@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S14.2 Gradle Deep Dive for UI Suites</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-gradle-deep-dive.html">&larr; Back to Concept Page: S14.2 Gradle Deep Dive for UI Suites</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S14.2 Question Bank: Gradle Deep Dive for UI Suites (30 Questions)</h1>
+  <p>The questions cover Gradle build phases, task wiring, <code>useTestNG</code> suites, system property forwarding, filtering, parallel forks, reporting, build and configuration caching, and CI failure triage. The TestNG suites were executed directly against headless Chrome, while Gradle build scripts and CLI outcomes were verified statically against Gradle documentation.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What are the three root configuration files Gradle reads, and in what order?</b><br>
+      Gradle reads <code>gradle.properties</code> first for build-wide JVM, caching, and daemon flags. Next it reads <code>settings.gradle.kts</code> to set the root project name, include sub-modules, and configure settings plugins or build caches. Finally it reads <code>build.gradle.kts</code> to declare plugins, repositories, dependencies, and test tasks.</li>
+
+      <li><b>What are the three phases of a Gradle build, and why does that matter for build scripts?</b><br>
+      Initialization reads <code>gradle.properties</code> and <code>settings.gradle.kts</code> to determine which projects belong to the build. Configuration evaluates <code>build.gradle.kts</code> top to bottom to build the task graph, and Execution runs only the selected tasks. Top-level code written outside <code>doLast { }</code> executes during Configuration on every command—even <code>./gradlew help</code>—so execution-only logic must live inside task actions or <code>doLast</code>.</li>
+
+      <li><b>What is the difference between a Gradle task, the task graph, and a lifecycle task?</b><br>
+      A task is a single named unit of work, such as <code>compileTestJava</code> or <code>smokeTest</code>, with declared actions, inputs, and outputs. The task graph is the ordered execution plan Gradle constructs from <code>dependsOn</code> links and input-output connections between tasks. A lifecycle task such as <code>check</code>, <code>build</code>, or a custom <code>uiTests</code> task carries no actions of its own and exists solely to group dependent tasks under one name.</li>
+
+      <li><b>How do <code>dependsOn</code>, <code>finalizedBy</code>, <code>mustRunAfter</code>, and <code>shouldRunAfter</code> differ?</b><br>
+      <code>dependsOn</code> adds a hard prerequisite that must succeed before the main task runs, while <code>finalizedBy</code> attaches a follow-up task—such as merged reporting—that always runs afterward even if the first task fails. Both <code>mustRunAfter</code> and <code>shouldRunAfter</code> only enforce ordering when both tasks are already in the graph without adding either task; <code>mustRunAfter</code> is strict, whereas Gradle can ignore <code>shouldRunAfter</code> under parallel execution or to break cycles.</li>
+
+      <li><b>What is the difference between <code>-P</code> and <code>-D</code> in Gradle, and how does <code>-P</code> differ from Maven?</b><br>
+      In Gradle, <code>-Pname=value</code> sets a project property for the build script, whereas <code>-Dname=value</code> sets a Java system property on the Gradle client and daemon JVMs—neither reaches tests automatically without <code>systemProperty(...)</code>. By contrast, Maven uses <code>-P</code> to activate a named profile (such as <code>-Pstaging</code>), which in Gradle creates a valueless project property named <code>staging</code> instead of setting <code>env</code>.</li>
+
+      <li><b>What is the difference between Gradle's up-to-date check, build cache, and configuration cache?</b><br>
+      The up-to-date check compares a task's inputs and outputs against the previous run in the same workspace and skips unchanged tasks as <code>UP-TO-DATE</code>. The build cache hashes task inputs into a key to restore outputs across directories, branches, or remote CI servers as <code>FROM-CACHE</code>, even after <code>clean</code>. The configuration cache saves the resolved task graph to skip the Configuration phase, never skipping task execution itself.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Why do three JVMs run during <code>./gradlew test</code>, and why does <code>System.getProperty("browser")</code> return <code>null</code> without explicit forwarding?</b><br>
+      Running <code>./gradlew test</code> starts a short-lived client JVM from the wrapper, communicates with the background Gradle daemon JVM, and then launches separate test worker JVMs (<code>Gradle Test Executor</code>) for the <code>Test</code> task. Passing <code>-Dbrowser=firefox</code> sets the property on the client and daemon, not on the isolated test worker JVM. Unlike Maven Surefire, Gradle never forwards CLI <code>-D</code> flags automatically, so the build script must copy each value using <code>systemProperty("browser", browser)</code>.</li>
+
+      <li><b>How does Gradle read configurable parameters via <code>providers</code>, and why avoid placing test defaults like <code>browser=chrome</code> in <code>gradle.properties</code>?</b><br>
+      Using <code>providers.gradleProperty(name).orElse(providers.systemProperty(name)).getOrElse(default)</code> reads values lazily in a configuration-cache-safe way while supporting both <code>-P</code> and <code>-D</code> flags. Project property precedence checks CLI <code>-P</code>, then <code>ORG_GRADLE_PROJECT_*</code> environment variables, then <code>~/.gradle/gradle.properties</code>, and finally project <code>gradle.properties</code>. Defining <code>browser=chrome</code> in <code>gradle.properties</code> makes the project property always exist, causing <code>gradleProperty</code> to short-circuit and silently ignore <code>-Dbrowser=firefox</code>.</li>
+
+      <li><b>Why must browser test tasks explicitly disable both <code>upToDateWhen</code> and <code>cacheIf</code>?</b><br>
+      Gradle determines task state from declared build inputs such as compiled classes and forwarded system properties, and cannot see external state like the target website, test data, or installed browsers. Without <code>outputs.upToDateWhen { false }</code>, a second run prints <code>UP-TO-DATE</code> and executes zero tests; without <code>outputs.cacheIf { false }</code>, enabling the build cache lets Gradle restore an old passing result as <code>FROM-CACHE</code> even after <code>./gradlew clean</code>. Using both (or <code>doNotTrackState</code> in Gradle 7.3+) forces real execution while keeping compilation cached.</li>
+
+      <li><b>What are the narrowing layers of Gradle test filtering, and how do <code>--tests</code> patterns match?</b><br>
+      Gradle narrows tests through four layers where later layers cannot add back tests excluded earlier: 1. the chosen <code>Test</code> task and its <code>testClassesDirs</code>, 2. class-file <code>include</code>/<code>exclude</code> patterns (matching <code>.class</code>, not <code>.java</code>), 3. <code>useTestNG</code> XML suites or <code>includeGroups</code>/<code>excludeGroups</code>, and 4. CLI <code>--tests</code> or build-file <code>filter { }</code>. Patterns match against <code>package.Class.method</code> (for example <code>*LoginTest.lockedOutUserSeesError</code>), multiple <code>--tests</code> flags combine with logical OR, and unmatched patterns fail by default because <code>isFailOnNoMatchingTests</code> defaults to <code>true</code>.</li>
+
+      <li><b>How does <code>maxParallelForks</code> execute tests compared to TestNG's <code>parallel</code> and <code>thread-count</code>?</b><br>
+      <code>maxParallelForks</code> spawns up to that many separate worker JVM processes for a <code>Test</code> task and dispatches whole compiled test classes in discovery order, isolating static fields and singletons across OS processes. TestNG's <code>parallel</code> and <code>thread-count</code> run classes or methods as threads inside one JVM, sharing heap memory and requiring instance fields or <code>ThreadLocal</code> drivers. Total concurrent browsers equal forks multiplied by threads, which must stay within CPU cores, memory limits, and available Grid slots.</li>
+
+      <li><b>Where does Gradle write test reports, and how can a build merge reports from multiple <code>Test</code> tasks?</b><br>
+      Each <code>Test</code> task writes human-readable HTML under <code>build/reports/tests/&lt;task&gt;/index.html</code>, CI-ready JUnit XML and binary results under <code>build/test-results/&lt;task&gt;/</code>, and optionally TestNG's native reports when <code>useDefaultListeners = true</code>. A <code>TestReport</code> task merges multiple tasks' <code>binary</code> directories into one HTML folder via <code>testResults.from(...)</code> and attaches with <code>finalizedBy</code>. Passing directory paths instead of task objects avoids a hard task dependency that would skip merged reporting when an upstream suite fails.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>How should a nightly CI pipeline run a clean staging regression suite on Firefox and ensure reports still upload on failures?</b><br>
+      The job executes <code>./gradlew clean regressionTest -Pbrowser=firefox -PbaseUrl=https://staging.example.com --no-daemon</code> (or supplies <code>ORG_GRADLE_PROJECT_*</code> environment variables) so <code>clean</code> wipes stale artifacts and <code>--no-daemon</code> avoids leaving background processes on ephemeral agents. To ensure reports appear when tests fail, the CI upload step uses an always-run condition (such as <code>if: always()</code> in GitHub Actions or <code>post { always }</code> in Jenkins) targeting <code>build/reports/tests/</code> and <code>build/test-results/**/*.xml</code>.</li>
+
+      <li><b>Developers complain that running <code>./gradlew build</code> locally opens Selenium browsers on their laptops. How is that fixed cleanly?</b><br>
+      <code>build</code> depends on <code>check</code>, which automatically runs the built-in <code>test</code> task. Keeping <code>test</code> strictly for fast unit checks without browsers and registering dedicated tasks like <code>smokeTest</code> and <code>regressionTest</code> (without adding them to <code>check</code>) prevents <code>./gradlew build</code> from launching browsers while CI invokes those tasks explicitly. Alternatively, developers can run <code>./gradlew assemble</code> or <code>./gradlew build -x test</code>.</li>
+
+      <li><b>How does a team rerun one specific failing method locally under Gradle, or attach a debugger to a Gradle-launched test?</b><br>
+      To rerun one method in a visible browser, an engineer targets the exact task whose suite includes the class, such as <code>./gradlew regressionTest --tests "*InventoryTest.sortByPriceLowToHigh" -Pheadless=false</code>. To debug with breakpoints, adding <code>--debug-jvm</code> pauses the test worker on port 5005 (<code>Listening for transport dt_socket at address: 5005</code>) with a single fork and all Gradle-forwarded system properties so an IDE Remote JVM Debug configuration can attach.</li>
+
+      <li><b>A 300-test regression suite takes 40 minutes in a single thread. In what order should a team speed it up with Gradle and TestNG?</b><br>
+      First, isolate test data and remove static drivers so tests can run concurrently without collisions. Next, enable TestNG threads (<code>parallel="classes" thread-count="4"</code>) in the suite XML, or split multiple suite files into separate CI jobs on distinct agents rather than relying on <code>--parallel</code> (which only parallelizes across separate Gradle modules). For tasks without suite files that select by groups, enable <code>maxParallelForks</code> while keeping forks times threads within CPU cores and Grid capacity.</li>
+
+      <li><b>Jenkins marks failed Gradle test runs as FAILURE instead of UNSTABLE, or a nightly build hangs for six hours. How are both prevented?</b><br>
+      To let Jenkins mark failed test runs as UNSTABLE, pass <code>-PignoreFailures=true</code> mapped to <code>ignoreFailures</code> on <code>Test</code> tasks so <code>./gradlew</code> exits zero and the <code>junit</code> step reads <code>build/test-results/**/*.xml</code>—never enabling it without a report-checking step. To stop hung runs, configure <code>timeout.set(Duration.ofMinutes(90))</code> on every browser <code>Test</code> task, keep explicit waits inside tests, and run post-job browser cleanup (such as <code>pkill -f chromedriver</code> or fresh containers per job).</li>
+
+      <li><b>Why should a framework never combine TestNG's <code>IRetryAnalyzer</code> with the <code>org.gradle.test-retry</code> plugin?</b><br>
+      The <code>org.gradle.test-retry</code> plugin reruns failed tests inside the same task, whereas TestNG's <code>IRetryAnalyzer</code> retries them inside TestNG before returning control to Gradle. Enabling both mechanisms causes a single genuinely failing test to execute up to four times—TestNG retries once, the Gradle plugin reruns the failed test, and TestNG retries again—wasting CI time and masking timing bugs. Choose one retry mechanism and always investigate retried tests as defects.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>A CI smoke run finished green, yet the test report shows 0 executed tests. What are the common causes and the version-independent fix?</b><br>
+      Common causes are an un-disabled <code>UP-TO-DATE</code> or <code>FROM-CACHE</code> outcome, omitting <code>useTestNG { }</code> so Gradle scans for JUnit tests, a case-sensitive group mismatch like <code>Smoke</code> vs <code>smoke</code>, or a custom <code>Test</code> task missing <code>testClassesDirs</code> and <code>classpath</code> (which emits a warning in Gradle 8 and finds zero classes in Gradle 9). Adding an <code>afterSuite</code> hook on <code>tasks.withType&lt;Test&gt;()</code> checking <code>if (suite.parent == null &amp;&amp; result.testCount == 0L) throw GradleException(...)</code> fails zero-test runs on both Gradle 8 and 9, alongside checking test counts in CI.</li>
+
+      <li><b>Running <code>./gradlew uiTests --tests "*LoginTest"</code> fails with <code>Unknown command-line option '--tests'</code>. Why?</b><br>
+      <code>--tests</code> applies only to the task immediately before it, and <code>uiTests</code> is a plain lifecycle task rather than a task of type <code>Test</code>. Point <code>--tests</code> directly after a <code>Test</code> task such as <code>./gradlew smokeTest --tests "*LoginTest"</code>, or repeat <code>--tests</code> after each individual <code>Test</code> task in the command.</li>
+
+      <li><b>Selecting tests with <code>includeGroups("smoke")</code> causes every test to fail with <code>NullPointerException</code> because <code>this.driver</code> is <code>null</code>. Why?</b><br>
+      TestNG skips <code>@BeforeMethod</code>, <code>@BeforeClass</code>, and <code>@AfterMethod</code> lifecycle methods when filtering by group unless those annotations carry <code>alwaysRun = true</code> (or belong to the group). Without <code>alwaysRun = true</code> on <code>startBrowser()</code> and <code>quitBrowser()</code>, TestNG enters the <code>@Test</code> method with an uninitialized <code>driver</code> field and throws a <code>NullPointerException</code> on the first WebDriver call.</li>
+
+      <li><b>Two parallel Gradle forks collide on the same shopping cart account even though the code picks a user with <code>org.gradle.test.worker % users.size()</code>. Why does it fail, and what fixes it?</b><br>
+      First, Gradle's <code>org.gradle.test.worker</code> numbers grow across daemon runs (for example 12 and 14 rather than 1 and 2), so modulo math still maps concurrent forks to the same index. Second, all TestNG threads inside one worker JVM share the exact same worker ID. The safest fix is creating an isolated user per test via API or sign-up; inside a single JVM, a thread-safe <code>BlockingQueue</code> pool also works, though separate forks do not share in-memory static pools.</li>
+
+      <li><b>A build fails on a CI agent with a missing toolchain JDK (<code>matching this tasks requirements</code> or <code>No matching toolchains found for requested specification</code>), <code>./gradlew: Permission denied</code>, or exit value <code>137</code>. What does each error mean?</b><br>
+      The missing Java installation error occurs when the build's Java <code>toolchain</code> requests a JDK version (such as 17) absent from the agent without a resolver plugin; add <code>foojay-resolver-convention</code> in <code>settings.gradle.kts</code> or pre-install that JDK on offline agents. <code>./gradlew: Permission denied</code> happens when the wrapper lost its Linux executable bit in Git, fixed by running <code>git update-index --chmod=+x gradlew</code>. Non-zero exit value <code>137</code> means the OS killed the worker JVM—usually for exceeding memory—resolved by lowering forks or threads, tuning <code>maxHeapSize</code>, avoiding <code>System.exit</code>, and cleaning up stale browsers.</li>
+
+      <li><b>Why can a build fail with <code>Unknown suite</code> or silently run tests twice when using <code>useTestNG { suites(...) }</code>?</b><br>
+      Passing a misspelled <code>-Psuite</code> value normally reaches TestNG and fails with <code>FileNotFoundException</code>, unless the build script guards the path early with <code>require(suiteFile.exists())</code> to fail fast with a clear message. Meanwhile, setting <code>maxParallelForks</code> greater than 1 alongside <code>suites(...)</code> causes failures or duplicates because Gradle cannot split one XML suite across worker JVMs—each launched fork receives and executes the entire suite file again.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Design Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Why must custom tasks like <code>smokeTest</code> and <code>regressionTest</code> be kept separate from <code>test</code>, and ordered with <code>mustRunAfter</code> instead of <code>shouldRunAfter</code>?</b><br>
+      Separate <code>Test</code> tasks give each suite isolated configurations (group-based forks versus XML-based threads), separate XML/HTML report directories that never overwrite each other, and clean CI triggers for PRs versus nightly jobs while keeping <code>test</code> fast for developers. Ordering them with <code>mustRunAfter</code> rather than <code>shouldRunAfter</code> guarantees that enabling the configuration cache—which allows tasks in the same module to execute concurrently—will never launch two browser suites simultaneously on the same host.</li>
+
+      <li><b>What breaks when enabling Gradle's configuration cache on a test build script, and how is the build written to stay compatible?</b><br>
+      Under the configuration cache, scripts must read command-line and file inputs through Gradle's <code>providers</code> API (like <code>providers.gradleProperty</code>) rather than raw <code>System.getProperty</code>, and execution-phase blocks like <code>doLast { }</code> must not reference the <code>project</code> object (such as <code>file(...)</code> or <code>layout</code>). Capturing resolved values into plain maps or variables during configuration—as well as using <code>mustRunAfter</code> between browser tasks—keeps builds both cache-compatible and concurrency-safe.</li>
+
+      <li><b>Why prefer Kotlin DSL (<code>build.gradle.kts</code>) over Groovy DSL (<code>build.gradle</code>) for modern automation frameworks, and which legacy Groovy pattern is especially dangerous?</b><br>
+      Kotlin DSL validates task types, properties, and typos at script compile time with strong IDE autocompletion before any task executes, whereas Groovy DSL often defers typos until runtime execution and silently ignores interpolation inside single-quoted strings. A particularly dangerous legacy Groovy pattern is <code>systemProperties System.getProperties()</code>, which leaks every daemon property (such as <code>java.home</code>, <code>user.dir</code>, and internal Gradle keys) into test workers; teams should forward only explicitly required properties.</li>
+
+      <li><b>How should a multi-module test framework share versions and common <code>Test</code> task configuration without copying boilerplate or coupling test code to Gradle?</b><br>
+      Centralize library coordinates in a version catalog (<code>gradle/libs.versions.toml</code>) and move shared <code>Test</code> task configuration (system properties, heap limits, logging, timeouts, and cache disabling) into a convention plugin inside <code>buildSrc</code> or an included build. Keep Java test classes independent of Gradle APIs by reading standard Java system properties (with safe fallbacks) inside a single <code>Config</code> class and treating optional Gradle properties like <code>org.gradle.test.worker</code> strictly as log tags.</li>
+
+      <li><b>How should a team prevent CI regressions from subtle silent-pass traps and stale browser state?</b><br>
+      Combine four safeguards in every shared <code>Test</code> configuration: disable up-to-date checks and build caching on browser tasks, attach an <code>afterSuite</code> zero-test guard checking <code>result.testCount == 0L</code> (alongside CI XML count checks), configure a <code>timeout</code> to kill hung browsers, and keep <code>showStandardStreams</code> gated behind an optional flag like <code>-PshowOutput=true</code> so parallel logs stay readable in CI while stdout still lands in per-class HTML reports.</li>
+
+      <li><b>Why did a parallel TestNG login test lose its first post-login click intermittently in headless Chrome, and what architectural rule does that establish for Gradle-run browser setups?</b><br>
+      Running against a public demo password triggered Chrome's background password-leak detection prompt unpredictably right after login, swallowing the subsequent click on "Add to cart" before it stabilized. Centralizing Chrome preferences in <code>BaseTest</code> to disable the password manager (<code>credentials_enable_service</code>, <code>profile.password_manager_enabled</code>) and breach warnings (<code>profile.password_manager_leak_detection</code>), combined with an explicit desktop <code>--window-size</code>, ensures automated browser workers run in a deterministic, popup-free profile.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-gradle-deep-dive.html"><span class="tag Selenium">Selenium</span>&larr; Back to S14.2 Concept Page</a></p>
+    <p><a href="interview-sel-14-1-qa.html">&larr; Prev Q&amp;A</a> &middot; <a href="interview-sel-14-3-qa.html">Next Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

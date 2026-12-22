@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S18.3 Network Assertions, Console Contracts &amp; Timing</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-network-performance-checks.html">&larr; Back to Concept Page: S18.3 Network Assertions &amp; Performance Timing</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S18.3 Question Bank: Network Assertions, Console Contracts &amp; Performance Timing (30 Questions)</h1>
+  <p>The questions cover BiDi network/console listeners, silent backend failures, W3C Navigation Timing, and Selenium vs load testing limits. Reviewed statically without live browser runs.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a passive network assertion in a Selenium test?</b><br>
+      It means subscribing to browser HTTP responses via BiDi during a normal UI flow and asserting that no unexpected 5xx server failures or unexpected 4xx API errors occurred silently in the background.</li>
+
+      <li><b>Why can a UI test miss a backend 500 error if it checks only visible elements?</b><br>
+      Modern SPAs often render an empty table, keep a spinner running, or display a generic toast when a background <code>fetch()</code> returns HTTP 500—masking the server error behind a generic wait timeout.</li>
+
+      <li><b>What is the W3C Navigation Timing API?</b><br>
+      Accessible in browser JavaScript via <code>performance.getEntriesByType('navigation')[0]</code>, it reports exact DNS, TLS, Time to First Byte (TTFB), <code>domContentLoadedEventEnd</code>, and load timings for the current page navigation.</li>
+
+      <li><b>What does <code>LogInspector.onJavaScriptException</code> capture?</b><br>
+      It captures uncaught runtime JavaScript errors and unhandled Promise rejections over W3C WebDriver BiDi so UI tests can report frontend crashes alongside element failures.</li>
+
+      <li><b>What is the difference between single-session frontend timing in Selenium and multi-user load testing?</b><br>
+      Selenium timing measures one user's browser render and resource durations, whereas load testing (k6, JMeter, Gatling) simulates hundreds or thousands of concurrent users at the HTTP protocol layer to measure throughput and server saturation.</li>
+
+      <li><b>What does TTFB measure in Navigation Timing?</b><br>
+      Time to First Byte (<code>responseStart - requestStart</code>) measures how long the server took to start sending the first response byte after receiving the request.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Why must <code>options.enableBiDi()</code> and <code>new Network(driver)</code> run before navigating to the application page?</b><br>
+      BiDi establishes the WebSocket event stream during session creation, and listeners only receive requests and console entries fired after subscription starts.</li>
+
+      <li><b>Why store captured network and console errors inside <code>CopyOnWriteArrayList</code> rather than a plain <code>ArrayList</code>?</b><br>
+      BiDi event callbacks run on background WebSocket threads while the test thread reads or asserts on the list; <code>CopyOnWriteArrayList</code> prevents <code>ConcurrentModificationException</code> and missing updates.</li>
+
+      <li><b>How do you avoid missing an async BiDi response event immediately after clicking a button?</b><br>
+      Wait for the expected UI outcome or a bounded <code>CompletableFuture.get(timeout, unit)</code> / <code>WebDriverWait</code> before checking the captured event list, because WebSocket frames can arrive milliseconds after the click returns.</li>
+
+      <li><b>Why filter BiDi network errors to your own application domain rather than every URL loaded by the page?</b><br>
+      Pages often embed third-party analytics, fonts, or widgets whose endpoints may block in isolated CI networks. Scoping to the API/app host under test avoids false positives from external trackers.</li>
+
+      <li><b>How does Resource Timing help diagnose a flaky Selenium <code>TimeoutException</code>?</b><br>
+      Inspecting <code>performance.getEntriesByType('resource')</code> shows which specific JS bundle or XHR call took 14 seconds or failed to resolve while the test waited for a banner.</li>
+
+      <li><b>Why must <code>Network</code> and <code>LogInspector</code> be closed at the end of each test?</b><br>
+      Both implement <code>AutoCloseable</code>; closing them in try-with-resources or <code>@AfterMethod</code> unsubscribes WebSocket handlers and prevents listener leaks if a session stays alive.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A test clicks "Apply Promo" and sees an endless loading spinner until <code>TimeoutException</code> fires. How do BiDi listeners speed up triage?</b><br>
+      With <code>Network</code> and <code>LogInspector</code> attached, the failure report immediately shows whether <code>POST /promotions</code> returned HTTP 502 or an uncaught <code>TypeError</code> crashed the React state update—routing the bug directly to backend or frontend without re-running.</li>
+
+      <li><b>A global network guard fails a test when it deliberately enters an expired password and the API returns HTTP 401. How should the guard handle negative tests?</b><br>
+      By default fail unconditionally only on unexpected <code>status &gt;= 500</code> and unhandled JS exceptions, and allow negative test cases to whitelist or explicitly assert expected 400/401/404 paths.</li>
+
+      <li><b>An organization asks to spin up 200 parallel Chrome sessions in Selenium Grid to load-test Black Friday traffic. How should a senior SDET respond?</b><br>
+      Explain that real browsers consume massive CPU/RAM (~1 GB each) and bottleneck the test grid long before stressing backend services. Propose k6 or Gatling for protocol-level concurrency load tests while keeping a small Selenium suite running concurrently to measure single-user UI responsiveness under load.</li>
+
+      <li><b>How can a framework detect a broken image or missing JS chunk on a page load without scanning every pixel?</b><br>
+      Check passive network 404/500 responses for same-origin static assets and verify <code>img.complete &amp;&amp; img.naturalWidth &gt; 0</code> via JavaScript for key product images.</li>
+
+      <li><b>A team adds <code>assertTrue(ttfbMs &lt; 400)</code> inside every functional UI test on shared GitHub Actions runners, and 20% of builds fail red. Why?</b><br>
+      Shared CI VMs experience noisy-neighbor CPU throttling and variable network routing. Replace hard per-run millisecond assertions on shared runners with trend logging (percentiles across builds) and separate coarse timeout guards.</li>
+
+      <li><b>How do you correlate a failed backend HTTP 500 seen in Selenium BiDi with backend server logs?</b><br>
+      Inject or read a unique correlation/request header (such as <code>X-Request-Id</code> captured from BiDi response headers) and attach it alongside the URL and test name in the failure report.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b><code>new Network(driver)</code> throws <code>BiDiException</code> at test startup. What step was missed?</b><br>
+      <code>options.enableBiDi()</code> was not enabled on <code>ChromeOptions</code> / <code>FirefoxOptions</code> before creating the driver, or an incompatible driver/browser version lacks BiDi support.</li>
+
+      <li><b>Why did reading <code>performance.getEntriesByType('navigation')[0].loadEventEnd</code> return <code>0</code>?</b><br>
+      <code>executeScript</code> ran immediately while the page load event had not finished yet (for example under <code>PageLoadStrategy.EAGER</code> or <code>NONE</code>). Wait for <code>document.readyState === 'complete'</code> or an application ready state before reading metrics.</li>
+
+      <li><b>Why did <code>serverErrors</code> fail in <code>@AfterMethod</code> even though the test's own assertions all passed?</b><br>
+      A non-blocking background request (like telemetry or preference sync) returned HTTP 500 silently after the main flow rendered, and the teardown network guard caught it.</li>
+
+      <li><b>Why did calling <code>driver.quit()</code> before closing <code>Network</code> or <code>LogInspector</code> log WebSocket close warnings?</b><br>
+      <code>quit()</code> tears down the browser and WebSocket underneath open BiDi listeners. Always close BiDi modules cleanly before calling <code>driver.quit()</code>.</li>
+
+      <li><b>Why did a global JS-error check suddenly break after an unrelated browser extension or cookie banner script loaded?</b><br>
+      Third-party or extension scripts throw uncaught exceptions outside the application's source origin. Inspect <code>JavascriptLogEntry.getStackTrace()</code> and filter third-party/extension origins explicitly when policy permits.</li>
+
+      <li><b>Why did <code>Network.onResponseCompleted</code> miss a response from a page opened before the listener was created?</b><br>
+      BiDi listeners do not replay historical events from before subscription; register listeners right after creating the session and before calling <code>driver.get(...)</code>.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Design Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Where should BiDi 5xx and JS-error assertions live in a framework—inside individual Page Objects or in test lifecycle hooks?</b><br>
+      Wire them centrally in <code>BaseTest</code> / TestNG listeners per driver lifecycle so every test gets automatic observability without cluttering Page Objects with network state.</li>
+
+      <li><b>How do you balance failing on console errors against legacy warning noise during adoption?</b><br>
+      Start in report-only mode capturing 5xx and uncaught JS errors as warnings in Allure/reports to establish a clean baseline, fix existing defects, and then promote unhandled JS exceptions and 5xx responses on first-party APIs into build-failing assertions.</li>
+
+      <li><b>When should a team use BiDi Network interception (mocking/blocking) vs testing against real staging APIs?</b><br>
+      Test real staging APIs for integration confidence in smoke/regression suites. Use BiDi network interception for hard-to-reproduce edge states such as 503 retries, offline timeouts, or blocking heavy third-party chat/analytics widgets.</li>
+
+      <li><b>Why capture Navigation Timing alongside failure screenshots when triaging timeouts?</b><br>
+      Timing breakdown distinguishes slow server TTFB from slow client hydration or blocked external scripts in seconds, pointing engineers directly to the slow layer.</li>
+
+      <li><b>What is the limitation of Web Vitals metrics captured inside headless Linux CI containers?</b><br>
+      Containerized headless rendering without real GPU acceleration and under variable CPU shares differs from real mobile/desktop user hardware; collect real-user or dedicated synthetic Lighthouse baselines separately from functional CI tests.</li>
+
+      <li><b>What evidence confirms a passive BiDi 5xx guard is working reliably across parallel tests?</b><br>
+      Verify each session owns its own BiDi <code>Network</code> instance (never stored statically), inject an intentional 500 mock/endpoint in a framework self-test, and confirm the failing test attaches the exact status, URL, and correlation ID while sibling parallel tests remain unaffected.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-network-performance-checks.html"><span class="tag Selenium">Selenium</span>&larr; Back to S18.3 Concept Page</a></p>
+    <p><a href="interview-sel-18-2-qa.html">&larr; S18.2 Q&amp;A</a> &middot; <a href="interview-sel-18-4-qa.html">S18.4 Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

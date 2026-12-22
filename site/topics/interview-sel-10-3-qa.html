@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S10.3 Network Interception</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-webdriver-bidi-features.html">&larr; Back to Concept Page: S10.3 Network Interception</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S10.3 Question Bank: Network Interception (30 Questions)</h1>
+  <p>This bank covers log and network interception with WebDriver BiDi in Selenium 4: <code>LogInspector</code> for console messages and uncaught JavaScript exceptions, <code>Network</code> for requests, responses and intercepts, and <code>HasAuthentication</code> for HTTP Basic Authentication. The Selenium examples were reviewed statically, not executed, and no output or test results are presented as execution evidence.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is WebDriver BiDi, and why does log and network interception need it?</b><br>
+      WebDriver BiDi is the two-way W3C WebDriver protocol. The test sends commands, and the browser pushes events back over one WebSocket connection. Console messages and network traffic happen at any moment, so the browser must be able to report them without the test asking first. Classic WebDriver only answers requests, so it cannot stream these events.</li>
+
+      <li><b>What does <code>LogInspector</code> do?</b><br>
+      <code>LogInspector</code>, in <code>org.openqa.selenium.bidi.module</code>, listens to the browser's log events. It does two jobs: 1. <code>onConsoleEntry(...)</code> receives <code>console.log</code>, <code>console.warn</code>, <code>console.error</code> and similar calls as <code>ConsoleLogEntry</code> objects. 2. <code>onJavaScriptException(...)</code> receives uncaught JavaScript errors as <code>JavascriptLogEntry</code> objects. For example, I use the second one to fail a test when a page script throws a <code>TypeError</code> that the UI never shows.</li>
+
+      <li><b>What is an uncaught JavaScript exception, and why does a UI test care?</b><br>
+      It is an error in the page's own code that no code handled. Selenium does not throw anything for it, because the WebDriver commands themselves still succeed. But part of the page may stop working, such as a button handler that never runs. Catching it with <code>onJavaScriptException</code> turns a silent front-end crash into a visible test failure.</li>
+
+      <li><b>What does the <code>Network</code> module do?</b><br>
+      <code>Network</code>, in <code>org.openqa.selenium.bidi.module</code>, watches and controls HTTP traffic in the session. It has three groups of features: 1. events such as <code>onBeforeRequestSent</code> and <code>onResponseCompleted</code>, 2. intercepts added with <code>addIntercept(...)</code> that pause matching requests, 3. authentication handling with <code>onAuthRequired</code> and <code>continueWithAuth</code>. A typical use is recording every response with status 500 or higher during a UI flow.</li>
+
+      <li><b>What does it mean to intercept a request?</b><br>
+      It means stopping the request on its way out so the test decides what happens next. While it is paused, the test can let it continue, fail it, or answer it with its own response. Watching with <code>onBeforeRequestSent</code> alone does not pause anything. Only an intercept added with <code>addIntercept</code> blocks matching requests.</li>
+
+      <li><b>What is <code>HasAuthentication</code>?</b><br>
+      It is a Selenium 4 interface that drivers can implement to answer HTTP authentication challenges. The test calls <code>((HasAuthentication) driver).register(UsernameAndPassword.of(user, pass))</code> once, before navigating. After that, the driver supplies the credentials whenever a server answers with 401 and asks for Basic Authentication. It is simpler than a <code>Network</code> auth handler because no intercept or callback is needed.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>How do you turn on BiDi before using these classes?</b><br>
+      I call <code>options.enableBiDi()</code> on <code>ChromeOptions</code> or <code>FirefoxOptions</code> before creating the driver. That requests the <code>webSocketUrl</code> capability, so the session returns a WebSocket address that Selenium connects to. Without it, there is no event channel, and creating <code>LogInspector</code> or <code>Network</code> fails with <code>BiDiException</code>. The setting cannot be added to a session that has already started.</li>
+
+      <li><b>On which thread do BiDi callbacks run, and what does that mean for the test?</b><br>
+      They run on a background listener thread, not on the test thread. So the click returns first and the event arrives a moment later. That is why I store events in a <code>CopyOnWriteArrayList</code>, which two threads can use safely, and wait for the event before asserting. A plain <code>ArrayList</code> read while the listener writes to it can throw <code>ConcurrentModificationException</code>.</li>
+
+      <li><b>How do you wait for one specific console or network event without a sleep?</b><br>
+      There are two common ways: 1. Complete a <code>CompletableFuture</code> from the callback and call <code>future.get(5, TimeUnit.SECONDS)</code>. 2. Collect into a thread-safe list and use <code>new WebDriverWait(driver, Duration.ofSeconds(5)).until(d -&gt; !logs.isEmpty())</code>. Both return as soon as the event arrives and fail with a clear timeout if it never does. A fixed sleep is either too short on a slow run or wastes time on a fast one.</li>
+
+      <li><b>What happens to a request after <code>addIntercept</code> matches it?</b><br>
+      The browser pauses it and sends an event, such as <code>onBeforeRequestSent</code>, where the request is marked as blocked. The request stays paused until the test calls one of three commands with its request ID: 1. <code>continueRequest(new ContinueRequestParameters(requestId))</code>, 2. <code>failRequest(requestId)</code>, 3. <code>provideResponse(...)</code> with a <code>ProvideResponseParameters</code>. If the handler forgets all three, the page waits for that request and the test eventually times out.</li>
+
+      <li><b>Which intercept phases exist, and when is each one used?</b><br>
+      <code>InterceptPhase</code> has three values: 1. <code>BEFORE_REQUEST_SENT</code> pauses the request before it leaves, to inspect, block or fake it. 2. <code>RESPONSE_STARTED</code> pauses after the response headers arrive, to inspect or change the response. 3. <code>AUTH_REQUIRED</code> pauses on a 401 challenge, to supply or refuse credentials. I pass the phase in <code>new AddInterceptParameters(InterceptPhase.BEFORE_REQUEST_SENT)</code> and can narrow it to one URL with <code>urlStringPattern(...)</code>.</li>
+
+      <li><b>How does Basic Authentication work with the <code>Network</code> module?</b><br>
+      I add an intercept for <code>InterceptPhase.AUTH_REQUIRED</code>, then register <code>network.onAuthRequired(...)</code>. Inside the callback I call <code>network.continueWithAuth(details.getRequest().getRequestId(), new UsernameAndPassword(user, pass))</code>. The browser retries the request with those credentials instead of showing its login prompt. I use this when the driver does not implement <code>HasAuthentication</code> or when I need to see each challenge.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>The team wants every UI test to fail if the app gets a 5xx response in the background. How would you build it?</b><br>
+      I would open a <code>Network</code> per test in <code>@BeforeMethod</code> and record any response where <code>getResponseData().getStatus()</code> is 500 or higher, with its URL. In <code>@AfterMethod</code> I would assert that the list is empty and then close the module. The trade-off is that a failing third-party call can fail unrelated tests, so I filter by our own API host. The evidence is the recorded URL and status in the report, which a developer can match to the server logs.</li>
+
+      <li><b>A checkout test passes, but users report the Pay button sometimes does nothing. What would you add?</b><br>
+      I would add <code>onJavaScriptException</code> and assert that no uncaught exceptions occurred during the checkout steps. A broken click handler throws in the page, but Selenium's <code>click()</code> still succeeds, so the current test cannot see it. The cost is that existing noisy errors may surface and need triage first. The evidence is the <code>JavascriptLogEntry</code> text and stack trace attached to the failed run.</li>
+
+      <li><b>How would you test what the UI shows when the orders API returns 503?</b><br>
+      I would add a <code>BEFORE_REQUEST_SENT</code> intercept limited to the orders URL and answer it with <code>provideResponse(...)</code> using status 503. The intercept matches only that URL, so no other request is paused. The trade-off is that this tests the front end's error handling, not the real backend, so the backend contract stays in an API test. The evidence is the error banner asserted on screen plus the intercepted request URL in the log.</li>
+
+      <li><b>The console-error check is flaky in CI: sometimes the list is empty right after the click. What do you do?</b><br>
+      I would replace the immediate assertion with an explicit wait for the expected entry, using <code>WebDriverWait</code> or a <code>CompletableFuture</code> with a timeout. The event arrives on the listener thread after <code>click()</code> returns, and CI machines are slower, so the race shows up there first. The trade-off is a few seconds of extra time only when the event is missing. The evidence is that the failures disappear and the timeout message, when it does fire, names the missing entry.</li>
+
+      <li><b>Tests run in parallel, and one test's console errors appear in another test's report. Why, and how do you fix it?</b><br>
+      Most likely the event list or the <code>LogInspector</code> is stored in a static field shared by all threads. I would give each test its own driver, its own inspector and its own list, for example held in a <code>ThreadLocal</code> or as fields of a per-test object. The cost is a little more setup code per test. The evidence is that each report now shows only entries whose page URL matches that test's flow.</li>
+
+      <li><b>The same BiDi tests pass locally but fail on Selenium Grid. What do you check?</b><br>
+      First I check that the remote session was requested with <code>enableBiDi()</code> and that it returned a <code>webSocketUrl</code>. Then I check that the <code>RemoteWebDriver</code> was wrapped with <code>new Augmenter().augment(driver)</code> so it exposes BiDi and <code>HasAuthentication</code>. Finally I confirm the network path between the test and the Grid allows WebSocket connections. The trade-off is that BiDi on Grid needs WebSocket access through every proxy, so I keep a non-BiDi fallback for environments that block it. The evidence is the returned capabilities in the log and the exact exception class, such as <code>BiDiException</code>, <code>IllegalArgumentException</code> or <code>ClassCastException</code>.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>Creating <code>LogInspector</code> throws <code>BiDiException</code>. What is the likely cause?</b><br>
+      The session has no BiDi connection. Usually <code>enableBiDi()</code> was not called on the options before the driver was created. On Grid, a plain <code>RemoteWebDriver</code> that was not augmented fails even earlier, with <code>IllegalArgumentException: WebDriver instance must support BiDi protocol</code>. I fix both at session creation, because BiDi cannot be switched on later.</li>
+
+      <li><b>Casting the driver to <code>HasAuthentication</code> throws <code>ClassCastException</code>. Why?</b><br>
+      The driver object does not implement that interface. A plain <code>RemoteWebDriver</code> does not, and not every browser driver does. I check with <code>driver instanceof HasAuthentication</code>, augment a remote driver with <code>Augmenter</code>, or switch to a <code>Network</code> <code>onAuthRequired</code> handler. For example, on a Grid session I augment first and only then cast.</li>
+
+      <li><b>After adding an intercept, the page never finishes loading. What went wrong?</b><br>
+      The handler did not release the paused requests. Every request that matches the intercept waits until the test calls <code>continueRequest</code>, <code>failRequest</code> or <code>provideResponse</code>. So the page load or the next wait ends in <code>org.openqa.selenium.TimeoutException</code>. I make the handler release every request it receives and call <code>removeIntercept(id)</code> in a <code>finally</code> block.</li>
+
+      <li><b>An assertion inside the <code>onConsoleEntry</code> callback fails, but the test still passes. Why?</b><br>
+      The callback runs on the listener thread, so the <code>AssertionError</code> is thrown there, not in the test method. TestNG or JUnit never sees it. I only collect data inside callbacks and do all assertions on the test thread after waiting.</li>
+
+      <li><b><code>future.get(5, TimeUnit.SECONDS)</code> throws <code>java.util.concurrent.TimeoutException</code>. How do you read that?</b><br>
+      It means the expected event did not arrive within five seconds. This is the JDK's timeout exception, not Selenium's <code>org.openqa.selenium.TimeoutException</code>, so I import the right one. Then I check three things: 1. the listener was registered before the action, 2. the action really ran, 3. a log-level or URL filter did not drop the event. For example, a <code>FilterBy.logLevel(LogLevel.ERROR)</code> filter will never deliver a <code>console.log</code> entry.</li>
+
+      <li><b>The Basic Auth site still shows a 401 even with credentials in the URL. Why?</b><br>
+      Modern browsers restrict credentials embedded in the URL, such as <code>https://user:pass@host</code>, especially for sub-resource requests like <code>fetch</code> calls. The main page may load while its API calls still get 401. I register the credentials with <code>HasAuthentication</code> or answer each challenge with <code>continueWithAuth</code>. The evidence is that <code>onResponseCompleted</code> stops reporting 401 for those calls.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>How would you design a framework-wide guard that fails tests on console errors without making the suite noisy?</b><br>
+      I would register <code>onConsoleEntry</code> filtered to <code>LogLevel.ERROR</code> and <code>onJavaScriptException</code> in a base-class hook, and assert in teardown. Known, ticketed errors would go in a small allow list with the ticket ID next to each entry. The trade-off is upfront triage of existing errors before the guard can be strict. The evidence is the allow list shrinking over time and each failure report showing the exact message and page URL.</li>
+
+      <li><b>When do you use BiDi network interception, and when a separate API test with RestAssured?</b><br>
+      I use RestAssured to test the backend contract directly, because it is faster and does not need a browser. I use BiDi interception when the question is how the UI reacts to a slow call, a 503, or a specific payload. Faking responses in a UI test does not prove the real API works, so I keep both layers. The trade-off is two tests to maintain for one feature. The evidence is one API test for the contract and one UI test asserting the error banner.</li>
+
+      <li><b>Would you choose <code>HasAuthentication</code> or a <code>Network</code> auth handler for a protected staging site?</b><br>
+      I would use <code>HasAuthentication</code> when the driver implements it, because one <code>register</code> call covers the whole session. I would scope it with <code>register(uri -&gt; uri.getHost().equals(stagingHost), UsernameAndPassword.of(user, pass))</code> so credentials go only to that host. I would pick <code>Network</code> with <code>onAuthRequired</code> when I need to log or count each challenge, or the driver lacks the interface. The trade-off is that <code>HasAuthentication</code> is less visible: I cannot see each challenge, and it is not available on every driver. The evidence is no login prompt in the run and no 401 responses recorded for staging URLs.</li>
+
+      <li><b>How do you make sure listeners and intercepts never leak between tests?</b><br>
+      <code>LogInspector</code> and <code>Network</code> implement <code>AutoCloseable</code>, so I open them in try-with-resources or close them in <code>@AfterMethod</code>. I also remove every intercept I added in a <code>finally</code> block. If the browser is reused across tests, a leaked listener keeps adding events and a leaked intercept keeps pausing requests. The trade-off is a few lines of cleanup code in every hook, which I keep in the base class. The evidence is that a test run alone and the same test run after others report the same events.</li>
+
+      <li><b>A developer asks why you dropped <code>driver.manage().logs().get(LogType.BROWSER)</code>. What do you say?</b><br>
+      That API was never part of the W3C standard and did not work in Firefox. It also had to be polled, so entries could be missed or read late. <code>LogInspector</code> uses the standard BiDi protocol and streams entries as they happen in Chrome, Edge and Firefox. The trade-off is that every session must enable BiDi and the tests need thread-safe collection code. The evidence I show is the same console-error test passing on all three browsers with one code path.</li>
+
+      <li><b>A test fails because of a 500 recorded by the network guard. What evidence do you attach so a developer can act on it?</b><br>
+      I attach the request URL, method, response status and the time it was recorded, taken from the <code>Network</code> events. I add any console errors and uncaught exceptions captured in the same window, plus a screenshot of the page at failure. That links the backend error to what the user saw. The trade-off is larger reports, so I attach this only on failure.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-webdriver-bidi-features.html"><span class="tag Selenium">Selenium</span>&larr; Back to S10.3 Concept Page</a></p>
+    <p><a class="qa-chip" href="interview-sel-10-2-qa.html"><span class="tag Interview">Interview</span>&larr; Previous: S10.2 Question Bank</a> <a class="qa-chip" href="interview-sel-10-4-qa.html"><span class="tag Interview">Interview</span>Next: S10.4 Question Bank &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

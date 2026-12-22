@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
 <title>Selenium 1.2: W3C WebDriver Protocol — One click() Traced over HTTP</title>
-<link rel="stylesheet" href="../style.css?v=5.9.1">
+<link rel="stylesheet" href="../style.css?v=5.10.37">
 </head>
 <body>
 <div class="wrap">
@@ -16,20 +16,14 @@
   <span class="tag Selenium">Selenium</span>
   <h1>1.2 W3C WebDriver Protocol: One click() Traced over HTTP</h1>
 
-  <section><h2>1. The protocol in one minute</h2>
-    <p class="def">The W3C WebDriver protocol is a web standard that defines a small HTTP API for remote-controlling a browser. Every Selenium call you write in Java becomes one HTTP request to a driver executable; the driver performs the action in the browser and answers with a JSON document. Selenium 4 speaks this protocol and nothing else.</p>
-    <ol>
-      <li><b>Transport</b> &mdash; plain HTTP/1.1 between your Java process (the client) and the driver process (the server), normally on <code>localhost</code> and a random free port.</li>
-      <li><b>Session</b> &mdash; one controlled browser instance, created by <code>POST /session</code> and identified by a session id that appears in the URL of every later request.</li>
-      <li><b>Commands</b> &mdash; fixed endpoints such as <code>POST /session/{id}/url</code> (navigate) or <code>POST /session/{id}/element/{ref}/click</code> (click). The method and path identify the command; the JSON body carries its parameters.</li>
-      <li><b>Responses</b> &mdash; always a JSON object with one top-level key, <code>value</code>. On success the HTTP status is 200; on failure it is 4xx or 5xx and <code>value</code> holds an <code>error</code> string, a <code>message</code> and a <code>stacktrace</code>.</li>
-      <li><b>Element references</b> &mdash; the driver never sends DOM nodes to Java; it sends an opaque id under the key <code>element-6066-11e4-a52e-4f735466cecf</code>, and Java sends that id back in later commands.</li>
-    </ol>
-    <p>Knowing the protocol is what turns error messages from noise into information: a <code>NoSuchElementException</code> is an HTTP 404 with <code>"error": "no such element"</code>; a <code>StaleElementReferenceException</code> means the element reference in the URL no longer points at a node in the document. This chapter traces one <code>click()</code> all the way down. Chapter 1.1 placed the protocol among the Selenium components; Chapter 1.3 covers the driver executables that implement it.</p>
+  <section><h2>1. What is the W3C WebDriver protocol?</h2>
+    <p class="def">The <b>W3C WebDriver protocol</b> is a web standard that defines how a program controls a browser over HTTP. Many Selenium calls in Java become one HTTP request to a driver executable, such as chromedriver; compound calls such as <code>Actions.perform()</code>, <code>Select</code> helpers, or relative locators can send several requests. The driver performs the action in the browser and answers with a JSON document. The protocol has five parts: transport, session, commands, responses, and element references. Sections 2 to 5 explain the session, the commands, the element references and the responses. When a command fails, the response carries an error string. Selenium turns that string into a Java exception, such as <code>NoSuchElementException</code>. Selenium 4 removed the older JSON Wire Protocol, so every WebDriver command it sends follows this standard.</p>
+    <p>The <b>transport</b> is plain HTTP/1.1 between the Java process (the client) and the driver process (the server), normally on <code>localhost</code> and a random free port.</p>
+    <p>Knowing the protocol is what turns error messages from noise into information. This chapter traces one <code>click()</code> all the way down. Chapter 1.1 placed the protocol among the Selenium components; Chapter 1.3 covers the driver executables that implement it.</p>
   </section>
 
   <section><h2>2. Session creation: request and response</h2>
-    <p>A <b>session</b> is the protocol's unit of work: one browser process under the control of one client. <code>new ChromeDriver(options)</code> ends in exactly one HTTP request, <code>POST /session</code>, whose body is the <b>capabilities</b>: a JSON description of the browser you want. Capabilities are covered in depth in Chapter 3.4; here is what Selenium 4.27 actually sends for <code>new ChromeOptions().addArguments("--headless=new")</code>:</p>
+    <p>A <b>session</b> is the protocol's unit of work: one browser process under the control of one client. <code>new ChromeDriver(options)</code> ends in exactly one HTTP request, <code>POST /session</code>, whose body is the <b>capabilities</b>: a JSON description of the requested browser. Capabilities are covered in depth in Chapter 3.4; here is what Selenium 4.27 actually sends for <code>new ChromeOptions().addArguments("--headless=new")</code>:</p>
 <pre><code class="bash">POST /session HTTP/1.1
 Host: localhost:51234
 Content-Type: application/json; charset=utf-8
@@ -48,7 +42,7 @@ Content-Type: application/json; charset=utf-8
   }
 }</code></pre>
     <p>Two shapes are allowed inside <code>capabilities</code>: <code>alwaysMatch</code> (one object that must be satisfied) and <code>firstMatch</code> (a list of alternatives; the driver uses the first it can satisfy). The Java bindings put everything into <code>firstMatch</code>. Browser-specific settings must live under a <b>vendor-prefixed key</b> &mdash; <code>goog:chromeOptions</code>, <code>moz:firefoxOptions</code>, <code>ms:edgeOptions</code> &mdash; because the standard rejects unknown top-level keys with <code>invalid argument</code>.</p>
-    <p>The driver starts the browser, connects to it, and answers with the session id and the <b>returned capabilities</b>: the settings the browser actually agreed to, which can differ from what you asked for.</p>
+    <p>The driver starts the browser, connects to it, and answers with the session id and the <b>returned capabilities</b>: the settings the browser actually agreed to, which can differ from what was requested.</p>
 <pre><code class="bash">HTTP/1.1 200 OK
 Content-Type: application/json; charset=utf-8
 
@@ -81,7 +75,7 @@ Content-Type: application/json; charset=utf-8
   </section>
 
   <section><h2>3. Command endpoints: what each Java call sends</h2>
-    <p>After the session exists, every command is addressed to <code>/session/{id}/...</code>. The table lists the endpoints behind the Java methods used most. The mapping lives in one Selenium class, <code>org.openqa.selenium.remote.codec.w3c.W3CHttpCommandCodec</code>, and is identical for every browser.</p>
+    <p>After the session exists, every command is addressed to <code>/session/{id}/...</code>. The method and path identify the command; the JSON body carries its parameters. The table lists the endpoints behind the Java methods used most. The mapping lives in one Selenium class, <code>org.openqa.selenium.remote.codec.w3c.W3CHttpCommandCodec</code>, and is identical for every browser.</p>
     <table>
       <tr><th>Java call</th><th>HTTP</th><th>Path (after <code>/session/{id}</code>)</th><th>Body sent</th></tr>
       <tr><td><code>new ChromeDriver(options)</code></td><td>POST</td><td><code>/session</code> (no id yet)</td><td><code>{"capabilities": …}</code></td></tr>
@@ -124,7 +118,7 @@ POST /session/3b7f0c2e9a1d4f6b8c5e2a7d9f0b1c3e/element/f.0D1E2F3A4B5C6D7E8F9A0B1
 HTTP/1.1 200 OK
 {"value": null}</code></pre>
     <p>The key <code>element-6066-11e4-a52e-4f735466cecf</code> is a constant defined by the standard (the hexadecimal part is a UUID chosen so that no page could use it by accident). The value's format is the driver's business: chromedriver uses <code>f.&lt;frame&gt;.d.&lt;document&gt;.e.&lt;n&gt;</code>, geckodriver uses a UUID. Java wraps it in a <code>RemoteWebElement</code>, and <code>((RemoteWebElement) el).getId()</code> returns the raw string.</p>
-    <p>The reference is a pointer into one document. When the page re-renders that node &mdash; a framework re-draws a list, a form reloads, you navigate away &mdash; the driver answers the next command on that reference with <code>404 stale element reference</code>. This is the entire meaning of <code>StaleElementReferenceException</code>: the Java object is fine, the node it pointed at is gone. The fix is always to find the element again (Section S7). Shadow roots have their own key, <code>shadow-6066-11e4-a52e-4f735466cecf</code>, returned by <code>GET /element/{ref}/shadow</code>.</p>
+    <p>The reference is a pointer into one document. When the page re-renders that node &mdash; a framework re-draws a list, a form reloads, the test navigates away &mdash; the driver answers the next command on that reference with <code>404 stale element reference</code>. This is the entire meaning of <code>StaleElementReferenceException</code>: the Java object is fine, the node it pointed at is gone. The fix is always to find the element again (Section S7). Shadow roots have their own key, <code>shadow-6066-11e4-a52e-4f735466cecf</code>, returned by <code>GET /element/{ref}/shadow</code>.</p>
   </section>
 
   <section><h2>5. Status codes and error JSON</h2>
@@ -157,7 +151,7 @@ Content-Type: application/json; charset=utf-8
       <tr><td>500</td><td><code>session not created</code></td><td><code>SessionNotCreatedException</code></td><td>Driver/browser version mismatch, browser missing (Chapter 1.3)</td></tr>
       <tr><td>500</td><td><code>timeout</code></td><td><code>TimeoutException</code></td><td>Page load exceeded <code>pageLoadTimeout</code></td></tr>
       <tr><td>500</td><td><code>script timeout</code></td><td><code>ScriptTimeoutException</code></td><td><code>executeAsyncScript</code> never called its callback</td></tr>
-      <tr><td>500</td><td><code>javascript error</code></td><td><code>JavascriptException</code></td><td>Your script threw</td></tr>
+      <tr><td>500</td><td><code>javascript error</code></td><td><code>JavascriptException</code></td><td>The executed script threw</td></tr>
       <tr><td>500</td><td><code>unexpected alert open</code></td><td><code>UnhandledAlertException</code></td><td>A dialog blocked the command</td></tr>
       <tr><td>500</td><td><code>move target out of bounds</code></td><td><code>MoveTargetOutOfBoundsException</code></td><td>Actions moved outside the viewport</td></tr>
       <tr><td>500</td><td><code>unknown error</code></td><td><code>WebDriverException</code></td><td>Anything the driver could not classify</td></tr>
@@ -166,7 +160,7 @@ Content-Type: application/json; charset=utf-8
   </section>
 
   <section><h2>6. JSON Wire Protocol (legacy) versus W3C</h2>
-    <p>Before the W3C standard was finished (2018), Selenium used its own HTTP dialect, the <b>JSON Wire Protocol</b> (JSONWP, also called the OSS protocol). Selenium 3 could speak both and negotiated per session; Selenium 4 removed JSONWP from the client. Drivers kept the old dialect for a while (chromedriver until version 75 defaulted to it, which is why <code>w3c: false</code> appears in old tutorials). You will still meet it in Selenium 3 code bases, in cloud-provider documentation and in interview questions.</p>
+    <p>Before the W3C standard was finished (2018), Selenium used its own HTTP dialect, the <b>JSON Wire Protocol</b> (JSONWP, also called the OSS protocol). Selenium 3 could speak both and negotiated per session; Selenium 4 removed JSONWP from the client. Drivers kept the old dialect for a while (chromedriver until version 75 defaulted to it, which is why <code>w3c: false</code> appears in old tutorials). It still appears in Selenium 3 code bases, in cloud-provider documentation and in interview questions.</p>
     <table>
       <tr><th>Aspect</th><th>JSON Wire Protocol (legacy)</th><th>W3C WebDriver (Selenium 4)</th></tr>
       <tr><td>New-session body</td><td><code>{"desiredCapabilities": {…}, "requiredCapabilities": {…}}</code></td><td><code>{"capabilities": {"alwaysMatch": {…}, "firstMatch": [{…}]}}</code></td></tr>
@@ -187,7 +181,7 @@ Content-Type: application/json; charset=utf-8
 
   <section><h2>7. Three ways to see the traffic</h2>
     <h3>7.1 The driver's own log</h3>
-    <p>Every driver can log the commands it receives. For chromedriver and msedgedriver the switches are <code>--log-path=&lt;file&gt;</code> and <code>--log-level=ALL|DEBUG|INFO|WARNING|SEVERE|OFF</code> (<code>--verbose</code> equals <code>--log-level=ALL</code>); geckodriver uses <code>--log trace</code>. In Java you set them through the <b>Service</b> class (Chapter 3.3) before the driver starts; the complete program in the next section does this. The driver log names commands by their internal name (<code>Navigate</code>, <code>FindElement</code>, <code>ClickElement</code>) rather than by path, and shows the JSON bodies exactly as received.</p>
+    <p>Every driver can log the commands it receives. For chromedriver and msedgedriver the switches are <code>--log-path=&lt;file&gt;</code> and <code>--log-level=ALL|DEBUG|INFO|WARNING|SEVERE|OFF</code> (<code>--verbose</code> equals <code>--log-level=ALL</code>); geckodriver uses <code>--log trace</code>. In Java they are set through the <b>Service</b> class (Chapter 3.3) before the driver starts; the full working example in Section 12 does this. The driver log names commands by their internal name (<code>Navigate</code>, <code>FindElement</code>, <code>ClickElement</code>) rather than by path, and shows the JSON bodies exactly as received.</p>
 
     <h3>7.2 Selenium's client-side logging</h3>
     <p>The Java bindings log every command before and after it is sent, at level <code>FINE</code> through <code>java.util.logging</code>. Nothing is printed by default because the default level is <code>INFO</code>; raise it on the <code>RemoteWebDriver</code> logger:</p>
@@ -221,10 +215,60 @@ POST   http://localhost:9515/session/3b7f0c2e9a1d4f6b8c5e2a7d9f0b1c3e/url       
 POST   http://localhost:9515/session/3b7f0c2e9a1d4f6b8c5e2a7d9f0b1c3e/element             200  application/json  118b
 POST   http://localhost:9515/session/3b7f0c2e9a1d4f6b8c5e2a7d9f0b1c3e/element/f.0D1E…e.6/click  200  application/json  14b
 DELETE http://localhost:9515/session/3b7f0c2e9a1d4f6b8c5e2a7d9f0b1c3e                     200  application/json  14b</code></pre>
-    <p>The same technique works with any HTTP proxy or with <code>curl</code>: because the protocol is plain HTTP, you can create a session and click an element from a terminal without Selenium at all. Chapter 3.5 covers <code>RemoteWebDriver</code> itself.</p>
+    <p>The same technique works with any HTTP proxy or with <code>curl</code>: because the protocol is plain HTTP, a developer can create a session and click an element from a terminal without Selenium at all. Chapter 3.5 covers <code>RemoteWebDriver</code> itself.</p>
   </section>
 
-  <section><h2>8. A complete program</h2>
+  <section><h2>8. The protocol in a framework</h2>
+    <p><b>Every call is a network round trip.</b> Even on <code>localhost</code> a command costs a few milliseconds; on a Grid or a cloud provider it costs tens of milliseconds plus the browser's work. Code that calls <code>findElements</code> and then <code>getText()</code> on each of two hundred rows sends two hundred and one requests. This is why page objects read a table in one <code>executeScript</code> call when volume matters, and why a <code>WebDriverWait</code> polling every 500 ms (Chapter 7.3) is a deliberate trade-off between latency and traffic.</p>
+    <p><b>Exceptions map one-to-one to protocol errors.</b> A framework's retry and reporting logic should be written against the error table in Section 5: retry <code>stale element reference</code> by re-finding, never retry <code>invalid selector</code>, treat <code>session not created</code> as an environment failure rather than a test failure. Chapter 11.1 gives the full map.</p>
+    <p><b>Local, Grid and cloud are the same traffic.</b> <code>RemoteWebDriver</code> sends the identical requests to a Grid Router, which forwards them to a Node that owns the driver (Chapter 15.1). Cloud providers such as BrowserStack and Sauce Labs are W3C endpoints with extra vendor capabilities (Chapter 15.5). This is why a driver factory (Chapter 3.6) can switch targets without touching tests.</p>
+    <p><b>Driver logs are a first-class debugging artifact.</b> Configure the Service with a log file per test in CI and attach it to the report on failure; the <code>COMMAND</code>/<code>RESPONSE</code> timeline with timestamps answers "what was the last thing the test did and how long did it wait" without reproducing the run.</p>
+  </section>
+
+  <section><h2>9. Rules to remember</h2>
+    <ol>
+      <li>One Java call is one HTTP request to the driver; <code>findElement(...).click()</code> is two.</li>
+      <li>A session is created by <code>POST /session</code> with capabilities and ended by <code>DELETE /session/{id}</code>; the id is in every URL in between.</li>
+      <li>Responses are always <code>{"value": …}</code>; errors are an HTTP 4xx/5xx with <code>"error"</code>, <code>"message"</code> and <code>"stacktrace"</code>, and Java maps the <code>error</code> string to an exception.</li>
+      <li>An element reference is <code>{"element-6066-11e4-a52e-4f735466cecf": "…"}</code>; when the node is replaced, the reference is stale and must be re-found.</li>
+      <li>The protocol has five locator strategies; <code>By.id</code>, <code>By.name</code> and <code>By.className</code> are translated to CSS by the client.</li>
+      <li>Selenium 4 is W3C-only: <code>capabilities</code> with vendor-prefixed keys, string error codes, <code>/actions</code>; <code>desiredCapabilities</code>, numeric status codes and <code>"ELEMENT"</code> are JSON Wire legacy.</li>
+      <li>To see the traffic: driver log through the Service class, Selenium's <code>FINE</code> logging on the client, or a reverse proxy for raw HTTP.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>10. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ul>
+      <li>Expecting <code>By.id</code> to be a protocol strategy and being surprised that an id with a dot or colon fails: the bindings convert it to a CSS selector, so CSS escaping rules apply. Escape the character or use a different locator (Chapter 4.9).</li>
+      <li>Keeping a <code>WebElement</code> across a page re-render and then catching <code>StaleElementReferenceException</code> in a loop instead of re-finding the element: the reference points at a node that no longer exists.</li>
+      <li>Reading the chromedriver log while the session is still open and concluding that a command was never sent: the file is buffered until the process exits.</li>
+      <li>Putting browser flags in the Service builder or driver flags in <code>ChromeOptions</code>: <code>--headless=new</code> is a Chrome argument; <code>--log-level</code> is a chromedriver argument.</li>
+      <li>Using <code>DesiredCapabilities</code> with unprefixed keys such as <code>chromeOptions</code> on Selenium 4: the W3C session request rejects unknown top-level keys with <code>invalid argument</code>.</li>
+
+      <li>Leaving <code>--log-level=ALL</code> on in CI for every test: the DevTools chatter makes files of tens of megabytes; use <code>INFO</code> unless debugging the driver itself.</li>
+    </ul>
+    </div></details>
+  </section>
+
+  <section><h2>11. Interview questions</h2>
+    <p><b>Q1. What happens, at the protocol level, when <code>driver.get("https://www.saucedemo.com")</code> is called?</b><br>The client sends <code>POST /session/{id}/url</code> with the body <code>{"url": "https://www.saucedemo.com"}</code>; the driver navigates the browser, waits according to the page load strategy, and answers <code>200 {"value": null}</code>.</p>
+    <p><b>Q2. How does Selenium know which browser to start when <code>new ChromeDriver()</code> is called?</b><br>The driver class sends <code>POST /session</code> with capabilities containing <code>"browserName": "chrome"</code> and <code>goog:chromeOptions</code>; chromedriver launches Chrome, and the response carries the session id and the capabilities the browser accepted.</p>
+    <p><b>Q3. What is a session id and where does it appear?</b><br>An identifier the driver assigns to one browser instance in the new-session response. Every subsequent request carries it in the URL path, <code>/session/{id}/...</code>, and <code>DELETE /session/{id}</code> ends it.</p>
+    <p><b>Q4. What does <code>findElement</code> return over the wire?</b><br>A JSON object with the fixed key <code>element-6066-11e4-a52e-4f735466cecf</code> whose value is a driver-generated id for the node. Java wraps it in <code>RemoteWebElement</code> and sends the id back in <code>/element/{ref}/click</code>, <code>/value</code>, <code>/text</code> and so on.</p>
+    <p><b>Q5. Explain <code>StaleElementReferenceException</code> in protocol terms.</b><br>A command was sent for an element reference whose DOM node is no longer attached to the document; the driver answers HTTP 404 with <code>"error": "stale element reference"</code>. The fix is to locate the element again.</p>
+    <p><b>Q6. How does the client decide which exception to throw?</b><br>From the <code>error</code> string in the response body, not from the HTTP status: <code>no such element</code> becomes <code>NoSuchElementException</code>, <code>element click intercepted</code> becomes <code>ElementClickInterceptedException</code>, <code>session not created</code> becomes <code>SessionNotCreatedException</code>.</p>
+    <p><b>Q7. Name three differences between the JSON Wire Protocol and W3C WebDriver.</b><br>New-session body (<code>desiredCapabilities</code> versus <code>capabilities.alwaysMatch/firstMatch</code>), error signalling (numeric <code>status</code> in a 200/500 body versus HTTP status plus a string <code>error</code>), and the element key (<code>ELEMENT</code> versus <code>element-6066-11e4-a52e-4f735466cecf</code>). Also: vendor-prefixed capabilities and the single <code>/actions</code> endpoint.</p>
+    <p><b>Q8. Why must Chrome options be sent under <code>goog:chromeOptions</code>?</b><br>The W3C standard allows only its own capability names at the top level and rejects anything else with <code>invalid argument</code>; vendor settings must be namespaced with a prefix such as <code>goog:</code>, <code>moz:</code> or <code>ms:</code>.</p>
+    <p><b>Q9. Is <code>By.id</code> part of the protocol?</b><br>No. The standard defines <code>css selector</code>, <code>xpath</code>, <code>link text</code>, <code>partial link text</code> and <code>tag name</code>. The Java client converts <code>By.id("x")</code> to <code>css selector</code> <code>#x</code> before sending.</p>
+    <p><b>Q10. How can an SDET see the exact commands a failing test sent?</b><br>Start the driver through its Service class with a log file and <code>INFO</code> level and read the <code>COMMAND</code>/<code>RESPONSE</code> entries; or enable <code>FINE</code> logging on <code>org.openqa.selenium.remote.RemoteWebDriver</code>; or put a reverse proxy such as mitmproxy between the client and the driver to capture raw HTTP.</p>
+    <p><b>Q11. Does the protocol change when tests run on Selenium Grid or a cloud provider?</b><br>No. <code>RemoteWebDriver</code> sends the same requests to the Grid Router, which forwards them to a Node; cloud providers expose the same W3C endpoint with extra vendor capabilities.</p>
+    <p><b>Q12. Is <code>isDisplayed()</code> a W3C endpoint?</b><br>No. The standard has no visibility command; the client executes a JavaScript visibility function (an "atom") through <code>POST /session/{id}/execute/sync</code>. The legacy JSON Wire Protocol had <code>GET /element/{id}/displayed</code>.</p>
+    <p><a class="qa-chip" href="interview-sel-1-2-qa.html"><span class="tag Interview">Interview</span>S1.2 Question Bank (30 Questions) &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>12. Full working example: one click() traced in the chromedriver log</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
     <p>One file, <code>Main.java</code>, in a Maven project with the <code>selenium-java</code> dependency from Chapter 1.1. It starts chromedriver with a log file, performs a navigation, a find and a click, quits, and then prints the <code>COMMAND</code> and <code>RESPONSE</code> entries from the log so that the protocol traffic is visible.</p>
 <pre data-file="Main.java" data-run="trace"><code>import java.io.File;
 import java.io.IOException;
@@ -336,66 +380,22 @@ public class Main {
 [1795617315.041][INFO]: [3b7f0c2e9a1d4f6b8c5e2a7d9f0b1c3e] COMMAND Quit {
 }
 [1795617315.302][INFO]: [3b7f0c2e9a1d4f6b8c5e2a7d9f0b1c3e] RESPONSE Quit</code></pre>
+    </div></details>
   </section>
 
-  <section><h2>9. Code details explained</h2>
-    <p><b>Five Java statements, five HTTP exchanges &mdash; six requests.</b> The log shows exactly what Section 3 predicted: <code>InitSession</code> is <code>POST /session</code>; <code>Navigate</code> is <code>POST /session/{id}/url</code>; <code>FindElement</code> and <code>ClickElement</code> are the two requests behind the single line <code>driver.findElement(...).click()</code>; <code>Quit</code> is <code>DELETE /session/{id}</code>. Nothing else was sent. There is no hidden polling and no background traffic: if your code does not call the driver, the browser is left alone.</p>
+  <section class="code-details-section"><details class="code-details"><summary><h2>13. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <p><b>Five Java statements, five HTTP exchanges &mdash; six requests.</b> The log shows exactly what Section 3 predicted: <code>InitSession</code> is <code>POST /session</code>; <code>Navigate</code> is <code>POST /session/{id}/url</code>; <code>FindElement</code> and <code>ClickElement</code> are the two requests behind the single line <code>driver.findElement(...).click()</code>; <code>Quit</code> is <code>DELETE /session/{id}</code>. Nothing else was sent. There is no hidden polling and no background traffic: if the test code does not call the driver, the browser is left alone.</p>
     <p><b>The session id is in every line.</b> Chromedriver prefixes each entry with the session the command belongs to. The same id is what <code>getSessionId()</code> returns in Java and what appears in the URL path. One chromedriver process can serve several sessions (Grid Nodes rely on this), and the id is how it tells them apart.</p>
-    <p><b><code>By.id</code> became <code>css selector</code>.</b> The <code>FindElement</code> body contains <code>"using": "css selector", "value": "#login-button"</code>, not an id strategy. The translation happens in the Java bindings before the request is built, so a driver never sees <code>By.id</code>, <code>By.name</code> or <code>By.className</code>. An id containing characters that are special in CSS (a dot, a colon) therefore needs escaping or a different locator (Chapter 4.9).</p>
+    <p><b><code>By.id</code> became <code>css selector</code>.</b> The <code>FindElement</code> body contains <code>"using": "css selector", "value": "#login-button"</code>, not an id strategy. Section 3 explains this translation.</p>
     <p><b>Empty responses are real responses.</b> <code>RESPONSE Navigate</code> and <code>RESPONSE ClickElement</code> have no body in the log because their HTTP body is <code>{"value": null}</code>. Java still waits for them: <code>driver.get()</code> does not return until the driver has decided the navigation is complete under the current page load strategy (Chapter 3.7), and <code>click()</code> does not return until the driver has dispatched the click and any navigation it triggered has settled. The 1.4 seconds between <code>COMMAND Navigate</code> and <code>RESPONSE Navigate</code> is the page load.</p>
     <p><b>The Service is configured before the driver exists.</b> <code>ChromeDriverService.Builder</code> describes the process; <code>new ChromeDriver(service, options)</code> starts it. Settings that belong to the <i>driver process</i> (port, log file, log level, executable path) go in the Service; settings that belong to the <i>browser</i> (<code>--headless=new</code>, window size, preferences) go in the Options. Mixing them up is a common source of "the flag did nothing". Chapter 3.3 covers every Service builder method.</p>
     <p><b>Why the log is read only after <code>quit()</code>.</b> The driver process owns the file handle and buffers writes; it closes the file when it exits. Reading it earlier can show a truncated last entry. In a framework the log is collected in an <code>@AfterMethod</code> or by CI as an artifact (Chapter 10.2).</p>
-  </section>
-
-  <section><h2>10. The protocol in a framework</h2>
-    <p><b>Every call is a network round trip.</b> Even on <code>localhost</code> a command costs a few milliseconds; on a Grid or a cloud provider it costs tens of milliseconds plus the browser's work. Code that calls <code>findElements</code> and then <code>getText()</code> on each of two hundred rows sends two hundred and one requests. This is why page objects read a table in one <code>executeScript</code> call when volume matters, and why a <code>WebDriverWait</code> polling every 500 ms (Chapter 7.3) is a deliberate trade-off between latency and traffic.</p>
-    <p><b>Exceptions map one-to-one to protocol errors.</b> A framework's retry and reporting logic should be written against the error table in Section 5: retry <code>stale element reference</code> by re-finding, never retry <code>invalid selector</code>, treat <code>session not created</code> as an environment failure rather than a test failure. Chapter 11.1 gives the full map.</p>
-    <p><b>Local, Grid and cloud are the same traffic.</b> <code>RemoteWebDriver</code> sends the identical requests to a Grid Router, which forwards them to a Node that owns the driver (Chapter 15.1). Cloud providers such as BrowserStack and Sauce Labs are W3C endpoints with extra vendor capabilities (Chapter 15.5). This is why a driver factory (Chapter 3.6) can switch targets without touching tests.</p>
-    <p><b>Driver logs are a first-class debugging artifact.</b> Configure the Service with a log file per test in CI and attach it to the report on failure; the <code>COMMAND</code>/<code>RESPONSE</code> timeline with timestamps answers "what was the last thing the test did and how long did it wait" without reproducing the run.</p>
-  </section>
-
-  <section><h2>11. Common mistakes</h2>
-    <ul>
-      <li>Expecting <code>By.id</code> to be a protocol strategy and being surprised that an id with a dot or colon fails: the bindings convert it to a CSS selector, so CSS escaping rules apply.</li>
-      <li>Keeping a <code>WebElement</code> across a page re-render and then catching <code>StaleElementReferenceException</code> in a loop instead of re-finding the element: the reference points at a node that no longer exists.</li>
-      <li>Reading the chromedriver log while the session is still open and concluding that a command was never sent: the file is buffered until the process exits.</li>
-      <li>Putting browser flags in the Service builder or driver flags in <code>ChromeOptions</code>: <code>--headless=new</code> is a Chrome argument; <code>--log-level</code> is a chromedriver argument.</li>
-      <li>Using <code>DesiredCapabilities</code> with unprefixed keys such as <code>chromeOptions</code> on Selenium 4: the W3C session request rejects unknown top-level keys with <code>invalid argument</code>.</li>
-      <li>Treating a <code>WebDriverWait</code> <code>TimeoutException</code> as a protocol <code>timeout</code> error: the first is raised in Java by your condition, the second comes from the driver for page load or script limits.</li>
-      <li>Leaving <code>--log-level=ALL</code> on in CI for every test: the DevTools chatter makes files of tens of megabytes; use <code>INFO</code> unless debugging the driver itself.</li>
-    </ul>
-  </section>
-
-  <section><h2>12. Rules to remember</h2>
-    <ol>
-      <li>One Java call is one HTTP request to the driver; <code>findElement(...).click()</code> is two.</li>
-      <li>A session is created by <code>POST /session</code> with capabilities and ended by <code>DELETE /session/{id}</code>; the id is in every URL in between.</li>
-      <li>Responses are always <code>{"value": …}</code>; errors are an HTTP 4xx/5xx with <code>"error"</code>, <code>"message"</code> and <code>"stacktrace"</code>, and Java maps the <code>error</code> string to an exception.</li>
-      <li>An element reference is <code>{"element-6066-11e4-a52e-4f735466cecf": "…"}</code>; when the node is replaced, the reference is stale and must be re-found.</li>
-      <li>The protocol has five locator strategies; <code>By.id</code>, <code>By.name</code> and <code>By.className</code> are translated to CSS by the client.</li>
-      <li>Selenium 4 is W3C-only: <code>capabilities</code> with vendor-prefixed keys, string error codes, <code>/actions</code>; <code>desiredCapabilities</code>, numeric status codes and <code>"ELEMENT"</code> are JSON Wire legacy.</li>
-      <li>To see the traffic: driver log through the Service class, Selenium's <code>FINE</code> logging on the client, or a reverse proxy for raw HTTP.</li>
-    </ol>
-  </section>
-
-  <section><h2>13. Interview questions</h2>
-    <p><b>Q1. What happens, at the protocol level, when you call <code>driver.get("https://www.saucedemo.com")</code>?</b><br>The client sends <code>POST /session/{id}/url</code> with the body <code>{"url": "https://www.saucedemo.com"}</code>; the driver navigates the browser, waits according to the page load strategy, and answers <code>200 {"value": null}</code>.</p>
-    <p><b>Q2. How does Selenium know which browser to start when you call <code>new ChromeDriver()</code>?</b><br>The driver class sends <code>POST /session</code> with capabilities containing <code>"browserName": "chrome"</code> and <code>goog:chromeOptions</code>; chromedriver launches Chrome, and the response carries the session id and the capabilities the browser accepted.</p>
-    <p><b>Q3. What is a session id and where does it appear?</b><br>An identifier the driver assigns to one browser instance in the new-session response. Every subsequent request carries it in the URL path, <code>/session/{id}/...</code>, and <code>DELETE /session/{id}</code> ends it.</p>
-    <p><b>Q4. What does <code>findElement</code> return over the wire?</b><br>A JSON object with the fixed key <code>element-6066-11e4-a52e-4f735466cecf</code> whose value is a driver-generated id for the node. Java wraps it in <code>RemoteWebElement</code> and sends the id back in <code>/element/{ref}/click</code>, <code>/value</code>, <code>/text</code> and so on.</p>
-    <p><b>Q5. Explain <code>StaleElementReferenceException</code> in protocol terms.</b><br>A command was sent for an element reference whose DOM node is no longer attached to the document; the driver answers HTTP 404 with <code>"error": "stale element reference"</code>. The fix is to locate the element again.</p>
-    <p><b>Q6. How does the client decide which exception to throw?</b><br>From the <code>error</code> string in the response body, not from the HTTP status: <code>no such element</code> becomes <code>NoSuchElementException</code>, <code>element click intercepted</code> becomes <code>ElementClickInterceptedException</code>, <code>session not created</code> becomes <code>SessionNotCreatedException</code>.</p>
-    <p><b>Q7. Name three differences between the JSON Wire Protocol and W3C WebDriver.</b><br>New-session body (<code>desiredCapabilities</code> versus <code>capabilities.alwaysMatch/firstMatch</code>), error signalling (numeric <code>status</code> in a 200/500 body versus HTTP status plus a string <code>error</code>), and the element key (<code>ELEMENT</code> versus <code>element-6066-11e4-a52e-4f735466cecf</code>). Also: vendor-prefixed capabilities and the single <code>/actions</code> endpoint.</p>
-    <p><b>Q8. Why must Chrome options be sent under <code>goog:chromeOptions</code>?</b><br>The W3C standard allows only its own capability names at the top level and rejects anything else with <code>invalid argument</code>; vendor settings must be namespaced with a prefix such as <code>goog:</code>, <code>moz:</code> or <code>ms:</code>.</p>
-    <p><b>Q9. Is <code>By.id</code> part of the protocol?</b><br>No. The standard defines <code>css selector</code>, <code>xpath</code>, <code>link text</code>, <code>partial link text</code> and <code>tag name</code>. The Java client converts <code>By.id("x")</code> to <code>css selector</code> <code>#x</code> before sending.</p>
-    <p><b>Q10. How would you see the exact commands a failing test sent?</b><br>Start the driver through its Service class with a log file and <code>INFO</code> level and read the <code>COMMAND</code>/<code>RESPONSE</code> entries; or enable <code>FINE</code> logging on <code>org.openqa.selenium.remote.RemoteWebDriver</code>; or put a reverse proxy such as mitmproxy between the client and the driver to capture raw HTTP.</p>
-    <p><b>Q11. Does the protocol change when tests run on Selenium Grid or a cloud provider?</b><br>No. <code>RemoteWebDriver</code> sends the same requests to the Grid Router, which forwards them to a Node; cloud providers expose the same W3C endpoint with extra vendor capabilities.</p>
-    <p><b>Q12. Is <code>isDisplayed()</code> a W3C endpoint?</b><br>No. The standard has no visibility command; the client executes a JavaScript visibility function (an "atom") through <code>POST /session/{id}/execute/sync</code>. The legacy JSON Wire Protocol had <code>GET /element/{id}/displayed</code>.</p>
-    <p><a class="qa-chip" href="interview-sel-1-2-qa.html"><span class="tag Interview">Interview</span>S1.2 Question Bank (30 Questions) &rarr;</a></p>
+    </div></details>
   </section>
 </article>
 </div>
 <footer>SDET Explainer</footer>
-<script src="../app.js?v=5.9.1"></script>
+<script src="../app.js?v=5.10.37"></script>
 </body>
 </html>

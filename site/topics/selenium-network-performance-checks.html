@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>18.3 Network Assertions, Console Contracts &amp; Performance Timing | SDET Explainer</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body class="in-chapter" data-track="Selenium">
+<div class="wrap">
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>18.3 Network Assertions, Console Contracts &amp; Performance Timing</h1>
+
+  <section><h2>1. What are network assertions and performance timing checks in Selenium?</h2>
+    <p class="def"><b>Network assertions</b> and <b>performance timing checks</b> observe background HTTP traffic, JavaScript errors, and browser load metrics beneath the visible UI during a functional test. A single-page app (SPA, which updates content via background API requests instead of full page reloads) can display an empty table or stuck spinner while silently failing an XHR/<code>fetch</code> call with HTTP 500 or throwing an uncaught JS error. Using Selenium 4's W3C WebDriver <b>BiDi</b> (bidirectional real-time WebSocket protocol) <code>Network</code> and <code>LogInspector</code> modules, a test listens for 5xx responses, failed requests, and uncaught JS errors. Separately, <code>JavascriptExecutor</code> reads the browser's built-in <code>window.performance</code> timing metrics to diagnose slow routes without replacing dedicated concurrency load testing tools.</p>
+    <p>Section 2 shows passive network and console error contracts. Section 3 explains browser performance timing metrics and SPA limits. Section 4 contrasts UI timing checks with synthetic profiling and load tools.</p>
+  </section>
+
+  <section><h2>2. Catching silent background 5xx errors and JS exceptions</h2>
+    <p>Because background requests happen asynchronously after a button click, failing XHR calls or uncaught exceptions do not automatically fail a Selenium step.</p>
+    <ol>
+      <li><b>Enable BiDi &amp; thread-safe buffers before navigation:</b> Set <code>options.enableBiDi();</code> (otherwise opening BiDi modules throws <code>BiDiException</code>; wrap <code>RemoteWebDriver</code> with <code>new Augmenter().augment(driver)</code> on Grid, ensuring WebSocket proxy timeouts exceed test length). Open instances of <code>new Network(driver)</code> and <code>new LogInspector(driver)</code> saving events into <code>CopyOnWriteArrayList</code> (thread-safe lists for background WebSocket callbacks).</li>
+      <li><b>Catch BOTH <code>onResponseCompleted</code> (5xx) AND <code>onFetchError</code> (dropped/CORS/DNS errors):</b> Requests blocked by DNS errors, refused connections, TLS failures, or CORS produce no HTTP status code and arrive only through <code>network.onFetchError</code>. Match exact host via <code>URI.create(url).getHost()</code> (avoid substring checks matching query params) and maintain an allowlist for intentional negative tests expecting HTTP 400/422.</li>
+      <li><b>Capture JS exceptions via <code>LogInspector</code>:</b> Subscribe via <code>log.onJavaScriptException(...)</code> and filtered <code>onConsoleEntry</code> (note console/network listeners add per-asset overhead on heavy pages).</li>
+      <li><b>Await completion cleanly &amp; avoid masking primary errors:</b> Wait for an explicit quiescence signal or <code>CompletableFuture</code> so late BiDi WebSocket events arrive before asserting. Report buffered errors alongside (rather than overwriting) an earlier primary failure, and close listeners cleanly via try-with-resources before <code>driver.quit()</code>.</li>
+    </ol>
+<pre><code>try (LogInspector logs = new LogInspector(driver)) {
+    logs.onJavaScriptException(e -&gt; jsErrors.add(e.getText()));
+}</code></pre>
+  </section>
+
+  <section><h2>3. Reading browser timing metrics without inventing benchmarks</h2>
+    <p>Browser performance data comes from <code>window.performance</code> via <code>JavascriptExecutor</code>:</p>
+    <table>
+      <tr><th>Browser metric</th><th>What it measures</th><th>Safe use &amp; caveats in Selenium</th></tr>
+      <tr><td>1. Navigation Timing (<code>performance.getEntriesByType('navigation')[0]</code>)</td><td>Initial hard-load phases: DNS lookup, TCP connect, TLS handshake, TTFB (<code>responseStart - requestStart</code> vs total from <code>startTime = 0</code>), <code>domContentLoadedEventEnd</code>, and <code>loadEventEnd</code></td><td>Measures initial hard page load only (frozen across SPA <code>history.pushState</code> route shifts). Wait until <code>document.readyState === 'complete' &amp;&amp; domContentLoadedEventEnd &gt; 0</code> first so values do not return <code>0</code>.</td></tr>
+      <tr><td>2. Resource Timing (<code>performance.getEntriesByType('resource')</code>)</td><td>Individual API XHR/fetch and JS bundle durations</td><td>Defaults to a 250-entry buffer cap (call <code>clearResourceTimings</code>) and zeros cross-origin breakdown sizes unless the server sends <code>Timing-Allow-Origin</code>. Use <code>performance.mark</code>/<code>measure</code> for SPA transitions.</td></tr>
+      <tr><td>3. Paint Timing &amp; LCP Observer</td><td><code>performance.getEntriesByType('paint')</code> records First Contentful Paint (<code>first-contentful-paint</code>); <code>PerformanceObserver</code> (<code>{type:'largest-contentful-paint', buffered:true}</code>) records Largest Contentful Paint (LCP)</td><td>LCP finalizes only after user input or visibility change. Record as diagnostic telemetry rather than rigid CI PR gates.</td></tr>
+    </table>
+    <p><b>Why shared CI VMs distort tight millisecond gates:</b> Competing containers sharing CPU/disk on CI hosts easily turn a 600 ms render into 1,400 ms. Use trend percentiles rather than asserting strict millisecond budgets on every single PR run.</p>
+<pre><code>// Example Resource Timing check for slow first-party API calls (&gt;2000ms):
+var slowApis = js.executeScript(
+    "return performance.getEntriesByType('resource')"
+  + ".filter(r =&gt; r.name.includes('/api/') &amp;&amp; r.duration &gt; 2000)"
+  + ".map(r =&gt; r.name + ':' + Math.round(r.duration));");</code></pre>
+  </section>
+
+  <section><h2>4. UI timing checks vs synthetic profiling vs load testing</h2>
+    <p>Do not launch 200 Selenium browsers to generate server load&mdash;browsers consume hundreds of megabytes of RAM and measure client rendering rather than server capacity. Match the tool to the goal: use <b>k6, JMeter, or Gatling</b> for protocol-level concurrency/load tests; use <b>Lighthouse CI, Sitespeed.io, or WebPageTest</b> for controlled single-page Web Vitals profiling under throttled CPU/network (or CDP <code>Network.emulateNetworkConditions</code> inside targeted diagnostics); and use <b>Selenium BiDi + Performance API</b> to catch functional 5xx/JS regressions and rough build trends.</p>
+  </section>
+
+  <section><h2>5. Rules to remember</h2>
+    <ol>
+      <li>Enable BiDi, augment remote drivers, and attach <code>Network</code> (<code>onResponseCompleted</code> + <code>onFetchError</code>) and <code>LogInspector</code> listeners in <code>CopyOnWriteArrayList</code>s before navigating.</li>
+      <li>Wait for page completion and in-flight async responses before asserting captured BiDi lists, ensuring cleanup never masks primary test exceptions.</li>
+      <li>Scope host matching with exact <code>URI.getHost()</code> checks and maintain an explicit 4xx allowlist for negative test cases.</li>
+      <li>Respect hard-load vs SPA Navigation Timing limits and keep load testing on k6/JMeter and Web Vitals benchmarks on Lighthouse CI.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>6. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><b>Failing tests on any console or 4xx entry without filtering:</b> Third-party widgets emit noisy console warnings and valid negative form tests trigger HTTP 400/422 (Unprocessable Entity). Filter strictly to uncaught JS errors and unallowlisted 5xx/4xx responses on the application domain.</li>
+      <li><b>Tight millisecond assertions like <code>Assert.assertTrue(loadMs &lt; 800)</code> on shared CI runners:</b> Container CPU contention causes chronic false failures. Track build percentiles and fail only on server errors or large hard budgets.</li>
+      <li><b>Using <code>performance.getEntriesByType('navigation')[0]</code> after SPA client-side route navigation:</b> Navigation entries stay stuck on initial boot load; measure XHR resource timings or explicit app marks on client routes instead.</li>
+      <li><b>Running 100 parallel WebDriver sessions to load-test checkout:</b> Saturates Selenium Grid slots instead of isolating backend capacity. Use protocol load tools like k6 or Gatling.</li>
+    </ol>
+    </div></details>
+  </section>
+
+  <section><h2>7. Interview questions</h2>
+    <p><b>Q1. A checkout test fails with <code>TimeoutException</code> waiting for an order confirmation banner, yet the screenshot shows an infinite spinner. How can a test distinguish a slow frontend from a broken backend?</b><br>I open an instance of BiDi <code>Network</code> (<code>onResponseCompleted</code> and <code>onFetchError</code> for dropped/CORS calls) plus <code>LogInspector</code> (<code>onJavaScriptException</code>) buffered safely into thread-safe lists. Checking captured events right when wait timing runs out shows immediately whether <code>POST /orders</code> returned 500, failed network transport, or crashed in JS before turning off the spinner.</p>
+    <p><b>Q2. Can Selenium be used for performance testing? What is the exact boundary?</b><br>Selenium should not run multi-user concurrency load tests (k6/JMeter/Gatling handle server load) or strict Web Vitals profiling (Lighthouse CI/WebPageTest standardize CPU/network throttling). Selenium records single-user frontend timing diagnostics&mdash;Resource Timing, hard-load Navigation Timing, and SPA marks&mdash;while accounting for 250-entry buffer caps and <code>Timing-Allow-Origin</code> headers.</p>
+    <p><b>Q3. Why should a negative test (like invalid coupon code) exempt expected 400 responses from a global network-error guard?</b><br>REST validation endpoints intentionally return HTTP 400 or 422 (Unprocessable Entity) for invalid data. A blanket rule failing on all <code>status &gt;= 400</code> breaks negative scenarios, so guards default to checking 5xx errors + <code>onFetchError</code> and accept an explicit allowlist of expected 4xx paths.</p>
+    <p><b>Q4. Why are absolute millisecond timing assertions flaky on GitHub Actions or Jenkins runners?</b><br>Shared CI virtual machines vary widely in CPU throttling and network latency. Recording W3C Navigation/Resource Timing metrics per run lets teams alert on sustained percentile regressions across builds without flaking individual PR checks.</p>
+    <p><a class="qa-chip" href="interview-sel-18-3-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Full working example: Passive 5xx / JS-error / fetch-error guard + Navigation Timing readout</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Demonstrates combining BiDi <code>Network</code> (completed 5xx + <code>onFetchError</code>) and <code>LogInspector</code> (uncaught JS errors), host-exact matching, and full page-load wait before reading Navigation Timing.</p>
+<pre><code>import java.net.URI;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.bidi.module.LogInspector;
+import org.openqa.selenium.bidi.module.Network;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.support.ui.WebDriverWait;
+
+public class NetworkPerfDemo {
+    public static void main(String[] args) {
+        ChromeOptions options = new ChromeOptions();
+        options.enableBiDi();
+        options.addArguments("--headless=new");
+
+        WebDriver driver = new ChromeDriver(options);
+        List&lt;String&gt; contractErrors = new CopyOnWriteArrayList&lt;&gt;();
+        Set&lt;String&gt; allowedHosts = Set.of("staging.example.test", "api.staging.example.test");
+        Set&lt;String&gt; expected4xxPaths = Set.of("/api/coupons/invalid");
+
+        try (Network network = new Network(driver);
+             LogInspector logs = new LogInspector(driver)) {
+            network.onResponseCompleted(event -&gt; {
+                long status = event.getResponseData().getStatus();
+                URI uri = URI.create(event.getResponseData().getUrl());
+                boolean firstParty = uri.getHost() != null &amp;&amp; allowedHosts.contains(uri.getHost().toLowerCase());
+                if (firstParty &amp;&amp; (status &gt;= 500 || (status &gt;= 400 &amp;&amp; !expected4xxPaths.contains(uri.getPath())))) {
+                    contractErrors.add("HTTP " + status + " " + uri);
+                }
+            });
+            network.onFetchError(err -&gt; contractErrors.add("FETCH_ERR " + err.getErrorText() + " " + err.getRequest().getUrl()));
+            logs.onJavaScriptException(jsErr -&gt; contractErrors.add("JS_ERR " + jsErr.getText()));
+
+            driver.get("https://staging.example.test/products");
+            // Wait for complete load + non-zero domContentLoadedEventEnd before reading Navigation Timing
+            new WebDriverWait(driver, Duration.ofSeconds(10)).until(d -&gt; Boolean.TRUE.equals(
+                    ((JavascriptExecutor) d).executeScript(
+                            "const n = performance.getEntriesByType('navigation')[0];"
+                          + "return document.readyState === 'complete' &amp;&amp; n &amp;&amp; n.domContentLoadedEventEnd &gt; 0;")));
+
+            @SuppressWarnings("unchecked")
+            Map&lt;String, Object&gt; nav = (Map&lt;String, Object&gt;) ((JavascriptExecutor) driver).executeScript(
+                    "const n = performance.getEntriesByType('navigation')[0];"
+                  + "return n ? { ttfbMs: Math.round(n.responseStart - n.requestStart),"
+                  + "             domReadyMs: Math.round(n.domContentLoadedEventEnd) } : {};");
+            System.out.println("Timing summary: " + nav);
+            if (!contractErrors.isEmpty()) {
+                throw new AssertionError("Background network/JS contract failures: " + contractErrors);
+            }
+        } finally {
+            driver.quit();
+        }
+    }
+}</code></pre>
+    <p><b>Verification status:</b> Reviewed statically against Selenium 4 BiDi APIs; uses a placeholder host and was not executed against a live browser here.</p>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><code>options.enableBiDi()</code> starts WebSocket BiDi support cleanly before try-with-resources opens <code>Network</code> and <code>LogInspector</code> (auto-closed on block exit) pushing async events into thread-safe <code>CopyOnWriteArrayList</code> buffers.</li>
+      <li>Using <code>URI.create(...).getHost()</code> matches first-party API hosts accurately rather than fragile URL substrings, capturing unexpected 5xx/4xx statuses, <code>onFetchError</code> transport/CORS aborts, and uncaught JS errors while exempting allowlisted 4xx endpoints.</li>
+      <li>Waiting until <code>document.readyState === 'complete'</code> and <code>domContentLoadedEventEnd &gt; 0</code> prevents reading <code>0</code> timings; the JS ternary <code>n ? { ... } : {}</code> builds an object returned as <code>Map&lt;String, Object&gt;</code> (<code>getStatus()</code> returns <code>long</code> in Java, and <code>Math.round(...)</code> rounds millisecond floats cleanly) before asserting <code>contractErrors.isEmpty()</code>.</li>
+    </ol>
+    </div></details>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

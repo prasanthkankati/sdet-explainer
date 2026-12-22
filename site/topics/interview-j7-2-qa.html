@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: J7.2 Generics Deep Dive — Bounds, Wildcards (PECS) &amp; Class&lt;T&gt; Tokens</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="java-generics-wildcards-pecs.html">&larr; Back to Concept Page: J7.2 Generics Deep Dive</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>J7.2 Question Bank: Generics Deep Dive &mdash; Bounds, Wildcards (PECS) &amp; Class&lt;T&gt; Tokens (30 Questions)</h1>
+  <p>The questions cover variance, PECS wildcards, type erasure limits, heap pollution, and typed test helpers. Examples were compiled on JDK 21; these answers were reviewed statically.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What does invariance mean for Java generic types?</b><br>
+      Invariance means that even if <code>LoginPage</code> extends <code>BasePage</code>, <code>List&lt;LoginPage&gt;</code> is not a subtype of <code>List&lt;BasePage&gt;</code>. Assigning one to the other fails compilation.</li>
+
+      <li><b>What is a bounded type parameter such as <code>&lt;T extends BasePage&gt;</code>?</b><br>
+      It restricts <code>T</code> to <code>BasePage</code> or its subclasses. Inside the class or method, Java lets code call any method declared on <code>BasePage</code> safely on values of type <code>T</code>.</li>
+
+      <li><b>What do the four wildcard forms in Java generics mean?</b><br>
+      1. <code>&lt;?&gt;</code> accepts any unknown type, 2. <code>&lt;? extends T&gt;</code> accepts <code>T</code> or any subtype (read/producer), 3. <code>&lt;? super T&gt;</code> accepts <code>T</code> or any supertype (write/consumer), and 4. named <code>&lt;T extends A &amp; B&gt;</code> applies multiple bounds to one parameter.</li>
+
+      <li><b>What does PECS stand for?</b><br>
+      PECS stands for <b>Producer Extends, Consumer Super</b>. A collection supplying values uses <code>? extends T</code>, while a collection receiving values uses <code>? super T</code>.</li>
+
+      <li><b>What is type erasure?</b><br>
+      Type erasure means the compiler enforces generic type arguments at compile time, inserts casts into bytecode, and drops runtime type arguments from generic objects, replacing unbounded <code>T</code> with <code>Object</code> (or its first bound).</li>
+
+      <li><b>What is a <code>Class&lt;T&gt;</code> type token?</b><br>
+      Passing <code>LoginPage.class</code> supplies a concrete runtime <code>Class</code> object for erased type <code>T</code>. Helpers use it for runtime <code>isInstance</code> checks, casts, reflection, and JSON deserialization.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Why does Java allow <code>LoginPage[]</code> to be assigned to <code>BasePage[]</code> (covariant arrays) while forbidding <code>List&lt;LoginPage&gt;</code> in <code>List&lt;BasePage&gt;</code>?</b><br>
+      Arrays store their element type at run time and throw <code>ArrayStoreException</code> if someone inserts a <code>CartPage</code> into a <code>LoginPage[]</code>. Generics erase runtime type arguments, so the compiler blocks the assignment upfront instead of letting type corruption pass silently.</li>
+
+      <li><b>Why does <code>List&lt;? extends BasePage&gt;</code> allow reading <code>BasePage</code> but forbid calling <code>list.add(new LoginPage())</code>?</b><br>
+      The runtime list could actually be a <code>List&lt;CartPage&gt;</code>. Adding a <code>LoginPage</code> would break that list, so the compiler forbids adding anything except <code>null</code>.</li>
+
+      <li><b>What type does Java return when reading from a <code>List&lt;? super LoginPage&gt;</code>?</b><br>
+      Reading returns <code>Object</code>, because the actual list passed by the caller could be a <code>List&lt;BasePage&gt;</code> or a <code>List&lt;Object&gt;</code>. However, writing <code>new LoginPage()</code> into it is always type-safe.</li>
+
+      <li><b>How do libraries like Jackson still deserialize <code>TypeReference&lt;List&lt;OrderDto&gt;&gt;</code> despite type erasure?</b><br>
+      Although a plain <code>new ArrayList&lt;OrderDto&gt;()</code> erases <code>OrderDto</code>, an anonymous subclass such as <code>new TypeReference&lt;List&lt;OrderDto&gt;&gt;() {}</code> preserves its generic superclass signature inside class-file metadata, which reflection reads via <code>getGenericSuperclass()</code>.</li>
+
+      <li><b>What are the syntax rules for multiple bounds on <code>&lt;T extends A &amp; B&gt;</code>?</b><br>
+      Multiple bounds are joined by <code>&amp;</code>. At most one bound can be a class (never multiple classes), and that class must appear first before any interfaces.</li>
+
+      <li><b>Why cannot Java create <code>new T()</code> or <code>new T[10]</code> inside a generic class?</b><br>
+      Because type erasure replaces <code>T</code> with its bound (usually <code>Object</code>), the JVM does not know which constructor or array component type to allocate at run time. Passing a <code>Supplier&lt;T&gt;</code> or <code>Class&lt;T&gt;</code> works around this safely.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A reporting utility needs to read <code>pageName()</code> from both <code>List&lt;LoginPage&gt;</code> and <code>List&lt;CartPage&gt;</code>. How should its signature be written?</b><br>
+      I declare <code>List&lt;String&gt; readNames(List&lt;? extends BasePage&gt; pages)</code> (or <code>&lt;T extends BasePage&gt; List&lt;String&gt; readNames(List&lt;? extends T&gt; pages)</code>). Both lists act as producers of <code>BasePage</code> subclasses, so one helper serves both safely.</li>
+
+      <li><b>How would you design a shared REST API helper in Java that deserializes JSON responses into any test DTO without returning raw maps?</b><br>
+      For simple objects I pass <code>&lt;T&gt; T get(String path, Class&lt;T&gt; responseType)</code> using <code>response.as(responseType)</code>. For generic wrappers such as <code>List&lt;OrderDto&gt;</code>, I overload with a type token like Jackson's <code>TypeReference&lt;T&gt;</code> so callers keep full compile-time typing.</li>
+
+      <li><b>A page navigation helper returns <code>&lt;T extends BasePage&gt; T open(Class&lt;T&gt; pageClass)</code>. How do you guard against casting bugs?</b><br>
+      Inside the helper, verify the instance with <code>if (!pageClass.isInstance(actual)) throw new IllegalStateException(...)</code> before calling <code>pageClass.cast(actual)</code>, or construct the page via a registered <code>Map&lt;Class&lt;? extends BasePage&gt;, Function&lt;WebDriver, BasePage&gt;&gt;</code>. That fails immediately with an informative message.</li>
+
+      <li><b>A shared assertion library accumulates failed checks into any list a caller provides (<code>List&lt;AssertionError&gt;</code> or <code>List&lt;Throwable&gt;</code>). Which wildcard fits?</b><br>
+      <code>List&lt;? super AssertionError&gt; errors</code> fits because the method consumes (adds) <code>AssertionError</code> items into a list that may hold <code>AssertionError</code>, <code>Error</code>, or <code>Throwable</code>.</li>
+
+      <li><b>Why does a legacy test utility using <code>List items = ...</code> compile with warnings yet crash three methods later with <code>ClassCastException</code>?</b><br>
+      Raw types disable compile-time generic checking and pollute the collection with an unexpected element type. The bug shows no error on insertion and explodes only when downstream test code reads the item expecting the declared element type.</li>
+
+      <li><b>Should a framework helper ever return <code>List&lt;? extends WebElement&gt;</code>?</b><br>
+      No. Returning wildcards forces callers to deal with restricted add operations and awkward variable types. Use wildcards on parameters to accept flexible inputs, and return concrete types such as <code>List&lt;WebElement&gt;</code>.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>Why does an unchecked cast <code>(T) obj</code> inside a generic method NOT fail on that line when <code>obj</code> has the wrong type?</b><br>
+      Because <code>T</code> is erased to its upper bound (often <code>Object</code>), the cast inside the generic method becomes a no-op at run time. The compiler-inserted cast happens back at the caller's assignment site, throwing <code>ClassCastException</code> there unless guarded with <code>Class.cast()</code>.</li>
+
+      <li><b>Why does writing two overloaded methods <code>process(List&lt;String&gt;)</code> and <code>process(List&lt;Integer&gt;)</code> fail compilation?</b><br>
+      After type erasure, both signatures erase to the identical signature <code>process(List)</code>. Rename one method or handle distinct parameter shapes instead.</li>
+
+      <li><b>Why does <code>if (obj instanceof List&lt;String&gt;)</code> fail to compile?</b><br>
+      Runtime objects do not carry reified generic type arguments, so Java cannot test whether a list is specifically a <code>List&lt;String&gt;</code>. Test <code>if (obj instanceof List&lt;?&gt;)</code> and inspect elements explicitly when needed.</li>
+
+      <li><b>How can <code>@SafeVarargs</code> misuse introduce a subtle bug?</b><br>
+      A generic varargs parameter creates an underlying <code>Object[]</code> array that suppresses heap-pollution warnings when annotated with <code>@SafeVarargs</code>. If the method stores that array or returns it, callers can write wrong element types through an alias and hit <code>ClassCastException</code>.</li>
+
+      <li><b>What is the difference between <code>&lt;T&gt; void copy(List&lt;T&gt; src, List&lt;T&gt; dst)</code> and <code>&lt;T&gt; void copy(List&lt;? extends T&gt; src, List&lt;? super T&gt; dst)</code>?</b><br>
+      The un-wildcarded signature forces both lists to share the exact same type, rejecting copying <code>List&lt;LoginPage&gt;</code> into <code>List&lt;BasePage&gt;</code>. Adding PECS wildcards lets any subtype list feed any supertype destination safely.</li>
+
+      <li><b>Why does calling <code>Collections.emptyList()</code> work for any target type such as <code>List&lt;String&gt;</code> or <code>List&lt;WebElement&gt;</code>?</b><br>
+      <code>Collections.&lt;T&gt;emptyList()</code> uses target-type inference on a generic method returning an immutable empty list that holds zero elements, so it can safely satisfy any element type.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Design Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>When should Page Objects return explicit concrete page classes versus a generic <code>&lt;T extends BasePage&gt; T</code> navigation method?</b><br>
+      Page actions with a fixed outcome (<code>loginPage.submitValid()</code>) should return the concrete destination (<code>ProductsPage</code>) so tests get clean flow typing. A generic <code>&lt;T extends BasePage&gt; T goTo(Class&lt;T&gt;)</code> fits shared menu bars or URL routers where the caller picks the destination.</li>
+
+      <li><b>How do you prevent heap pollution warnings from sneaking into an enterprise automation repository?</b><br>
+      Enable compiler flags such as <code>-Xlint:unchecked</code> and <code>-Xlint:rawtypes</code> in Maven/Gradle CI builds, forbid raw types via Checkstyle/SpotBugs, and replace legacy casts with explicit <code>Class&lt;T&gt;</code> checks.</li>
+
+      <li><b>Why does Selenium's <code>FluentWait&lt;T&gt;</code> use a generic type parameter <code>T</code> instead of hardcoding <code>WebDriver</code>?</b><br>
+      Declaring <code>FluentWait&lt;T&gt;</code> lets the retry/polling engine poll any input type—<code>WebDriverWait</code> fixes <code>T</code> to <code>WebDriver</code>, while other helpers can instantiate <code>new FluentWait&lt;&gt;(file)</code> or <code>new FluentWait&lt;&gt;(apiClient)</code> with identical polling semantics.</li>
+
+      <li><b>Why is <code>&lt;V&gt; V until(Function&lt;? super T, V&gt; isTrue)</code> declared with <code>? super T</code> in Selenium's <code>Wait&lt;T&gt;</code> interface?</b><br>
+      Using <code>? super T</code> follows PECS: the <code>Function</code> consumes <code>T</code>. A <code>WebDriverWait</code> (where <code>T</code> is <code>WebDriver</code>) can therefore accept a <code>Function&lt;SearchContext, WebElement&gt;</code> or <code>Function&lt;Object, Boolean&gt;</code> as well as <code>Function&lt;WebDriver, V&gt;</code>.</li>
+
+      <li><b>How does Java decide when a generic method's <code>&lt;T&gt;</code> can be inferred versus needing an explicit witness like <code>CompletableFuture.&lt;String&gt;supplyAsync(...)</code>?</b><br>
+      When method arguments or immediate target assignment determine <code>T</code>, the compiler infers it automatically. When chaining further calls directly on a generic static method (e.g., <code>CompletableFuture.&lt;String&gt;supplyAsync(...).exceptionally(...)</code>), an explicit type witness clarifies the type before chaining.</li>
+
+      <li><b>What is the single best interview rule to remember when designing generic framework utilities?</b><br>
+      Follow PECS on parameters (<code>? extends</code> to read, <code>? super</code> to write), avoid raw types, never return wildcards, and pass <code>Class&lt;T&gt;</code> tokens whenever runtime type verification or JSON binding is needed.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="java-generics-wildcards-pecs.html"><span class="tag Java">Java</span>&larr; Back to J7.2 Concept Page</a></p>
+    <p><a href="interview-j7-1-qa.html">&larr; J7.1 Q&amp;A</a> &middot; <a href="interview-j7-3-qa.html">J7.3 Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

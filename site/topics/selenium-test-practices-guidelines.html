@@ -6,195 +6,179 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
-<title>11.2 Guidelines, Worst Practices & Exceptions | SDET Explainer</title>
-<link rel="stylesheet" href="../style.css?v=5.9.1">
+<title>11.2 Debugging a Failing UI Test | SDET Explainer</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
 </head>
 <body class="in-chapter" data-track="Selenium">
 <div class="wrap">
 <article>
   <span class="tag Selenium">Selenium</span>
-  <h1>11.2 Guidelines, Worst Practices & Exceptions</h1>
-  <div class="se-lead">Official Selenium test practices: atomic tests, test data seeding via API, anti-patterns to avoid (CAPTCHAs, file download UI clicks, link spidering), and the WebDriverException hierarchy.</div>
+  <h1>11.2 Debugging a Failing UI Test: Breakpoints, Logs, Evidence &amp; Bisecting Flakes</h1>
 
-  <p>The final chapter of the official Selenium documentation codifies engineering best practices, anti-patterns ('Worst Practices') that cause flaky test suites, and the complete org.openqa.selenium.WebDriverException hierarchy. Writing deterministic, fast UI automation requires keeping tests small and atomic, seeding state via APIs or cookies instead of repeating UI steps, and knowing which tasks should never be automated through a browser.</p>
-
-  <section id="before-you-start">
-    <h2>Before you start</h2>
-    <p>Prerequisite: <a href="selenium-test-practices-pom.html">11.1 Page Object Models & Domain-Specific Language</a></p>
+  <section><h2>1. What is systematic UI test debugging?</h2>
+    <p class="def"><b>Systematic UI test debugging</b> is a repeatable troubleshooting sequence that isolates why a Selenium test failed without guessing or keeping sleeps. A failure in UI automation usually traces back to an application bug, a changed locator, an element timing race, bad test data, or an overloaded Continuous Integration (CI) container. Debugging starts by reading the exception name, failure message, and top test stack frame, then inspecting first-failure evidence captured before <code>driver.quit()</code> closes the browser session: a viewport screenshot, serialized DOM HTML, current URL, and console or failed network logs. Locally, IDE debugger breakpoints freeze execution so <b>Evaluate Expression</b> can test candidate locators directly against the live browser. On flaky CI builds, engineers compare headed runs against explicit headless window sizes and bisect failures without masking errors inside silent <code>try/catch</code> blocks.</p>
+    <p>Section 2 maps the first-failure triage order. Section 3 explains IDE debugging tools on a paused browser. Section 4 contrasts local reproduction with CI flake isolation.</p>
   </section>
 
-  <section id="where-it-fits">
-    <h2>Where it fits</h2>
-    <p>These architectural guidelines and exception handling rules govern how your entire test suite is designed, reviewed, and maintained in production CI/CD.</p>
-  </section>
-
-  <section id="key-points">
-    <h2>Key points</h2>
+  <section><h2>2. First-failure triage order (before rerunning)</h2>
+    <p>Capture evidence at the exact moment a test fails, while the active browser connection (<b>session</b>) is still open and before <code>driver.quit()</code> ends it.</p>
     <ol>
-      <li>Keep Tests Atomic & Independent: Each @Test method should verify one cohesive behavior and never depend on the execution order of another test (avoid dependsOnMethods).</li>
-      <li>Seed State via API / Cookies: Do not navigate through 5 UI screens just to set up test data; create the user/cart via a fast REST API call, inject the auth cookie, and open the target page directly.</li>
-      <li>Official Selenium Worst Practices (What NOT to automate in Selenium): Never automate CAPTCHAs (disable them in test environments), never spider all links via UI clicks, never run performance/load tests via WebDriver, and avoid testing Gmail/third-party email UIs.</li>
-      <li>All Selenium exceptions inherit from the unchecked runtime exception org.openqa.selenium.WebDriverException.</li>
-      <li>Understanding the exact root cause and fix for the top 8 exceptions (NoSuchElementException, StaleElementReferenceException, TimeoutException, ElementClickInterceptedException, ElementNotInteractableException, NoAlertPresentException, NoSuchWindowException, SessionNotCreatedException) is essential for every SDET interview.</li>
+      <li><b>Exception class and first project stack frame:</b> <code>NoSuchElementException</code> means missing DOM element, wrong iframe/window, or page not loaded; <code>ElementClickInterceptedException</code> prints the covering HTML element and click coordinates in its message; <code>TimeoutException</code> names the timed-out wait condition and <code>Caused by:</code> exception; <code>AssertionError</code> signals a failed check such as <code>Assert.assertEquals(...)</code>.</li>
+      <li><b>Current URL and title:</b> Calling <code>driver.getCurrentUrl()</code> confirms whether login succeeded, a redirect hit an error page, or focus stayed on a stale tab.</li>
+      <li><b>Viewport screenshot and live DOM (<code>driver.getPageSource()</code>):</b> <code>TakesScreenshot</code> captures only the visible viewport, and <code>getPageSource()</code> serializes (converts to an HTML string) only the currently focused document or frame&mdash;it omits child <code>&lt;iframe&gt;</code> trees and closed shadow DOM, while still exposing error toasts or spinner overlays in the main DOM.</li>
+      <li><b>Browser console and HTTP 4xx/5xx requests:</b> HTTP <code>4xx</code> client errors (such as 404 Not Found), <code>5xx</code> server errors (500 Internal Server Error), and failed background XHR/<code>fetch</code> calls (JavaScript API requests without full page reloads) explain why spinners hang. Capture them via BiDi <code>LogInspector</code>/<code>Network</code> listeners or Chromium <code>driver.manage().logs().get(LogType.BROWSER)</code> before closing the driver.</li>
     </ol>
+<pre><code>// Minimal first-failure evidence snapshot before driver.quit() runs:
+String url = driver.getCurrentUrl();
+String html = driver.getPageSource();
+byte[] png = ((TakesScreenshot) driver).getScreenshotAs(OutputType.BYTES);</code></pre>
   </section>
 
-  <section id="comparison-table">
-    <h2>Comparison table</h2>
+  <section><h2>3. Local IDE debugging on a live paused browser</h2>
+    <p>Running a single test under the Java debugger (IntelliJ IDEA or Eclipse) turns repeated test restarts into live inspection on the paused browser.</p>
     <table>
-      <thead>
-        <tr><th>Exception Class</th><th>Root Cause</th><th>Deterministic Fix</th></tr>
-      </thead>
-      <tbody>
-        <tr><td><b>NoSuchElementException</b></td><td>Selector did not match any node in current DOM/frame.</td><td>Verify selector in DevTools, switch into iframe if needed, or add WebDriverWait.</td></tr>
-        <tr><td><b>StaleElementReferenceException</b></td><td>DOM node was destroyed/re-rendered after WebElement was located.</td><td>Re-locate the element via By or wrap wait in ExpectedConditions.refreshed().</td></tr>
-        <tr><td><b>TimeoutException</b></td><td>WebDriverWait or pageLoadTimeout expired before condition met.</td><td>Check if prior action succeeded, verify locator, or adjust wait condition.</td></tr>
-        <tr><td><b>ElementClickInterceptedException</b></td><td>Another element (spinner, sticky header, modal) covers click point.</td><td>Wait for ExpectedConditions.invisibilityOfElementLocated(overlay) or scroll.</td></tr>
-        <tr><td><b>ElementNotInteractableException</b></td><td>Element is in DOM but hidden (display:none) or zero-sized.</td><td>Wait for ExpectedConditions.visibilityOfElementLocated(By) before acting.</td></tr>
-        <tr><td><b>InvalidSelectorException</b></td><td>Syntax error in XPath/CSS or space inside By.className().</td><td>Fix selector syntax; use By.cssSelector(".c1.c2") for multiple classes.</td></tr>
-        <tr><td><b>NoSuchSessionException</b></td><td>Command called after driver.quit() or browser crashed.</td><td>Ensure driver.quit() is only called once at teardown; use ThreadLocal in parallel.</td></tr>
-        <tr><td><b>SessionNotCreatedException</b></td><td>Browser failed to launch or mismatched driver/capabilities.</td><td>Remove stale System.setProperty paths; add --no-sandbox/--disable-dev-shm-usage in Docker.</td></tr>
-      </tbody>
+      <tr><th>Debugger tool</th><th>When to use</th><th>What it prevents</th></tr>
+      <tr><td>1. Line breakpoint</td><td>Pause right before the failing <code>click()</code> or <code>findElement()</code></td><td>Re-running the whole 30-second test flow to guess screen state.</td></tr>
+      <tr><td>2. Conditional breakpoint</td><td>Right-click breakpoint and add condition such as <code>attempt == 3</code> or <code>rowText.contains("Total")</code></td><td>Stepping manually through 50 loop iterations.</td></tr>
+      <tr><td>3. Exception breakpoint</td><td>Break when <code>StaleElementReferenceException</code> (element replaced after DOM re-render) or <code>TimeoutException</code> throws; avoid unscoped <code>NoSuchElementException</code> breakpoints because <code>WebDriverWait</code> throws and retries it every ~500 ms</td><td>Missing the exact throw site in a Page Object (the class holding locators and actions for one screen). Also note remote Grid <code>--session-timeout</code> will kill a session left paused too long.</td></tr>
+      <tr><td>4. Evaluate Expression</td><td>While paused at a breakpoint, open Evaluate Expression (<code>Alt+F8</code> / <code>Opt+F8</code>) and run <code>driver.findElements(By.cssSelector("..."))</code></td><td>Editing locators and restarting the browser ten times to test one selector.</td></tr>
+      <tr><td>5. Step Over / Step Into / Step Out / Run to Cursor</td><td>Step Over runs current line; Step Into enters a Page Object helper; Step Out exits the helper; Run to Cursor resumes until the caret line without adding a breakpoint</td><td>Missing where a wrapper catches and ignores a timeout or targets the wrong frame.</td></tr>
     </table>
+    <p><b>Silent catches, unasserted <code>SoftAssert</code>, and presence vs visibility cause false greens:</b> A <b>false green</b> occurs when an app check fails yet the test reports PASS. Catching <code>Exception</code> inside a test or Page Object and calling <code>e.printStackTrace()</code> without rethrowing marks a broken test PASS. Similarly, using TestNG <code>SoftAssert</code> without calling <code>softAssert.assertAll()</code> at the end, or waiting for DOM presence (<code>presenceOfElementLocated</code>) instead of rendered visibility (<code>visibilityOfElementLocated</code>), lets invisible/failing states pass silently.</p>
+<pre><code>// Bad (false green: test passes despite missing #pay button):
+try { driver.findElement(By.id("pay")).click(); } catch (Exception e) { e.printStackTrace(); }
+
+// Good (rethrows with context while preserving original cause):
+try { driver.findElement(By.id("pay")).click(); }
+catch (Exception e) { throw new RuntimeException("Checkout failed at " + driver.getCurrentUrl(), e); }</code></pre>
   </section>
 
-  <section id="how-it-works">
-    <h2>How it works</h2>
+  <section><h2>4. Headed vs headless differences and bisecting flaky CI tests</h2>
     <ol>
-      <li>Design each test around the Arrange-Act-Assert pattern: Arrange state via API/cookies, Act on the specific UI page under test via a Page Object, and Assert the outcome.</li>
-      <li>In test environments, work with developers to disable CAPTCHAs or configure a test bypass token rather than trying to break security gates.</li>
-      <li>When a test fails in CI, inspect the thrown WebDriverException subclass, captured screenshot, and BiDi console/network logs to pinpoint whether the failure is an application defect or a synchronization gap.</li>
+      <li><b>Headed vs headless and CI container differences:</b> <b>Headed</b> Chrome displays a visible desktop window; <b>headless</b> runs Chrome in the background without a monitor. If local headed runs pass while headless CI fails, inspect viewport dimensions (narrow defaults like 800&times;600 collapse navigation into a mobile three-line hamburger menu icon <code>&#9776;</code>), missing OS fonts, strict CI corporate proxy/TLS certificates, Docker's default <code>64 MB</code> <code>/dev/shm</code> shared-memory crash limit (add <code>--shm-size=2g</code> or <code>--disable-dev-shm-usage</code>), Linux OOM killer exit <code>137</code> (<code>dmesg</code>), and Surefire/job timeout limits (keep Surefire timeouts below the CI step deadline so teardown flushes evidence).</li>
+      <li><b>Debugger stepping or a temporary inspection pause:</b> Selenium Java has no built-in <code>slowMo</code> launch flag (unlike Playwright). Watch renders using debugger stepping or a temporary local pause to catch sliding modals, then remove the pause and replace it with an explicit <code>WebDriverWait</code> condition.</li>
+      <li><b>Video and per-attempt artifacts:</b> Local ChromeDriver has no built-in video API; in CI, enable Docker Grid <code>se:recordVideo</code> / cloud Grid video, and name artifact folders by class, test method, thread, attempt, and timestamp so retry attempt 2 never overwrites attempt 1 root-cause evidence.</li>
+      <li><b>Bisecting intermittent flakes:</b> Verify whether the failure reproduces standalone (race or app defect), only alongside parallel tests (shared account or mutable <code>static</code> Java state), or only under container CPU load. Because <code>git bisect</code> (binary search over Git commits) misses intermittent flakes if each commit runs once, run <code>N &gt;= 10</code> iterations per commit inside the CI container before marking <code>good</code> or <code>bad</code>.</li>
     </ol>
-    <p>Handling StaleElementReferenceException cleanly with ExpectedConditions.refreshed():</p>
-<pre><code>package dev.selenium.practices; // Declares package
-
-import org.openqa.selenium.By; // Imports By locator class
-import org.openqa.selenium.StaleElementReferenceException; // Imports StaleElementReferenceException
-import org.openqa.selenium.WebDriver; // Imports WebDriver interface
-import org.openqa.selenium.WebElement; // Imports WebElement interface
-import org.openqa.selenium.chrome.ChromeDriver; // Imports ChromeDriver
-import org.openqa.selenium.support.ui.ExpectedConditions; // Imports ExpectedConditions
-import org.openqa.selenium.support.ui.WebDriverWait; // Imports WebDriverWait
-import java.time.Duration; // Imports Duration class
-
-public class ExceptionResilienceExample { // Declares class
-    public static void main(String[] args) { // Main method
-        WebDriver driver = new ChromeDriver(); // Starts Chrome session
-        try { // Guarded block
-            driver.get("https://www.selenium.dev/selenium/web/dynamic.html"); // Loads dynamic test page
-            WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10)); // Creates 10s wait
-            By revealButton = By.id("reveal"); // Stores locator as By (not stale-prone WebElement)
-
-            // ExpectedConditions.refreshed() catches StaleElementReferenceException and re-locates element
-            WebElement btn = wait.until( // Polls until element is fresh and clickable
-                ExpectedConditions.refreshed(ExpectedConditions.elementToBeClickable(revealButton)) // Wraps condition
-            ); // Returns fresh WebElement
-            btn.click(); // Clicks safely
-        } catch (StaleElementReferenceException e) { // Explicit recovery example if needed
-            driver.findElement(By.id("reveal")).click(); // Re-locates fresh DOM reference and clicks
-        } finally { // Teardown block
-            driver.quit(); // Closes browser cleanly
-        } // Ends finally
-    } // Ends main
-} // Ends class</code></pre>
+<pre><code>ChromeOptions options = new ChromeOptions();
+options.addArguments("--headless=new", "--window-size=1440,900"); // match desktop CI viewport
+// Explicit wait replacing temporary local debug sleeps:
+new WebDriverWait(driver, Duration.ofSeconds(10))
+    .until(ExpectedConditions.elementToBeClickable(By.id("pay")));</code></pre>
   </section>
 
-  <section id="common-mistakes">
-    <h2>Common mistakes</h2>
+  <section><h2>5. Rules to remember</h2>
     <ol>
-      <li>Chaining 10 @Test methods together with TestNG dependsOnMethods so Test 2 relies on the browser state left behind by Test 1; if Test 1 fails, all 9 remaining tests are skipped and cannot run in parallel.</li>
-      <li>Automating third-party email providers (like Gmail or Outlook web UI) in Selenium to read a 2FA OTP code; fix by querying a test mail API (such as Mailosaur, MailHog, or internal DB/API).</li>
-      <li>Catching Exception in @Test methods and printing e.printStackTrace() without re-throwing, which marks broken tests as PASSED (false greens) in CI/CD!</li>
+      <li>Capture screenshot, URL, page source, stack trace, and console logs on first failure before <code>driver.quit()</code>, never overwriting attempt 1 with retry output.</li>
+      <li>Use IDE Evaluate Expression against a paused browser instead of restarting multi-step tests repeatedly.</li>
+      <li>Never catch and ignore <code>Exception</code> in tests or page objects; rethrow with context and always call <code>assertAll()</code> when using <code>SoftAssert</code>.</li>
+      <li>Match local debug conditions to CI headless window sizes, container shared memory, and multi-run <code>git bisect</code> checks.</li>
     </ol>
   </section>
 
-  <section id="terms-to-know">
-    <h2>Terms to know</h2>
-    <table>
-      <thead>
-        <tr><th>Term</th><th>Meaning</th></tr>
-      </thead>
-      <tbody>
-        <tr><td><b>WebDriverException</b></td><td>The unchecked runtime base class for all exceptions thrown by Selenium WebDriver.</td></tr>
-        <tr><td><b>Atomic Test</b></td><td>A small, self-contained test case that verifies a single feature independently and can run in any order or in parallel.</td></tr>
-        <tr><td><b>StaleElementReferenceException</b></td><td>Exception thrown when a WebElement variable points to a DOM node that has been deleted or re-rendered.</td></tr>
-        <tr><td><b>False Positive / False Green</b></td><td>A dangerous defect where a broken test swallows an exception and reports PASS despite an application failure.</td></tr>
-      </tbody>
-    </table>
-  </section>
-
-  <section id="interview-questions">
-    <h2>Interview questions</h2>
-    
-    <h3>Basics</h3>
-    <p><b>Are Selenium exceptions (like NoSuchElementException and TimeoutException) checked or unchecked exceptions in Java?</b><br>
-    All Selenium exceptions inherit from org.openqa.selenium.WebDriverException, which extends java.lang.RuntimeException. Therefore, all Selenium exceptions are unchecked runtime exceptions.</p>
-
-    <p><b>What is StaleElementReferenceException and why does it happen?</b><br>
-    StaleElementReferenceException occurs when you locate a WebElement, the web page subsequently refreshes or re-renders that part of the DOM (destroying the original HTML node), and you then try to call a method like click() or getText() on the old WebElement reference.</p>
-
-    <p><b>Name four things the official Selenium documentation lists under 'Worst Practices' (things you should NOT automate with Selenium).</b><br>
-    The official Worst Practices are: (1) Automating CAPTCHAs, (2) Automating file downloads by clicking through OS native save dialogs instead of verifying via HTTP client, (3) Spidering/crawling every link on a site for 404s via browser clicks, and (4) Running performance/load tests via WebDriver.</p>
-
-    <h3>How it works</h3>
-    <p><b>What is the class hierarchy of NoSuchElementException in Selenium?</b><br>
-    java.lang.Object -&gt; Throwable -&gt; Exception -&gt; RuntimeException -&gt; WebDriverException -&gt; NotFoundException -&gt; NoSuchElementException.</p>
-
-    <p><b>How does ExpectedConditions.refreshed() prevent StaleElementReferenceException?</b><br>
-    ExpectedConditions.refreshed(condition) wraps an inner condition (such as elementToBeClickable(By)). If the DOM re-renders mid-check and throws StaleElementReferenceException, refreshed() catches it and forces the inner condition to re-find the element on the next poll.</p>
-
-    <p><b>Why should you avoid checking for broken links across a 500-page website by clicking every &lt;a&gt; tag in Selenium?</b><br>
-    Clicking every link in a real browser requires full page rendering, CSS layout, and JS execution, taking hours. Instead, use Selenium findElements(By.tagName("a")) to collect the href URLs and send fast parallel HTTP HEAD/GET requests using Java's HttpClient.</p>
-
-    <h3>Real situations</h3>
-    <p><b>How should an automation team handle CAPTCHAs or 2FA in staging environments?</b><br>
-    CAPTCHAs exist specifically to block automation. In test/staging environments, developers should either disable CAPTCHA via a feature flag, whitelist the CI runner IP, or provide a deterministic test-environment bypass token/API.</p>
-
-    <p><b>You are testing the Checkout page. Why shouldn't your Checkout test log in via the UI, search for a product via the UI, and click Add to Cart via the UI every time?</b><br>
-    Repeating Login, Search, and Add-to-Cart UI flows inside 30 different Checkout tests makes the suite slow and causes all 30 Checkout tests to fail if the Search bar breaks. Instead, seed the user session and shopping cart via a 50ms backend API call, inject the session cookie, and navigate directly to /checkout.</p>
-
-    <p><b>Why is catching Exception inside a @Test method and logging it without throwing an AssertionError one of the worst bugs in QA?</b><br>
-    TestNG and JUnit only mark a @Test as FAILED if an unhandled AssertionError or Exception escapes the @Test method. Catching and swallowing an exception causes the test runner to report a 100% green PASS while the application is broken.</p>
-
-    <h3>Troubleshooting</h3>
-    <p><b>How do you systematically eliminate StaleElementReferenceException in a React or Angular test suite?</b><br>
-    First, store private final By locators in Page Objects rather than caching WebElement references. Second, use ExpectedConditions.refreshed(ExpectedConditions.elementToBeClickable(by)) in your BasePage click/type helpers.</p>
-
-    <p><b>What is the difference between ElementNotInteractableException and ElementClickInterceptedException?</b><br>
-    ElementNotInteractableException means the target element itself is hidden (display:none, visibility:hidden, or off-screen). ElementClickInterceptedException means the target element IS visible, but another element (such as a modal backdrop or spinner) is sitting on top of its click coordinates.</p>
-
-    <p><b>Why do tests that use TestNG dependsOnMethods fail to scale in parallel CI execution?</b><br>
-    dependsOnMethods forces sequential ordering between test methods, preventing TestNG from scheduling them across parallel worker threads and causing cascading skips whenever an upstream test fails.</p>
-
-    <h3>Design choices</h3>
-    <p><b>Why did Selenium design WebDriverException as an unchecked RuntimeException instead of a checked Exception?</b><br>
-    If WebDriverException were checked, every single Page Object method and @Test method would be cluttered with throws WebDriverException declarations or boilerplate try-catch blocks.</p>
-
-    <p><b>What is the Test Pyramid and where do Selenium WebDriver tests sit within it?</b><br>
-    The Test Pyramid places fast unit tests at the wide base, API/integration tests in the middle, and end-to-end UI tests (Selenium) at the top. Keeping Selenium focused on critical user journeys while pushing combinatorial logic down to API/unit tests keeps CI fast and reliable.</p>
-
-    <p><b>What are the characteristics of a 'Gold Standard' Selenium test?</b><br>
-    It is atomic (tests one thing), autonomous (creates its own isolated data via API/cookies), deterministic (uses explicit waits with zero Thread.sleep), encapsulated (uses POM with private By locators), and cleans up its session in @AfterMethod.</p>
-  </section>
-
-  <section id="quick-answers">
-    <h2>Quick answers</h2>
+  <section class="code-details-section"><details class="code-details"><summary><h2>6. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
     <ol>
-      <li><b>What is the base class of all Selenium exceptions?</b> org.openqa.selenium.WebDriverException (an unchecked RuntimeException).</li>
-      <li><b>How do you fix StaleElementReferenceException?</b> Re-locate the element via its By locator or use ExpectedConditions.refreshed().</li>
-      <li><b>Should you automate CAPTCHAs with Selenium?</b> No, disable CAPTCHAs or use a test bypass token in test/staging environments.</li>
-      <li><b>How should you set up precondition state (login/cart) for a Checkout test?</b> Seed state via fast backend API calls and inject session cookies.</li>
-      <li><b>What happens if a @Test catches an exception and does not re-throw it?</b> The test falsely reports as PASSED (a false green).</li>
+      <li><b>Catching and ignoring exceptions inside a Page Object <code>try/catch</code>:</b> Returning <code>false</code> or printing the stack trace lets the test pass falsely. Catch only intentional recovery branches or rethrow with URL/locator context.</li>
+      <li><b>Inspecting the browser after <code>@AfterMethod</code> (TestNG cleanup hook) already called <code>driver.quit()</code>:</b> Once teardown closes the browser, DOM and console evidence vanish. Capture failure artifacts in <code>onTestFailure</code> and <code>onConfigurationFailure</code> prior to teardown quitting the driver.</li>
+      <li><b>Overwriting failure screenshots on retry:</b> Saving every failure to <code>screenshot.png</code> destroys attempt 1 evidence when attempt 2 passes. Include class name, method name, thread ID, attempt counter, and timestamp in directory names.</li>
+      <li><b>Leaving <code>Thread.sleep(5000)</code> after diagnosing a race condition:</b> Keeping arbitrary sleeps masks broken wait conditions and slows CI runs. Replace sleeps with explicit conditions once reproduction completes.</li>
     </ol>
+    </div></details>
   </section>
 
-  <section id="next-topic" class="qa-footer-nav" style="margin-top:28px;border-top:1px solid var(--border);padding-top:20px;">
-    <p><b>Track Complete:</b> <a href="selenium-overview.html">Return to 1.1 Selenium Overview &rarr;</a></p>
-    <a class="qa-chip" href="../index.html#Selenium">&larr; Back to Selenium Track</a>
+  <section><h2>7. Interview questions</h2>
+    <p><b>Q1. A UI test failed in CI overnight and passed when rerun in the morning. What steps diagnose the root cause?</b><br>I inspect preserved first-failure evidence before clearing CI workspace artifacts: stack trace, screenshot, DOM snapshot, URL, and console/network logs captured prior to <code>quit()</code>. Next I check whether parallel tests mutated shared user state, whether overnight UTC date rollovers, staging deploys, expired tokens, or sandbox rate limits fired, and reproduce in the CI container image with repeated parallel runs and headless viewport settings.</p>
+    <p><b>Q2. How should an engineer debug a locator or timing failure quickly in an IDE without restarting a 40-step test repeatedly?</b><br>I set a line or conditional breakpoint just before the failing action, start the test in Debug mode, and open IDE Evaluate Expression to execute <code>driver.findElements(...)</code>, check element visibility, or read <code>getCurrentUrl()</code> against the live paused browser.</p>
+    <p><b>Q3. Why can a test pass in local headed Chrome and fail in headless CI Chrome?</b><br>Frequent culprits are smaller headless viewport defaults collapsing menus into mobile icons, missing OS fonts shifting click geometry, restricted 64 MB <code>/dev/shm</code> memory crashing Chromium tabs, strict corporate proxy or CA certificate rules inside CI containers, or CFS CPU throttling delaying animations. Matching explicit window dimensions and container flags aligns local and CI behavior.</p>
+    <p><b>Q4. What causes a "false green" test in Selenium, and how do code reviews prevent it?</b><br>Typical causes include catching <code>Exception</code> without rethrowing, omitting <code>SoftAssert.assertAll()</code>, writing assertionless helper steps or assertions inside skipped conditional branches, checking <code>presenceOfElementLocated</code> instead of visibility, or CI shell masking (<code>|| true</code> and missing-shard aggregators). Lint rules and PR reviews ban empty catches, silent fallback branches, and unguarded pipeline aggregation.</p>
+    <p><b>Q5. Why must retry listeners preserve attempt 1 artifacts instead of only keeping the final run?</b><br>If attempt 1 failed from an intermittent UI race or transient HTTP 500 and retry attempt 2 passed, overwriting artifact paths erases proof of the defect and hides rising flake trends.</p>
+    <p><a class="qa-chip" href="interview-sel-11-2-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Full working example: Failure-capture listener capturing URL, error, screenshot, DOM, and console logs before quit</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Register with <code>@Listeners(FailureEvidenceListener.class)</code> on a TestNG class or in <code>testng.xml</code>, and store each thread's driver via <code>DriverHolder.set(driver)</code> inside <code>@BeforeMethod</code> so both test and setup failures save evidence before <code>@AfterMethod(alwaysRun = true)</code> quits the browser.</p>
+<pre><code>import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.openqa.selenium.OutputType;
+import org.openqa.selenium.TakesScreenshot;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.logging.LogType;
+import org.testng.IConfigurationListener;
+import org.testng.ITestListener;
+import org.testng.ITestResult;
+
+public class FailureEvidenceListener implements ITestListener, IConfigurationListener {
+    private static final ConcurrentHashMap&lt;String, AtomicInteger&gt; ATTEMPTS = new ConcurrentHashMap&lt;&gt;();
+
+    // Parallel-safe holder populated in @BeforeMethod and removed after @AfterMethod quit().
+    public static final class DriverHolder {
+        private static final ThreadLocal&lt;WebDriver&gt; TL = new ThreadLocal&lt;&gt;();
+        public static void set(WebDriver d) { TL.set(d); }
+        public static WebDriver get() { return TL.get(); }
+        public static void clear() { TL.remove(); }
+    }
+
+    @Override
+    public void onTestFailure(ITestResult result) { capture(result); }
+
+    @Override
+    public void onConfigurationFailure(ITestResult result) { capture(result); }
+
+    private void capture(ITestResult result) {
+        WebDriver driver = DriverHolder.get();
+        if (driver == null) return;
+
+        String key = result.getTestClass().getName() + "." + result.getMethod().getMethodName()
+                + "-inv" + result.getMethod().getCurrentInvocationCount();
+        int n = ATTEMPTS.computeIfAbsent(key, k -&gt; new AtomicInteger()).incrementAndGet();
+        Path outDir = Path.of("target", "failure-evidence",
+                key + "-try" + n + "-t" + Thread.currentThread().threadId() + "-" + Instant.now().toEpochMilli());
+        try { Files.createDirectories(outDir); } catch (Exception ignored) { return; }
+
+        if (result.getThrowable() != null) {
+            try { Files.writeString(outDir.resolve("error.txt"), String.valueOf(result.getThrowable()), StandardCharsets.UTF_8); } catch (Exception ignored) {}
+        }
+        try { Files.writeString(outDir.resolve("url.txt"), driver.getCurrentUrl() + " | windows=" + driver.getWindowHandles().size(), StandardCharsets.UTF_8); }
+        catch (Exception alertOrClosed) {
+            try { Files.writeString(outDir.resolve("alert.txt"), driver.switchTo().alert().getText(), StandardCharsets.UTF_8); } catch (Exception ignored) {}
+        }
+        try {
+            driver.switchTo().defaultContent();
+            Files.writeString(outDir.resolve("dom.html"), driver.getPageSource(), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {}
+        try {
+            if (driver instanceof TakesScreenshot camera) {
+                Files.write(outDir.resolve("screenshot.png"), camera.getScreenshotAs(OutputType.BYTES));
+            }
+        } catch (Exception ignored) {}
+        try {
+            var entries = driver.manage().logs().get(LogType.BROWSER).getAll();
+            Files.writeString(outDir.resolve("console.log"), entries.toString(), StandardCharsets.UTF_8);
+        } catch (Exception ignored) { /* Non-Chromium drivers use BiDi LogInspector buffer instead */ }
+    }
+}</code></pre>
+    <p><b>Verification status:</b> Reviewed statically against Selenium 4 and TestNG 7 APIs; not executed against a live browser in this environment.</p>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li>Implementing both <code>ITestListener</code> and <code>IConfigurationListener</code> captures failures in <code>@BeforeMethod</code> setup as well as <code>@Test</code> methods before <code>@AfterMethod(alwaysRun = true)</code> (guaranteed cleanup hook) quits the browser.</li>
+      <li>Using <code>DriverHolder.get()</code> backed by <code>ThreadLocal&lt;WebDriver&gt;</code> plus a per-invocation <code>AtomicInteger</code>, thread ID, and <code>Instant.now().toEpochMilli()</code> timestamp ensures retry attempts and <code>@DataProvider</code> iterations (tracked separately from <code>getCurrentInvocationCount()</code>) never collide or overwrite earlier failures.</li>
+      <li>Wrapping each capture step (exception message, <code>url.txt</code> with alert fallback, <code>defaultContent()</code> + <code>dom.html</code>, Java 16 pattern-matching <code>instanceof TakesScreenshot camera</code> -&gt; <code>OutputType.BYTES</code>, and <code>LogType.BROWSER</code> console logs) in separate <code>try</code> blocks ensures an open alert never blocks DOM or screenshot preservation, using <code>Path.of</code> and <code>Files.writeString</code> cleanly.</li>
+    </ol>
+    </div></details>
   </section>
 </article>
 </div>
-<footer></footer>
-<script src="../app.js?v=5.9.1"></script>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
 </body>
 </html>

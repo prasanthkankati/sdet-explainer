@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
 <title>Selenium 4.7: Relative Locators</title>
-<link rel="stylesheet" href="../style.css?v=5.9.1">
+<link rel="stylesheet" href="../style.css?v=5.10.37">
 </head>
 <body>
 <div class="wrap">
@@ -16,20 +16,130 @@
   <span class="tag Selenium">Selenium</span>
   <h1>4.7 Relative Locators: above, below, toLeftOf, toRightOf, near &amp; Chaining</h1>
 
-  <section><h2>1. Relative locators in one minute</h2>
-    <p class="def">A relative locator is a Selenium 4 locator that selects an element by its position on the rendered page in relation to another element, instead of by its attributes or its place in the DOM tree. You start with an ordinary <code>By</code> that describes the kind of element you want (the <b>root</b>), then add one or more <b>constraints</b> that compare its on-screen rectangle with the rectangle of a <b>reference</b> element. The class is <code>org.openqa.selenium.support.locators.RelativeLocator</code>; its static method <code>with(By)</code> returns a <code>RelativeBy</code>, which is itself a <code>By</code> and can be passed to <code>findElement</code> and <code>findElements</code> like any other.</p>
-    <p>The five constraints, each available with a <code>By</code> or a <code>WebElement</code> as the reference:</p>
-    <ol>
-      <li><b><code>above(ref)</code></b> &mdash; the candidate's bottom edge is at or above the reference's top edge.</li>
-      <li><b><code>below(ref)</code></b> &mdash; the candidate's top edge is at or below the reference's bottom edge.</li>
-      <li><b><code>toLeftOf(ref)</code></b> &mdash; the candidate's right edge is at or left of the reference's left edge.</li>
-      <li><b><code>toRightOf(ref)</code></b> &mdash; the candidate's left edge is at or right of the reference's right edge.</li>
-      <li><b><code>near(ref)</code> / <code>near(ref, pixels)</code></b> &mdash; the candidate's rectangle is within 50 pixels (or the given number) of the reference's rectangle.</li>
-    </ol>
-    <p>Constraints chain: <code>with(By.tagName("td")).below(header).toRightOf(rowLabel)</code> keeps only candidates that satisfy every constraint. The comparison is done by JavaScript inside the browser at the moment of the find, using each element's <code>getBoundingClientRect()</code>, so the result depends on the current layout. Industry use: a fallback for pages without stable attributes (Chapter 4.9), typically a form field next to its label or a control beside a value. The id, <code>data-*</code> and CSS strategies of Chapters 4.1&ndash;4.3 remain the first choice.</p>
+  <section><h2>1. What are relative locators?</h2>
+    <p class="def">A <b>relative locator</b> is a Selenium 4 locator that finds an element by where its rendered box sits compared with another element. It starts with an ordinary <code>By</code> (the <b>root</b>) and filters candidates using one or more directional or distance constraints relative to a <b>reference</b> (<code>By</code> or <code>WebElement</code>): <code>above</code>, <code>below</code>, <code>toLeftOf</code>, <code>toRightOf</code>, and <code>near</code>. <code>RelativeLocator.with(By)</code> returns a <code>RelativeBy</code>, which works as a standard <code>By</code> for <code>findElement</code> and <code>findElements</code>. Sections 2&ndash;4 explain how the browser resolves these constraints, their exact rectangle geometry, chaining, and the 50-pixel <code>near</code> default.</p>
+    <p>The class is <code>org.openqa.selenium.support.locators.RelativeLocator</code>. Because results depend on layout and window size, relative locators are a fallback when stable ids, attributes, or DOM structure are absent (Chapter 4.9), typically for a form field beside its label or a control next to a value.</p>
   </section>
 
-  <section><h2>2. A complete program</h2>
+  <section><h2>2. How a relative locator is resolved</h2>
+    <h3>2.1 One JavaScript call, not a protocol locator</h3>
+    <p>The W3C WebDriver protocol knows five location strategies: CSS selector, link text, partial link text, tag name and XPath (Chapter 4.1). "Relative" is not one of them, so <code>RelativeBy</code> cannot be sent to the driver as a Find Element command. Instead, <code>RelativeBy.findElements(SearchContext)</code> casts the driver to <code>JavascriptExecutor</code> and runs a bundled script (an <b>atom</b>: a self-contained JavaScript function that Selenium ships inside its JAR) with <code>executeScript</code>. The argument is a JSON description of the locator:</p>
+<pre><code class="bash">{"relative": {
+   "root":    {"css selector": "input"},
+   "filters": [ {"kind": "below", "args": [{"css selector": "#user-name"}]} ]
+}}</code></pre>
+    <p><code>By.id</code> and <code>By.tagName</code> appear as CSS selectors because Selenium 4 translates them before sending (Chapter 4.1). A <code>WebElement</code> reference is serialised as its element reference instead of a selector. The atom runs inside the page and returns an array of elements, which Java wraps as <code>List&lt;WebElement&gt;</code>; <code>findElement</code> takes the first entry or throws <code>NoSuchElementException</code> if the array is empty.</p>
+
+    <h3>2.2 The geometry</h3>
+    <p>Inside the atom, every candidate and every reference is measured with <code>element.getBoundingClientRect()</code>, the DOM method that returns the element's rectangle in viewport coordinates: <code>top</code>, <code>left</code>, <code>bottom</code>, <code>right</code>, <code>width</code>, <code>height</code>, in CSS pixels. The constraints are plain comparisons of those numbers:</p>
+    <table>
+      <tr><th>Constraint</th><th>Keeps candidate <code>c</code> when (reference <code>r</code>)</th><th>Note</th></tr>
+      <tr><td><code>above(r)</code></td><td><code>c.bottom &lt;= r.top</code></td><td>Any horizontal position</td></tr>
+      <tr><td><code>below(r)</code></td><td><code>c.top &gt;= r.bottom</code></td><td>Any horizontal position</td></tr>
+      <tr><td><code>toLeftOf(r)</code></td><td><code>c.right &lt;= r.left</code></td><td>Any vertical position</td></tr>
+      <tr><td><code>toRightOf(r)</code></td><td><code>c.left &gt;= r.right</code></td><td>Any vertical position</td></tr>
+      <tr><td><code>near(r, d)</code></td><td>Gap between the two rectangles is at most <code>d</code> px horizontally and vertically</td><td><code>d</code> defaults to 50; overlapping rectangles count as near</td></tr>
+    </table>
+    <p>Three consequences follow directly from the table. First, an element that overlaps the reference vertically is neither above nor below it: a label drawn on the same line as its input is not <code>above</code> the input. Second, the comparisons use the rendered boxes, so CSS that moves an element (<code>position: absolute</code>, <code>transform</code>, flex ordering) changes the answer while the DOM stays the same. Third, an element with <code>display: none</code> has a rectangle of all zeros at the top-left corner, so it can satisfy <code>above</code> and <code>toLeftOf</code> for almost any reference; filter such results with <code>isDisplayed()</code> (Chapter 4.9).</p>
+
+    <h3>2.3 Ordering and timing</h3>
+    <p>After filtering, the atom sorts survivors by their distance from the last reference element, nearest first. This is why <code>findElement</code> returns the password input in step 2 of the full working example (section 10). Everything is computed at the moment of the call. A relative locator stored in a field is only a description; nothing is measured until <code>findElement</code> runs, and a second call after a layout change can return a different element. Because the lookup is an <code>executeScript</code> call rather than a Find Element command, the driver's implicit wait (Chapter 7.2) is not applied to it. When the root or the reference may appear late, wrap the locator in an explicit wait: <code>wait.until(ExpectedConditions.presenceOfElementLocated(with(...).below(...)))</code> works because <code>RelativeBy</code> is a <code>By</code> (Chapter 7.3).</p>
+  </section>
+
+  <section><h2>3. Chaining constraints</h2>
+    <p>Each constraint method returns a <code>RelativeBy</code>, so calls chain, and every added constraint can only shrink the candidate set. The usual pattern is a loose constraint that fixes one axis plus a second that fixes the other, replacing the "half-plane" problem with an intersection. A single direction constraint ignores the other axis, so it keeps a whole half of the page (section 11 shows this with step 7 of the full example):</p>
+<pre><code>// A cell in a visual grid: under the column header, right of the row label.
+By cell = with(By.tagName("td"))
+        .below(By.xpath("//th[normalize-space()='Due']"))
+        .toRightOf(By.xpath("//td[normalize-space()='Doe']"));
+
+// The input beside a label when the label has no for= attribute.
+By emailInput = with(By.tagName("input"))
+        .toRightOf(By.xpath("//label[normalize-space()='Email']"))
+        .near(By.xpath("//label[normalize-space()='Email']"));
+
+// A reference may be a WebElement already in hand.
+WebElement card = driver.findElement(By.cssSelector(".inventory_item"));
+WebElement addToCart = driver.findElement(
+        with(By.tagName("button")).below(card.findElement(By.className("inventory_item_desc"))));</code></pre>
+    <p>Two rules for chains. Order does not change the result, since every filter is an AND, but it changes which reference is used for the final nearest-first sort: put the reference to measure distances from last. And a chain with a self-contradictory pair (<code>above(x).below(x)</code>) matches nothing without an error, so an empty result is the only signal that a chain is wrong.</p>
+    <p>Compare this with XPath axes (Chapter 4.5): <code>//label[.='Email']/following-sibling::input</code> expresses the same intent through the DOM tree and is not affected by layout, but it only works when the label and the input are siblings. Relative locators are the tool for the case where the two elements are visually related and structurally unrelated.</p>
+  </section>
+
+  <section><h2>4. near and the 50-pixel default</h2>
+    <p><code>near(ref)</code> is the only constraint with a magnitude. The default of 50 pixels is a compromise: large enough to include a control that sits directly beside or under its label, small enough to exclude the next row or card in most layouts. The two-argument form <code>near(ref, int atMostDistanceInPixels)</code> replaces the default. Step 11 of the full working example (section 10) uses 1000 to show that the threshold, not proximity, decides membership.</p>
+    <p>Choosing the number: measure the actual gap in DevTools (select the element, read the box model or run <code>$0.getBoundingClientRect()</code> in the Console), then add a margin for font or padding changes, and keep it under the distance to the nearest wrong element. A value that works at 1280 px wide can fail at 1024 px when a flex container wraps. Because <code>near</code> is symmetric and has no direction, it is best used as the second constraint of a chain (<code>toRightOf(label).near(label)</code>) rather than alone.</p>
+  </section>
+
+  <section><h2>5. Limits: viewport, layout, breakpoints, flakiness</h2>
+    <ul>
+      <li><b>Viewport size.</b> Headless Chrome without <code>--window-size</code> defaults to 800&times;600; the saucedemo grid then shows a different arrangement, and step 8 of the full working example (section 10) returns a different count. Fix the window size in the driver factory (Chapter 3.6) and keep it identical on CI and laptops.</li>
+      <li><b>Responsive breakpoints.</b> A two-column grid collapses to one column on narrow widths, a side label moves above its input, a toolbar wraps. Every <code>toLeftOf</code>/<code>toRightOf</code> written for the wide layout is wrong in the narrow one. Relative locators are therefore unsuitable for suites that run the same test across desktop and mobile emulation (Chapter 3.2).</li>
+      <li><b>Layout shifts.</b> Lazy-loaded images, web fonts and late CSS move elements after the load event. A locator resolved during the shift measures intermediate positions. Wait for the page to be stable before relative lookups.</li>
+      <li><b>Zoom and device pixel ratio.</b> Browser zoom scales all rectangles together, so directions survive, but a fixed <code>near</code> distance in CSS pixels does not mean the same physical gap.</li>
+      <li><b>Hidden and zero-size elements.</b> Invisible candidates pass direction constraints at the origin (Section 2.2), and invisible references make every constraint meaningless. Combine with <code>isDisplayed()</code> or a visible-only root.</li>
+      <li><b>Cost.</b> One <code>executeScript</code> call measures every root candidate and every reference. A root such as <code>By.tagName("*")</code> or <code>By.tagName("div")</code> on a large page is slow; a narrow root is fast.</li>
+      <li><b>Error messages.</b> A failing relative locator reports <code>NoSuchElementException</code> with the serialised JSON, not a readable selector. Keep a comment or a named <code>By</code> constant (Chapter 4.8) so the intent is visible in the stack trace.</li>
+      <li><b>No annotation form.</b> <code>@FindBy</code> (Chapter 4.8) has no relative variant; declare the locator as a <code>By</code> field built with <code>with(...)</code> instead.</li>
+    </ul>
+    <p>The practical consequence: a relative locator is stable exactly as long as the visual design around it is stable. Teams that use them record the window size they assume and run the affected tests only at that size.</p>
+  </section>
+
+  <section><h2>6. When to use and when not</h2>
+    <table>
+      <tr><th>Situation</th><th>Use</th><th>Reason</th></tr>
+      <tr><td>Element has an id, <code>name</code> or <code>data-testid</code></td><td><code>By.id</code>, <code>By.cssSelector("[data-testid=...]")</code></td><td>Attribute locators are layout-independent and cheaper (Chapter 4.9 ranking)</td></tr>
+      <tr><td>Label and input are DOM siblings or parent/child</td><td>XPath axes or CSS combinators (Chapters 4.3, 4.5)</td><td>Structure is more stable than geometry</td></tr>
+      <tr><td>Input beside a label, no identifiable shared ancestor, no attributes</td><td><code>with(input).toRightOf(label).near(label)</code></td><td>The visual relation is the only stable fact</td></tr>
+      <tr><td>Value and its action button in a card without ids</td><td><code>with(button).below(price)</code> or <code>.toRightOf(price)</code></td><td>Same card, fixed arrangement</td></tr>
+      <tr><td>Cell in a visual grid rendered from <code>div</code>s</td><td><code>with(cell).below(header).toRightOf(rowLabel)</code></td><td>No table semantics to query</td></tr>
+      <tr><td>Suite runs at several viewport sizes</td><td>Not relative locators</td><td>Breakpoints change directions</td></tr>
+      <tr><td>Many similar elements in a list, need the n-th</td><td>CSS <code>:nth-child</code> or <code>findElements().get(n)</code></td><td>Relative constraints select half-planes, not positions in a sequence</td></tr>
+      <tr><td>Element inside an iframe or shadow root</td><td>Switch or <code>getShadowRoot()</code> first (Chapters 6.3, 9.3)</td><td>The atom runs in one document and cannot cross those boundaries</td></tr>
+    </table>
+    <p><b>Recommendation.</b> Treat relative locators as the last stop before requesting a test attribute from developers (Chapter 4.9). When one is needed, use a narrow root, two constraints, a fixed window size, an explicit wait, and a comment naming the visual relation it depends on.</p>
+  </section>
+
+  <section><h2>7. Rules to remember</h2>
+    <ol>
+      <li><code>with(root)</code> defines candidates; <code>above</code>, <code>below</code>, <code>toLeftOf</code>, <code>toRightOf</code>, <code>near</code> remove them; results are sorted nearest-first.</li>
+      <li>Each constraint compares one axis of <code>getBoundingClientRect()</code>; direction constraints ignore the other axis entirely.</li>
+      <li><code>near</code> defaults to 50 px and is a threshold, not "the nearest".</li>
+      <li>Chained constraints are ANDed; a contradictory chain returns an empty list, not an error.</li>
+      <li>Resolution happens in the browser at find time through one <code>executeScript</code> call; implicit waits do not apply.</li>
+      <li>Fix the window size and avoid relative locators in multi-viewport suites.</li>
+      <li>Prefer ids, <code>data-*</code> attributes and DOM structure; use geometry only when they are absent.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ul>
+      <li>Expecting <code>below(x)</code> to mean "directly under x in the same column": it means "lower on the page than x", in any column. Add <code>toLeftOf</code>/<code>toRightOf</code> or <code>near</code> to fix the horizontal axis.</li>
+      <li>Using a wide root such as <code>By.tagName("div")</code>: slow, and the nearest <code>div</code> is often a wrapper rather than the element meant; use a specific tag such as <code>input</code> or <code>button</code>, or a narrow CSS selector as the root.</li>
+      <li>Still writing <code>RelativeLocator.withTagName("input")</code>: that 4.0 form is legacy; <code>with(By.tagName("input"))</code> accepts any <code>By</code>.</li>
+    </ul>
+    </div></details>
+  </section>
+
+  <section><h2>9. Interview questions</h2>
+    <p><b>Q1. What is a relative locator?</b><br>A Selenium 4 <code>By</code> built with <code>RelativeLocator.with(By)</code> plus constraints (<code>above</code>, <code>below</code>, <code>toLeftOf</code>, <code>toRightOf</code>, <code>near</code>) that select an element by its rendered position relative to another element, instead of by attributes or DOM structure.</p>
+    <p><b>Q2. How does Selenium evaluate it, given that the W3C protocol has no such strategy?</b><br><code>RelativeBy.findElements</code> runs a bundled JavaScript atom through <code>executeScript</code>, passing a JSON description of the root and the filters. The atom finds the root candidates, measures them and the references with <code>getBoundingClientRect()</code>, filters, sorts by proximity and returns the array.</p>
+    <p><b>Q3. What exactly does <code>below(ref)</code> test?</b><br>That the candidate's top edge is at or below the reference's bottom edge. There is no horizontal condition, so an element in another column still qualifies.</p>
+    <p><b>Q4. What is the default distance for <code>near</code>, and how is it changed?</b><br>50 CSS pixels between the two rectangles; the overload <code>near(ref, int pixels)</code> sets another threshold.</p>
+    <p><b>Q5. Can constraints be chained, and how do they combine?</b><br>Yes; every method returns the same <code>RelativeBy</code> with one more filter, and filters are ANDed in sequence. The final sort uses the last reference.</p>
+    <p><b>Q6. Which element does <code>findElement</code> return when several candidates satisfy the constraint?</b><br>The one closest to the reference, because the atom sorts survivors nearest-first before Java takes the first entry.</p>
+    <p><b>Q7. Why can a relative locator pass locally and fail on CI with no application change?</b><br>Different window size or headless default viewport, a responsive breakpoint, a web-font or image that shifts layout, or timing: the lookup measures the layout at that instant and no implicit wait applies.</p>
+    <p><b>Q8. Can the reference be a <code>WebElement</code> instead of a <code>By</code>?</b><br>Yes; all five constraints have overloads for <code>By</code> and <code>WebElement</code>. A <code>By</code> reference resolves to its first match in DOM order.</p>
+    <p><b>Q9. How do hidden elements affect relative locators?</b><br>A <code>display: none</code> element has a zero-size rectangle at the viewport origin, so it can satisfy <code>above</code> and <code>toLeftOf</code> for most references. Filter candidates with <code>isDisplayed()</code> or choose a root that matches only visible elements.</p>
+    <p><b>Q10. When would an SDET choose a relative locator over an XPath axis?</b><br>When the two elements are visually related but have no usable DOM relationship, for example a label and an input in separate containers without <code>for</code>/<code>id</code>. When they are siblings or ancestor/descendant, the XPath or CSS structural locator is more stable.</p>
+    <p><b>Q11. Does the implicit wait apply to relative locators?</b><br>No. The lookup is an <code>executeScript</code> call, not a Find Element command, so the driver does not retry it. Use <code>WebDriverWait</code> with <code>presenceOfElementLocated</code>, which accepts any <code>By</code> including <code>RelativeBy</code>.</p>
+    <p><b>Q12. Where do relative locators sit in a team's locator strategy?</b><br>Below <code>data-testid</code>, id, name, CSS attribute selectors and structural XPath; above asking for nothing and hard-coding indices. Used sparingly, with a narrow root, two constraints, a fixed window size and a comment stating the assumed layout.</p>
+    <p><a class="qa-chip" href="interview-sel-4-7-qa.html"><span class="tag Interview">Interview</span>S4.7 Question Bank (30 Questions) &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>10. Full working example: all five relative locators and a chain on saucedemo.com</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
     <p>One file, <code>RelativeLocatorsDemo.java</code>. It exercises all five constraints and one chain on the two pages of <a href="https://www.saucedemo.com">saucedemo.com</a>: the login form (inputs stacked vertically) and the inventory page (a two-column grid of six products, each with a name, a description, a price at the bottom left and an <b>Add to cart</b> button at the bottom right). The static import makes <code>with(...)</code> readable; the helper methods print what was found.</p>
 <pre data-file="RelativeLocatorsDemo.java" data-run="relative"><code>import java.time.Duration;
 import java.util.List;
@@ -178,138 +288,22 @@ chained price       : $29.99
 buttons near 1st desc (50px)  : 1 -&gt; [Add to cart]
 buttons near 1st desc (1000px): 6
 selects left of title: 0</code></pre>
+    </div></details>
   </section>
 
-  <section><h2>3. Code details explained</h2>
-    <p><b><code>with(By.tagName("input"))</code> is the root, not the result.</b> The root <code>By</code> defines the candidate set: every element it matches anywhere in the page. The constraints then remove candidates. If the root matches nothing, the relative locator matches nothing regardless of the constraints. Use the narrowest root you can (<code>By.className("btn_inventory")</code> rather than <code>By.tagName("button")</code>), because every candidate's rectangle is measured.</p>
-    <p><b>The reference <code>By</code> resolves to its first match.</b> In step 7, <code>By.className("inventory_item_name")</code> matches six elements; the atom (Section 4) takes the first in DOM order, the Backpack. The comment in step 7 is the most important line of the chapter: <code>below</code> compares vertical edges only, so the Bike Light price in the right column is also "below" the Backpack name. Relative constraints describe half-planes, not columns.</p>
-    <p><b><code>findElement</code> returns the nearest match.</b> Step 2 shows two inputs under the username field; <code>findElement</code> returned the password input, not the login button, because results are sorted by distance to the reference before the first one is taken. That ordering is what makes <code>findElement</code> usable with a loose constraint; it is not a guarantee that the nearest element is the one you mean.</p>
+  <section class="code-details-section"><details class="code-details"><summary><h2>11. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <p><b><code>with(By.tagName("input"))</code> is the root, not the result.</b> The root <code>By</code> defines the candidate set: every element it matches anywhere in the page. The constraints then remove candidates. If the root matches nothing, the relative locator matches nothing regardless of the constraints. Use the narrowest root possible (<code>By.className("btn_inventory")</code> rather than <code>By.tagName("button")</code>), because every candidate's rectangle is measured.</p>
+    <p><b>The reference <code>By</code> resolves to its first match.</b> In step 7, <code>By.className("inventory_item_name")</code> matches six elements; the atom (Section 2) takes the first in DOM order, the Backpack. The comment in step 7 is the most important line of the chapter: <code>below</code> compares vertical edges only, so the Bike Light price in the right column is also "below" the Backpack name. Relative constraints describe half-planes, not columns.</p>
+    <p><b><code>findElement</code> returns the nearest match.</b> Step 2 shows two inputs under the username field; <code>findElement</code> returned the password input, not the login button, because results are sorted by distance to the reference before the first one is taken. That ordering is what makes <code>findElement</code> usable with a loose constraint; it is not a guarantee that the nearest element is the intended one.</p>
     <p><b>Step 9 chains three constraints.</b> Each call returns the same <code>RelativeBy</code> with one more filter appended; filters are applied in order, each to the survivors of the previous one. Six prices become two (row 1, under the Backpack name and above the Bolt T-Shirt name) and then one (left of the Backpack button). The ids <code>item_4_title_link</code> and <code>item_1_title_link</code> are the product-title anchors (<code>a[id$='_title_link']</code> in Chapter 4.3).</p>
     <p><b>Steps 10 and 11 show the <code>near</code> radius.</b> With the default 50 px only the button in the same product card is found; with 1000 px the whole grid is inside the radius. There is no "nearest only" mode: <code>near</code> is a threshold, and <code>findElement</code> picks the closest of everything inside it.</p>
     <p><b><code>getDomAttribute</code> instead of <code>getAttribute</code>.</b> <code>getDomAttribute</code> returns exactly what is written in the HTML attribute, which is what a locator discussion needs; Chapter 5.4 explains the difference from <code>getAttribute</code> and <code>getDomProperty</code>.</p>
-  </section>
-
-  <section><h2>4. How a relative locator is resolved</h2>
-    <h3>4.1 One JavaScript call, not a protocol locator</h3>
-    <p>The W3C WebDriver protocol knows five location strategies: CSS selector, link text, partial link text, tag name and XPath (Chapter 4.1). "Relative" is not one of them, so <code>RelativeBy</code> cannot be sent to the driver as a Find Element command. Instead, <code>RelativeBy.findElements(SearchContext)</code> casts the driver to <code>JavascriptExecutor</code> and runs a bundled script (an <b>atom</b>: a self-contained JavaScript function that Selenium ships inside its JAR) with <code>executeScript</code>. The argument is a JSON description of the locator:</p>
-<pre><code class="bash">{"relative": {
-   "root":    {"css selector": "input"},
-   "filters": [ {"kind": "below", "args": [{"css selector": "#user-name"}]} ]
-}}</code></pre>
-    <p><code>By.id</code> and <code>By.tagName</code> appear as CSS selectors because Selenium 4 translates them before sending (Chapter 4.1). A <code>WebElement</code> reference is serialised as its element reference instead of a selector. The atom runs inside the page and returns an array of elements, which Java wraps as <code>List&lt;WebElement&gt;</code>; <code>findElement</code> takes the first entry or throws <code>NoSuchElementException</code> if the array is empty.</p>
-
-    <h3>4.2 The geometry</h3>
-    <p>Inside the atom, every candidate and every reference is measured with <code>element.getBoundingClientRect()</code>, the DOM method that returns the element's rectangle in viewport coordinates: <code>top</code>, <code>left</code>, <code>bottom</code>, <code>right</code>, <code>width</code>, <code>height</code>, in CSS pixels. The constraints are plain comparisons of those numbers:</p>
-    <table>
-      <tr><th>Constraint</th><th>Keeps candidate <code>c</code> when (reference <code>r</code>)</th><th>Note</th></tr>
-      <tr><td><code>above(r)</code></td><td><code>c.bottom &lt;= r.top</code></td><td>Any horizontal position</td></tr>
-      <tr><td><code>below(r)</code></td><td><code>c.top &gt;= r.bottom</code></td><td>Any horizontal position</td></tr>
-      <tr><td><code>toLeftOf(r)</code></td><td><code>c.right &lt;= r.left</code></td><td>Any vertical position</td></tr>
-      <tr><td><code>toRightOf(r)</code></td><td><code>c.left &gt;= r.right</code></td><td>Any vertical position</td></tr>
-      <tr><td><code>near(r, d)</code></td><td>Gap between the two rectangles is at most <code>d</code> px horizontally and vertically</td><td><code>d</code> defaults to 50; overlapping rectangles count as near</td></tr>
-    </table>
-    <p>Three consequences follow directly from the table. First, an element that overlaps the reference vertically is neither above nor below it: a label drawn on the same line as its input is not <code>above</code> the input. Second, the comparisons use the rendered boxes, so CSS that moves an element (<code>position: absolute</code>, <code>transform</code>, flex ordering) changes the answer while the DOM stays the same. Third, an element with <code>display: none</code> has a rectangle of all zeros at the top-left corner, so it can satisfy <code>above</code> and <code>toLeftOf</code> for almost any reference; filter such results with <code>isDisplayed()</code> (Chapter 4.9).</p>
-
-    <h3>4.3 Ordering and timing</h3>
-    <p>After filtering, the atom sorts survivors by their distance from the last reference element, nearest first, which is why <code>findElement</code> returned the password input in step 2. Everything is computed at the moment of the call. A relative locator stored in a field is only a description; nothing is measured until <code>findElement</code> runs, and a second call after a layout change can return a different element. Because the lookup is an <code>executeScript</code> call rather than a Find Element command, the driver's implicit wait (Chapter 7.2) is not applied to it. When the root or the reference may appear late, wrap the locator in an explicit wait: <code>wait.until(ExpectedConditions.presenceOfElementLocated(with(...).below(...)))</code> works because <code>RelativeBy</code> is a <code>By</code> (Chapter 7.3).</p>
-  </section>
-
-  <section><h2>5. Chaining constraints</h2>
-    <p>Each constraint method returns a <code>RelativeBy</code>, so calls chain, and every added constraint can only shrink the candidate set. The usual pattern is a loose constraint that fixes one axis plus a second that fixes the other, replacing the "half-plane" problem of Section 3 with an intersection:</p>
-<pre><code>// A cell in a visual grid: under the column header, right of the row label.
-By cell = with(By.tagName("td"))
-        .below(By.xpath("//th[normalize-space()='Due']"))
-        .toRightOf(By.xpath("//td[normalize-space()='Doe']"));
-
-// The input beside a label when the label has no for= attribute.
-By emailInput = with(By.tagName("input"))
-        .toRightOf(By.xpath("//label[normalize-space()='Email']"))
-        .near(By.xpath("//label[normalize-space()='Email']"));
-
-// A reference may be a WebElement already in hand.
-WebElement card = driver.findElement(By.cssSelector(".inventory_item"));
-WebElement addToCart = driver.findElement(
-        with(By.tagName("button")).below(card.findElement(By.className("inventory_item_desc"))));</code></pre>
-    <p>Two rules for chains. Order does not change the result, since every filter is an AND, but it changes which reference is used for the final nearest-first sort: put the reference you want results measured from last. And a chain with a self-contradictory pair (<code>above(x).below(x)</code>) matches nothing without an error, so an empty result is the only signal that a chain is wrong.</p>
-    <p>Compare this with XPath axes (Chapter 4.5): <code>//label[.='Email']/following-sibling::input</code> expresses the same intent through the DOM tree and is not affected by layout, but it only works when the label and the input are siblings. Relative locators are the tool for the case where the two elements are visually related and structurally unrelated.</p>
-  </section>
-
-  <section><h2>6. near and the 50-pixel default</h2>
-    <p><code>near(ref)</code> is the only constraint with a magnitude. The default of 50 pixels is a compromise: large enough to include a control that sits directly beside or under its label, small enough to exclude the next row or card in most layouts. The two-argument form <code>near(ref, int atMostDistanceInPixels)</code> replaces the default; step 11 used 1000 to show that the threshold, not proximity, decides membership.</p>
-    <p>Choosing the number: measure the actual gap in DevTools (select the element, read the box model or run <code>$0.getBoundingClientRect()</code> in the Console), then add a margin for font or padding changes, and keep it under the distance to the nearest wrong element. A value that works at 1280 px wide can fail at 1024 px when a flex container wraps. Because <code>near</code> is symmetric and has no direction, it is best used as the second constraint of a chain (<code>toRightOf(label).near(label)</code>) rather than alone.</p>
-  </section>
-
-  <section><h2>7. Limits: viewport, layout, breakpoints, flakiness</h2>
-    <ul>
-      <li><b>Viewport size.</b> Headless Chrome without <code>--window-size</code> defaults to 800&times;600; the saucedemo grid then shows a different arrangement and step 8 returns a different count. Fix the window size in the driver factory (Chapter 3.6) and keep it identical on CI and laptops.</li>
-      <li><b>Responsive breakpoints.</b> A two-column grid collapses to one column on narrow widths, a side label moves above its input, a toolbar wraps. Every <code>toLeftOf</code>/<code>toRightOf</code> written for the wide layout is wrong in the narrow one. Relative locators are therefore unsuitable for suites that run the same test across desktop and mobile emulation (Chapter 3.2).</li>
-      <li><b>Layout shifts.</b> Lazy-loaded images, web fonts and late CSS move elements after the load event. A locator resolved during the shift measures intermediate positions. Wait for the page to be stable (Section S7) before relative lookups.</li>
-      <li><b>Zoom and device pixel ratio.</b> Browser zoom scales all rectangles together, so directions survive, but a fixed <code>near</code> distance in CSS pixels does not mean the same physical gap.</li>
-      <li><b>Hidden and zero-size elements.</b> Invisible candidates with zero rectangles pass direction constraints at the origin; invisible references make every constraint meaningless. Combine with <code>isDisplayed()</code> or a visible-only root.</li>
-      <li><b>Cost.</b> One <code>executeScript</code> call measures every root candidate and every reference. A root such as <code>By.tagName("*")</code> or <code>By.tagName("div")</code> on a large page is slow; a narrow root is fast.</li>
-      <li><b>Error messages.</b> A failing relative locator reports <code>NoSuchElementException</code> with the serialised JSON, not a readable selector. Keep a comment or a named <code>By</code> constant (Chapter 4.8) so the intent is visible in the stack trace.</li>
-      <li><b>No annotation form.</b> <code>@FindBy</code> (Chapter 4.8) has no relative variant; declare the locator as a <code>By</code> field built with <code>with(...)</code> instead.</li>
-    </ul>
-    <p>The practical consequence: a relative locator is stable exactly as long as the visual design around it is stable. Teams that use them record the window size they assume and run the affected tests only at that size.</p>
-  </section>
-
-  <section><h2>8. When to use and when not</h2>
-    <table>
-      <tr><th>Situation</th><th>Use</th><th>Reason</th></tr>
-      <tr><td>Element has an id, <code>name</code> or <code>data-testid</code></td><td><code>By.id</code>, <code>By.cssSelector("[data-testid=...]")</code></td><td>Attribute locators are layout-independent and cheaper (Chapter 4.9 ranking)</td></tr>
-      <tr><td>Label and input are DOM siblings or parent/child</td><td>XPath axes or CSS combinators (Chapters 4.3, 4.5)</td><td>Structure is more stable than geometry</td></tr>
-      <tr><td>Input beside a label, no shared ancestor you can name, no attributes</td><td><code>with(input).toRightOf(label).near(label)</code></td><td>The visual relation is the only stable fact</td></tr>
-      <tr><td>Value and its action button in a card without ids</td><td><code>with(button).below(price)</code> or <code>.toRightOf(price)</code></td><td>Same card, fixed arrangement</td></tr>
-      <tr><td>Cell in a visual grid rendered from <code>div</code>s</td><td><code>with(cell).below(header).toRightOf(rowLabel)</code></td><td>No table semantics to query</td></tr>
-      <tr><td>Suite runs at several viewport sizes</td><td>Not relative locators</td><td>Breakpoints change directions</td></tr>
-      <tr><td>Many similar elements in a list, need the n-th</td><td>CSS <code>:nth-child</code> or <code>findElements().get(n)</code></td><td>Relative constraints select half-planes, not positions in a sequence</td></tr>
-      <tr><td>Element inside an iframe or shadow root</td><td>Switch or <code>getShadowRoot()</code> first (Chapters 6.3, 9.3)</td><td>The atom runs in one document and cannot cross those boundaries</td></tr>
-    </table>
-    <p><b>Recommendation.</b> Treat relative locators as the last stop before asking developers for a test attribute (Chapter 4.9). When you do use one: narrow root, two constraints, fixed window size, explicit wait, and a comment that names the visual relation it depends on.</p>
-  </section>
-
-  <section><h2>9. Common mistakes</h2>
-    <ul>
-      <li>Expecting <code>below(x)</code> to mean "directly under x in the same column": it means "lower on the page than x", in any column. Add <code>toLeftOf</code>/<code>toRightOf</code> or <code>near</code> to fix the horizontal axis.</li>
-      <li>Using a wide root such as <code>By.tagName("div")</code>: slow, and the nearest "div" is often a wrapper rather than the element meant.</li>
-      <li>Running headless without <code>--window-size</code>: the 800&times;600 default produces a different layout from the developer's screen and the locator finds another element.</li>
-      <li>Relying on the implicit wait: the relative lookup is an <code>executeScript</code> call, so it does not retry; use <code>WebDriverWait</code>.</li>
-      <li>Using <code>near</code> alone with a large radius: it includes neighbouring rows and cards and <code>findElement</code> silently returns whichever is closest.</li>
-      <li>Forgetting hidden duplicates: a <code>display: none</code> copy of an element has a zero rectangle at the origin and passes <code>above</code> and <code>toLeftOf</code>.</li>
-      <li>Still writing <code>RelativeLocator.withTagName("input")</code>: that 4.0 form is legacy; <code>with(By.tagName("input"))</code> accepts any <code>By</code>.</li>
-    </ul>
-  </section>
-
-  <section><h2>10. Rules to remember</h2>
-    <ol>
-      <li><code>with(root)</code> defines candidates; <code>above</code>, <code>below</code>, <code>toLeftOf</code>, <code>toRightOf</code>, <code>near</code> remove them; results are sorted nearest-first.</li>
-      <li>Each constraint compares one axis of <code>getBoundingClientRect()</code>; direction constraints ignore the other axis entirely.</li>
-      <li><code>near</code> defaults to 50 px and is a threshold, not "the nearest".</li>
-      <li>Chained constraints are ANDed; a contradictory chain returns an empty list, not an error.</li>
-      <li>Resolution happens in the browser at find time through one <code>executeScript</code> call; implicit waits do not apply.</li>
-      <li>Fix the window size and avoid relative locators in multi-viewport suites.</li>
-      <li>Prefer ids, <code>data-*</code> attributes and DOM structure; use geometry only when they are absent.</li>
-    </ol>
-  </section>
-
-  <section><h2>11. Interview questions</h2>
-    <p><b>Q1. What is a relative locator?</b><br>A Selenium 4 <code>By</code> built with <code>RelativeLocator.with(By)</code> plus constraints (<code>above</code>, <code>below</code>, <code>toLeftOf</code>, <code>toRightOf</code>, <code>near</code>) that select an element by its rendered position relative to another element, instead of by attributes or DOM structure.</p>
-    <p><b>Q2. How does Selenium evaluate it, given that the W3C protocol has no such strategy?</b><br><code>RelativeBy.findElements</code> runs a bundled JavaScript atom through <code>executeScript</code>, passing a JSON description of the root and the filters. The atom finds the root candidates, measures them and the references with <code>getBoundingClientRect()</code>, filters, sorts by proximity and returns the array.</p>
-    <p><b>Q3. What exactly does <code>below(ref)</code> test?</b><br>That the candidate's top edge is at or below the reference's bottom edge. There is no horizontal condition, so an element in another column still qualifies.</p>
-    <p><b>Q4. What is the default distance for <code>near</code>, and how do you change it?</b><br>50 CSS pixels between the two rectangles; the overload <code>near(ref, int pixels)</code> sets another threshold.</p>
-    <p><b>Q5. Can constraints be chained, and how do they combine?</b><br>Yes; every method returns the same <code>RelativeBy</code> with one more filter, and filters are ANDed in sequence. The final sort uses the last reference.</p>
-    <p><b>Q6. Which element does <code>findElement</code> return when several candidates satisfy the constraint?</b><br>The one closest to the reference, because the atom sorts survivors nearest-first before Java takes the first entry.</p>
-    <p><b>Q7. Why can a relative locator pass locally and fail on CI with no application change?</b><br>Different window size or headless default viewport, a responsive breakpoint, a web-font or image that shifts layout, or timing: the lookup measures the layout at that instant and no implicit wait applies.</p>
-    <p><b>Q8. Can the reference be a <code>WebElement</code> instead of a <code>By</code>?</b><br>Yes; all five constraints have overloads for <code>By</code> and <code>WebElement</code>. A <code>By</code> reference resolves to its first match in DOM order.</p>
-    <p><b>Q9. How do hidden elements affect relative locators?</b><br>A <code>display: none</code> element has a zero-size rectangle at the viewport origin, so it can satisfy <code>above</code> and <code>toLeftOf</code> for most references. Filter candidates with <code>isDisplayed()</code> or choose a root that matches only visible elements.</p>
-    <p><b>Q10. When would you choose a relative locator over an XPath axis?</b><br>When the two elements are visually related but have no usable DOM relationship, for example a label and an input in separate containers without <code>for</code>/<code>id</code>. When they are siblings or ancestor/descendant, the XPath or CSS structural locator is more stable.</p>
-    <p><b>Q11. Does the implicit wait apply to relative locators?</b><br>No. The lookup is an <code>executeScript</code> call, not a Find Element command, so the driver does not retry it. Use <code>WebDriverWait</code> with <code>presenceOfElementLocated</code>, which accepts any <code>By</code> including <code>RelativeBy</code>.</p>
-    <p><b>Q12. Where do relative locators sit in your locator strategy?</b><br>Below <code>data-testid</code>, id, name, CSS attribute selectors and structural XPath; above asking for nothing and hard-coding indices. Used sparingly, with a narrow root, two constraints, a fixed window size and a comment stating the assumed layout.</p>
-    <p><a class="qa-chip" href="interview-sel-4-7-qa.html"><span class="tag Interview">Interview</span>S4.7 Question Bank (30 Questions) &rarr;</a></p>
+    </div></details>
   </section>
 </article>
 </div>
 <footer>SDET Explainer</footer>
-<script src="../app.js?v=5.9.1"></script>
+<script src="../app.js?v=5.10.37"></script>
 </body>
 </html>

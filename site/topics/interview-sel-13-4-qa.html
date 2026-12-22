@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S13.4 Framework as a Shared Library</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-framework-as-library.html">&larr; Back to Concept Page: S13.4 Framework as a Shared Library</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S13.4 Question Bank: Framework as a Shared Library (30 Questions)</h1>
+  <p>The questions cover Maven coordinates, Nexus and Artifactory repository types, semantic versioning, release vs SNAPSHOT rules, deprecation cycles, dependency conflicts, and multi-repo governance. Java compilation and browser checks reflect the chapter's JDK 27 (<code>--release 17</code>) verification; Maven deploy, GitHub Actions, and Gradle blocks were reviewed statically without running live servers.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What does it mean to publish a Selenium framework as a shared library?</b><br>
+      The shared framework is compiled once into a versioned <code>.jar</code> file paired with a <code>pom.xml</code> listing its dependencies, then uploaded to a repository manager such as Nexus or Artifactory. Multiple test repositories declare it as a Maven or Gradle dependency instead of copying source folders. Each team receives bug fixes by bumping one version number while staying insulated from unscheduled breaking changes.</li>
+
+      <li><b>What belongs inside <code>framework-core</code>, and what stays inside each consuming test repository?</b><br>
+      <code>framework-core</code> holds application-agnostic code shared across teams: the driver factory, <code>BasePage</code>, <code>BaseTest</code>, explicit wait helpers, configuration loaders, listeners, and reporting setup. Each test repository owns its application page objects, test classes, test data, environment values, and TestNG suite files. Keeping application pages out of the core prevents unrelated teams from downloading code they do not use or taking unnecessary releases.</li>
+
+      <li><b>What are Maven coordinates, and how do they locate an artifact inside a repository?</b><br>
+      Maven coordinates consist of <code>groupId</code>, <code>artifactId</code>, and <code>version</code>, often written together as <code>com.acme.qa:framework-core:1.0.0</code>. Maven turns dots in the <code>groupId</code> into directories followed by the <code>artifactId</code> and <code>version</code> folders. From those three values alone, Maven constructs the exact path to fetch the <code>.jar</code>, published <code>.pom</code>, and checksum files.</li>
+
+      <li><b>What is the difference between a release version and a <code>SNAPSHOT</code> version in Maven?</b><br>
+      A release version such as <code>1.1.0</code> is immutable once deployed, so every developer and CI machine receives identical bytes over time. A version ending in <code>-SNAPSHOT</code> such as <code>1.2.0-SNAPSHOT</code> represents unfinished work that can be redeployed repeatedly with timestamped filenames and updated <code>maven-metadata.xml</code>. Teams restrict <code>SNAPSHOT</code> versions to temporary branch trials and forbid them on <code>main</code>.</li>
+
+      <li><b>How do <code>mvn package</code>, <code>mvn install</code>, and <code>mvn deploy</code> differ, and why is <code>mvn install</code> insufficient for teams?</b><br>
+      <code>mvn package</code> builds the jar only inside the local <code>target/</code> directory, and <code>mvn install</code> copies it solely into that single machine's local cache under <code>~/.m2/repository</code>. Only <code>mvn deploy</code> uploads the artifact and POM to the remote repository manager configured in <code>&lt;distributionManagement&gt;</code>. Relying on <code>mvn install</code> leaves builds passing on one laptop while failing in CI because CI cannot read local developer caches.</li>
+
+      <li><b>What are hosted, proxy, and group repositories in Nexus, and what are their equivalents in Artifactory?</b><br>
+      A hosted repository (called local in Artifactory) stores internally published artifacts, separated into <code>maven-releases</code> and <code>maven-snapshots</code>. A proxy repository (called remote in Artifactory) caches artifacts downloaded from public registries like Maven Central. A group repository (called virtual in Artifactory) exposes one shared download URL such as <code>maven-public</code> that searches internal and cached repositories in order.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Why must base classes move from <code>src/test/java</code> to <code>src/main/java</code> when converting a framework into a library?</b><br>
+      Maven packages only compiled classes from <code>src/main/java</code> and files from <code>src/main/resources</code> into the published jar, leaving everything in <code>src/test/java</code> out. Keeping <code>BasePage</code> or <code>BaseTest</code> under <code>src/test/java</code> produces a jar without framework classes, causing <code>package ... does not exist</code> errors in consumer builds. Selenium and TestNG dependencies must also use the default <code>compile</code> scope so <code>src/main/java</code> compiles and passes transitively to consumers.</li>
+
+      <li><b>How do transitive dependencies reach a test repository, and how does Maven pick a version when two paths disagree?</b><br>
+      When a consumer depends on <code>framework-core</code>, Maven downloads the framework's published <code>.pom</code> and automatically pulls its <code>compile</code>-scoped dependencies such as Selenium and TestNG. If two dependency paths specify different versions of the same library, Maven does not pick the highest version; it applies the "nearest wins" rule. It chooses the version fewest hops away from the project's root POM, breaking ties by first declaration order.</li>
+
+      <li><b>Why are upload URLs placed in <code>pom.xml</code> while credentials and download mirrors live in <code>settings.xml</code>?</b><br>
+      <code>pom.xml</code> stays in Git and defines upload URLs under <code>&lt;distributionManagement&gt;</code> without storing any secrets. <code>~/.m2/settings.xml</code> stays outside Git on each machine and holds <code>&lt;server&gt;</code> logins referencing environment variables such as <code>${env.NEXUS_TOKEN}</code>. It also defines a <code>&lt;mirror&gt;</code> routing downloads through <code>maven-public</code> plus an active profile enabling SNAPSHOT resolution.</li>
+
+      <li><b>What counts as the public API under Semantic Versioning (<code>MAJOR.MINOR.PATCH</code>) for a shared test framework?</b><br>
+      For a test framework, the public API includes every <code>public</code> and <code>protected</code> class, method, and field because consumers subclass <code>BasePage</code> and <code>BaseTest</code> across package boundaries. It also includes configuration keys, system property names like <code>-Dwait.seconds</code>, default timeout behaviors, major Selenium or TestNG versions, and the minimum Java target version. Raising PATCH covers safe internal fixes, MINOR adds non-breaking features or deprecations, and MAJOR marks any breaking change.</li>
+
+      <li><b>How can <code>framework-core</code> auto-register a TestNG listener for consumers, and how does it avoid resource file clashes?</b><br>
+      By bundling <code>META-INF/services/org.testng.ITestNGListener</code> containing the listener class name, Java's <code>ServiceLoader</code> lets TestNG discover and register it automatically across every jar on the classpath. To prevent classpath order bugs, the core places internal files under unique paths like <code>com/acme/qa/core/defaults.properties</code>. It never ships generic filenames such as <code>config.properties</code>, <code>log4j2.xml</code>, or <code>testng.xml</code>, which belong to each consuming repository.</li>
+
+      <li><b>How does a framework report its exact jar version at runtime, and how do IDEs let testers step into library code?</b><br>
+      Configuring <code>maven-jar-plugin</code> with <code>addDefaultImplementationEntries</code> writes <code>Implementation-Version</code> into <code>META-INF/MANIFEST.MF</code>, which a helper like <code>FrameworkInfo.version()</code> reads via <code>getImplementationVersion()</code> and prints in test reports. Adding <code>maven-source-plugin</code> with goal <code>jar-no-fork</code> builds and deploys a companion <code>-sources.jar</code> alongside the binary jar. IDEs download that sources archive automatically so engineers see real Javadoc and debug inside <code>BasePage</code> instead of reading decompiled code.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A framework team wants to rename a widely called <code>BasePage</code> method such as <code>type()</code>. How is a deprecation cycle executed?</b><br>
+      In a MINOR release, the team adds the replacement method <code>typeInto()</code> while keeping <code>type()</code> delegating to it so logic lives in one place. They annotate the old method with <code>@Deprecated(since = "...", forRemoval = true)</code>, document the replacement in Javadoc and <code>CHANGELOG.md</code>, and allow several releases or a quarter for migration. Only in the next MAJOR release do they delete the deprecated method.</li>
+
+      <li><b>What steps should an automated CI pipeline follow to release a verified version of <code>framework-core</code>?</b><br>
+      Never run release deploys from a personal laptop where uncommitted edits could slip into the jar. Instead, bump the POM version with <code>mvn versions:set</code>, commit to <code>main</code>, and push an annotated Git tag such as <code>v1.2.0</code>. The tag triggers a CI job that checks <code>project.version</code> matches the tag name, runs tests, executes <code>mvn -B deploy</code> using secret-store tokens, and then advances <code>main</code> to the next <code>-SNAPSHOT</code> version.</li>
+
+      <li><b>How can one pilot team evaluate a breaking <code>2.0.0</code> framework upgrade without relying on an unstable <code>SNAPSHOT</code>?</b><br>
+      The framework team publishes a semantic pre-release version such as <code>2.0.0-rc.1</code> to <code>maven-releases</code>. Unlike a <code>SNAPSHOT</code>, a release candidate is immutable, giving the pilot team repeatable CI builds while validating migration steps. Any defects found ship as <code>2.0.0-rc.2</code>, and once stable, <code>2.0.0</code> is published for all teams.</li>
+
+      <li><b>A product team cannot upgrade off <code>1.4.0</code> before a release, yet needs a critical fix while <code>main</code> is on <code>2.x</code>. How is that delivered?</b><br>
+      Create a maintenance branch from the existing <code>v1.4.0</code> tag using <code>git switch -c release-1.x v1.4.0</code>. Apply or cherry-pick only the needed fix, update the POM version to <code>1.4.1</code>, commit, and push tag <code>v1.4.1</code> so CI deploys the patch release. That single team updates <code>1.4.0</code> to <code>1.4.1</code> without absorbing breaking <code>2.x</code> changes.</li>
+
+      <li><b>A test team needs a new shared helper method today while the next <code>framework-core</code> release is two weeks away. What is the clean approach?</b><br>
+      The team should not copy framework classes into its repository. Instead, they create a temporary local subclass such as <code>TeamBasePage extends BasePage</code> inside their test project and open a pull request upstream on <code>framework-core</code>. Once verified via a branch-only <code>SNAPSHOT</code> trial and released, they upgrade the dependency version and delete the local subclass.</li>
+
+      <li><b>How does a Gradle test repo consume a Maven-published library, and what must change if the library itself builds with Gradle?</b><br>
+      A Gradle consumer configures the company group repository URL with <code>System.getenv</code> credentials in <code>build.gradle</code> and declares <code>testImplementation 'com.acme.qa:framework-core:1.1.0'</code>, pulling Selenium and TestNG transitively from the published POM. When publishing the library itself using Gradle's <code>maven-publish</code> and <code>java-library</code> plugins, Selenium must be declared with <code>api</code> rather than <code>implementation</code>. Otherwise, Selenium types like <code>By</code> fail to appear on consumers' compile classpath.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>A version was deployed to Nexus, yet CI fails with <code>Could not find artifact</code> or mentions a cached failure. What should be inspected?</b><br>
+      Check the repository manager web UI to confirm the exact version sits in the expected hosted repository and that this repository is included in the <code>maven-public</code> group consumers read. Verify the <code>groupId</code>, <code>artifactId</code>, and version spelling character by character in the consumer POM. Finally, pass <code>-U</code> once or clear the artifact folder from the CI local repository so Maven stops reusing the cached miss.</li>
+
+      <li><b>After adding an explicit <code>selenium-java</code> dependency in a test repo, tests fail at runtime with <code>java.lang.NoSuchMethodError</code>. Why?</b><br>
+      Because of Maven's "nearest wins" rule, a direct older <code>selenium-java</code> entry in the consumer POM overrides the newer version <code>framework-core</code> compiled against. At runtime, calling a method added in the newer Selenium throws <code>NoSuchMethodError</code>. Run <code>mvn dependency:tree -Dincludes=org.seleniumhq.selenium</code> to identify the override, remove it from the consumer POM, and use a BOM or Enforcer <code>dependencyConvergence</code> rule to block future drift.</li>
+
+      <li><b>What causes HTTP <code>401</code>, <code>403</code>, and <code>400</code> errors during <code>mvn deploy</code> or artifact downloads?</b><br>
+      A <code>401 Unauthorized</code> during deploy or mirrored download usually means a <code>&lt;server&gt;&lt;id&gt;</code> in <code>settings.xml</code> does not match the POM or mirror ID, or token environment variables are unset. A <code>403 Forbidden</code> on deploy signals missing upload rights or attempting to overwrite a release in Artifactory, while <code>403</code> on download means a security scanner quarantined that dependency. A <code>400</code> in Nexus occurs when re-uploading an immutable release or sending a SNAPSHOT to a release repository.</li>
+
+      <li><b>What do <code>cannot find symbol</code>, <code>does not override abstract method</code>, and <code>UnsupportedClassVersionError</code> reveal after an upgrade?</b><br>
+      <code>cannot find symbol</code> during <code>testCompile</code>, such as a missing <code>type(By,String)</code> call, indicates the library renamed or removed an API method without preserving compatibility. <code>is not abstract and does not override abstract method</code> means the framework added an unimplemented <code>abstract</code> method to a base class. <code>UnsupportedClassVersionError</code> at class load indicates the jar was compiled for a newer Java version than the consumer's runtime JDK.</li>
+
+      <li><b>Why do parallel runs mix browser sessions across tests, or builds pass on CI agent 3 yet fail on agent 5?</b><br>
+      Mixed sessions happen when a shared <code>BaseTest</code> stores <code>WebDriver</code> in a plain field instead of a <code>ThreadLocal&lt;WebDriver&gt;</code> cleaned up with <code>DRIVER.remove()</code> in <code>@AfterMethod(alwaysRun = true)</code>. Agent-specific build differences occur when CI jobs share one <code>~/.m2/repository</code> polluted by an earlier <code>mvn install</code> of an unreleased build. Isolating each job with <code>-Dmaven.repo.local</code> or using fresh ephemeral build containers eliminates that cross-job leakage.</li>
+
+      <li><b>Why do internal corporate HTTPS downloads fail with <code>PKIX path building failed</code>, and how is it resolved?</b><br>
+      Java trusts only certificates stored inside the JDK's <code>lib/security/cacerts</code> trust store, and an internal Nexus or corporate inspection proxy often presents a company-signed certificate missing from default Java installs. Resolving the failure requires obtaining the corporate root or server certificate from IT and importing it with <code>keytool -importcert</code>. Guessing with insecure TLS bypasses exposes tokens and breaks repeatable security posture.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Design Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>How should an organization choose among copy-paste, Git submodules, a multi-module monorepo, and a published library?</b><br>
+      Copying code is acceptable only for throwaway prototypes because copies drift within weeks. Git submodules avoid copies in small setups without a repository manager, yet force extra clone steps and point to opaque commit IDs rather than semantic versions. A multi-module monorepo fits one team or teams releasing in lockstep, whereas a published library is the standard choice when multiple independent teams upgrade on their own schedules.</li>
+
+      <li><b>Why should consumer repositories forbid <code>-SNAPSHOT</code> dependencies, version ranges, and <code>LATEST</code> on <code>main</code>, and how are upgrades scaled instead?</b><br>
+      <code>SNAPSHOT</code> versions, ranges like <code>[1.1.0,2.0.0)</code>, and <code>LATEST</code> break reproducibility because the exact same Git commit resolves different code on different days and slows builds inspecting remote metadata. Instead, every test repository should pin immutable release versions in a POM property or imported BOM. Automation bots such as Renovate or Dependabot then open version-bump pull requests that run CI checks before merging.</li>
+
+      <li><b>When should a monolithic <code>framework-core</code> be split into modules paired with a Bill of Materials (<code>framework-bom</code>)?</b><br>
+      Once API-only teams complain about downloading Selenium transitively, split the library into focused modules such as <code>framework-common</code>, <code>framework-ui</code>, and <code>framework-api</code> released together from one build. Publishing a <code>framework-bom</code> imported under <code>&lt;dependencyManagement&gt;</code> with <code>&lt;type&gt;pom&lt;/type&gt;</code> and <code>&lt;scope&gt;import&lt;/scope&gt;</code> aligns all internal modules plus tested Selenium and TestNG versions. Consumers omit explicit dependency versions and upgrade the entire stack safely via one BOM version change.</li>
+
+      <li><b>Why should consumer builds prefer <code>-Xlint:deprecation</code> over <code>-Werror</code>, and how can framework CI block accidental SemVer breaks?</b><br>
+      Adding <code>-Werror</code> turns compiler deprecation warnings into build errors, causing a harmless <code>MINOR</code> framework deprecation to break consumer pipelines prematurely. Using <code>-Xlint:deprecation</code> highlights warnings cleanly without failing builds. On the publisher side, running <code>japicmp-maven-plugin</code> with <code>breakBuildBasedOnSemanticVersioning</code> alongside a sample consumer smoke project catches unintentional binary breaks before release artifacts upload.</li>
+
+      <li><b>A <code>MINOR</code> framework upgrade compiled cleanly across twelve repos yet made five suites flaky overnight. What is the recovery plan?</b><br>
+      Affected teams immediately pin their one-line POM version property back to the previous release to restore green builds. Meanwhile, the framework team publishes a new patch release such as <code>1.3.1</code> with the behavioral change reverted—never deleting or overwriting <code>1.3.0</code> because local caches already hold it. Once the timing or wait-helper side effect is isolated, it returns either behind an opt-in flag or in a <code>MAJOR</code> release gated by consumer smoke checks.</li>
+
+      <li><b>How should a platform QA team handle Chrome auto-updates breaking older <code>1.x</code> framework releases?</b><br>
+      When Chrome advances ahead of an older Selenium version, CDP mismatch warnings escalate into <code>SessionNotCreatedException</code> if drivers and browsers drift too far apart. The framework team should release Selenium compatibility updates both on <code>main</code> and on supported <code>1.x</code> maintenance branches so teams mid-migration remain unblocked. Simultaneously, Grid nodes and CI runner images should pin Chrome versions so browser upgrades happen deliberately rather than mid-sprint.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-framework-as-library.html"><span class="tag Selenium">Selenium</span>&larr; Back to S13.4 Concept Page</a></p>
+    <p><a href="interview-sel-13-3-qa.html">&larr; Prev Q&amp;A</a> &middot; <a href="interview-sel-14-1-qa.html">Next Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

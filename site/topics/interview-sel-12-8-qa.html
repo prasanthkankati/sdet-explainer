@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S12.8 Reporting (Allure, Extent, TestNG)</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-reporting.html">&larr; Back to Concept Page: S12.8 Reporting (Allure, Extent, TestNG)</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S12.8 Question Bank: Reporting (Allure, Extent, TestNG) (30 Questions)</h1>
+  <p>The questions cover TestNG default reports, ExtentReports, Allure, ReportPortal, TestNG listener event ordering, and screenshot-on-failure wiring. TestNG, Extent, and Allure listener examples reflect recorded runs in the concept page; Allure CLI HTML generation and ReportPortal examples were reviewed without running.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What core elements make up a UI test report?</b><br>
+      Every reporter combines a suite run (called a launch in ReportPortal), per-test results with status, duration, and exception details, sequential step descriptions, failure evidence attachments (screenshot, page source, and step log), and run metadata such as browser or build number. Multi-run tools also store historical results to render trend charts and highlight flaky tests.</li>
+
+      <li><b>In Allure, what is the difference between a <code>failed</code> test and a <code>broken</code> test?</b><br>
+      Allure marks a test <code>failed</code> when it throws an <code>AssertionError</code>, meaning the test steps executed cleanly and the verification check itself failed—pointing toward an application defect. Allure marks a test <code>broken</code> when any other exception is thrown, such as <code>NoSuchElementException</code>, signaling a locator, test code, or environment failure before reaching the check.</li>
+
+      <li><b>What files do TestNG's default reports create, and which ones remain useful when using richer reporters?</b><br>
+      TestNG outputs <code>index.html</code>, a single-file <code>emailable-report.html</code>, <code>testng-results.xml</code>, per-class JUnit XML files under <code>junitreports/</code>, and <code>testng-failed.xml</code> whenever tests fail or skip. Teams keep JUnit XML for CI pass-fail summaries and use <code>testng-failed.xml</code> to rerun only failing or skipped tests locally after running <code>mvn clean</code> so stale files do not linger.</li>
+
+      <li><b>How do ExtentReports 5 and Allure differ in how they build HTML reports?</b><br>
+      ExtentReports is a Java library without a built-in TestNG listener: framework code explicitly creates <code>ExtentTest</code> entries, logs statuses and steps, and calls <code>flush()</code> on <code>ExtentSparkReporter</code> to write one HTML file. Allure splits the job: its <code>AllureTestNg</code> listener auto-registers via <code>ServiceLoader</code> to write JSON result, container, and attachment files during the run, and the Allure CLI generates the HTML site afterward.</li>
+
+      <li><b>What is ReportPortal, and when is it chosen over Allure or ExtentReports?</b><br>
+      ReportPortal is a hosted web application backed by its own API service, database, and file store that receives live test statuses, logs, and screenshots over the network from a TestNG agent listener. Multi-team organizations choose it when they need shared dashboards, built-in multi-launch comparison, and defect classification or auto-analysis; for a single team, Allure is usually sufficient.</li>
+
+      <li><b>What three formats does Selenium's <code>TakesScreenshot</code> offer, and what happens over the WebDriver wire protocol?</b><br>
+      <code>getScreenshotAs(OutputType)</code> returns raw PNG bytes via <code>OutputType.BYTES</code>, a Base64 text string via <code>OutputType.BASE64</code> (roughly one-third larger so binary images fit inline inside HTML), or a temporary <code>File</code> via <code>OutputType.FILE</code> that must be copied before cleanup. Over the wire, Selenium sends <code>GET /session/{sessionId}/screenshot</code> to the browser driver, so the call fails if the session has already closed.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>In TestNG 7.10.2, what is the exact execution order of setup, listeners, and teardown for a failing test?</b><br>
+      TestNG runs <code>@BeforeMethod</code> first (surrounded by <code>beforeInvocation</code> and <code>afterInvocation</code>), followed by <code>ITestListener.onTestStart</code>, the <code>@Test</code> body, <code>IInvokedMethodListener.afterInvocation</code>, <code>ITestListener.onTestFailure</code>, and finally <code>@AfterMethod</code>. Because <code>onTestStart</code> runs after <code>@BeforeMethod</code>, no listener test entry exists yet while setup methods execute.</li>
+
+      <li><b>Why is <code>IInvokedMethodListener.afterInvocation</code> safer than <code>ITestListener.onTestFailure</code> when Allure is present?</b><br>
+      Allure holds a test open on the current thread only until its own listener finishes it in <code>onTestFailure</code>, and TestNG does not guarantee ordering between two <code>onTestFailure</code> implementations. Because <code>afterInvocation</code> executes before any <code>onTestFailure</code> and while the browser is still open prior to <code>@AfterMethod</code>, attachments added there always land on the open Allure test.</li>
+
+      <li><b>How do <code>ExtentManager</code>, <code>DriverManager</code>, and step logs stay thread-safe during parallel TestNG runs?</b><br>
+      A single <code>ExtentReports</code> instance is created lazily in a <code>synchronized</code> method and flushed once in <code>ISuiteListener.onFinish</code>. Each test's <code>WebDriver</code>, active <code>ExtentTest</code> entry, and step-log <code>List&lt;String&gt;</code> are stored in <code>ThreadLocal</code> fields and removed or cleared when the test ends so reused threads never leak state across tests.</li>
+
+      <li><b>What is the difference between an Allure note step and an action step?</b><br>
+      A note step (<code>Allure.step(text)</code>) logs only text and closes immediately, so Allure marks it <code>passed</code> even when the next line in the test fails. An action step (<code>Allure.step(text, action::run)</code>) executes the lambda inside the step scope, so any thrown exception marks that exact step <code>failed</code> or <code>broken</code> before propagating to the test.</li>
+
+      <li><b>How does Allure's listener turn on automatically, and when is AspectJ required?</b><br>
+      <code>allure-testng</code> ships <code>META-INF/services/org.testng.ITestNGListener</code>, allowing TestNG to register <code>AllureTestNg</code> automatically via Java's <code>ServiceLoader</code> without listing it in <code>testng.xml</code>. Declarative <code>@Step</code> and <code>@Attachment</code> annotations require <code>aspectjweaver</code> loaded via <code>-javaagent</code> in Surefire's <code>argLine</code>, whereas programmatic <code>Allure.step(...)</code> and <code>Allure.addAttachment(...)</code> calls work without AspectJ.</li>
+
+      <li><b>How does Allure generate historical trend charts and retry tracking across separate builds?</b><br>
+      Each generated Allure site contains a <code>history/</code> directory holding summaries linked by every test's <code>historyId</code> (a hash of its full name and parameters). Copying the previous site's <code>history/</code> folder into the new <code>allure-results/history/</code> folder before running <code>allure generate --clean</code> populates trend charts and preserves cross-run pass/fail history.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A broken login inside <code>@BeforeMethod</code> causes 300 tests to skip, yet the Maven build finishes green. How is that fixed?</b><br>
+      First, add a setup branch (when <code>!method.isTestMethod()</code>) inside <code>afterInvocation</code> so failed configuration methods capture screenshots, page source, and step logs while the browser is still open—avoiding blank skipped reports. Second, add a post-test CI check that parses the total <code>skipped</code> count from <code>testng-results.xml</code> and exits non-zero above a threshold, because Surefire never fails builds on skips alone.</li>
+
+      <li><b>How should a listener report retried attempts from an <code>IRetryAnalyzer</code> without hiding flaky tests?</b><br>
+      TestNG marks earlier retried attempts as skipped with <code>result.wasRetried()</code> set to <code>true</code>. In ExtentReports, keep that entry instead of calling <code>removeTest</code>, assign a <code>"retried"</code> category, and log the throwable as a warning so failure screenshots stay visible; Allure groups attempts automatically by <code>historyId</code> under a Retries tab and flags the test flaky.</li>
+
+      <li><b>How should a framework distinguish 20 <code>@DataProvider</code> iterations in reports without exposing test credentials?</b><br>
+      Append <code>Arrays.toString(result.getParameters())</code> to the Extent test name (or group rows under child entries via <code>createNode</code>), while Allure displays parameters automatically and includes them in <code>historyId</code>. Never pass raw passwords as DataProvider test arguments that become part of report names; pass a username or role identifier and resolve the password inside the test.</li>
+
+      <li><b>What extra failure artifacts belong in reports when running tests on Selenium Grid or a cloud grid?</b><br>
+      In addition to the screenshot, page source, step log, and current URL, check <code>driver instanceof RemoteWebDriver remote</code> to record <code>remote.getSessionId()</code> in both Extent and Allure so engineers can locate the exact Grid node logs. Where cloud providers expose session recordings, attach the provider's video link with <code>Allure.link</code> along with captured browser console errors.</li>
+
+      <li><b>Why does <code>Report.step(...)</code> guard against <code>ExtentManager.test() == null</code>, and why should step logs be cleared at test end rather than in <code>onTestStart</code>?</b><br>
+      Because TestNG runs <code>@BeforeMethod</code> before <code>onTestStart</code>, any step logged inside a setup method executes while <code>ExtentManager.test()</code> is still <code>null</code>, so the guard sends it safely to Allure and the thread-local step list without throwing. Clearing the step list in <code>onTestSuccess</code>/<code>onTestFailure</code>/<code>onTestSkipped</code> instead of <code>onTestStart</code> preserves setup steps inside the attached failure log.</li>
+
+      <li><b>How can a team switch from ExtentReports to Allure without rewriting existing test classes?</b><br>
+      Keep every test calling a single framework facade such as <code>Report.step(...)</code> and isolate reporter initialization, listener hooks, and evidence uploads inside <code>Report</code> and <code>ReportListener</code>. Switching or toggling reporters then only updates those central reporting classes and Maven dependencies while leaving every test file untouched.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>Screenshot capture throws <code>NoSuchSessionException</code> or <code>UnhandledAlertException</code> inside a failure listener. What causes each, and how is it fixed?</b><br>
+      <code>NoSuchSessionException</code> means <code>driver.quit()</code> already ran before capture—fix by taking evidence in <code>afterInvocation</code> or before <code>quit()</code> in <code>@AfterMethod</code>. <code>UnhandledAlertException</code> occurs when an open JavaScript alert interrupts the screenshot command; because Selenium 4 dismisses the alert by default, catching <code>UnhandledAlertException</code>, logging <code>getAlertText()</code>, and retrying once captures the screen, while wrapping capture in <code>try/catch (RuntimeException)</code> prevents screenshot errors from hiding the real failure.</li>
+
+      <li><b>What causes a <code>NullPointerException</code> on <code>ExtentManager.test()</code> in <code>onTestSkipped</code>, or a missing Extent HTML file after the suite finishes?</b><br>
+      A <code>NullPointerException</code> happens when a skipped or configuration-failed test hits <code>onTestSkipped</code> before an <code>ExtentTest</code> entry was created on that thread; fix by creating the entry inside <code>onTestSkipped</code> whenever <code>ExtentManager.test() == null</code>. A missing Extent HTML file means <code>extent.flush()</code> was never called inside <code>ISuiteListener.onFinish</code> or the JVM terminated before flushing.</li>
+
+      <li><b>Why does Allure log <code>Could not add attachment: no test is running</code>, or run <code>@Step</code> methods without showing any steps in the report?</b><br>
+      <code>Could not add attachment: no test is running</code> (surfaced via SLF4J) means an attachment ran after Allure's listener already closed the test or setup fixture in <code>onTestFailure</code> or <code>onConfigurationFailure</code>; attach in <code>afterInvocation</code> instead. Missing <code>@Step</code> entries happen silently when Surefire's <code>&lt;argLine&gt;</code> lacks the <code>aspectjweaver</code> <code>-javaagent</code> flag.</li>
+
+      <li><b>Why does an Extent Spark report look unstyled offline locally, and why do both Extent and Allure reports open blank inside Jenkins?</b><br>
+      Locally without internet, Spark's default CSS and scripts fail to load from its public CDN; enable <code>spark.config().setOfflineMode(true)</code> to copy assets next to the report. Inside Jenkins, a strict <code>Content-Security-Policy</code> (CSP) header blocks report JavaScript and styles regardless of offline mode; use the Allure Jenkins plugin, consult an admin about CSP rules, or download and open locally.</li>
+
+      <li><b>Allure's generated <code>index.html</code> hangs on "Loading" when double-clicked, or the report shows 0 tests or last week's tests. Why?</b><br>
+      Browsers block local script requests on <code>file://</code> URLs, so serve the site with <code>allure open</code> or <code>allure serve</code>, or generate one portable file using <code>--single-file</code>. Showing 0 tests points to a mismatch between <code>allure.results.directory</code> in <code>allure.properties</code> and the CLI path, while stale results appear if old files in <code>target/allure-results</code> are not deleted (while keeping <code>history/</code>) before each run.</li>
+
+      <li><b>Why do duplicate test entries and screenshots appear in Extent, or why do linked Extent screenshots show broken image icons on another machine?</b><br>
+      Duplicate entries occur when the same listener is registered in both <code>testng.xml</code> <code>&lt;listeners&gt;</code> and <code>@Listeners</code> on a base class; register it in one place only. Broken image icons occur when saving absolute local paths instead of paths relative to the HTML file (such as <code>shots/name.png</code>) or failing to archive the companion image folder with the report.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Design Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Why create and flush <code>ExtentReports</code> in <code>ISuiteListener</code> instead of <code>ITestListener.onFinish(ITestContext)</code>?</b><br>
+      A suite XML often defines multiple <code>&lt;test&gt;</code> blocks, such as separate browser or module groups. Calling <code>flush()</code> inside <code>ITestListener.onFinish(ITestContext)</code> rewrites the report after every block and races under <code>parallel="tests"</code> while sibling blocks are still logging, whereas <code>ISuiteListener.onStart</code> and <code>onFinish</code> bracket the entire suite once.</li>
+
+      <li><b>When should a framework embed Base64 screenshots vs. write linked PNG files in ExtentReports?</b><br>
+      Embedded Base64 creates one standalone HTML file whose images never break when emailed, though Base64 expands image size by roughly one-third and slows browsers across hundreds of failures. Attach screenshots only on failure rather than every step, switch to relative linked PNGs for high-volume suites, or attach a second filtered <code>ExtentSparkReporter</code> showing only <code>Status.FAIL</code>.</li>
+
+      <li><b>How should a framework design an <code>Evidence</code> utility, and why avoid <code>WebDriverListener.onError</code> as the primary screenshot hook?</b><br>
+      Keep screenshot capture in a defensive helper returning <code>byte[0]</code> on <code>WebDriverException</code> with unique millisecond-stamped filenames (<code>yyyyMMdd-HHmmss-SSS</code>) and invoke it from <code>afterInvocation</code> for both tests and setups. Avoid relying on <code>WebDriverListener.onError</code> as the main hook because <code>WebDriverWait</code> polling fires ignored <code>NoSuchElementException</code> errors repeatedly and <code>onError</code> never catches <code>AssertionError</code>.</li>
+
+      <li><b>How should a framework integrate ReportPortal without letting server outages break CI reporting?</b><br>
+      Supply <code>rp.api.key</code> from CI secrets via <code>-Drp.api.key=...</code> instead of committing keys to Git, and use <code>rp.enable=false</code> for quiet local runs. Always keep a local backup reporter such as Surefire's JUnit XML alongside Allure result files so an unreachable server or misconfigured endpoint never leaves a CI build without diagnostic output.</li>
+
+      <li><b>What CI artifact and retention practices keep reporting reliable across GitHub Actions and Jenkins?</b><br>
+      Archive <code>target/surefire-reports</code>, <code>target/extent</code>, and <code>target/allure-results</code> (or the generated site) on <code>always()</code> so failure diagnostics persist on failed builds, and configure artifact expiration days so screenshots do not exhaust CI storage. Because GitHub Actions downloads artifacts as zip archives, publish Allure HTML to a static host or use a CI plugin when teams need clickable browser links.</li>
+
+      <li><b>What security and privacy boundaries apply to step descriptions, DataProvider parameters, and page source attachments?</b><br>
+      Never concatenate passwords, API keys, or tokens into <code>Report.step(...)</code> strings or DataProvider arguments that appear in report titles. On environments handling real user or sensitive test data, explicitly review and restrict or sanitize <code>driver.getPageSource()</code> attachments so embedded tokens or personal fields are not copied into shared CI artifacts.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-reporting.html"><span class="tag Selenium">Selenium</span>&larr; Back to S12.8 Concept Page</a></p>
+    <p><a href="interview-sel-12-7-qa.html">&larr; Prev Q&amp;A</a> &middot; <a href="interview-sel-13-1-qa.html">Next Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
 <title>7.2 Implicit Waits: Scope, Cost &amp; When to Use Them | SDET Explainer</title>
-<link rel="stylesheet" href="../style.css?v=5.9.1">
+<link rel="stylesheet" href="../style.css?v=5.10.37">
 </head>
 <body class="in-chapter" data-track="Selenium">
 <div class="wrap">
@@ -15,15 +15,15 @@
   <span class="tag Selenium">Selenium</span>
   <h1>7.2 Implicit Waits: Scope, Cost &amp; When to Use Them</h1>
 
-  <section><h2>1. Implicit waits in one minute</h2>
-    <p class="def">An implicit wait lets Selenium retry an element search when nothing matches. A hidden button can match the search, so an implicit wait does not wait for visibility.</p>
+  <section><h2>1. What is an implicit wait?</h2>
+    <p class="def">An <b>implicit wait</b> is a time limit for element searches that applies to the whole browser session. When <code>findElement</code> or <code>findElements</code> finds no match, the driver keeps searching until a match appears or the time limit runs out. It is off by default and is set with <code>driver.manage().timeouts().implicitlyWait(Duration)</code>. It waits only for an element to exist in the page, not for it to be visible or clickable. When the time runs out, <code>findElement</code> throws <code>NoSuchElementException</code> and <code>findElements</code> returns an empty list. Mixing it with explicit waits makes wait times hard to predict, so frameworks that use explicit waits keep it at zero.</p>
     <p>An <b>element</b> is one part of a page, such as a button. The browser represents the page as a tree called the <b>Document Object Model</b> (DOM). A <b>locator</b> tells Selenium what to search for. For example, <code>By.id("save")</code> matches <code>&lt;button id="save"&gt;Save&lt;/button&gt;</code>. An <code>id</code> is a named attribute on an HTML element.</p>
-    <p><b>Why it matters:</b> A test can ask for a button before the page adds it. If the button already exists but is hidden, a longer implicit wait will not help. The first step is to identify which condition the next test action actually needs.</p>
+    <p><b>Why it matters:</b> A test can ask for a button before a script on the page adds it. Without a wait, that search fails at once. The implicit wait covers only this case. Any other state needs an explicit wait for that exact condition.</p>
   </section>
 
   <section><h2>2. Three ways to wait</h2>
     <p>The three approaches here are a fixed pause, an implicit wait for a search, and an explicit wait for a specific condition. A <b>timeout</b> sets how long a wait is configured to keep trying. <b>Polling</b> means checking repeatedly until the condition is met or the wait runs out.</p>
-    <p>The examples below are short fragments. In the full program, <code>driver</code> sends browser commands, <code>save</code> is the locator for the Save button, and <code>wait</code> is the object that checks an explicit condition.</p>
+    <p>The examples below are short fragments. In the full working example (section 8), <code>driver</code> sends browser commands, <code>save</code> is the locator for the Save button, and <code>wait</code> is the object that checks an explicit condition.</p>
     <table>
       <tr><th>Approach</th><th>What it waits for</th><th>Example</th><th>When to use it</th></tr>
       <tr><td>Fixed pause</td><td>Elapsed time. It does not check the page.</td><td><code>Thread.sleep(500)</code></td><td>Use only for a deliberate pause, such as a quick timing experiment. Do not use it to decide when the UI is ready.</td></tr>
@@ -33,10 +33,60 @@
     <p><code>Thread.sleep</code> pauses the current Java thread, the part of the program running the test. It waits even if the page becomes ready early. The argument is in milliseconds, so <code>500</code> means half a second. Java requires the method to handle or declare <code>InterruptedException</code> in case another thread interrupts the pause.</p>
     <p><code>WebDriver</code> is Selenium's Java interface for sending browser commands. A <b>session</b> is a browser run controlled through WebDriver and identified by a session ID. <code>manage()</code> provides access to session settings. <code>timeouts()</code> exposes the time limits. <code>implicitlyWait(...)</code> sets the time limit for element searches. <code>Duration</code> is a Java type for a length of time. <code>Duration.ofSeconds(3)</code> supplies three seconds without relying on an unlabelled number.</p>
     <p><code>WebDriverWait</code> is Selenium's Java class for explicit waits. Its <code>until</code> method checks a condition repeatedly. <code>ExpectedConditions</code> supplies common checks. <code>visibilityOfElementLocated(save)</code> uses the locator named <code>save</code> and checks for an element that is displayed. Presence alone does not mean visibility.</p>
-    <p><b>Say this in an interview:</b> “An implicit wait tells the browser driver to retry an element search that finds no matches. It’s off by default. Once set, it applies to searches in that session. It waits for a match, not for visibility, so a hidden Save button can be found right away. In a framework, I leave implicit wait at zero and use an explicit wait for the state the test needs. I don’t mix them because a single search can hold up an explicit wait check.”</p>
   </section>
 
-  <section><h2>3. A complete program</h2>
+  <section><h2>3. How the timeout works</h2>
+    <p>Because the default implicit wait is zero, setting it changes future searches in that session until the value changes again. Other sessions keep their own setting. <code>getImplicitWaitTimeout()</code> reads the current value through <code>driver.manage().timeouts()</code>.</p>
+    <p>For a standard lookup such as <code>By.id</code>, Java sends one WebDriver search command. The remote end receives it and controls the browser. It repeats a valid search while there are no matches and the timer has not expired. This applies to searches from the current page, from another element, or from a shadow root (a separate part of the page tree). A zero timeout still performs the first search. The protocol does not set a particular polling interval.</p>
+    <p><code>findElement</code> returns the first match in search order. <code>findElements</code> returns all matches from the first nonempty search. It does not wait for rows added later. For an exact final count, wait for the report to finish rendering and then assert the count. If a step only needs at least three rows, wait for that minimum.</p>
+    <p>Do not mix implicit and explicit waits. Java checks an explicit condition repeatedly. If one check calls <code>findElement</code> with an implicit wait, that command can block while the remote end searches. The explicit wait cannot move to its next check while the command is still running. An explicit wait set to five seconds is therefore not a promise that the whole step ends within five seconds. Do not predict the combined time by adding or multiplying the two values.</p>
+  </section>
+
+  <section><h2>4. Failure messages and fixes</h2>
+    <table>
+      <tr><th>What happens</th><th>Why</th><th>What to check or change</th></tr>
+      <tr><td><code>org.openqa.selenium.NoSuchElementException</code>; ChromeDriver typically reports <code>no such element: Unable to locate element</code>.</td><td><code>findElement</code> found no match before the search timeout.</td><td>Check the locator and the active page, frame, or window. If the locator is correct and the page adds the element later, wait for the relevant state.</td></tr>
+      <tr><td><code>findElements</code> returns an empty list; no not-found exception is thrown.</td><td>No match appeared during that search.</td><td>Use the empty list for a current absence check. To prove a change completed, wait for a completion signal first.</td></tr>
+      <tr><td><code>org.openqa.selenium.TimeoutException</code> from <code>WebDriverWait</code>. A visibility failure can start with <code>Expected condition failed: waiting for visibility of element located by</code>.</td><td>The chosen condition did not succeed before the wait gave up.</td><td>Check the condition, locator, and page evidence. Record the condition in the failure message; do not only increase the timeout.</td></tr>
+      <tr><td><code>org.openqa.selenium.ElementNotInteractableException</code> may occur during a click.</td><td>An element can match the search but still be hidden, like the hidden Save button in the full working example (section 9).</td><td>Check visibility and the actual interaction state. A different element covering the click point is a separate case that can cause <code>ElementClickInterceptedException</code>.</td></tr>
+    </table>
+    <p>These failures differ from an invalid selector (<code>InvalidSelectorException</code>) or an element reference that no longer points to a current node (<code>StaleElementReferenceException</code>). Correct the selector in the first case. In the second, locate the element again after the page update if that update is expected. A longer implicit timeout does not fix either cause.</p>
+  </section>
+
+  <section><h2>5. Framework use</h2>
+    <p>Keep implicit wait at zero by default in a framework that uses explicit waits. Put the wait near the action that needs it. For example, wait for a loading overlay to go away before clicking Save. An overlay is an element shown on top of the page. If the overlay can appear after the action, waiting only for it to disappear can pass too early. Wait for a reliable completion signal in that case. A visible and enabled button can still be covered by another element.</p>
+    <p>After submitting a valid form, wait for a Saved message that the page shows only when the result has rendered. Then check the error popup. If the popup stays in the DOM when hidden, check visibility rather than expecting no match.</p>
+    <p>Temporarily changing implicit wait is a session-wide change, not a setting for one lookup. If a legacy helper must do it, restore the previous setting in <code>finally</code>. Avoid sharing the session with another running test.</p>
+  </section>
+
+  <section><h2>6. Rules to remember</h2>
+    <ol>
+      <li>Use an implicit wait only to give an element search time to find a match.</li>
+      <li>Choose an explicit condition for the state the next step needs.</li>
+      <li>Do not mix implicit and explicit waits in the same flow.</li>
+      <li>For a list that grows over time, wait for the expected count or a completion signal.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>7. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><b>Treating an empty list as proof an error will never appear:</b> An empty list only describes the current moment. Wait for the rendered outcome first, then assert the popup is absent or hidden.</li>
+      <li><b>Raising the implicit timeout in a legacy suite with negative checks:</b> Searches for optional elements such as missing error banners consume the full implicit timeout whenever absent. Measure the commands, migrate flows to zero implicit wait with explicit conditions, and compare under the same CI configuration.</li>
+    </ol>
+    </div></details>
+  </section>
+
+  <section id="interview-questions"><h2>8. Interview questions</h2>
+    <p><b>What is an implicit wait, and where does it run?</b><br>It is a session-level timeout for element searches. Java sends a find command. The driver repeats the search until there is a match or it reaches the timeout. It does not wait for visibility.</p>
+    <p><b>What is the difference between a missing element and a hidden one?</b><br>A missing element has no match for the locator. A hidden element can match the locator while <code>isDisplayed()</code> returns false. If the test needs to act on it, I wait for the condition that action needs.</p>
+    <p><b>The results page returns the first row quickly, but five rows are required. What should the test wait for?</b><br>If the report must contain exactly five rows, I’d wait for it to finish and then assert the count. Seeing five while it’s still loading doesn’t rule out a sixth. If the next step only needs at least five, I’d wait for that minimum. An implicit wait doesn’t check the count.</p>
+    <p><b>A five-second explicit wait takes longer in CI. How would this be diagnosed?</b><br>I’d check the session’s implicit timeout and see what each explicit check calls. A lookup started near the deadline can keep running after it. I’d time the individual WebDriver commands and rerun the same flow in CI with implicit wait at zero. If it’s still slow, I’d check whether the page state or the commands themselves are taking longer.</p>
+      <p><a class="qa-chip" href="interview-sel-7-2-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. Full working example: implicit wait on a delayed, a hidden and a missing element</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
     <p>The program needs JDK 17, Selenium 4, Chrome, and a compatible ChromeDriver executable. The Java <code>ChromeDriver</code> class starts a Chrome session through that executable. Selenium Manager can locate or obtain the executable during setup when available. The test page itself needs no public website.</p>
     <ol>
       <li>Open the <a href="selenium-webdriver-install.html">2.2 Maven project</a> in a Java editor or IDE that can run Java applications. The <code>selenium-java</code> dependency must be available to the main sources, not only to test sources.</li>
@@ -110,9 +160,11 @@ public class ImplicitWaitDemo {
     }
 }</code></pre>
     <p><b>Verification status:</b> The browser program has not been run in the current environment. The expected behavior is a found but hidden Save button, zero matches for both missing searches, and visible Save text at the end. The two missing searches report timings, which vary by run. These are expected observations, not recorded output.</p>
+    </div></details>
   </section>
 
-  <section><h2>4. Code details explained</h2>
+  <section class="code-details-section"><details class="code-details"><summary><h2>10. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
     <ol>
       <li><code>driver.get("about:blank")</code> opens a blank page. The cast <code>(JavascriptExecutor) driver</code> exposes <code>executeScript</code> on the Chrome driver. <code>document.body.innerHTML</code> fills the page with two buttons. Triple quotes in Java mark a <b>text block</b>: text that can span multiple lines.</li>
       <li><code>click()</code> runs the Add delayed result button's action. The browser's <code>setTimeout</code> schedules a JavaScript function about 350 milliseconds later. Scheduling it does not pause the Java test. <code>findElement(By.id("result"))</code> searches for the new paragraph. If it is missing on the first check, the driver checks again until it finds a match or the timeout expires. <code>getText()</code> reads its visible text. A successful search alone does not prove a retry took place: the paragraph may have appeared before the first search.</li>
@@ -120,56 +172,16 @@ public class ImplicitWaitDemo {
       <li>The missing locator never matches. <code>System.nanoTime()</code> measures elapsed time around each search: once with the three-second setting and once with <code>Duration.ZERO</code>. <code>size()</code> counts the matches. The difference is an observation, not an exact timing assertion. The single-element search throws <code>NoSuchElementException</code>; <code>catch</code> handles that deliberate failure so the demo can continue.</li>
       <li>The reveal changes the button's display style. <code>wait.until(...)</code> returns the Save button once it is displayed. The <code>finally</code> block calls <code>quit()</code> to end the session even if an earlier step fails.</li>
     </ol>
-  </section>
-
-  <section><h2>5. How the timeout works</h2>
-    <p>The default implicit wait is zero. Setting it changes future searches in that session until the value changes again. Other sessions keep their own setting. <code>getImplicitWaitTimeout()</code> reads the current value through <code>driver.manage().timeouts()</code>.</p>
-    <p>For a standard lookup such as <code>By.id</code>, Java sends one WebDriver search command. The remote end receives it and controls the browser. It repeats a valid search while there are no matches and the timer has not expired. This applies to searches from the current page, from another element, or from a shadow root (a separate part of the page tree). A zero timeout still performs the first search. The protocol does not set a particular polling interval.</p>
-    <p><code>findElement</code> returns the first match in search order. <code>findElements</code> returns all matches from the first nonempty search. It does not wait for rows added later. For an exact final count, wait for the report to finish rendering and then assert the count. If a step only needs at least three rows, wait for that minimum.</p>
-    <p>Do not mix implicit and explicit waits. Java checks an explicit condition repeatedly. If one check calls <code>findElement</code> with an implicit wait, that command can block while the remote end searches. The explicit wait cannot move to its next check while the command is still running. An explicit wait set to five seconds is therefore not a promise that the whole step ends within five seconds. Do not predict the combined time by adding or multiplying the two values.</p>
-  </section>
-
-  <section><h2>6. Failure messages and fixes</h2>
-    <table>
-      <tr><th>What happens</th><th>Why</th><th>What to check or change</th></tr>
-      <tr><td><code>org.openqa.selenium.NoSuchElementException</code>; ChromeDriver typically reports <code>no such element: Unable to locate element</code>.</td><td><code>findElement</code> found no match before the search timeout.</td><td>Check the locator and the active page, frame, or window. If the locator is correct and the page adds the element later, wait for the relevant state.</td></tr>
-      <tr><td><code>findElements</code> returns an empty list; no not-found exception is thrown.</td><td>No match appeared during that search.</td><td>Use the empty list for a current absence check. To prove a change completed, wait for a completion signal first.</td></tr>
-      <tr><td><code>org.openqa.selenium.TimeoutException</code> from <code>WebDriverWait</code>. A visibility failure can start with <code>Expected condition failed: waiting for visibility of element located by</code>.</td><td>The chosen condition did not succeed before the wait gave up.</td><td>Check the condition, locator, and page evidence. Record the condition in the failure message; do not only increase the timeout.</td></tr>
-      <tr><td><code>org.openqa.selenium.ElementNotInteractableException</code> may occur during a click.</td><td>An element can match the search but still be hidden, like the Save button before the reveal.</td><td>Check visibility and the actual interaction state. A different element covering the click point is a separate case that can cause <code>ElementClickInterceptedException</code>.</td></tr>
-    </table>
-    <p>These failures differ from an invalid selector (<code>InvalidSelectorException</code>) or an element reference that no longer points to a current node (<code>StaleElementReferenceException</code>). Correct the selector in the first case. In the second, locate the element again after the page update if that update is expected. A longer implicit timeout does not fix either cause.</p>
-  </section>
-
-  <section><h2>7. Framework use and common mistakes</h2>
-    <p>Keep implicit wait at zero by default in a framework that uses explicit waits. Put the wait near the action that needs it. For example, wait for a loading overlay to go away before clicking Save. An overlay is an element shown on top of the page. If the overlay can appear after the action, waiting only for it to disappear can pass too early. Wait for a reliable completion signal in that case. A visible and enabled button can still be covered by another element.</p>
-    <p><b>A popup never appeared:</b> An empty list at one moment does not prove that a popup will never appear later. After submitting a valid form, wait for a Saved message that the page shows only when the result has rendered. Then check the error popup. If the popup stays in the DOM when hidden, check visibility rather than expecting no match.</p>
-    <p><b>A legacy suite gets slower after a timeout change:</b> Look for searches for intentionally absent elements and explicit conditions that include lookups. A lookup for an optional error banner can consume the full implicit timeout every time the banner is absent. Record the locator, condition, session timeouts, and command time. Migrate a representative flow to zero implicit wait and explicit conditions. Compare the same flow under the same CI configuration before and after the change.</p>
-    <p>Temporarily changing implicit wait is a session-wide change, not a setting for one lookup. If a legacy helper must do it, restore the previous setting in <code>finally</code>. Avoid sharing the session with another running test.</p>
-  </section>
-
-  <section><h2>8. Rules to remember</h2>
-    <ol>
-      <li>Use an implicit wait only to give an element search time to find a match.</li>
-      <li>Choose an explicit condition for the state the next step needs.</li>
-      <li>Do not mix implicit and explicit waits in the same flow.</li>
-      <li>For a list that grows over time, wait for the expected count or a completion signal.</li>
-    </ol>
-  </section>
-
-  <section id="interview-questions"><h2>9. Interview questions</h2>
-    <p><b>What is an implicit wait, and where does it run?</b><br>It is a session-level timeout for element searches. Java sends a find command. The driver repeats the search until there is a match or it reaches the timeout. It does not wait for visibility.</p>
-    <p><b>What is the difference between a missing element and a hidden one?</b><br>A missing element has no match for the locator. A hidden element can match the locator while <code>isDisplayed()</code> returns false. If the test needs to act on it, I wait for the condition that action needs.</p>
-    <p><b>The results page returns the first row quickly, but five rows are required. What should the test wait for?</b><br>If the report must contain exactly five rows, I’d wait for it to finish and then assert the count. Seeing five while it’s still loading doesn’t rule out a sixth. If the next step only needs at least five, I’d wait for that minimum. An implicit wait doesn’t check the count.</p>
-    <p><b>A five-second explicit wait takes longer in CI. How would this be diagnosed?</b><br>I’d check the session’s implicit timeout and see what each explicit check calls. A lookup started near the deadline can keep running after it. I’d time the individual WebDriver commands and rerun the same flow in CI with implicit wait at zero. If it’s still slow, I’d check whether the page state or the commands themselves are taking longer.</p>
+    </div></details>
   </section>
 
   <section id="next-topic" class="qa-footer-nav">
-    <p><b>Next topic:</b> <a href="selenium-webdriver-waits-explicit.html">7.3 Explicit Waits &amp; ExpectedConditions &rarr;</a></p>
+    <p><b>Next topic:</b> <a href="selenium-webdriver-waits-explicit.html">7.3 Explicit Wait: WebDriverWait &amp; Every ExpectedConditions, Grouped &rarr;</a></p>
     <a class="qa-chip" href="../index.html#Selenium">&larr; Back to Selenium Track</a>
   </section>
 </article>
 </div>
 <footer></footer>
-<script src="../app.js?v=5.9.1"></script>
+<script src="../app.js?v=5.10.37"></script>
 </body>
 </html>

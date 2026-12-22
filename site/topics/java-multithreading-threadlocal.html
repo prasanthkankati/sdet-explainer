@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
 <title>Java: Multithreading &amp; ThreadLocal&lt;WebDriver&gt; for Parallel Tests</title>
-<link rel="stylesheet" href="../style.css?v=5.9.1">
+<link rel="stylesheet" href="../style.css?v=5.10.37">
 </head>
 <body>
 <div class="wrap">
@@ -16,113 +16,24 @@
   <span class="tag Java">Java</span>
   <h1>6.4 Multithreading &amp; ThreadLocal&lt;WebDriver&gt; for Parallel Tests</h1>
 
-  <section><h2>1. Threads and ThreadLocal in one minute</h2>
-    <p class="def">A thread is one path of execution inside a running program: one sequence of statements being carried out, with its own call stack. Multithreading means one program has several threads running during the same period of time, and <code>ThreadLocal</code> is a Java class that gives each of those threads its own separate copy of a value.</p>
-    <p>Five facts cover the whole chapter:</p>
-    <ol>
-      <li>Every Java program starts with one thread. Its name is <code>main</code>, and it runs the <code>main</code> method.</li>
-      <li>You create more threads with the class <code>Thread</code>. The work a thread does is the code of a <code>run()</code> method, usually supplied through the interface <code>Runnable</code>.</li>
-      <li>Each thread has its own stack, so local variables are private to a thread. All threads share the heap, so objects and <code>static</code> fields can be reached by several threads at once.</li>
-      <li>Code is thread-safe when it still gives correct results while several threads use it at the same time. Code that changes shared data without protection is not thread-safe.</li>
-      <li>A <code>ThreadLocal&lt;WebDriver&gt;</code> stores one browser per thread. That is what lets TestNG run tests in parallel without the tests disturbing each other.</li>
-    </ol>
-    <p>The stack and the heap are explained in <a href="java-stack-vs-heap.html">1.3 Stack vs Heap Memory &amp; Pass-by-Value</a>. This table shows what that means for threads:</p>
+  <section><h2>1. What are threads and ThreadLocal?</h2>
+    <p class="def">A <b>thread</b> is one path of execution inside a running program, with its own call stack. <b>Multithreading</b> means one program runs several threads during the same period of time. Threads can share objects and <code>static</code> fields, so code that changes shared data without protection can give wrong results. Code that stays correct while several threads use it at the same time is called <b>thread-safe</b>. <code>ThreadLocal</code> is a Java class that gives each thread its own separate copy of a value. A <code>ThreadLocal&lt;WebDriver&gt;</code> stores one browser per thread, which lets TestNG run tests in parallel without the tests disturbing each other. After each test, the code calls <code>quit()</code> on the driver and then <code>remove()</code> on the <code>ThreadLocal</code>.</p>
+    <p>Every Java program starts with one thread. Its name is <code>main</code>, and it runs the <code>main</code> method. Section 2 shows how code creates more threads.</p>
+    <p>Each thread has its own stack. All threads share the heap. The stack and the heap are explained in <a href="java-stack-vs-heap.html">1.3 Stack vs Heap Memory &amp; Pass-by-Value</a>. This table shows what that means for threads:</p>
     <table>
       <tr><th>Kind of data</th><th>Where it lives</th><th>Shared between threads?</th></tr>
-      <tr><td>Local variables and method parameters</td><td>On the stack of the thread that called the method</td><td>No. Each thread has its own.</td></tr>
-      <tr><td>Objects created with <code>new</code>, and their instance fields</td><td>On the heap</td><td>Yes, if more than one thread holds a reference to the same object</td></tr>
-      <tr><td><code>static</code> fields</td><td>One copy per class</td><td>Yes, by every thread</td></tr>
-      <tr><td>The value inside a <code>ThreadLocal</code></td><td>Stored with the thread that set it</td><td>No. Each thread has its own.</td></tr>
+      <tr><td>1. Local variables and method parameters</td><td>On the stack of the thread that called the method</td><td>No. Each thread has its own.</td></tr>
+      <tr><td>2. Objects created with <code>new</code>, and their instance fields</td><td>On the heap</td><td>Yes, if more than one thread holds a reference to the same object</td></tr>
+      <tr><td>3. <code>static</code> fields</td><td>One copy per class</td><td>Yes, by every thread</td></tr>
+      <tr><td>4. The value inside a <code>ThreadLocal</code></td><td>Stored with the thread that set it</td><td>No. Each thread has its own.</td></tr>
     </table>
   </section>
 
-  <section><h2>2. A complete program</h2>
-    <p>Two test suites run at the same time, each on its own thread. A <code>SuiteRunner</code> is the work for one thread. The <code>main</code> thread starts both, waits for both, and then prints the results.</p>
-<pre data-file="SuiteRunner.java" data-run="suites"><code>// A Runnable is a task: an object whose run() method holds the work that a thread will
-// carry out. Runnable is an interface with that single method, public void run().
-// Keeping the task separate from the Thread object is the usual way to write threaded code.
-public class SuiteRunner implements Runnable {
-
-    // Set once by the constructor, on the main thread, and never changed afterwards.
-    private final String suiteName;
-    private final int testCount;
-    // Written later by the worker thread, read by main only after join().
-    private int passed;        // filled in by the worker thread
-    private String ranOn;      // name of the thread that did the work
-
-    public SuiteRunner(String suiteName, int testCount) {
-        this.suiteName = suiteName;
-        this.testCount = testCount;
-    }
-
-    // The work of the thread. A new thread calls this method after start().
-    // Thread.currentThread() returns the Thread object of whichever thread is executing
-    // this line, so the same code records a different name on each worker.
-    @Override
-    public void run() {
-        ranOn = Thread.currentThread().getName();
-        for (int i = 1; i &lt;= testCount; i++) {
-            passed++;          // pretend that test number i passed
-        }
-    }
-
-    // Called by main only after join(), when the worker has finished writing the fields.
-    public String report() {
-        return suiteName + ": " + passed + " passed, ran on " + ranOn;
-    }
-}</code></pre>
-<pre data-file="Main.java" data-run="suites"><code>public class Main {
-    // join() declares the checked InterruptedException, so main must handle or declare it.
-    public static void main(String[] args) throws InterruptedException {
-        // The JVM runs main on a thread named "main". This line proves it.
-        System.out.println("main method runs on: " + Thread.currentThread().getName());
-
-        // Two tasks, each with its own fields. They share no data, so no locking is needed.
-        SuiteRunner login = new SuiteRunner("LoginSuite", 3);
-        SuiteRunner cart = new SuiteRunner("CartSuite", 5);
-
-        // Two Thread objects, each given a task and a name. Nothing runs yet:
-        // these are ordinary objects on the heap.
-        Thread first = new Thread(login, "worker-1");
-        Thread second = new Thread(cart, "worker-2");
-
-        // start() asks the JVM for a new thread with its own stack and returns at once.
-        // From here on three threads exist: main, worker-1 and worker-2.
-        first.start();     // worker-1 begins to run login.run()
-        second.start();    // worker-2 begins to run cart.run()
-
-        // join() blocks the calling thread (main) until the named thread has finished.
-        // Without these two lines main could print the reports before the work is done.
-        first.join();      // main waits here until worker-1 has finished
-        second.join();     // main waits here until worker-2 has finished
-
-        // Both workers are finished, so the fields they wrote are complete and visible.
-        System.out.println(login.report());
-        System.out.println(cart.report());
-        System.out.println("all workers finished");
-    }
-}</code></pre>
-    <p>What it prints:</p>
-<pre data-output="suites" data-main="Main"><code class="bash">main method runs on: main
-LoginSuite: 3 passed, ran on worker-1
-CartSuite: 5 passed, ran on worker-2
-all workers finished</code></pre>
-  </section>
-
-  <section><h2>3. Code details explained</h2>
-    <p>The comments inside the two files say what each block does. This section explains the ideas behind the program that the comments can only point at.</p>
-    <p><b>A thread is a separate path of execution with its own stack.</b> When the JVM starts, it creates one thread, named <code>main</code>, and calls the <code>main</code> method on it; the first line of output proves this. Every thread has its own call stack, so the loop variable <code>i</code> inside <code>run()</code> exists once per worker and the two workers never see each other's copy. The heap, however, is shared by all threads: the two <code>SuiteRunner</code> objects, the two <code>Thread</code> objects and the strings all live there, and any thread holding a reference can read or write them. That split, private stacks and one shared heap, is the whole reason multithreading is both useful and dangerous, and it is the background for everything in sections 5 to 8.</p>
-    <p><b>The task and the thread are two different objects.</b> <code>SuiteRunner</code> implements <code>Runnable</code>, an interface with a single method, <code>public void run()</code>. An object that implements it is a task: a description of work, with no ability to run on its own. <code>new Thread(login, "worker-1")</code> creates a second object that knows how to ask the operating system for a thread and what to call on it. Creating the <code>Thread</code> object changes nothing yet; it is an ordinary object on the heap. Only <code>start()</code> creates the real operating-system thread, gives it a fresh stack and calls <code>login.run()</code> on it. Calling <code>login.run()</code> directly instead would run the loop on the <code>main</code> thread and <code>ranOn</code> would be <code>main</code>; section 4 shows that mistake in a runnable program.</p>
-    <p><b>Why the output is the same on every run.</b> Between the two <code>start()</code> calls and the two <code>join()</code> calls, three threads exist: <code>main</code>, <code>worker-1</code> and <code>worker-2</code>. The operating system decides which of them runs at which moment, and your code cannot control that. The program does not print anything while the workers run, and it reads the results only after both <code>join()</code> calls. That is why its output is identical every time. If each worker printed a line itself, the two lines could appear in either order, and a test report built that way would look different from run to run.</p>
-    <p><b>What <code>join()</code> guarantees, and why <code>report()</code> is safe.</b> <code>join()</code> makes the calling thread, here <code>main</code>, wait until the target thread has finished its <code>run()</code> method. It does two things at once. It orders the events: <code>report()</code> runs only after the loop has completed. And it makes the worker's writes visible: the Java memory model promises that everything a thread wrote before it finished is seen by a thread that returns from <code>join()</code> on it. Without the two <code>join()</code> calls, <code>main</code> could print <code>0 passed, ran on null</code>, or a stale value, because <code>passed</code> and <code>ranOn</code> are plain fields with no locking. <code>join()</code> declares the checked <code>InterruptedException</code>, so <code>main</code> must handle or declare it; checked exceptions are explained in <a href="java-exception-hierarchy.html">6.1 Exception Hierarchy: Checked vs Unchecked &amp; Error</a>.</p>
-    <p><b>Why this program has no race condition.</b> Each worker writes only to its own <code>SuiteRunner</code> object; no field is touched by two threads. That is the safe design and it is the pattern a parallel Selenium run must follow: one test, one thread, one browser. Section 5 shows what happens when two threads increment the same counter, and section 7 shows that a single shared <code>WebDriver</code> field is the same mistake. <code>ThreadLocal</code>, introduced in section 6, is the tool that gives every thread its own driver while the code still refers to one field.</p>
-  </section>
-
-  <section><h2>4. Creating and starting threads</h2>
+  <section><h2>2. Creating and starting threads</h2>
     <p>This section covers four things in order: the ways to write the work of a thread, the difference between <code>start()</code> and <code>run()</code>, what <code>join()</code> is for, and the states a thread goes through.</p>
 
     <h3>Thread and Runnable</h3>
-    <p>There are two ways to tell a thread what to do. You can extend <code>Thread</code> and override its <code>run()</code> method. Or you can implement <code>Runnable</code> and pass the object to a <code>Thread</code>. Because <code>Runnable</code> has only one method, a lambda can also supply it; lambdas are explained in <a href="java-lambdas-streams-optional.html">5.6 Java 8+ Lambdas, Functional Interfaces, Streams &amp; Optional</a>.</p>
+    <p>There are two ways to tell a thread what to do. A class can extend <code>Thread</code> and override its <code>run()</code> method. Or it can implement <code>Runnable</code> and pass the object to a <code>Thread</code>. Because <code>Runnable</code> has only one method, a lambda can also supply it; lambdas are explained in <a href="java-lambdas-streams-optional.html">5.6 Java 8+ Lambdas, Functional Interfaces, Streams &amp; Optional</a>.</p>
 <pre data-file="Main.java" data-run="ways"><code>public class Main {
 
     // Way 1: extend Thread and override run().
@@ -175,7 +86,7 @@ lambda ran on worker-3</code></pre>
     <p>Prefer <code>Runnable</code>. A thread pool is a group of threads that are created once and then reused for many tasks. TestNG uses a thread pool to run tests in parallel.</p>
 
     <h3>start() versus run()</h3>
-    <p><code>start()</code> creates a new thread, and that new thread calls <code>run()</code>. Calling <code>run()</code> yourself is an ordinary method call: the code runs on the thread that made the call, and no new thread is created.</p>
+    <p><code>start()</code> creates a new thread, and that new thread calls <code>run()</code>. Calling <code>run()</code> directly is an ordinary method call: the code runs on the thread that made the call, and no new thread is created.</p>
 <pre data-file="Main.java" data-run="startrun"><code>public class Main {
     public static void main(String[] args) throws InterruptedException {
         Runnable task = () -&gt; System.out.println("task ran on: " + Thread.currentThread().getName());
@@ -195,7 +106,7 @@ main continues on: main</code></pre>
     <p>The first line proves that <code>worker.run()</code> did not use the new thread at all.</p>
 
     <h3>join()</h3>
-    <p><code>start()</code> does not wait. After it returns, the thread that called it continues with its next statement while the new thread works. <code>worker.join()</code> means: wait here until <code>worker</code> has finished. Use it whenever one thread needs the results of another. Without <code>join()</code>, the <code>main</code> thread in section 2 could call <code>report()</code> before a worker had counted its tests.</p>
+    <p><code>start()</code> does not wait. After it returns, the thread that called it continues with its next statement while the new thread works. <code>worker.join()</code> means: wait here until <code>worker</code> has finished. Use it whenever one thread needs the results of another. Without <code>join()</code>, the <code>main</code> thread in the full working example in section 10 could call <code>report()</code> before a worker had counted its tests.</p>
     <p><code>Thread.sleep(500)</code> is different. It pauses the current thread for 500 milliseconds and knows nothing about any other thread. Both <code>join()</code> and <code>sleep()</code> declare the checked exception <code>InterruptedException</code>.</p>
 
     <h3>The states of a thread</h3>
@@ -231,7 +142,7 @@ second start(): IllegalThreadStateException</code></pre>
     </table>
   </section>
 
-  <section><h2>5. Race conditions and what thread-safe means</h2>
+  <section><h2>3. Race conditions and what thread-safe means</h2>
     <p>A race condition is a bug where the result depends on the exact moment at which each thread runs. It appears when two or more threads change the same data and nothing coordinates them.</p>
     <p>The statement <code>count++</code> looks like one step. It is three: read the value of <code>count</code>, add 1, write the new value back. Two threads can mix those steps:</p>
     <table>
@@ -309,7 +220,7 @@ public class Counter {
 <pre data-output="race" data-main="Main"><code class="bash">expected total: 200000
 synchronized counter reached it: true
 AtomicInteger counter reached it: true</code></pre>
-    <p>The program does not print the unprotected counter, because its value is not fixed. To see the race yourself, add <code>System.out.println(counter.getUnsafeCount());</code> as the last line and run the program several times. The number can be lower than 200000, and it can change from run to run. The two protected counters reach 200000 every time.</p>
+    <p>The program does not print the unprotected counter, because its value is not fixed. To observe the race directly, add <code>System.out.println(counter.getUnsafeCount());</code> as the last line and run the program several times. The number can be lower than 200000, and it can change from run to run. The two protected counters reach 200000 every time.</p>
 
     <h3>What thread-safe means</h3>
     <p>A class or method is thread-safe when it behaves correctly no matter how the threads that use it are interleaved, without the caller having to do anything extra. <code>safeIncrement()</code> is thread-safe. <code>unsafeIncrement()</code> is not.</p>
@@ -358,7 +269,7 @@ public void log(String line) {
     </table>
   </section>
 
-  <section><h2>6. ThreadLocal: one value per thread</h2>
+  <section><h2>4. ThreadLocal: one value per thread</h2>
     <p>A <code>static</code> field holds one value, and every thread sees that same value. A <code>ThreadLocal</code> looks like one variable in the code, but it holds a separate value for each thread. It has three main methods:</p>
     <table>
       <tr><th>Method</th><th>What it does</th></tr>
@@ -469,7 +380,7 @@ after remove(): null</code></pre>
     <p>Test 2 never called <code>set</code>, yet it found the value of test 1. In a Selenium run that leftover value would be a browser that has already been closed with <code>quit()</code>. The object also cannot be garbage collected while the thread still refers to it. So the rule is: after <code>driver.quit()</code>, always call <code>remove()</code>.</p>
   </section>
 
-  <section><h2>7. Why one shared driver breaks parallel tests</h2>
+  <section><h2>5. Why one shared driver breaks parallel tests</h2>
     <p>A <code>WebDriver</code> object controls one browser session. Selenium's own documentation states that <code>WebDriver</code> is not thread-safe: it is built to receive commands from one thread at a time. Many beginner frameworks keep the driver in a single field, like this:</p>
 <pre data-file="BrokenBaseTest.java" data-run="broken" data-stubs="selenium"><code>import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.chrome.ChromeDriver;
@@ -502,12 +413,12 @@ public class BrokenBaseTest {
       <tr><td>5</td><td></td><td>next command fails with <code>NoSuchSessionException</code></td><td>browser 2, closed</td></tr>
       <tr><td>6</td><td></td><td><code>driver.quit()</code> on the closed browser</td><td>Browser 1 is never closed and stays open on the machine.</td></tr>
     </table>
-    <p>This is the race condition of section 5 again. The shared data is the field <code>driver</code>, and two threads write it without coordination. The failures look random: text typed into the wrong field, clicks on the wrong page, <code>NoSuchSessionException</code>, and browser windows that stay open after the run. Which test fails changes from run to run, because the order of events changes.</p>
+    <p>This is the race condition of section 3 again. The shared data is the field <code>driver</code>, and two threads write it without coordination. The failures look random: text typed into the wrong field, clicks on the wrong page, <code>NoSuchSessionException</code>, and browser windows that stay open after the run. Which test fails changes from run to run, because the order of events changes.</p>
     <p>Removing the word <code>static</code> does not help. TestNG creates one object of each test class and runs all of that class's test methods on it. With parallel methods, an instance field is shared by the threads in exactly the same way.</p>
     <p><code>synchronized</code> is not the answer either. Guarding every test with one lock would make the tests wait for each other, which removes the parallel run. The tests do not need to share a browser at all. Each thread needs its own, and that is what <code>ThreadLocal</code> gives.</p>
   </section>
 
-  <section><h2>8. ThreadLocal&lt;WebDriver&gt; in a Selenium framework</h2>
+  <section><h2>6. ThreadLocal&lt;WebDriver&gt; in a Selenium framework</h2>
     <p>The usual solution is a small class, often named <code>DriverManager</code> or <code>DriverFactory</code>, that owns a <code>ThreadLocal&lt;WebDriver&gt;</code>. Every other class asks it for the driver of the current thread.</p>
 <pre data-file="DriverManager.java" data-run="tldriver" data-stubs="selenium"><code>import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.chrome.ChromeDriver;
@@ -632,7 +543,23 @@ public class LoginTest extends BaseTest {
     <p>Two more TestNG settings start threads: <code>@DataProvider(parallel = true)</code> runs the rows of a data provider in parallel, and <code>@Test(threadPoolSize = 3, invocationCount = 6)</code> runs one test method six times on three threads. The <code>DriverManager</code> above works for all of them, because it depends only on which thread is calling.</p>
   </section>
 
-  <section><h2>9. Common mistakes</h2>
+  <section><h2>7. Rules to remember</h2>
+    <ol>
+
+      <li><code>start()</code> creates a new thread that calls <code>run()</code>. Calling <code>run()</code> directly creates nothing.</li>
+      <li>A thread can be started once. <code>join()</code> waits for it to finish.</li>
+      <li>Local variables are private to a thread. Objects and <code>static</code> fields can be shared.</li>
+      <li>A race condition needs two things: shared data that changes, and no coordination. Remove either one and the race is gone.</li>
+      <li><code>synchronized</code> lets one thread at a time into the guarded code. <code>volatile</code> only makes the latest value visible.</li>
+
+      <li>One <code>WebDriver</code> per thread: <code>set</code> in <code>@BeforeMethod</code>, <code>get</code> in the test, <code>quit()</code> then <code>remove()</code> in <code>@AfterMethod(alwaysRun = true)</code>.</li>
+
+      <li>Parallel tests must not depend on each other or on the order in which they run.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
     <p><code>join()</code> and <code>Thread.sleep()</code> declare a checked exception. Leaving it unhandled is a compile error:</p>
 <pre data-file="Main.java" data-run="nojoin" data-expect-error="unreported exception InterruptedException; must be caught or declared to be thrown"><code>public class Main {
     public static void main(String[] args) {
@@ -644,54 +571,126 @@ public class LoginTest extends BaseTest {
     <p>The compiler answers <code>unreported exception InterruptedException; must be caught or declared to be thrown</code>. The fix is to add <code>throws InterruptedException</code> to the method, or to put the call in a <code>try</code> block with a matching <code>catch</code>.</p>
     <table>
       <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
-      <tr><td>Calling <code>worker.run()</code> instead of <code>worker.start()</code></td><td>No new thread. The task runs on the calling thread, as the output <code>task ran on: main</code> showed.</td><td>Call <code>start()</code></td></tr>
+
       <tr><td>Calling <code>start()</code> twice on one <code>Thread</code> object</td><td><code>IllegalThreadStateException</code> at run time</td><td>Create a new <code>Thread</code> object for each run</td></tr>
-      <tr><td>Reading a worker's result without <code>join()</code></td><td>The result may not be ready yet. The program prints different values on different runs.</td><td>Call <code>join()</code> on the worker first</td></tr>
-      <tr><td><code>count++</code> on a field that several threads share</td><td>Lost updates. No exception, only a wrong total on some runs.</td><td><code>synchronized</code> or <code>AtomicInteger</code></td></tr>
+
+
       <tr><td>Marking the counter <code>volatile</code> and expecting <code>count++</code> to be safe</td><td>Updates are still lost. <code>volatile</code> does not turn three steps into one.</td><td><code>AtomicInteger</code> or <code>synchronized</code></td></tr>
-      <tr><td>Keeping the driver in a <code>static</code> field or an instance field of the test class in a parallel run</td><td>Tests overwrite each other's browser. Random failures, <code>NoSuchSessionException</code>, browsers left open.</td><td><code>ThreadLocal&lt;WebDriver&gt;</code>, and local variables in the tests</td></tr>
-      <tr><td>Calling <code>quit()</code> but not <code>remove()</code></td><td>The closed driver stays attached to the pool thread. The next test on that thread can pick it up.</td><td><code>remove()</code> in a <code>finally</code> block after <code>quit()</code></td></tr>
+
+
       <tr><td>Starting the driver in <code>@BeforeClass</code> while using <code>parallel="methods"</code></td><td><code>@BeforeClass</code> runs once, on one thread. Test methods on other threads find an empty slot, and <code>getDriver()</code> throws <code>IllegalStateException</code>.</td><td>Start the driver in <code>@BeforeMethod</code></td></tr>
       <tr><td>Storing page objects in fields of the test class with <code>parallel="methods"</code></td><td>The field is shared, so a test can use a page object that holds another thread's driver.</td><td>Create page objects as local variables inside each test method</td></tr>
       <tr><td>Tests that depend on shared test data, such as the same user's cart</td><td>The browsers are separate, but the tests still disturb each other on the server.</td><td>Give each test its own data, and keep tests independent of each other</td></tr>
     </table>
+    </div></details>
   </section>
 
-  <section><h2>10. Rules to remember</h2>
-    <ol>
-      <li>A thread is one path of execution. Every program starts with the thread named <code>main</code>.</li>
-      <li><code>start()</code> creates a new thread that calls <code>run()</code>. Calling <code>run()</code> directly creates nothing.</li>
-      <li>A thread can be started once. <code>join()</code> waits for it to finish.</li>
-      <li>Local variables are private to a thread. Objects and <code>static</code> fields can be shared.</li>
-      <li>A race condition needs two things: shared data that changes, and no coordination. Remove either one and the race is gone.</li>
-      <li><code>synchronized</code> lets one thread at a time into the guarded code. <code>volatile</code> only makes the latest value visible.</li>
-      <li><code>ThreadLocal</code> gives each thread its own value through <code>set</code>, <code>get</code> and <code>remove</code>.</li>
-      <li>One <code>WebDriver</code> per thread: <code>set</code> in <code>@BeforeMethod</code>, <code>get</code> in the test, <code>quit()</code> then <code>remove()</code> in <code>@AfterMethod(alwaysRun = true)</code>.</li>
-      <li><code>parallel</code> and <code>thread-count</code> in <code>testng.xml</code> switch on parallel execution.</li>
-      <li>Parallel tests must not depend on each other or on the order in which they run.</li>
-    </ol>
-  </section>
-
-  <section><h2>11. Interview questions</h2>
+  <section><h2>9. Interview questions</h2>
     <p><b>Q1. What is a thread? How is it different from a process?</b><br>A process is a running program with its own memory. A thread is one path of execution inside a process. All threads of a process share its heap, but each thread has its own stack. A Java program always has at least one thread, called <code>main</code>.</p>
-    <p><b>Q2. In how many ways can you create a thread, and which do you prefer?</b><br>Two: extend <code>Thread</code> and override <code>run()</code>, or implement <code>Runnable</code> and pass it to a <code>Thread</code> or to a thread pool. I prefer <code>Runnable</code>, because the class stays free to extend another class, the task is separate from the thread that runs it, and it can be written as a lambda.</p>
-    <p><b>Q3. What is the difference between <code>start()</code> and <code>run()</code>? What happens if you call <code>start()</code> twice?</b><br><code>start()</code> creates a new thread, and that thread calls <code>run()</code>. Calling <code>run()</code> directly is a normal method call on the current thread, so nothing runs in parallel. A second <code>start()</code> on the same object throws <code>IllegalThreadStateException</code>.</p>
+    <p><b>Q2. In how many ways can a thread be created, and which is preferred?</b><br>Two: extend <code>Thread</code> and override <code>run()</code>, or implement <code>Runnable</code> and pass it to a <code>Thread</code> or to a thread pool. I prefer <code>Runnable</code>, because the class stays free to extend another class, the task is separate from the thread that runs it, and it can be written as a lambda.</p>
+    <p><b>Q3. What is the difference between <code>start()</code> and <code>run()</code>? What happens if <code>start()</code> is called twice?</b><br><code>start()</code> creates a new thread, and that thread calls <code>run()</code>. Calling <code>run()</code> directly is a normal method call on the current thread, so nothing runs in parallel. A second <code>start()</code> on the same object throws <code>IllegalThreadStateException</code>.</p>
     <p><b>Q4. What does <code>join()</code> do?</b><br>It makes the calling thread wait until the thread it is called on has finished. I use it when one thread needs the result of another. It declares the checked <code>InterruptedException</code>.</p>
     <p><b>Q5. What is a race condition? What does thread-safe mean?</b><br>A race condition is a bug where the result depends on the timing of threads, because they change shared data without coordination. <code>count++</code> from two threads is the classic case: it is read, add and write, and updates get lost. Code is thread-safe when it gives correct results however the threads are interleaved.</p>
-    <p><b>Q6. What does <code>synchronized</code> do? What is the difference between a synchronized method and a synchronized block?</b><br>It allows only one thread at a time to run the guarded code for a given lock object; other threads wait. A synchronized instance method locks <code>this</code>, and a static one locks the <code>Class</code> object. A block locks the object you name and guards only the statements inside it, so threads wait for less time.</p>
+    <p><b>Q6. What does <code>synchronized</code> do? What is the difference between a synchronized method and a synchronized block?</b><br>It allows only one thread at a time to run the guarded code for a given lock object; other threads wait. A synchronized instance method locks <code>this</code>, and a static one locks the <code>Class</code> object. A block locks the specified object and guards only the statements inside it, so threads wait for less time.</p>
     <p><b>Q7. What is the difference between <code>synchronized</code> and <code>volatile</code>?</b><br><code>synchronized</code> gives exclusive access, so a group of statements runs as one unit. <code>volatile</code> is only a field modifier that makes every thread read the latest written value. It does not make <code>count++</code> safe. For a shared counter I use <code>AtomicInteger</code> or <code>synchronized</code>.</p>
     <p><b>Q8. What is <code>ThreadLocal</code>, and how does it work?</b><br>It is a class that keeps a separate value for each thread. Each thread has its own internal map; <code>set</code> stores the value in the map of the current thread and <code>get</code> reads from it. One thread can never see or change the value of another, so no locking is needed.</p>
     <p><b>Q9. Why can parallel tests not share one static <code>WebDriver</code>?</b><br><code>WebDriver</code> is not thread-safe, and a static field is one variable for all threads. The second test overwrites the field with its own browser, so both tests send commands to the same browser, and the first browser is never closed. When one test calls <code>quit()</code>, the other fails with <code>NoSuchSessionException</code>. The failures look random because they depend on timing.</p>
-    <p><b>Q10. Why must you call <code>remove()</code> on the <code>ThreadLocal</code> after <code>quit()</code>?</b><br>TestNG runs tests on pool threads that are reused. Without <code>remove()</code>, the closed driver stays attached to the thread: the next test on that thread could get a dead driver, and the object cannot be garbage collected. I call <code>quit()</code> in <code>try</code> and <code>remove()</code> in <code>finally</code>.</p>
-    <p><b>Q11. How do you run tests in parallel with TestNG?</b><br>In <code>testng.xml</code> I set <code>parallel</code> on the <code>suite</code> tag to <code>methods</code>, <code>classes</code>, <code>tests</code> or <code>instances</code>, and <code>thread-count</code> to the number of threads. For data-driven tests there is also <code>@DataProvider(parallel = true)</code>.</p>
+    <p><b>Q10. Why must <code>remove()</code> be called on the <code>ThreadLocal</code> after <code>quit()</code>?</b><br>TestNG runs tests on pool threads that are reused. Without <code>remove()</code>, the closed driver stays attached to the thread: the next test on that thread could get a dead driver, and the object cannot be garbage collected. I call <code>quit()</code> in <code>try</code> and <code>remove()</code> in <code>finally</code>.</p>
+    <p><b>Q11. How are tests run in parallel with TestNG?</b><br>In <code>testng.xml</code> I set <code>parallel</code> on the <code>suite</code> tag to <code>methods</code>, <code>classes</code>, <code>tests</code> or <code>instances</code>, and <code>thread-count</code> to the number of threads. For data-driven tests there is also <code>@DataProvider(parallel = true)</code>.</p>
     <p><b>Q12. Predict the output: a thread is created with a task that prints <code>Thread.currentThread().getName()</code>, the thread is named <code>worker-1</code>, and the code calls <code>worker.run()</code> from <code>main</code>.</b><br>It prints <code>main</code>. <code>run()</code> was called directly, so the task ran on the calling thread. It would print <code>worker-1</code> only after <code>worker.start()</code>.</p>
-    <p><b>Q13. What is the difference between <code>synchronized</code> and <code>ThreadLocal</code>? When do you use which?</b><br><code>synchronized</code> is for data that threads must share: it makes them take turns. <code>ThreadLocal</code> is for data that threads do not need to share: it gives each thread its own copy, so nobody waits. A shared report file needs <code>synchronized</code>. A browser is per test, so it belongs in a <code>ThreadLocal</code>.</p>
-    <p><b>Q14. How do you make your framework safe for parallel execution?</b><br>I keep the driver in a <code>DriverManager</code> with a <code>private static final ThreadLocal&lt;WebDriver&gt;</code>. <code>@BeforeMethod</code> creates the browser and calls <code>set</code>, tests and page objects call <code>getDriver()</code>, and <code>@AfterMethod(alwaysRun = true)</code> calls <code>quit()</code> and then <code>remove()</code>. Test classes have no shared mutable fields, page objects are created inside the test methods, each test uses its own test data, and the suite file sets <code>parallel="methods"</code> with a <code>thread-count</code> the machine or the Selenium Grid can handle.</p>
+    <p><b>Q13. What is the difference between <code>synchronized</code> and <code>ThreadLocal</code>? When is each one used?</b><br><code>synchronized</code> is for data that threads must share: it makes them take turns. <code>ThreadLocal</code> is for data that threads do not need to share: it gives each thread its own copy, so nobody waits. A shared report file needs <code>synchronized</code>. A browser is per test, so it belongs in a <code>ThreadLocal</code>.</p>
+    <p><b>Q14. How is a framework made safe for parallel execution?</b><br>I keep the driver in a <code>DriverManager</code> with a <code>private static final ThreadLocal&lt;WebDriver&gt;</code>. <code>@BeforeMethod</code> creates the browser and calls <code>set</code>, tests and page objects call <code>getDriver()</code>, and <code>@AfterMethod(alwaysRun = true)</code> calls <code>quit()</code> and then <code>remove()</code>. Test classes have no shared mutable fields, page objects are created inside the test methods, each test uses its own test data, and the suite file sets <code>parallel="methods"</code> with a <code>thread-count</code> the machine or the Selenium Grid can handle.</p>
     <p><a class="qa-chip" href="interview-j6-4-qa.html"><span class="tag Interview">Interview</span>J6.4 Question Bank (19 Questions) &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>10. Full working example: two test suites on two threads</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Two test suites run at the same time, each on its own thread. A <code>SuiteRunner</code> is the work for one thread. The <code>main</code> thread starts both, waits for both, and then prints the results.</p>
+<pre data-file="SuiteRunner.java" data-run="suites"><code>// A Runnable is a task: an object whose run() method holds the work that a thread will
+// carry out. Runnable is an interface with that single method, public void run().
+// Keeping the task separate from the Thread object is the usual way to write threaded code.
+public class SuiteRunner implements Runnable {
+
+    // Set once by the constructor, on the main thread, and never changed afterwards.
+    private final String suiteName;
+    private final int testCount;
+    // Written later by the worker thread, read by main only after join().
+    private int passed;        // filled in by the worker thread
+    private String ranOn;      // name of the thread that did the work
+
+    public SuiteRunner(String suiteName, int testCount) {
+        this.suiteName = suiteName;
+        this.testCount = testCount;
+    }
+
+    // The work of the thread. A new thread calls this method after start().
+    // Thread.currentThread() returns the Thread object of whichever thread is executing
+    // this line, so the same code records a different name on each worker.
+    @Override
+    public void run() {
+        ranOn = Thread.currentThread().getName();
+        for (int i = 1; i &lt;= testCount; i++) {
+            passed++;          // pretend that test number i passed
+        }
+    }
+
+    // Called by main only after join(), when the worker has finished writing the fields.
+    public String report() {
+        return suiteName + ": " + passed + " passed, ran on " + ranOn;
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="suites"><code>public class Main {
+    // join() declares the checked InterruptedException, so main must handle or declare it.
+    public static void main(String[] args) throws InterruptedException {
+        // The JVM runs main on a thread named "main". This line proves it.
+        System.out.println("main method runs on: " + Thread.currentThread().getName());
+
+        // Two tasks, each with its own fields. They share no data, so no locking is needed.
+        SuiteRunner login = new SuiteRunner("LoginSuite", 3);
+        SuiteRunner cart = new SuiteRunner("CartSuite", 5);
+
+        // Two Thread objects, each given a task and a name. Nothing runs yet:
+        // these are ordinary objects on the heap.
+        Thread first = new Thread(login, "worker-1");
+        Thread second = new Thread(cart, "worker-2");
+
+        // start() asks the JVM for a new thread with its own stack and returns at once.
+        // From here on three threads exist: main, worker-1 and worker-2.
+        first.start();     // worker-1 begins to run login.run()
+        second.start();    // worker-2 begins to run cart.run()
+
+        // join() blocks the calling thread (main) until the named thread has finished.
+        // Without these two lines main could print the reports before the work is done.
+        first.join();      // main waits here until worker-1 has finished
+        second.join();     // main waits here until worker-2 has finished
+
+        // Both workers are finished, so the fields they wrote are complete and visible.
+        System.out.println(login.report());
+        System.out.println(cart.report());
+        System.out.println("all workers finished");
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="suites" data-main="Main"><code class="bash">main method runs on: main
+LoginSuite: 3 passed, ran on worker-1
+CartSuite: 5 passed, ran on worker-2
+all workers finished</code></pre>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>11. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <p>The comments inside the two files say what each block does. This section explains the ideas behind the program that the comments can only point at.</p>
+    <p><b>Private stacks and one shared heap, seen in this program.</b> The first line of output proves that the <code>main</code> method runs on the thread named <code>main</code>. The loop variable <code>i</code> inside <code>run()</code> lives on a stack, so it exists once per worker and the two workers never see each other's copy. The two <code>SuiteRunner</code> objects, the two <code>Thread</code> objects and the strings all live on the heap, and any thread holding a reference can read or write them. That split, private stacks and one shared heap, is the whole reason multithreading is both useful and dangerous, and it is the background for everything in sections 3 to 6.</p>
+    <p><b>The task and the thread are two different objects.</b> <code>SuiteRunner</code> implements <code>Runnable</code>, an interface with a single method, <code>public void run()</code>. An object that implements it is a task: a description of work, with no ability to run on its own. <code>new Thread(login, "worker-1")</code> creates a second object that knows how to ask the operating system for a thread and what to call on it. Creating the <code>Thread</code> object changes nothing yet; it is an ordinary object on the heap. Only <code>start()</code> creates the real operating-system thread, gives it a fresh stack and calls <code>login.run()</code> on it. Calling <code>login.run()</code> directly instead would run the loop on the <code>main</code> thread and <code>ranOn</code> would be <code>main</code>; section 2 shows that mistake in a runnable program.</p>
+    <p><b>Why the output is the same on every run.</b> Between the two <code>start()</code> calls and the two <code>join()</code> calls, three threads exist: <code>main</code>, <code>worker-1</code> and <code>worker-2</code>. The operating system decides which of them runs at which moment, and the program cannot control that. The program does not print anything while the workers run, and it reads the results only after both <code>join()</code> calls. That is why its output is identical every time. If each worker printed a line itself, the two lines could appear in either order, and a test report built that way would look different from run to run.</p>
+    <p><b>What <code>join()</code> guarantees, and why <code>report()</code> is safe.</b> <code>join()</code> makes the calling thread, here <code>main</code>, wait until the target thread has finished its <code>run()</code> method. It does two things at once. It orders the events: <code>report()</code> runs only after the loop has completed. And it makes the worker's writes visible: the Java memory model promises that everything a thread wrote before it finished is seen by a thread that returns from <code>join()</code> on it. Without the two <code>join()</code> calls, <code>main</code> could print <code>0 passed, ran on null</code>, or a stale value, because <code>passed</code> and <code>ranOn</code> are plain fields with no locking. <code>join()</code> declares the checked <code>InterruptedException</code>, so <code>main</code> must handle or declare it; checked exceptions are explained in <a href="java-exception-hierarchy.html">6.1 Exception Hierarchy: Checked vs Unchecked &amp; Error</a>.</p>
+    <p><b>Why this program has no race condition.</b> Each worker writes only to its own <code>SuiteRunner</code> object; no field is touched by two threads. That is the safe design and it is the pattern a parallel Selenium run must follow: one test, one thread, one browser. Section 3 shows what happens when two threads increment the same counter, and section 5 shows that a single shared <code>WebDriver</code> field is the same mistake. <code>ThreadLocal</code>, introduced in section 4, is the tool that gives every thread its own driver while the code still refers to one field.</p>
+    </div></details>
   </section>
 </article>
 </div>
 <footer>SDET Explainer</footer>
-<script src="../app.js?v=5.9.1"></script>
+<script src="../app.js?v=5.10.37"></script>
 </body>
 </html>

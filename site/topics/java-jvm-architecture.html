@@ -6,97 +6,22 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
-<title>Java: JVM Architecture and Memory Areas</title>
-<link rel="stylesheet" href="../style.css?v=5.9.1">
+<title>1.2 JVM Architecture &amp; Class Loader Subsystem | SDET Explainer</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
 </head>
 <body>
 <div class="wrap">
 <p><a href="../index.html">&larr; All topics</a></p>
 <article>
   <span class="tag Java">Java</span>
-  <h1>JVM Architecture and Memory Areas</h1>
+  <h1>1.2 JVM Architecture &amp; Class Loader Subsystem</h1>
 
-  <section><h2>1. JVM architecture in one minute</h2>
-    <p class="def">The JVM (Java Virtual Machine) is the program that runs compiled Java code. It has four parts: a class loader subsystem that brings classes into memory, runtime data areas that hold the program's data, an execution engine that runs the instructions, and a native interface that reaches the operating system.</p>
-    <p>Five facts identify the architecture:</p>
-    <ol>
-      <li>Each <code>java</code> command starts one JVM process. A process is a running program with its own memory. When the Java program ends, the JVM ends too.</li>
-      <li>A class is loaded when the program first needs it, not at start-up. Each class is loaded once.</li>
-      <li>Three class loaders share the work: bootstrap, platform and application. Each one asks its parent before it searches itself.</li>
-      <li>The memory is divided into areas. The heap and Metaspace are shared by all threads. Every thread has its own stack. A thread is one independent path of execution inside the program.</li>
-      <li>The execution engine consists of an interpreter, a JIT compiler and a garbage collector.</li>
-    </ol>
-    <table>
-      <tr><th>Part</th><th>Job</th><th>Typical failure when something goes wrong here</th></tr>
-      <tr><td>Class loader subsystem</td><td>Find <code>.class</code> files, check them, prepare them for use</td><td><code>ClassNotFoundException</code>, <code>NoClassDefFoundError</code></td></tr>
-      <tr><td>Runtime data areas</td><td>Hold objects, method calls, variables and class information</td><td><code>OutOfMemoryError</code>, <code>StackOverflowError</code></td></tr>
-      <tr><td>Execution engine</td><td>Run the bytecode and free unused memory</td><td>Rarely fails. Long pauses when memory is nearly full</td></tr>
-      <tr><td>Native interface</td><td>Call code written for the operating system</td><td><code>UnsatisfiedLinkError</code> when a native library is missing</td></tr>
-    </table>
+  <section><h2>1. What is the JVM architecture?</h2>
+    <p class="def">The <b>JVM</b> (Java Virtual Machine) is the program that loads compiled Java classes and runs them. Its architecture has four parts: the class loader subsystem, the runtime data areas, the execution engine, and the native interface. The class loader subsystem finds each <code>.class</code> file and prepares the class in three phases: loading, linking, and initialization. The runtime data areas are the memory that holds objects, method calls, variables, and class information. The execution engine runs the bytecode and frees memory that the program no longer uses. The native interface lets Java code call code written for the operating system. A class is loaded and initialized the first time the program uses it, not when the program starts.</p>
+    <p>Each <code>java</code> command starts one JVM process. A process is a running program with its own memory. When the Java program ends, the JVM ends too.</p>
   </section>
 
-  <section><h2>2. A complete program</h2>
-    <p>The program has two classes. <code>BrowserConfig</code> holds settings in <code>static</code> fields, which are fields that belong to the class itself and not to an object. <code>Main</code> prints who loaded each class and then uses the settings.</p>
-<pre data-file="BrowserConfig.java" data-run="lazy"><code>// A class with no main method. It exists only to be loaded by Main,
-// so its loading moment can be observed in the output.
-public class BrowserConfig {
-
-    // Two static fields: one copy each, stored with the class, not inside
-    // any object. browser receives its value during class initialization.
-    // timeoutSeconds has no initializer, so it is 0 until the static block runs.
-    static String browser = "chrome";
-    static int timeoutSeconds;
-
-    // A static block runs once, when the JVM initializes the class.
-    // Its print line is the proof of when that happens: the JVM delays it
-    // until the first time the program touches BrowserConfig.
-    static {
-        System.out.println("   BrowserConfig initialized");
-        timeoutSeconds = 10;
-    }
-}</code></pre>
-<pre data-file="Main.java" data-run="lazy"><code>public class Main {
-    // Entry point. Before this first line runs, the JVM has already loaded,
-    // linked and initialized Main. BrowserConfig is still untouched.
-    public static void main(String[] args) {
-        System.out.println("1. main started");
-
-        // Which class loader brought each class into memory?
-        // Main.class is the Class object the JVM created to describe Main.
-        // Our own classes arrive through the application loader, named "app".
-        // String is part of the JDK: its loader is the bootstrap loader, which
-        // is not a Java object, so getClassLoader() returns null for it.
-        System.out.println("2. Main loaded by: " + Main.class.getClassLoader().getName());
-        System.out.println("3. String loaded by: " + String.class.getClassLoader());
-
-        // BrowserConfig has not been used so far.
-        // Reading BrowserConfig.browser is the first use of the class. Only now
-        // does the JVM load, link and initialize it, which runs the static
-        // block. timeoutSeconds is read after that, so it already holds 10.
-        System.out.println("4. about to use BrowserConfig");
-        System.out.println("5. browser = " + BrowserConfig.browser);
-        System.out.println("6. timeout = " + BrowserConfig.timeoutSeconds);
-    }
-}</code></pre>
-    <p>What it prints:</p>
-<pre data-output="lazy" data-main="Main"><code class="bash">1. main started
-2. Main loaded by: app
-3. String loaded by: null
-4. about to use BrowserConfig
-   BrowserConfig initialized
-5. browser = chrome
-6. timeout = 10</code></pre>
-  </section>
-
-  <section><h2>3. Code details explained</h2>
-    <p>The comments inside the two files say what each block does. This section explains the ideas behind the program that the comments can only point at.</p>
-    <p><b>The JVM loads classes when they are needed, not when the program starts.</b> The command <code>java Main</code> makes the JVM load <code>Main</code>, initialize it and call <code>main</code>. <code>BrowserConfig</code> is a separate class in a separate <code>.class</code> file, and nothing forces the JVM to read it at start-up. The JVM waits until the running code touches the class for the first time. In this program that moment is the read of <code>BrowserConfig.browser</code>. This behaviour is called lazy loading, and it is why the line <code>BrowserConfig initialized</code> appears between lines 4 and 5 of the output and not at the top. Section 5 breaks this first touch into its three steps: loading, linking and initialization.</p>
-    <p><b>What a static field and a static block are.</b> A static field is a variable that belongs to the class itself; there is exactly one copy, stored with the class description, and it exists without any object being created. A static initializer block, written <code>static { ... }</code>, is code that the JVM runs once, as the last step of initializing the class. Field initializers such as <code>= "chrome"</code> and static blocks run in the order they appear in the source. Before that step, every static field holds its default value, which for <code>int</code> is <code>0</code>. If line 6 could somehow run before the static block, it would print <code>timeout = 0</code>; it cannot, because the JVM finishes initialization before it returns the value of <code>browser</code> on line 5.</p>
-    <p><b>Why <code>String</code> reports <code>null</code> as its loader.</b> For every loaded class the JVM creates one object of type <code>Class</code> that describes it; <code>Main.class</code> and <code>String.class</code> are those objects. Asking such an object for its class loader tells you which loader brought the class into memory. <code>Main</code> answers <code>app</code>, the name of the application class loader, which loads the classes of your own project from the classpath. <code>String</code> answers <code>null</code> because it is loaded by the bootstrap class loader, which is built into the JVM in native code and is not a Java object. Java has no object to return, so it returns <code>null</code>. Section 6 explains the three loaders and how they hand requests to each other.</p>
-    <p><b>Why this matters in a test framework.</b> Most Selenium projects keep browser name, base URL and timeouts in a configuration class with static fields, often filled by a static block that reads a properties file. That block runs at the first test that touches the class, not when the test run starts. If the file is missing, the failure surfaces as <code>ExceptionInInitializerError</code> (the error the JVM throws when a static initializer fails) inside the first test that reads a setting, and every later test that touches the class fails with <code>NoClassDefFoundError</code> because the class is marked as broken. Knowing the loading order turns a confusing stack trace into an obvious cause.</p>
-  </section>
-
-  <section><h2>4. The four parts of the JVM</h2>
+  <section><h2>2. The four parts of the JVM</h2>
     <p>The parts work in a fixed order. The class loader brings a class in. The class information and the data of the program are stored in the runtime data areas. The execution engine reads the instructions from there and runs them. When an instruction needs the operating system, the native interface is used.</p>
     <div class="arch">
       <div class="lbl">JVM</div>
@@ -108,10 +33,10 @@ public class BrowserConfig {
         <div class="item"><b>4. Native interface</b><span>The bridge to code written for the operating system.</span></div>
       </div>
     </div>
-    <p>Sections 5 to 8 explain the four parts in this order. How the JVM relates to the JDK and the JRE is covered in <a href="java-jdk-jre-jvm.html">1.1 JDK vs JRE vs JVM &amp; Bytecode Portability</a>.</p>
+    <p>Sections 3 to 6 explain the four parts in this order. How the JVM relates to the JDK and the JRE is covered in <a href="java-jdk-jre-jvm.html">1.1 JDK vs JRE vs JVM &amp; Bytecode Portability</a>.</p>
   </section>
 
-  <section><h2>5. The class loader subsystem: loading, linking, initialization</h2>
+  <section><h2>3. The class loader subsystem: loading, linking, initialization</h2>
     <p>Before a class can be used, it passes through three phases. The second phase has three steps of its own.</p>
     <table>
       <tr><th>Phase</th><th>Step</th><th>What the JVM does</th></tr>
@@ -156,6 +81,7 @@ implicit = 10</code></pre>
       <li>The class holds the <code>main</code> method that the JVM was told to run.</li>
     </ul>
     <p>Declaring a variable of a class type, such as <code>BrowserConfig config;</code>, is not a use and does not initialize the class.</p>
+    <p>The full working example in section 11 shows this in its output: the static block of <code>BrowserConfig</code> runs only when the program first reads one of its fields.</p>
 
     <h3>Loading a class by its name</h3>
     <p><code>Class.forName</code> takes the name of a class as text and asks the class loader for it while the program runs. When no class with that name can be found, it throws <code>ClassNotFoundException</code>.</p>
@@ -184,13 +110,13 @@ ClassNotFoundException: FirefoxSettings</code></pre>
     <p>The compiler could not warn about <code>FirefoxSettings</code>, because the name is only text inside a string. The problem shows up when the program runs. Test runners work the same way: TestNG reads class names from <code>testng.xml</code> as text and loads them by name.</p>
   </section>
 
-  <section><h2>6. The three class loaders and parent delegation</h2>
+  <section><h2>4. The three class loaders and parent delegation</h2>
     <p>The loading phase is done by a class loader. The JVM has three built-in ones. Each has a parent, except the first.</p>
     <table>
       <tr><th>Class loader</th><th>Parent</th><th>Loads</th><th>Seen from Java as</th></tr>
       <tr><td>Bootstrap</td><td>None</td><td>The core classes of Java, such as <code>Object</code>, <code>String</code>, <code>System</code> and <code>ArrayList</code></td><td><code>null</code>, because it is part of the JVM itself</td></tr>
       <tr><td>Platform</td><td>Bootstrap</td><td>Other parts of Java's own library, for example the database classes in <code>java.sql</code>. Up to Java 8 its place was taken by the extension class loader</td><td>A loader named <code>platform</code></td></tr>
-      <tr><td>Application, also called system class loader</td><td>Platform</td><td>Everything on the classpath: the classes of your project and library jars such as Selenium and TestNG</td><td>A loader named <code>app</code></td></tr>
+      <tr><td>Application, also called system class loader</td><td>Platform</td><td>Everything on the classpath: the classes of the project and library jars such as Selenium and TestNG</td><td>A loader named <code>app</code></td></tr>
     </table>
     <p>The program below walks up the chain from <code>Main</code> and then asks two library classes for their loader.</p>
 <pre data-file="Main.java" data-run="loaders"><code>import java.sql.Connection;
@@ -225,12 +151,12 @@ Connection is loaded by: platform</code></pre>
       <li>If not, application searches the classpath, entry by entry, in the order the entries are listed.</li>
       <li>If nobody finds it, the result is <code>ClassNotFoundException</code>.</li>
     </ol>
-    <p>The rule has two purposes. It protects the core classes: a class named <code>java.lang.String</code> placed in your project can never replace the real one, because bootstrap always answers first. And it guarantees that a class is loaded once, so all code in the program shares the same <code>String</code>, the same <code>WebDriver</code> and the same static fields.</p>
+    <p>The rule has two purposes. It protects the core classes: a class named <code>java.lang.String</code> placed in a project can never replace the real one, because bootstrap always answers first. And it guarantees that a class is loaded once, so all code in the program shares the same <code>String</code>, the same <code>WebDriver</code> and the same static fields.</p>
     <p>Step 5 has a practical consequence. If two versions of one library are on the classpath, the version that comes first wins and the other is ignored. Code that was compiled against the newer version then fails at run time with <code>NoSuchMethodError</code>.</p>
   </section>
 
-  <section><h2>7. Runtime data areas: the memory of the JVM</h2>
-    <p>The JVM divides its memory into areas. Each area holds one kind of data and has its own rule for when the data is removed.</p>
+  <section><h2>5. Runtime data areas: the memory of the JVM</h2>
+    <p>The JVM divides its memory into areas. Each area holds one kind of data and has its own rule for when the data is removed. Some areas exist once per thread. A thread is one independent path of execution inside the program.</p>
     <table>
       <tr><th>Area</th><th>Holds</th><th>How many</th><th>Created</th><th>Freed</th></tr>
       <tr><td>Heap</td><td>Every object and every array</td><td>One, shared by all threads</td><td>When the JVM starts</td><td>An object is removed by the garbage collector after nothing refers to it any more</td></tr>
@@ -280,7 +206,7 @@ Connection is loaded by: platform</code></pre>
     <p>Everything in the last two rows is lost when the JVM exits. A value that a later run needs must be written to a file or a database.</p>
   </section>
 
-  <section><h2>8. The execution engine and the native interface</h2>
+  <section><h2>6. The execution engine and the native interface</h2>
     <p>The execution engine does the actual running. It has three components.</p>
     <table>
       <tr><th>Component</th><th>What it does</th></tr>
@@ -291,7 +217,7 @@ Connection is loaded by: platform</code></pre>
     <p>All three are explained in chapter 1.4.</p>
 
     <h3>Native interface</h3>
-    <p>Some tasks cannot be written in Java, because they need the operating system: reading the clock, opening a file, starting a thread. Such methods are declared with the keyword <code>native</code>. They have no Java body. Their code is in a native library, a file of machine code that belongs to the JVM or to the operating system. The Java Native Interface (JNI) is the part of the JVM that connects the two.</p>
+    <p>Some tasks cannot be written in Java, because they need the operating system: reading the clock, opening a file, starting a thread. Such methods are declared with the keyword <code>native</code>. They have no Java body. Their code is in a native library, a file of machine code that belongs to the JVM or to the operating system. The Java Native Interface (JNI) is the part of the JVM that connects the two. When a native library is missing, the JVM throws <code>UnsatisfiedLinkError</code>.</p>
 <pre data-file="Main.java" data-run="nativecheck"><code>import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
@@ -308,7 +234,7 @@ public class Main {
     <p>What it prints:</p>
 <pre data-output="nativecheck" data-main="Main"><code class="bash">System.currentTimeMillis is native: true
 String.length is native: false</code></pre>
-    <p>You call native methods all the time without noticing, through ordinary library classes. You almost never write one in automation code.</p>
+    <p>Java programs call native methods all the time through ordinary library classes without a developer noticing. An SDET almost never writes one in automation code.</p>
 
     <h3>The whole flow for one program</h3>
     <ol>
@@ -322,8 +248,8 @@ String.length is native: false</code></pre>
     </ol>
   </section>
 
-  <section><h2>9. JVM architecture in a Selenium framework</h2>
-    <p>A test run is one JVM process. Maven starts it, the application class loader loads your test classes and the Selenium and TestNG jars from the classpath, and TestNG calls the test methods. The three classes below are typical for a framework, and each shows one part of the JVM at work.</p>
+  <section><h2>7. JVM architecture in a Selenium framework</h2>
+    <p>A test run is one JVM process. Maven starts it, the application class loader loads the test classes and the Selenium and TestNG jars from the classpath, and TestNG calls the test methods. The three classes below are typical for a framework, and each shows one part of the JVM at work.</p>
 <pre data-file="Config.java" data-run="framework" data-stubs="selenium"><code>import java.io.IOException;
 import java.io.InputStream;
 import java.util.Properties;
@@ -405,12 +331,12 @@ public class LoginTest {
       <tr><th>Line</th><th>Why it matters</th></tr>
       <tr><td><code>static { ... }</code> in <code>Config</code></td><td>Initialization phase. The file is read once per JVM, at the first call of <code>Config.get</code>, however many tests ask for a value.</td></tr>
       <tr><td><code>loader.getResourceAsStream("config.properties")</code></td><td>The class loader finds files as well as classes. It searches the classpath, so the file is found when it is in <code>src/test/resources</code>, which Maven copies to <code>target/test-classes</code>. No fixed disk path is needed.</td></tr>
-      <tr><td><code>throw new IllegalStateException(...)</code> inside the static block</td><td>If initialization fails, the class becomes unusable for the rest of the run. Section 10 shows what the failure looks like.</td></tr>
+      <tr><td><code>throw new IllegalStateException(...)</code> inside the static block</td><td>If initialization fails, the class becomes unusable for the rest of the run. Section 9 shows what the failure looks like.</td></tr>
       <tr><td><code>return new FirefoxDriver();</code></td><td>Lazy loading. In a run that uses only Chrome this line is never executed, so <code>FirefoxDriver</code> is never initialized.</td></tr>
       <tr><td><code>import org.openqa.selenium.WebDriver;</code></td><td>An import loads nothing. It only tells the compiler the full name. The application class loader loads <code>WebDriver</code> from the Selenium jar when the test first needs it.</td></tr>
       <tr><td><code>private WebDriver driver;</code></td><td>The driver object is on the heap. Chrome itself is a separate process outside the JVM and uses its own memory.</td></tr>
     </table>
-    <p>Failure messages of a test run point to a part of the JVM. Knowing the part tells you where to look.</p>
+    <p>Failure messages of a test run point to a part of the JVM. Knowing the part shows where to look.</p>
     <table>
       <tr><th>Message in the test output</th><th>JVM part</th><th>Usual cause in a framework</th></tr>
       <tr><td><code>ClassNotFoundException</code>, or TestNG's <code>Cannot find class in classpath</code></td><td>Class loader</td><td>A wrong class name in <code>testng.xml</code>, or a missing dependency in <code>pom.xml</code></td></tr>
@@ -423,7 +349,20 @@ public class LoginTest {
     <p>When tests run in parallel, TestNG uses several threads inside the same JVM. Each thread has its own stack, so local variables are private to a test. All threads share one heap and one set of static fields, so a static <code>WebDriver</code> would be shared by all of them. That problem and its solution are in <a href="java-multithreading-threadlocal.html">6.4 Multithreading &amp; ThreadLocal&lt;WebDriver&gt; for Parallel Tests</a>.</p>
   </section>
 
-  <section><h2>10. Common mistakes</h2>
+  <section><h2>8. Rules to remember</h2>
+    <ol>
+      <li>The JVM has four parts: class loader subsystem, runtime data areas, execution engine, native interface.</li>
+      <li>A class goes through loading, linking (verify, prepare, resolve) and initialization, in that order, once.</li>
+      <li>Prepare gives static fields their default values. Initialization assigns the written values and runs static blocks from top to bottom.</li>
+      <li>A class is initialized at its first active use, not at program start.</li>
+      <li>The loaders are bootstrap, platform and application. A loader asks its parent first.</li>
+      <li>Heap and Metaspace are shared by all threads. The stack, the PC register and the native method stack exist once per thread.</li>
+      <li>After a failed static initializer, every later use of the class throws <code>NoClassDefFoundError</code>.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
     <p>The most confusing failure in this area comes from a static initializer that throws an exception. The class below tries to turn the text <code>ten</code> into a number while it is being initialized.</p>
 <pre data-file="WaitConfig.java" data-run="badinit"><code>public class WaitConfig {
 
@@ -452,35 +391,20 @@ public class LoginTest {
   cause:    NumberFormatException
 second use: NoClassDefFoundError
   message:  Could not initialize class WaitConfig</code></pre>
-    <p>The first use reports the real problem, wrapped in <code>ExceptionInInitializerError</code>. The JVM then marks the class as failed and never tries to initialize it again. Every later use gets <code>NoClassDefFoundError</code>, although the class file exists. In a suite this means: the first test shows the real cause, and all following tests show a misleading one. Always read the first failure.</p>
+    <p>The first use reports the real problem, wrapped in <code>ExceptionInInitializerError</code>. The JVM then marks the class as failed and never tries to initialize it again. Every later use gets <code>NoClassDefFoundError</code>, although the class file exists. In a suite this means: the first test shows the real cause, and all following tests show a misleading one. Always read the first failure. Keep static initializers simple.</p>
     <table>
       <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
-      <tr><td>Code in a static block or static field assignment throws an exception</td><td>First use: <code>ExceptionInInitializerError</code>. Every later use: <code>NoClassDefFoundError: Could not initialize class ...</code></td><td>Find the first failure in the log and repair its cause. Keep static initializers simple</td></tr>
-      <tr><td>A static field uses another static field that is declared below it</td><td>It sees the default value <code>0</code> or <code>null</code>, as <code>pageLoad = 5</code> showed in section 5</td><td>Declare static fields in the order in which they depend on each other</td></tr>
+      <tr><td>A static field uses another static field that is declared below it</td><td>It sees the default value <code>0</code> or <code>null</code>, as <code>pageLoad = 5</code> showed in section 3</td><td>Declare static fields in the order in which they depend on each other</td></tr>
       <tr><td>A misspelled class name in <code>Class.forName</code> or in <code>testng.xml</code></td><td>No compile error. <code>ClassNotFoundException</code> when the suite starts</td><td>Use the full name including the package, with exact upper and lower case</td></tr>
       <tr><td>Treating <code>ClassNotFoundException</code> and <code>NoClassDefFoundError</code> as the same thing</td><td>Time is lost looking in the wrong place</td><td>The first means a name requested as text was not found. The second means a class the compiled code depends on is missing or failed to initialize</td></tr>
       <tr><td>Two versions of one library on the classpath</td><td><code>NoSuchMethodError</code> at run time, because the first version found wins</td><td>Run <code>mvn dependency:tree</code>, find the duplicate and exclude one version</td></tr>
       <tr><td>Expecting <code>String.class.getClassLoader()</code> to return an object</td><td>It returns <code>null</code>, and calling a method on it throws <code>NullPointerException</code></td><td>Remember that <code>null</code> stands for the bootstrap class loader</td></tr>
       <tr><td>Expecting a static block to run when the program starts</td><td>It runs later, at the first use of its class, or never if the class is not used</td><td>Do not rely on a static block for work that must happen at a fixed moment</td></tr>
     </table>
+    </div></details>
   </section>
 
-  <section><h2>11. Rules to remember</h2>
-    <ol>
-      <li>The JVM has four parts: class loader subsystem, runtime data areas, execution engine, native interface.</li>
-      <li>A class goes through loading, linking (verify, prepare, resolve) and initialization, in that order, once.</li>
-      <li>Prepare gives static fields their default values. Initialization assigns the written values and runs static blocks from top to bottom.</li>
-      <li>A class is initialized at its first active use, not at program start.</li>
-      <li>The loaders are bootstrap, platform and application. A loader asks its parent first.</li>
-      <li>The bootstrap class loader is shown as <code>null</code>. The classes of your project are loaded by the loader named <code>app</code>.</li>
-      <li>Heap and Metaspace are shared by all threads. The stack, the PC register and the native method stack exist once per thread.</li>
-      <li>Objects are on the heap. Local variables and parameters are in stack frames. Class information is in Metaspace.</li>
-      <li>The execution engine is interpreter plus JIT compiler plus garbage collector.</li>
-      <li>After a failed static initializer, every later use of the class throws <code>NoClassDefFoundError</code>.</li>
-    </ol>
-  </section>
-
-  <section><h2>12. Interview questions</h2>
+  <section><h2>10. Interview questions</h2>
     <p><b>Q1. Explain the architecture of the JVM.</b><br>The JVM has four parts. The class loader subsystem loads, links and initializes classes. The runtime data areas hold the data: heap, Metaspace, and per thread a stack, a PC register and a native method stack. The execution engine runs the bytecode with an interpreter and a JIT compiler and frees memory with the garbage collector. The native interface, JNI, connects Java to native libraries of the operating system.</p>
     <p><b>Q2. What are the phases of class loading?</b><br>Loading reads the class file and creates the class in memory. Linking has three steps: verify checks the bytecode, prepare gives static fields default values, and resolve turns names into direct references. Initialization assigns the real values to static fields and runs the static blocks.</p>
     <p><b>Q3. Which class loaders does the JVM have?</b><br>Three. The bootstrap class loader loads the core Java classes. The platform class loader, called extension class loader up to Java 8, loads the rest of Java's own library. The application class loader loads everything on the classpath, which means my own classes and jars such as Selenium and TestNG.</p>
@@ -492,14 +416,78 @@ second use: NoClassDefFoundError
     <p><b>Q9. Where are objects, local variables, static variables and class information stored?</b><br>Objects and arrays are on the heap. Local variables and parameters are in the stack frame of their method call; for an object, the frame holds only the reference. Class information such as method bytecode is in Metaspace. A static variable belongs to the class, exists once, and lives as long as the class stays loaded.</p>
     <p><b>Q10. Predict the output: <code>static int a = b + 5; static int b = 10;</code> where <code>b</code> is read through a static method. What is <code>a</code>?</b><br>5. In the prepare step both fields get the default value 0. Initialization then runs from top to bottom, so <code>a</code> is calculated while <code>b</code> is still 0, and <code>b</code> becomes 10 afterwards.</p>
     <p><b>Q11. What is a native method, and what is JNI?</b><br>A native method is declared in Java with the keyword <code>native</code> but implemented in another language such as C, usually because it needs the operating system. <code>System.currentTimeMillis()</code> is one. JNI, the Java Native Interface, is the part of the JVM that lets Java code call such methods.</p>
-    <p><b>Q12. Your suite fails with <code>NoClassDefFoundError: Could not initialize class Config</code> in every test. What do you check?</b><br>That message means the static initialization of <code>Config</code> failed earlier in the same run. I look at the first failing test, which contains an <code>ExceptionInInitializerError</code> with the real cause, typically a missing or malformed properties file, and fix that.</p>
+    <p><b>Q12. A suite fails with <code>NoClassDefFoundError: Could not initialize class Config</code> in every test. What should be checked?</b><br>That message means the static initialization of <code>Config</code> failed earlier in the same run. I look at the first failing test, which contains an <code>ExceptionInInitializerError</code> with the real cause, typically a missing or malformed properties file, and fix that.</p>
     <p><b>Q13. Does every Java program get its own JVM?</b><br>Yes. Each <code>java</code> command starts a separate JVM process with its own heap, classes and static fields. Two test runs started separately share nothing in memory. Inside one run, all tests share the same JVM.</p>
-    <p><b>Q14. How does knowledge of the JVM help you in your automation framework?</b><br>I read configuration once in a static initializer and load the file through the class loader, so it is found on the classpath on any machine. I know that static fields and heap objects are shared by all test threads, so I keep the driver per thread in parallel runs. And I can map failures to their source: class loading errors to the classpath or <code>pom.xml</code>, <code>StackOverflowError</code> to unbounded recursion, and <code>OutOfMemoryError</code> to objects the suite keeps holding.</p>
+    <p><b>Q14. How does knowledge of the JVM help in an automation framework?</b><br>I read configuration once in a static initializer and load the file through the class loader, so it is found on the classpath on any machine. I know that static fields and heap objects are shared by all test threads, so I keep the driver per thread in parallel runs. And I can map failures to their source: class loading errors to the classpath or <code>pom.xml</code>, <code>StackOverflowError</code> to unbounded recursion, and <code>OutOfMemoryError</code> to objects the suite keeps holding.</p>
     <p><a class="qa-chip" href="interview-j1-2-qa.html"><span class="tag Interview">Interview</span>J1.2 Question Bank (21 Questions) &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>11. Full working example: when the JVM loads and initializes a class</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>The program has two classes. <code>BrowserConfig</code> holds settings in <code>static</code> fields, which are fields that belong to the class itself and not to an object. <code>Main</code> prints who loaded each class and then uses the settings.</p>
+<pre data-file="BrowserConfig.java" data-run="lazy"><code>// A class with no main method. It exists only to be loaded by Main,
+// so its loading moment can be observed in the output.
+public class BrowserConfig {
+
+    // Two static fields: one copy each, stored with the class, not inside
+    // any object. browser receives its value during class initialization.
+    // timeoutSeconds has no initializer, so it is 0 until the static block runs.
+    static String browser = "chrome";
+    static int timeoutSeconds;
+
+    // A static block runs once, when the JVM initializes the class.
+    // Its print line is the proof of when that happens: the JVM delays it
+    // until the first time the program touches BrowserConfig.
+    static {
+        System.out.println("   BrowserConfig initialized");
+        timeoutSeconds = 10;
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="lazy"><code>public class Main {
+    // Entry point. Before this first line runs, the JVM has already loaded,
+    // linked and initialized Main. BrowserConfig is still untouched.
+    public static void main(String[] args) {
+        System.out.println("1. main started");
+
+        // Which class loader brought each class into memory?
+        // Main.class is the Class object the JVM created to describe Main.
+        // Our own classes arrive through the application loader, named "app".
+        // String is part of the JDK: its loader is the bootstrap loader, which
+        // is not a Java object, so getClassLoader() returns null for it.
+        System.out.println("2. Main loaded by: " + Main.class.getClassLoader().getName());
+        System.out.println("3. String loaded by: " + String.class.getClassLoader());
+
+        // BrowserConfig has not been used so far.
+        // Reading BrowserConfig.browser is the first use of the class. Only now
+        // does the JVM load, link and initialize it, which runs the static
+        // block. timeoutSeconds is read after that, so it already holds 10.
+        System.out.println("4. about to use BrowserConfig");
+        System.out.println("5. browser = " + BrowserConfig.browser);
+        System.out.println("6. timeout = " + BrowserConfig.timeoutSeconds);
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="lazy" data-main="Main"><code class="bash">1. main started
+2. Main loaded by: app
+3. String loaded by: null
+4. about to use BrowserConfig
+   BrowserConfig initialized
+5. browser = chrome
+6. timeout = 10</code></pre>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>12. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <p>The comments inside the two files say what each block does. This section explains the ideas behind the program that the comments can only point at.</p>
+    <p><b>The JVM loads classes when they are needed, not when the program starts.</b> The command <code>java Main</code> makes the JVM load <code>Main</code>, initialize it and call <code>main</code>. <code>BrowserConfig</code> is a separate class in a separate <code>.class</code> file, and nothing forces the JVM to read it at start-up. The JVM waits until the running code touches the class for the first time. In this program that moment is the read of <code>BrowserConfig.browser</code>. This behaviour is called lazy loading, and it is why the line <code>BrowserConfig initialized</code> appears between lines 4 and 5 of the output and not at the top. Section 3 breaks this first touch into its three steps: loading, linking and initialization.</p>
+    <p><b>What a static field and a static block are.</b> A static field is a variable that belongs to the class itself; there is exactly one copy, stored with the class description, and it exists without any object being created. A static initializer block, written <code>static { ... }</code>, is code that the JVM runs once, as the last step of initializing the class. Field initializers such as <code>= "chrome"</code> and static blocks run in the order they appear in the source. Before that step, every static field holds its default value, which for <code>int</code> is <code>0</code>. If line 6 could somehow run before the static block, it would print <code>timeout = 0</code>; it cannot, because the JVM finishes initialization before it returns the value of <code>browser</code> on line 5.</p>
+    <p><b>Why <code>String</code> reports <code>null</code> as its loader.</b> For every loaded class the JVM creates one object of type <code>Class</code> that describes it; <code>Main.class</code> and <code>String.class</code> are those objects. Asking such an object for its class loader tells which loader brought the class into memory. <code>Main</code> answers <code>app</code> and <code>String</code> answers <code>null</code>, as the table in section 4 states. The bootstrap class loader is built into the JVM in native code and is not a Java object, so Java has no object to return.</p>
+    </div></details>
   </section>
 </article>
 </div>
 <footer>SDET Explainer</footer>
-<script src="../app.js?v=5.9.1"></script>
+<script src="../app.js?v=5.10.37"></script>
 </body>
 </html>

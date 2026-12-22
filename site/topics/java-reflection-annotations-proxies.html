@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Java 7.5: Reflection, Custom Annotations &amp; Dynamic Proxies</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Java">Java</span>
+  <h1>7.5 Reflection, Custom Annotations &amp; Dynamic Proxies</h1>
+
+  <section><h2>1. What are reflection, custom annotations, and dynamic proxies?</h2>
+    <p class="def"><b>Reflection</b>, <b>custom annotations</b>, and <b>dynamic proxies</b> let test frameworks inspect classes and intercept method calls while a program runs instead of wiring every class manually at compile time. Reflection reads class metadata (`Class&lt;?&gt;`, constructors, fields, and `java.lang.reflect` members) dynamically. A custom annotation (configured with `@Retention` and `@Target` from `java.lang.annotation`) marks a method or class with extra settings such as retry limits. Keeping `@Retention(RetentionPolicy.RUNTIME)` keeps that metadata readable at run time. A dynamic proxy (`Proxy.newProxyInstance`) builds a runtime object implementing one or more Java interfaces and forwards every call to one `InvocationHandler`. Together, they explain how TestNG injects `Method` into `@BeforeMethod(Method m)`, exposes metadata via `ITestResult` in listeners, and how Selenium `PageFactory` and `EventFiringDecorator` work.</p>
+    <p>Section 2 explains inspecting classes, fields, and methods with reflection. Section 3 explains custom annotations and runtime metadata. Section 4 explains dynamic proxies in Selenium, and Section 5 explains framework boundaries.</p>
+  </section>
+
+  <section><h2>2. Reflection: inspecting classes, fields, and methods at run time</h2>
+    <p>When TestNG scans a test class or passes <code>@BeforeMethod public void setup(Method m)</code> (giving setup hooks the upcoming <code>java.lang.reflect.Method</code>), it inspects the class through Java reflection on its <code>Class&lt;?&gt;</code> object (<code>&lt;?&gt;</code> = unknown target type).</p>
+    <ol>
+      <li><b>Class metadata:</b> Obtain a <code>Class&lt;?&gt;</code> via type literal (<code>Class&lt;?&gt; c1 = MyTests.class;</code>), live object (<code>obj.getClass()</code>), or full package-qualified name (<code>Class.forName("tests.MyTests")</code>, which runs static initializers and throws checked <code>ClassNotFoundException</code>; pass <code>Class.forName(name, false, loader)</code> to skip initialization).</li>
+      <li><b>Inspecting methods, constructors, and fields:</b> <code>getDeclaredMethods()</code> / <code>getDeclaredFields()</code> / <code>getDeclaredConstructors()</code> return every member declared directly on that class (including <code>private</code> ones, plus compiler synthetic/bridge methods&mdash;filter <code>!m.isSynthetic() &amp;&amp; !m.isBridge()</code>, and walk <code>c = c.getSuperclass()</code> for <code>BaseTest</code> hooks). By contrast, <code>getMethods()</code> returns only <code>public</code> methods including inherited ones from parents and <code>Object</code>. Read or write fields via <code>field.get(target)</code> / <code>field.set(target, val)</code>.</li>
+      <li><b>Invoking dynamically:</b> <code>Object res = method.invoke(target, args);</code> invokes the method (pass <code>null</code> as <code>target</code> for <code>static</code> methods). Calling non-public members throws <code>IllegalAccessException</code> without prior access permission. Any exception (checked or unchecked, or even an <code>Error</code>) thrown by the target method arrives wrapped inside <code>InvocationTargetException</code>&mdash;unwrap it with <code>e.getCause()</code>.</li>
+      <li><b>Performance, safety, and Java module rules:</b> Reflection skips compile-time type checks and costs more than direct calls; cache metadata lookups in a <code>ConcurrentHashMap&lt;Method, ...&gt;</code>. Since JDK 16/17 (removing <code>--illegal-access</code>), calling <code>setAccessible(true)</code> on JDK or named modules throws <code>InaccessibleObjectException</code> unless opened via <code>--add-opens</code> (prefer <code>trySetAccessible()</code> / <code>canAccess(target)</code>).</li>
+    </ol>
+  </section>
+
+  <section><h2>3. Custom annotations, retention, and TestNG integration</h2>
+    <p>An annotation declaration uses <code>@interface</code> plus two core meta-annotations (annotations applied to annotations):</p>
+    <table>
+      <tr><th>Meta-annotation</th><th>Choices / role</th><th>Why it matters</th></tr>
+      <tr><td>1. <code>@Retention</code></td><td><code>SOURCE</code> (stripped by compiler), <code>CLASS</code> (stored in compiled <code>.class</code> bytecode, invisible at run time), <code>RUNTIME</code> (kept in JVM)</td><td>Omitting <code>@Retention(RetentionPolicy.RUNTIME)</code> leaves <code>method.getAnnotation(...)</code> returning <code>null</code> because Java defaults to <code>CLASS</code>.</td></tr>
+      <tr><td>2. <code>@Target</code></td><td><code>ElementType.METHOD</code>, <code>TYPE</code> (class/interface), <code>FIELD</code>, <code>PARAMETER</code></td><td>Restricts where engineers may place annotations so wrong usage fails compilation cleanly.</td></tr>
+    </table>
+    <ol>
+      <li><b>Value shorthand &amp; defaults:</b> Declaring <code>int value() default 1;</code> lets callers write concise <code>@RetryLimit(2)</code> instead of naming attributes.</li>
+      <li><b><code>@Inherited</code> and <code>@Repeatable</code> limits:</b> <code>@Inherited</code> copies class-level annotations to subclasses, NEVER to overridden methods or implemented interfaces. For repeatable annotations, call <code>getAnnotationsByType(...)</code> rather than <code>getAnnotation(...)</code>.</li>
+      <li><b>TestNG listeners vs transformers:</b> <code>IAnnotationTransformer</code> runs once at suite discovery to alter <code>@Test</code> attributes (such as calling <code>annotation.setRetryAnalyzer(...)</code>); <code>ITestListener</code> runs during test lifecycle callbacks and reads method annotations via <code>result.getMethod().getConstructorOrMethod().getMethod().getAnnotation(RetryLimit.class)</code>. Under parallel <code>DataProvider</code> threads, never keep a plain <code>int</code> retry counter inside an <code>IRetryAnalyzer</code>&mdash;track counts in a <code>ConcurrentHashMap</code> keyed per invocation + parameters using <code>AtomicInteger</code>.</li>
+    </ol>
+<pre><code>@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface RetryLimit { int value() default 1; }</code></pre>
+  </section>
+
+  <section><h2>4. Dynamic proxies: how PageFactory and listeners intercept calls</h2>
+    <p>A <b>JDK dynamic proxy</b> creates a runtime object implementing one or more Java interfaces without writing a manual delegating wrapper class for every method.</p>
+<pre><code>interface Clickable { String label(); }
+Clickable proxy = (Clickable) Proxy.newProxyInstance(
+    Clickable.class.getClassLoader(),          // ClassLoader loading the interface
+    new Class&lt;?&gt;[] { Clickable.class },        // interfaces to implement
+    (p, method, args) -&gt; {                     // note: args may be null for 0-arg calls
+        if (method.getDeclaringClass() == Object.class) return method.invoke(target, args);
+        try { return "[logged] " + method.invoke(target, args); }
+        catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+    });</code></pre>
+    <ul>
+      <li><b>Critical proxy traps:</b> Never call <code>method.invoke(p, args)</code> on the proxy itself (infinite recursion -&gt; <code>StackOverflowError</code>). Unwrap <code>InvocationTargetException</code> inside the handler, otherwise checked target exceptions get re-wrapped in <code>UndeclaredThrowableException</code> (breaking TestNG <code>expectedExceptions</code> and Selenium <code>FluentWait.ignoring</code>). Also delegate <code>Object</code> methods (<code>toString</code>, <code>equals</code>, <code>hashCode</code>), remember 0-arg calls pass <code>args == null</code>, use <code>InvocationHandler.invokeDefault</code> for interface <code>default</code> methods, and note <code>Proxy</code> rejects <code>sealed</code> interfaces.</li>
+      <li><b>Selenium <code>PageFactory</code>:</b> <code>initElements(driver, page)</code> reflects over <code>@FindBy</code> fields and binds JDK dynamic proxies (<code>LocatingElementHandler</code> for single <code>WebElement</code>, <code>LocatingElementListHandler</code> for <code>List&lt;WebElement&gt;</code>). Every call triggers a fresh <code>findElement</code> unless <code>@CacheLookup</code> is present (<code>@CacheLookup</code> speeds up static headers/footers but throws <code>StaleElementReferenceException</code> on re-rendering SPAs; explicit <code>By</code> locators + waits avoid repeated N+1 round-trips across <code>isDisplayed()</code> + <code>click()</code> and never share stale driver bindings in static fields).</li>
+      <li><b><code>EventFiringDecorator</code>:</b> Selenium 4 replaced legacy <code>EventFiringWebDriver</code> with <code>new EventFiringDecorator&lt;&gt;(listener).decorate(driver)</code>, using proxies to invoke <code>WebDriverListener</code> callbacks. Never call commands on the decorated <code>driver</code> inside listener hooks such as <code>beforeFindElement</code> (recursive loop -&gt; <code>StackOverflowError</code>).</li>
+      <li><b>Concrete class limits:</b> <code>Proxy.newProxyInstance</code> only handles interfaces. Threading interceptors or mocks onto concrete classes requires bytecode generation (such as ByteBuddy, which Mockito 5 uses&mdash;older CGLIB fails on JDK 17+ without <code>--add-opens java.base/java.lang=ALL-UNNAMED</code>, and JDK 21+ warns on dynamic agent self-attach unless passed <code>-javaagent</code>).</li>
+    </ul>
+  </section>
+
+  <section><h2>5. Rules to remember</h2>
+    <ol>
+      <li>Always add <code>@Retention(RetentionPolicy.RUNTIME)</code> to custom annotations read by listeners or runners.</li>
+      <li>Keep reflection inside shared framework helpers (listeners, factories, reporters) with metadata cached in <code>ConcurrentHashMap</code>, never inside <code>@Test</code> steps.</li>
+      <li>Remember <code>Proxy.newProxyInstance</code> proxies interfaces only, and always unwrap <code>InvocationTargetException</code> inside handlers.</li>
+      <li>Never rely on <code>getDeclaredMethods()</code> return ordering&mdash;always filter <code>!isSynthetic()</code> and sort when determinism matters.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>6. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><b>Omitting <code>@Retention(RetentionPolicy.RUNTIME)</code>:</b> Custom annotations default to <code>CLASS</code> retention, so <code>getAnnotation(...)</code> returns <code>null</code> silently at run time.</li>
+      <li><b>Passing a concrete class to <code>Proxy.newProxyInstance</code>:</b> Throws <code>IllegalArgumentException: ... is not an interface</code>. Proxy an interface (such as <code>WebDriver</code> or a custom interface).</li>
+      <li><b>Leaking <code>InvocationTargetException</code> or catching <code>Object.hashCode()</code> in a handler:</b> Turns real assertion/driver exceptions into <code>UndeclaredThrowableException</code> and causes <code>ClassCastException</code> on <code>hashCode()</code>. Pass <code>Object</code> methods straight through and rethrow <code>e.getCause()</code>.</li>
+      <li><b>Using <code>setAccessible(true)</code> to mutate private Page Object fields in tests:</b> Breaks encapsulation and fails with <code>InaccessibleObjectException</code> across Java modules. Expose clear methods or constructors instead.</li>
+    </ol>
+    </div></details>
+  </section>
+
+  <section><h2>7. Interview questions</h2>
+    <p><b>Q1. How does TestNG discover tests and pass method details into <code>@BeforeMethod(Method m)</code>?</b><br>TestNG scans test classes (plus class-level <code>@Test</code> inheritance and <code>BaseTest</code> hooks) via reflection, checks for <code>RUNTIME</code>-retained annotations like <code>@Test</code>, and injects <code>java.lang.reflect.Method</code> (or <code>ITestResult</code> / <code>ITestContext</code>) when declared in setup/teardown signatures so hooks can log <code>m.getName()</code> or look up per-test data.</p>
+    <p><b>Q2. Why might a custom <code>@JiraTicket("PAY-42")</code> annotation return <code>null</code> inside <code>ITestListener</code>?</b><br>Most commonly it lacks <code>@Retention(RetentionPolicy.RUNTIME)</code> and defaults to <code>CLASS</code> retention. Other causes include reading annotations from an overridden child method or proxy wrapper when only the parent/interface declared them (<code>@Inherited</code> works only on classes, never methods or interfaces) or calling <code>getAnnotation</code> on a <code>@Repeatable</code> annotation instead of <code>getAnnotationsByType</code>.</p>
+    <p><b>Q3. How does Selenium <code>PageFactory</code> work internally, and when are plain <code>By</code> locators better?</b><br><code>PageFactory.initElements</code> fills <code>@FindBy</code> fields with JDK dynamic proxies (<code>LocatingElementHandler</code> / list handler) that run <code>driver.findElement</code> on every call unless cached via <code>@CacheLookup</code>. In SPAs, <code>@CacheLookup</code> throws stale errors while uncached proxies execute repeated N+1 round-trips (<code>isDisplayed</code> + <code>click</code> = 2 lookups), so many teams prefer explicit <code>By</code> locators + <code>WebDriverWait</code>.</p>
+    <p><b>Q4. What is the main limitation of JDK dynamic proxies compared to ByteBuddy or CGLIB?</b><br><code>java.lang.reflect.Proxy</code> supports only non-sealed interfaces. Bytecode libraries such as ByteBuddy (used by Mockito 5) generate runtime subclasses to mock concrete classes&mdash;older CGLIB breaks on JDK 17+ without <code>--add-opens</code>, and bytecode proxies still cannot subclass <code>final</code> classes or override <code>final</code> methods.</p>
+    <p><a class="qa-chip" href="interview-j7-5-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Full working example: Reading runtime annotations and intercepting calls with a Proxy</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Save as <code>ReflectionProxyDemo.java</code> and run with JDK 17 or later.</p>
+<pre data-file="ReflectionProxyDemo.java" data-run="all"><code>import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.Arrays;
+import java.util.Comparator;
+
+public class ReflectionProxyDemo {
+    // 1. Custom annotation kept at run time (RetentionPolicy.RUNTIME).
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.METHOD)
+    @interface RetryLimit {
+        int value();
+    }
+
+    static class CheckoutTests {
+        @RetryLimit(2)
+        public void payWithCard() {}
+
+        public void viewCart() {}
+    }
+
+    // 2. Simple interface wrapped by a dynamic proxy, similar to Selenium listeners/PageFactory.
+    interface Clickable {
+        String label();
+    }
+
+    public static void main(String[] args) throws Exception {
+        Arrays.stream(CheckoutTests.class.getDeclaredMethods())
+                .filter(m -&gt; !m.isSynthetic())
+                .sorted(Comparator.comparing(Method::getName))
+                .forEach(m -&gt; {
+                    RetryLimit ann = m.getAnnotation(RetryLimit.class);
+                    int retries = (ann != null) ? ann.value() : 0;
+                    System.out.println("Method " + m.getName() + " retries=" + retries);
+                });
+
+        Clickable target = () -&gt; "Submit Order";
+        Clickable proxy = (Clickable) Proxy.newProxyInstance(
+                Clickable.class.getClassLoader(),
+                new Class&lt;?&gt;[] { Clickable.class },
+                (p, method, methodArgs) -&gt; {
+                    if (method.getDeclaringClass() == Object.class) {
+                        return method.invoke(target, methodArgs);
+                    }
+                    try {
+                        Object res = method.invoke(target, methodArgs);
+                        return "[logged] " + res;
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        System.out.println("Proxy call: " + proxy.label());
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="all" data-main="ReflectionProxyDemo"><code class="bash">Method payWithCard retries=2
+Method viewCart retries=0
+Proxy call: [logged] Submit Order</code></pre>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><code>main</code> declares <code>throws Exception</code> because <code>method.invoke</code> throws checked reflection exceptions. <code>Arrays.stream(...).filter(m -&gt; !m.isSynthetic()).sorted(Comparator.comparing(Method::getName)).forEach(...)</code> streams declared methods (ignoring synthetic compiler methods), sorts deterministically by name, and uses the ternary check <code>(ann != null) ? ann.value() : 0</code> to print <code>2</code> when <code>@RetryLimit</code> is present or <code>0</code> otherwise.</li>
+      <li><code>Clickable target = () -&gt; "Submit Order";</code> implements the single-method interface with a lambda, and <code>Proxy.newProxyInstance</code> returns an <code>Object</code> cast explicitly to <code>(Clickable)</code>. The handler forwards <code>Object</code> methods untouched, invokes <code>method.invoke(target, methodArgs)</code>, adds the <code>[logged]</code> prefix, and unwraps <code>InvocationTargetException</code> via <code>e.getCause()</code>.</li>
+    </ol>
+    </div></details>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

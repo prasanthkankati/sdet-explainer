@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S11.3 Best &amp; Worst Practices</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-best-worst-practices.html">&larr; Back to Concept Page: S11.3 Best &amp; Worst Practices</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S11.3 Question Bank: Best &amp; Worst Practices (30 Questions)</h1>
+  <p>This question bank covers the Selenium project's encouraged and discouraged behaviours, four common anti-patterns from daily work, the rule of test independence, and how a senior SDET applies them to flaky CI, parallel runs, Grid and framework design. The code snippets in the answers were reviewed statically, not executed. The exception messages quoted in the questions come from the real run in the concept chapter.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is a best practice, and what is an anti-pattern, in Selenium testing?</b><br>
+      A best practice is a way of writing tests that keeps the result trustworthy and the suite fast. An anti-pattern, also called a worst practice, is a habit that looks fine at first but later gives wrong, slow or random results. <code>Thread.sleep(3000)</code> is a typical anti-pattern. It works on a fast laptop and then fails on a busy CI machine, where CI means the server that runs the tests after every change.</li>
+
+      <li><b>What does &ldquo;independent test&rdquo; mean?</b><br>
+      An independent test passes in four situations: 1. alone, 2. in any order, 3. in parallel with other tests, 4. when it runs again. It creates everything it needs and never reads state that another test left behind. For example, a test called <code>newVisitorHasEmptyCart</code> is only correct if it gets its own browser. In a browser shared with earlier tests, it still sends their session cookie and sees their cart.</li>
+
+      <li><b>Where do the official Selenium guidelines come from, and are they strict rules?</b><br>
+      They come from the Test Practices part of the Selenium documentation on selenium.dev, written by the Selenium project. It has two pages: Encouraged behaviors with ten items and Discouraged behaviors with eight items. The documentation calls them guidelines and recommendations, not fixed rules, because every team and application is different. So I follow each one unless I have a strong reason not to, and I write that reason down.</li>
+
+      <li><b>Name the ten encouraged behaviours.</b><br>
+      There are ten: 1. page object models, 2. domain specific language, 3. generating application state, 4. mock external services, 5. improved reporting, 6. avoid sharing state, 7. tips on working with locators, 8. test independency, 9. consider using a fluent API, 10. fresh browser per test. Most of them serve one goal, independent and maintainable tests. For example, a fresh browser per test and avoid sharing state both stop cookies and data from leaking between tests.</li>
+
+      <li><b>Name the eight discouraged behaviours.</b><br>
+      There are eight: 1. CAPTCHAs, 2. file downloads, 3. HTTP response codes, 4. Gmail, email and Facebook logins, 5. test dependency, 6. performance testing, 7. link spidering, 8. two-factor authentication. Each one is either a job where another tool is better, or a check built to stop automation. For example, link spidering means visiting every link to find broken ones. An HTTP client does that much faster than a browser.</li>
+
+      <li><b>What is &ldquo;state&rdquo;, and where can it leak from one test to another?</b><br>
+      State is everything a test leaves behind that the next test could see. It can live in three places: 1. the browser, such as a session cookie or local storage, 2. the application's server or database, such as a shared user <code>alice</code>, 3. the Java code, such as a <code>static WebDriver</code> field. Each place needs its own fix: a fresh browser per test, unique data per test, and no static mutable fields. A new browser alone does not clean the server.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Why does <code>Thread.sleep</code> fail, and what does an explicit wait do differently?</b><br>
+      <code>Thread.sleep(3000)</code> stops the test thread for exactly 3 seconds and never looks at the page. If the page is ready after 1 second, it wastes 2 seconds. If the page needs 4 seconds on a busy CI machine, the test continues too early. <code>WebDriverWait</code> checks a condition again and again, continues the moment it is true, and throws <code>TimeoutException</code> when the limit passes. A too-short sleep fails with whatever exception comes next, such as <code>NoSuchElementException</code>, so it never shows that the sleep was the cause.</li>
+
+      <li><b>Why should implicit and explicit waits not be mixed?</b><br>
+      The explicit wait calls <code>findElement</code> again and again, and each of those calls can itself wait for the implicit timeout. The Selenium documentation gives an example: an implicit wait of 10 seconds and an explicit wait of 15 seconds can time out only after 20 seconds. An implicit wait also only waits for an element to exist, not to be visible or clickable. So I use explicit waits only and leave the implicit wait at its default of 0.</li>
+
+      <li><b>The driver field is not static, yet parallel tests still share it. Why, and what fixes it?</b><br>
+      With <code>parallel="methods"</code>, TestNG creates one object of the test class and runs all its test methods on that one object from several threads. So a plain field such as <code>private WebDriver driver</code> is shared by all those threads. The fix is <code>ThreadLocal&lt;WebDriver&gt;</code>, which holds a separate value per thread: <code>set()</code> stores this thread's driver, <code>get()</code> returns it, and <code>remove()</code> deletes it. The <code>ThreadLocal</code> box itself may be static, because the driver inside it is still separate for each thread.</li>
+
+      <li><b>Why does an XPath with an index, such as <code>(//div[@class='item'])[1]//button</code>, cause false passes?</b><br>
+      An index describes where an element is, not what it is. When a new product such as Desk Lamp appears above Backpack, the locator quietly points at Desk Lamp. Nothing throws, so the test clicks the wrong button and may still pass. I prefer a test attribute such as <code>By.cssSelector("[data-test='add-backpack']")</code>. If none exists, I find the item by its text with <code>//div[@class='item'][span[text()='Backpack']]//button</code>.</li>
+
+      <li><b>How does &ldquo;generating application state&rdquo; work with an API and a cookie?</b><br>
+      The test creates its state without the browser and then hands the result to the browser. The steps are: 1. call the API, for example <code>ShopApi.createCart(base, "Backpack")</code>, which returns a session id, 2. open any page of the site, 3. call <code>driver.manage().addCookie(new Cookie("sid", sid))</code>, 4. open <code>/cart</code>. Step 2 matters, because <code>addCookie</code> before visiting the site throws <code>InvalidCookieDomainException</code>. If the real cookie is <code>HttpOnly</code> or <code>Secure</code>, I build the copy with <code>Cookie.Builder</code> and set the same flags.</li>
+
+      <li><b>Why does a good teardown use <code>alwaysRun = true</code>, a <code>null</code> check and <code>remove()</code> in a <code>finally</code> block?</b><br>
+      Each part covers a different failure. 1. <code>@AfterMethod(alwaysRun = true)</code> runs even when setup failed, so a Chrome that started and then broke setup is still closed. 2. The <code>null</code> check handles a browser that never started, so a <code>NullPointerException</code> does not hide the real start-up error. 3. <code>remove()</code> in <code>finally</code> runs even when <code>quit()</code> throws after a crash, so the next test on that reused thread does not find a dead driver. I also always call <code>quit()</code>, not <code>close()</code>, because <code>close()</code> closes one window and can leave the browser and driver process running.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>The team switches on parallel runs, and tests that passed one by one now fail with <code>NoSuchSessionException</code>: &ldquo;Session ID is null. Using WebDriver after calling quit()?&rdquo;. What do you do?</b><br>
+      The tests share one driver, almost always a <code>static WebDriver</code> in a base class, and one test quit it while another was still using it. I would move the driver into a <code>ThreadLocal</code>, create it in <code>@BeforeMethod</code>, quit and remove it in <code>@AfterMethod</code>, and delete other static fields that tests change, such as a static current user. The trade-off is more browsers at the same time, so the machine or Grid needs capacity for the thread count. The evidence is that the same tests pass alone, in reverse order and in parallel, with each result recorded on a different thread.</li>
+
+      <li><b>One CI run in ten fails, and a rerun passes. How do you diagnose it?</b><br>
+      I would work in order: 1. group the failures of the last few weeks by test name and exception, 2. read their screenshots and page sources, 3. run each suspect alone, then in reverse order, then in parallel, 4. look for sleeps, shared users or data, and static fields. A test that fails only in one of those runs depends on order or shared state. Until the cause is fixed, I take the test out of the main suite instead of adding a retry. The trade-off is a short gap in coverage. In return, the main suite stays trustworthy, and the cause stays visible. The evidence is the failure history: after the fix, the test passes alone, in reverse order and in parallel across many CI runs.</li>
+
+      <li><b>The nightly suite takes two hours, and the target is 20 minutes. What is your plan?</b><br>
+      I would first replace every <code>Thread.sleep</code> with a wait for the condition it was guessing at, and move login and data setup from the UI to API calls. Then I would run in parallel with <code>ThreadLocal</code> drivers, on a Selenium Grid if one machine is not enough. I would also split a short smoke suite for every change from the full nightly regression, and move checks that need no browser down to API tests. The trade-off is that some paths run only at night, and API setup no longer exercises the UI forms, so I keep a few real login tests. The evidence is the per-test durations from the reports, compared before and after each step.</li>
+
+      <li><b>A test that adds a product to the cart stayed green, but the bug reached production. How do you fix the suite?</b><br>
+      The locator picked the first product, a new product had moved to the top, and the test only checked the cart counter, which was 1 either way. I would change the locator to the product's test attribute and also assert what the server stored, for example with <code>ShopApi.cartItems(base, sid)</code> returning <code>List.of("Backpack")</code>. The trade-off is one extra API call per test and a dependency on the test-data API. The evidence is that the fixed test still passes when the product order changes, and fails when the wrong product is added.</li>
+
+      <li><b>The security team turns on two-factor authentication in staging, and every login test stops at the code page. What do you propose?</b><br>
+      I would not script around it, and I would never read SMS codes from a real phone. I would ask for one of the accepted ways: switch 2FA off for test users such as <code>qa-</code> accounts or for CI machines, a test hook or fixed test code, or API login plus a session cookie for most tests. For authenticator-app accounts, a test can compute the TOTP code from a secret stored in a vault. The trade-off is that the bypass must never reach production, so the release process should check that setting. The evidence is that normal tests log in again, while a few dedicated tests still exercise the real 2FA feature.</li>
+
+      <li><b>A fresh browser per test is slow on the Grid. What are the options?</b><br>
+      I would first measure session start time and run in parallel, which usually wins the time back. If that is not enough, I would reuse one browser per thread and clean it between tests: <code>deleteAllCookies()</code>, clearing <code>localStorage</code> and <code>sessionStorage</code>, then opening <code>about:blank</code>. The trade-off is that cleaning misses cookies of other sites such as single sign-on, the cache, saved permissions and service workers, and failures then depend on which tests shared a thread. Because <code>@AfterSuite</code> runs on one thread and cannot see other threads' <code>ThreadLocal</code> values, I keep every driver in a shared <code>ConcurrentLinkedQueue</code> and quit them all there. The evidence is the measured time saved, and no browser sessions left open on the Grid after the suite.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b><code>newVisitorHasEmptyCart</code> fails with <code>AssertionError</code>: &ldquo;lists don't have the same size expected [0] but found [1]&rdquo;. The test looks correct. What is wrong?</b><br>
+      The test is correct, but it ran in a browser that earlier tests had used. That browser still sent their <code>sid</code> session cookie, so the server showed their cart. The fault is in the shared setup, not in the failing test. I would give every test a fresh browser in <code>@BeforeMethod</code>, and the evidence is that the test passes in every order.</li>
+
+      <li><b>A login test fails with <code>NoSuchElementException</code>: &ldquo;no such element: Unable to locate element: {"method":"css selector","selector":"#welcome"}&rdquo;. How do you find the cause?</b><br>
+      The message names the element that is missing, not the reason why it is missing. I would look at the screenshot or page source taken at the failure. If it shows &ldquo;Security check failed&rdquo;, the environment has a CAPTCHA or a one-time code, so the welcome page never came. The fix is to run against a test environment where those checks are switched off or bypassed, not to make the locator wait longer.</li>
+
+      <li><b>After one test crashes the browser, every later test fails with <code>NoSuchSessionException</code> and a message starting &ldquo;invalid session id&rdquo;. Why?</b><br>
+      The tests share one driver, and it still points at a browser that has died. Every later command goes to that dead session, so one crash turns into many failures. I would create one driver per test, so a crash affects only the test that caused it. In the report, I would read the first failure, because the later ones are only side effects.</li>
+
+      <li><b>Several tests are skipped with &ldquo;depends on not successfully finished methods&rdquo;. What does that tell you?</b><br>
+      The tests are linked with <code>@Test(dependsOnMethods = ...)</code>, and the first test failed, so TestNG skipped the rest. The skipped tests tell nothing about their own features. I would move the shared setup into <code>@BeforeMethod</code> or an API call, so each test runs on its own. Then one broken feature gives one clear failure instead of a chain of skips.</li>
+
+      <li><b>A click right after <code>driver.get()</code> throws <code>ElementNotInteractableException</code>: &ldquo;element not interactable&rdquo;, even with an implicit wait set. Why?</b><br>
+      The element already exists in the page, but it is still hidden, for example inside a list that appears after its data loads. An implicit wait only waits for an element to exist, so <code>findElement</code> returns at once. I would remove the implicit wait and use <code>WebDriverWait</code> with <code>ExpectedConditions.elementToBeClickable(...)</code>. If that wait times out, <code>TimeoutException</code> starts with &ldquo;Expected condition failed: waiting for element to be clickable&rdquo;. Then I would check the locator in the message and the screenshot.</li>
+
+      <li><b>A teammate &ldquo;fixes&rdquo; <code>ElementClickInterceptedException</code> with <code>executeScript("arguments[0].click()", button)</code>. What is the problem?</b><br>
+      The exception says &ldquo;element click intercepted&rdquo;, which means a banner or loading overlay covers the button and would receive the click. A JavaScript click calls the button's click directly and ignores the cover. The test passes, but a real user would still hit the banner, so it is a false pass. I would wait with <code>ExpectedConditions.invisibilityOfElementLocated(...)</code> until the overlay is gone, or close the banner the way a user would.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>The team wants <code>IRetryAnalyzer</code> on every test to make CI green before a release. What do you decide?</b><br>
+      I would not allow a blanket retry, because it hides flaky tests and can hide a real intermittent bug, such as two requests in the application that race each other. If a retry is needed for a while, I would set three rules: 1. at most one retry, 2. every retried test appears in the report, 3. a retried test leaves the main suite until it is fixed. The trade-off is a few red builds now, in exchange for a suite whose green result means something. The evidence is the list of retried tests, which should get shorter every week as causes are fixed.</li>
+
+      <li><b>How would you design the driver layer of a new framework so that good practices are the default?</b><br>
+      I would put the rules into shared classes, so each test gets them without thinking. A <code>DriverManager</code> holds a static <code>ThreadLocal&lt;WebDriver&gt;</code> with <code>start()</code>, <code>driver()</code>, <code>isStarted()</code> and <code>stop()</code>, where <code>stop()</code> quits and then calls <code>remove()</code> in <code>finally</code>. A <code>BaseTest</code> starts the driver in <code>@BeforeMethod</code>. Its <code>@AfterMethod(alwaysRun = true)</code> reads <code>ITestResult</code>, saves a screenshot and page source on failure before quitting, and stops the driver in <code>finally</code>. The evidence is that a failed test always has its evidence attached, and a Chrome launch failure shows the real error instead of a <code>NullPointerException</code>.</li>
+
+      <li><b>Several teams share one staging environment. What test data strategy do you choose?</b><br>
+      By default, each test creates its own data through the API with a unique name, such as <code>"qa-" + UUID.randomUUID().toString().substring(0, 8)</code>, and deletes it afterwards. Fixed reference data such as countries is loaded once and treated as read-only. I write to the database directly only when no API exists, because that ties tests to table names and skips the application's rules. The trade-off is a small API cost per test and a cleanup job, but no test depends on records that another team can delete. The evidence is that two copies of the suite can run in parallel against the same environment without clashes.</li>
+
+      <li><b>The checkout calls a third-party payment provider that is slow and rate-limited. How do you test checkout?</b><br>
+      I would mock the provider. The call goes from the application's server, not from the browser, so Selenium cannot fake it. The team runs a mock server such as WireMock in the test environment and points the application's configuration at it, so it answers &ldquo;card accepted&rdquo; or &ldquo;card declined&rdquo; on demand. The trade-off is that a change on the provider's side would go unnoticed, so I keep a small separate suite that calls the real service. The evidence is that checkout tests stop failing for provider reasons, while the small real-service suite still catches integration changes.</li>
+
+      <li><b>Where do you draw the line on what the Selenium suite should check?</b><br>
+      Selenium checks the behaviour a user sees, and other jobs go to better tools. There are five common cases: 1. performance goes to JMeter, Gatling or k6, and page speed to Lighthouse, 2. links are collected once with Selenium, then checked with an HTTP client using <code>HEAD</code> and retried with <code>GET</code> on 405, 3. status codes go to an HTTP client or API test, or to BiDi network events or a proxy during a UI test, 4. downloads go to an HTTP library with the browser's cookies, or to Grid managed downloads, 5. Gmail or Facebook logins go to the provider's APIs and test accounts. The trade-off is more tools to maintain, but each check becomes fast and reliable. The evidence is that the UI suite fails only for UI reasons.</li>
+
+      <li><b>How do you keep a team of ten from bringing anti-patterns back into the suite?</b><br>
+      I would add a fixed checklist to every review of test code: no <code>Thread.sleep</code>, no implicit wait next to <code>WebDriverWait</code>, no <code>static WebDriver</code> or other changing static field, no index locators, no asserts inside page objects, no <code>dependsOnMethods</code> or <code>priority</code> to force order, no retry without a report, and every new test passes alone. Static analysis tools such as Checkstyle or PMD can enforce some of these checks automatically. I would also turn on <code>parallel</code> early, so shared state shows up the day it is added. The evidence is a suite that keeps passing in reverse order and in parallel, and a count of locators broken per release that stays low.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-best-worst-practices.html"><span class="tag Selenium">Selenium</span>&larr; Back to S11.3 Concept Page</a></p>
+    <p><a href="interview-sel-11-2-qa.html">&larr; Previous Question Bank: S11.2</a> &middot; <a href="interview-sel-11-4-qa.html">Next Question Bank: S11.4 &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

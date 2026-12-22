@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S10.1 BiDi vs CDP</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-webdriver-bidi-overview.html">&larr; Back to Concept Page: S10.1 BiDi vs CDP</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S10.1 Question Bank: BiDi vs CDP (30 Questions)</h1>
+  <p>This bank covers WebDriver BiDi and the Chrome DevTools Protocol (CDP) in Selenium 4 Java: what each protocol is, how events reach the test, real CI and Grid scenarios, common failures, and framework decisions. The Selenium examples were reviewed statically, not executed, and no output or test results are presented as execution evidence.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is WebDriver BiDi?</b><br>
+      WebDriver BiDi is a W3C standard protocol that lets the test and the browser send messages to each other at any time. Classic WebDriver uses HTTP, so the test sends a command, the driver answers, and the browser can never start a message. BiDi adds a WebSocket, a connection that stays open in both directions. For example, when the page logs a console error, the browser pushes that event to the test straight away instead of waiting to be asked.</li>
+
+      <li><b>What is the Chrome DevTools Protocol, and how does Selenium expose it?</b><br>
+      CDP is Chromium's own debugging protocol, the one Chrome DevTools uses. It also runs over a WebSocket and is two-way, but it works only in Chromium browsers such as Chrome and Edge, and its commands change with Chrome versions. Selenium Java exposes it through <code>HasDevTools</code> and <code>getDevTools()</code>, using classes from versioned packages such as <code>org.openqa.selenium.devtools.v128</code>. Chromium drivers also offer <code>executeCdpCommand</code>, which sends a raw command name and a map of parameters.</li>
+
+      <li><b>Name the protocols a Selenium 4 session can use and how they differ.</b><br>
+      There are three: 1. Classic W3C WebDriver, HTTP with JSON, one request and one response, supported by all major browsers. 2. CDP, a WebSocket protocol that is two-way but specific to Chromium and tied to Chrome versions. 3. WebDriver BiDi, a WebSocket protocol that is two-way and written as a vendor-neutral W3C standard. For example, a click goes over classic HTTP, while a console-log listener uses BiDi or CDP.</li>
+
+      <li><b>How do you enable BiDi in a Selenium 4 Java test?</b><br>
+      I call <code>options.enableBiDi()</code> on the <code>ChromeOptions</code>, <code>FirefoxOptions</code> or <code>EdgeOptions</code> object before creating the driver. It sets the W3C capability <code>webSocketUrl</code> to <code>true</code>; <code>options.setCapability("webSocketUrl", true)</code> does the same. It must happen before <code>new ChromeDriver(options)</code>, because capabilities are agreed during session creation and cannot be added to a running session.</li>
+
+      <li><b>Does BiDi replace classic WebDriver commands?</b><br>
+      No. One session uses both channels side by side. <code>findElement()</code>, <code>click()</code> and <code>sendKeys()</code> still go over HTTP, while BiDi classes such as <code>LogInspector</code>, <code>Network</code> and <code>BrowsingContext</code> use the WebSocket. In a login test I would type and click with classic commands and listen for JavaScript errors through BiDi at the same time.</li>
+
+      <li><b>What is a <code>BrowsingContext</code> in BiDi?</b><br>
+      It is the BiDi representation of a tab, a window or an iframe. In Java, <code>new BrowsingContext(driver, driver.getWindowHandle())</code> binds the object to the current tab, and <code>getId()</code> returns that context's ID. With it I can call <code>context.navigate(url, ReadinessState.COMPLETE)</code> to navigate over BiDi. Events carry a context ID, which tells me which tab or frame they came from.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>What happens during session creation when <code>webSocketUrl</code> is <code>true</code>?</b><br>
+      The browser driver starts a WebSocket endpoint and returns its <code>ws://</code> address in the <code>webSocketUrl</code> capability of the new-session response. Selenium's Java client then connects to that address. So the request sends <code>true</code>, and the response sends back a URL string. To confirm it, I would read <code>((HasCapabilities) driver).getCapabilities().getCapability("webSocketUrl")</code> and check that it holds a URL rather than <code>null</code>.</li>
+
+      <li><b>Why are pushed events better than polling for console or network state?</b><br>
+      With HTTP only, the test has to ask the browser again and again, so it sees changes late and can miss something that happened between two checks. With BiDi, the browser pushes each event when it happens. The condition is that the listener is registered before the action, because events sent before the subscription are not replayed. For example, I register the JavaScript-error listener first and then click Submit.</li>
+
+      <li><b>What are the <code>ReadinessState</code> values in <code>BrowsingContext.navigate()</code>?</b><br>
+      There are three: 1. <code>ReadinessState.NONE</code> returns without waiting for the page to load. 2. <code>ReadinessState.INTERACTIVE</code> waits for DOMContentLoaded, when the HTML is parsed. 3. <code>ReadinessState.COMPLETE</code> waits for the load event, when images and other resources have finished. I would use <code>COMPLETE</code> by default and <code>NONE</code> only when a listener must catch events during loading and the test waits for its own condition afterward.</li>
+
+      <li><b>How does a BiDi event listener run in Java?</b><br>
+      I create a module such as <code>new LogInspector(driver)</code> and register a <code>Consumer</code> with <code>onConsoleEntry(...)</code> or <code>onJavaScriptException(...)</code>. Selenium calls that consumer on a background thread when a matching event arrives, not on the test thread. So I add entries to a thread-safe list such as <code>CopyOnWriteArrayList</code> and assert on it from the test thread. <code>LogInspector</code> is <code>AutoCloseable</code>, so I open it in try-with-resources to remove the listener when the test ends.</li>
+
+      <li><b>How does a CDP listener work in Selenium Java?</b><br>
+      I cast the driver to <code>HasDevTools</code>, call <code>getDevTools()</code>, and call <code>createSession()</code> on the result. Then I send commands such as <code>devTools.send(Network.enable(...))</code> and register listeners with <code>devTools.addListener(Network.responseReceived(), ...)</code>. <code>Network</code> here is imported from a versioned package such as <code>org.openqa.selenium.devtools.v128.network</code>. That import ties the test code to one Chrome version.</li>
+
+      <li><b>Why did Chrome upgrades often break tests that used CDP packages?</b><br>
+      CDP has no stability promise for automation, so Chrome adds, changes and removes commands and parameters between releases. Selenium generates one Java package per Chrome version and keeps only a few recent ones. After a Selenium upgrade, an old package can disappear and the code stops compiling. If the browser is newer than the packages, Selenium logs a warning that it found no exact CDP version match and uses the closest one, which may not behave the same.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>The team wants every UI test in CI to fail on uncaught JavaScript errors, on both Chrome and Firefox. What would you build?</b><br>
+      I would enable BiDi in the shared driver factory and register <code>LogInspector.onJavaScriptException</code> before the first navigation of each test. After the test steps, I would assert that the collected list is empty and attach each entry's text and stack trace to the report. The trade-off is that every session now needs a browser and driver with BiDi support, so a browser without it needs a separate, recorded path. My evidence is a demo page that throws an error on purpose: the check must fail there on both browsers before I trust it on real pages.</li>
+
+      <li><b>A framework uses CDP <code>v</code>-package network listeners, and every Chrome or Selenium upgrade breaks the build. What do you do?</b><br>
+      I would move the network listening to the BiDi <code>Network</code> module behind one small wrapper, so tests no longer import <code>devtools.v</code> packages. I would keep CDP only for features that the BiDi API in our Selenium version does not offer yet. The trade-off is migration effort and some features staying Chromium-only for a while. The evidence is that the same network tests pass on Chrome and Firefox, and the next Selenium upgrade needs no change in the network layer.</li>
+
+      <li><b>BiDi listeners work locally but fail on Selenium Grid in CI with a connection error. How do you diagnose it?</b><br>
+      First I would check that the session's <code>webSocketUrl</code> capability came back as a URL, which proves BiDi was negotiated. Grid 4 proxies WebSocket connections, so if that is fine I would look at the reverse proxy or load balancer in front of Grid, because some drop the <code>Connection: Upgrade</code> and <code>Upgrade: websocket</code> headers. I would confirm it by running the same test directly against the Grid address, without the proxy. If it works there, I would ask for WebSocket pass-through on the proxy instead of disabling the listeners.</li>
+
+      <li><b>A test needs a buyer and a seller logged in at the same time. One browser or two?</b><br>
+      Where the browser supports it, I would use BiDi user contexts. They give each user separate cookies and storage inside one browser process, so startup and memory cost less than two drivers. The trade-off is that both users share one process, so a browser crash ends both, and support depends on the browser version. My evidence is that each context shows its own user name after login, and a cookie set in one context is not visible in the other.</li>
+
+      <li><b>In a parallel run, console errors from one test show up in another test's report. What is wrong, and how do you fix it?</b><br>
+      Usually the listener or its result list is shared, for example a static list, or a listener left registered on a reused session. I would give each thread its own driver through <code>ThreadLocal</code>, create the <code>LogInspector</code> per test, close it in teardown, and keep the list per test. The trade-off is a little more setup per test. The evidence is that each entry carries a context ID matching that test's tab, and repeated parallel runs show no cross-test entries.</li>
+
+      <li><b>A flaky test sleeps for a fixed time after Save, hoping the API call has finished. How would you replace the sleep?</b><br>
+      I would register a BiDi network listener for the save request before clicking, and wait with a timeout until its response completes. Then I would still wait for the "Saved" message on screen, because a finished response does not mean the UI has updated. The trade-off is more code than a sleep, but the wait ends as soon as the condition is true and fails with a clear reason when it is not. The evidence is the request URL and response status in the report, and the test passing across repeated CI runs without the sleep.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>Creating a <code>LogInspector</code> throws <code>org.openqa.selenium.bidi.BiDiException</code>. What is the cause?</b><br>
+      The usual cause is a session started without <code>options.enableBiDi()</code>, so no WebSocket exists for the BiDi class to use. Another cause is a browser or driver version without BiDi support. Selenium's message points at both causes: it asks to check that the browser version supports BiDi and that the <code>webSocketUrl: true</code> capability is set. I would add <code>enableBiDi()</code> before the driver is created, then check that the <code>webSocketUrl</code> capability in the session holds a URL. Calling <code>enableBiDi()</code> on the options after the driver exists does not help.</li>
+
+      <li><b>Casting a <code>RemoteWebDriver</code> to <code>HasDevTools</code> throws <code>ClassCastException</code>. Why?</b><br>
+      <code>RemoteWebDriver</code> does not implement <code>HasDevTools</code> by itself; local <code>ChromeDriver</code> and <code>EdgeDriver</code> do. The JVM message says that class <code>org.openqa.selenium.remote.RemoteWebDriver</code> cannot be cast to <code>org.openqa.selenium.devtools.HasDevTools</code>. For a Grid session, I would first call <code>new Augmenter().augment(driver)</code>, which returns a driver with the extra interfaces the session supports. The same applies to <code>HasBiDi</code> on a remote session. I would cast the augmented driver, not the original one.</li>
+
+      <li><b>After a Selenium upgrade, compilation fails with <code>package org.openqa.selenium.devtools.v128.network does not exist</code>. What happened?</b><br>
+      The new Selenium release no longer ships the CDP package for that Chrome version. The quick fix is to change the import to a version the release still contains. The real fix is to move that code to BiDi, or keep CDP in one adapter class so only one import changes. This error is the reason I keep <code>devtools.v</code> imports out of test classes.</li>
+
+      <li><b>The page clearly logs an error, but the console-entry list stays empty. What do you check?</b><br>
+      There are four common causes: 1. The listener was registered after the error happened, and BiDi does not replay old events. 2. The error came from another tab or frame than the one I watch. 3. The inspector was closed before the event arrived. 4. The assertion ran before the background callback delivered the entry. I would register before navigating and wait with a timeout for the expected entry instead of reading the list once.</li>
+
+      <li><b>An assertion inside a BiDi event callback fails, but the test still passes. Why?</b><br>
+      The callback runs on Selenium's background thread, not on the test thread. An <code>AssertionError</code> thrown there does not reach the test runner, so the test method never sees it. I would only collect data in the callback and do every assertion on the test thread afterward. For example, I store each <code>JavaScriptLogEntry</code> in a list and assert that the list is empty at the end of the test.</li>
+
+      <li><b>After a test that intercepts network requests, the next page load fails with <code>TimeoutException</code>. What went wrong?</b><br>
+      A BiDi intercept pauses each matching request until the test continues, fails or answers it. If the handler skips a request, or the intercept stays registered after the test, those requests hang and the page never finishes loading. I would make the handler always continue or answer every intercepted request, remove the intercept in teardown with <code>network.removeIntercept(interceptId)</code>, and close the <code>Network</code> module to drop its listeners. The evidence is that the request that never finished matches the intercept's URL pattern, and the next test loads normally once the intercept is removed.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>A 2,000-test framework has BiDi and CDP calls spread across many test classes. How would you restructure it?</b><br>
+      I would put browser events behind one interface, for example a <code>BrowserEvents</code> type with methods for console errors and network responses. BiDi is the default implementation, and a CDP implementation exists only for Chromium-only features. The trade-off is one more layer to maintain. The evidence is that a code search finds no <code>devtools.v</code> imports outside the adapter, and a Selenium upgrade changes only that module.</li>
+
+      <li><b>The product owner wants a checkout test that runs under a slow CPU. Would you use BiDi or CDP?</b><br>
+      I would use CDP here, through <code>Emulation.setCPUThrottlingRate</code>, because CPU throttling has no equivalent in the BiDi API of our Selenium version. That is my rule: CDP only when BiDi has no equivalent and a Chromium-only check is acceptable. Performance metrics from the CDP <code>Performance</code> domain are another example. The trade-off is that those tests run only on Chrome and Edge and can break on upgrades. I would tag them as Chromium-only, keep the CDP call inside the adapter, and record in the test that I checked the BiDi API for an equivalent first. That record is the evidence for moving the test to BiDi once an equivalent appears.</li>
+
+      <li><b>Should BiDi be enabled for every session in the suite by default?</b><br>
+      I would enable it by default only if suite-wide checks use it, such as a JavaScript-error gate. The trade-off is an extra WebSocket per session, more event traffic, and a dependency on the Grid WebSocket path working. I would keep listeners narrow and close them after each test. Before deciding, I would compare suite duration and Grid failures in trial runs with and without BiDi, using measured numbers, not assumptions.</li>
+
+      <li><b>In a code review, a test sleeps after a click to wait for a console message. What would you ask for?</b><br>
+      I would ask for an event-driven wait: register the listener before the click, complete a <code>CompletableFuture</code> in the callback when the expected message arrives, and call <code>get</code> with a timeout on the test thread. The trade-off is a few more lines and a timeout value to choose. On failure, the test should report that the message did not arrive in time and list the entries it did receive. That message is the evidence the next person needs to diagnose it.</li>
+
+      <li><b>The Grid matrix has several browsers and driver versions. How do you roll out BiDi checks safely?</b><br>
+      I would not assume every browser supports every BiDi module. I would add a smoke test per node that creates a <code>BrowsingContext</code> and a <code>LogInspector</code> and catches a console message planted on a demo page. Where a module is unsupported, the check is skipped with a recorded reason instead of passing silently. The trade-off is uneven coverage across browsers, but the report shows exactly where it is missing.</li>
+
+      <li><b>How would you justify a CDP-to-BiDi migration to the team lead?</b><br>
+      I would argue from evidence, not opinion. First, I would count past CI failures and fix commits caused by CDP version changes. Second, I would show the browsers we could cover once the event checks no longer depend on Chromium. The trade-off is migration time and a few Chromium-only features that stay on CDP. I would propose migrating one module, such as console-error checks, and measuring upgrade breakages before moving the rest.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-webdriver-bidi-overview.html"><span class="tag Selenium">Selenium</span>&larr; Back to S10.1 Concept Page</a></p>
+    <p><a class="qa-chip" href="interview-sel-9-3-qa.html">&larr; Previous Question Bank: S9.3</a> <a class="qa-chip" href="interview-sel-10-2-qa.html">Next Question Bank: S10.2 &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S18.1 Authentication, OAuth2/SSO, MFA &amp; Session Reuse</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-auth-sso-mfa-sessions.html">&larr; Back to Concept Page: S18.1 Authentication, OAuth2/SSO, MFA &amp; Session Reuse</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S18.1 Question Bank: Authentication, OAuth2/SSO, MFA &amp; Session Reuse (30 Questions)</h1>
+  <p>The questions cover API session seeding, host-scoped <code>HasAuthentication</code>, QA MFA/CAPTCHA policy, and parallel user isolation. Reviewed statically without live browser runs.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is API session seeding in a Selenium framework?</b><br>
+      It means calling the login API over HTTP to obtain session cookies or tokens, injecting them into the browser, and opening the authenticated page directly instead of clicking through the UI login form in every test.</li>
+
+      <li><b>What is Selenium 4's <code>HasAuthentication</code> interface?</b><br>
+      It is a driver capability interface that automatically responds to HTTP 401 Basic or Digest authentication challenges with registered credentials.</li>
+
+      <li><b>Why does Selenium throw <code>InvalidCookieDomainException</code> when calling <code>addCookie</code> right after launching Chrome?</b><br>
+      A new browser starts on <code>data:,</code> or <code>about:blank</code>, which does not match the cookie's domain. Navigate to a URL on the target host before adding cookies.</li>
+
+      <li><b>What are the five main authentication options in Selenium 4 suites?</b><br>
+      1. API login plus cookie/storage injection, 2. <code>HasAuthentication</code> for Basic/Digest auth, 3. BiDi/CDP authorization header injection, 4. staging MFA test hooks or TOTP secrets, and 5. UI login reserved for login tests.</li>
+
+      <li><b>What is an RFC 6238 TOTP secret in QA MFA testing?</b><br>
+      It is a shared staging time-based OTP seed assigned to a test account so an authorized test helper can compute valid 6-digit MFA codes locally without automating SMS or third-party email apps.</li>
+
+      <li><b>What is the official Selenium guideline regarding CAPTCHAs?</b><br>
+      Never automate or attempt to solve or defeat CAPTCHAs in Selenium; disable CAPTCHA or accept a non-production QA bypass flag in staging environments instead.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Why open a lightweight route like <code>/health</code> or <code>/robots.txt</code> before injecting cookies and <code>localStorage</code>?</b><br>
+      Browser storage (<code>localStorage</code>/<code>sessionStorage</code>) and <code>addCookie</code> are scoped to the active origin. Opening a minimal fast page on the exact domain establishes the origin in milliseconds without triggering heavy SPA bundles twice.</li>
+
+      <li><b>Why do modern browsers ignore embedded URL credentials like <code>https://user:pass@app.test</code>?</b><br>
+      Browsers block or strip embedded URL credentials from XHR/fetch subresource requests for security. <code>HasAuthentication</code> answers HTTP 401 challenges directly on network requests.</li>
+
+      <li><b>How do you restrict <code>HasAuthentication.register</code> so staging credentials never go to external domains?</b><br>
+      Pass a URI predicate: <code>register(uri -&gt; "staging.example.test".equalsIgnoreCase(uri.getHost()), UsernameAndPassword.of(user, pass))</code>.</li>
+
+      <li><b>Why might an API-injected cookie fail to authenticate an SPA even when <code>getCookieNamed("sid")</code> shows it was stored?</b><br>
+      The SPA might also read a JWT from <code>localStorage</code> or <code>sessionStorage</code>, require specific cookie flags (<code>Path="/"</code>, <code>Secure</code>, domain prefix), or need a page reload after injection.</li>
+
+      <li><b>How does <code>localStorage</code> differ from <code>sessionStorage</code> when opening a second browser tab?</b><br>
+      <code>localStorage</code> persists across tabs and restarts on the same origin, whereas <code>sessionStorage</code> is isolated to the originating tab/window session.</li>
+
+      <li><b>How should credentials be passed into CI test runs safely?</b><br>
+      Store test secrets in CI secret managers (GitHub Secrets, Jenkins Credentials, Vault), inject them via environment variables at runtime, and keep them out of git commits, HTML reports, and failure logs.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A 600-test suite takes 60 minutes because every test spends 6 seconds on UI login. How do you cut login time without breaking isolation?</b><br>
+      Keep UI login tests for login validation only. For the remaining tests, create or reuse a distinct user per test, obtain auth state via fast REST calls, inject cookies/storage on a lightweight origin route, and jump straight to the target URL.</li>
+
+      <li><b>Eight parallel tests shared one cached admin cookie and started failing randomly when one test logged out or updated profile settings. Why?</b><br>
+      Sharing one server-side session token across parallel threads creates shared backend state: logging out or mutating preferences invalidates all seven sibling tests. Give each parallel worker or test invocation its own user account and session.</li>
+
+      <li><b>How do you test a third-party Okta or Google SSO login flow without violating external site protections or flaking daily?</b><br>
+      Avoid hammering external SSO login UIs across all CI runs. Verify the SSO redirect contract once in an integration environment using a dedicated QA test tenant, and seed standard functional tests with staging OAuth tokens directly.</li>
+
+      <li><b>Staging deploys a new CAPTCHA gate on registration, breaking automated sign-up tests. What is the right architectural response?</b><br>
+      Partner with engineering so non-production staging builds accept a server-verified test flag or disable the CAPTCHA widget under QA configuration; never try to script around live bot defenses.</li>
+
+      <li><b>A test needs to inject an <code>HttpOnly</code> session cookie obtained from a RestAssured login response into Chrome. How does Selenium allow that?</b><br>
+      WebDriver's protocol-level <code>driver.manage().addCookie(new Cookie.Builder("sid", val).isHttpOnly(true).path("/").build())</code> sets <code>HttpOnly</code> cookies directly even though page JavaScript <code>document.cookie</code> cannot read or write them.</li>
+
+      <li><b>After cookie injection, a staging redirect test shows the user briefly logged out on Safari/Firefox when <code>isSecure(true)</code> was missing on HTTPS. Why?</b><br>
+      Strict browser cookie policies reject cookies missing matching domain/secure/SameSite attributes on HTTPS pages. Mirror the exact cookie attributes issued by the backend login response.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>Why did <code>((JavascriptExecutor) driver).executeScript("localStorage.setItem(...)")</code> throw <code>JavascriptException: Failed to read 'localStorage'</code>?</b><br>
+      The driver was still on <code>data:,</code> or <code>about:blank</code>, where storage access is forbidden by browser security origin rules. Open a page on the target host first.</li>
+
+      <li><b>Why did <code>((HasAuthentication) driver).register(...)</code> throw <code>ClassCastException</code> or fail on a remote Grid node?</b><br>
+      Basic auth interception requires a driver supporting CDP/BiDi augmentation. On <code>RemoteWebDriver</code>, wrap with <code>new Augmenter().augment(driver)</code> before casting to <code>HasAuthentication</code>.</li>
+
+      <li><b>Why did <code>InvalidCookieDomainException</code> trigger even after calling <code>driver.get("https://app.example.com")</code>?</b><br>
+      The page redirected to an external SSO domain (such as <code>auth.partner.com</code>), so when <code>addCookie</code> ran for <code>app.example.com</code>, the browser was on the SSO domain instead. Target a non-redirecting health/static route on <code>app.example.com</code>.</li>
+
+      <li><b>A test logs out mid-test and checks that pressing browser Back does not stay signed in, yet cookie-seeded tests still work. Why could cached cookies leak?</b><br>
+      Using a fresh WebDriver session (or fresh browser context) per test invocation guarantees cookies and storage from an earlier test never linger into the next test.</li>
+
+      <li><b>Why can copying <code>Cookie</code> objects directly from a RestAssured response fail if domain includes a leading dot or mismatch?</b><br>
+      Normalize host/domain rules cleanly and match path and scheme rather than forwarding unverified raw headers blindly.</li>
+
+      <li><b>Why did an MFA TOTP test intermittently fail every few runs even with the right secret?</b><br>
+      If the 30-second TOTP window flipped right between generating the code and submitting the form, or the test runner clock drifted from the server clock, validation fails. Check NTP clock sync and avoid submitting with under 2 seconds left in the window.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Design Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>Compare per-test API seeding vs per-worker cached auth state across 400 parallel tests.</b><br>
+      Per-test API seeding gives maximum isolation with zero cross-test pollution and minimal overhead (~100 ms per API call). Per-worker auth caching makes sense only when token generation itself takes several seconds and tests cleanly reset state between runs.</li>
+
+      <li><b>Where should authentication helpers live in a clean Page Object architecture?</b><br>
+      Keep API login/token seeding inside an auth service helper called by tests or setup fixtures, and keep UI login inside <code>LoginPage</code>. Page Objects should not secretly call REST APIs inside click methods.</li>
+
+      <li><b>How do you test role-based access control (Admin vs Viewer vs Buyer) cleanly across a suite?</b><br>
+      Model roles as an <code>enum Role</code>, seed or request tokens per role in setup, inject the chosen role's session state, and assert forbidden pages or disabled actions cleanly without slow role-switching UI loops.</li>
+
+      <li><b>Why must UI login tests still remain in the smoke suite even when 95% of tests seed sessions via API?</b><br>
+      API seeding bypasses the browser login form, CSRF wiring, redirects, and frontend validation. Keeping dedicated UI login smoke tests ensures real users can actually sign in.</li>
+
+      <li><b>How do you prevent test secrets from appearing in screenshots, Extent/Allure logs, or CI console output?</b><br>
+      Load passwords/tokens from CI secrets, avoid logging header/password values in listeners, mask password inputs if needed, and keep <code>typeSecret()</code> helpers silent in step logs.</li>
+
+      <li><b>What is the best first check when SSO integration breaks only inside containerized headless Linux CI?</b><br>
+      Inspect the recorded URL redirects, third-party cookie / SameSite blocking behavior, and corporate proxy or certificate trust settings inside the Docker image.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-auth-sso-mfa-sessions.html"><span class="tag Selenium">Selenium</span>&larr; Back to S18.1 Concept Page</a></p>
+    <p><a href="interview-sel-17-4-qa.html">&larr; S17.4 Q&amp;A</a> &middot; <a href="interview-sel-18-2-qa.html">S18.2 Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

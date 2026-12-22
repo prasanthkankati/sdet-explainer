@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S18.4 Grid 4 Observability, Sharding &amp; Fleet Operations</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-grid-observability-sharding.html">&larr; Back to Concept Page: S18.4 Grid 4 Observability, Sharding &amp; Fleet Operations</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S18.4 Question Bank: Grid 4 Observability, Sharding &amp; Fleet Operations (30 Questions)</h1>
+  <p>The questions cover Grid timeouts, graceful draining, GraphQL/OpenTelemetry diagnostics, timing-balanced sharding, and CI shard completeness gates. Examples ran on JDK 21 for the shard planner; Grid endpoints were reviewed statically.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is Selenium Grid 4's <code>--session-request-timeout</code>?</b><br>
+      It is the maximum time a new session request waits in the Hub/New Session Queue before failing predictably when no matching node slot becomes free.</li>
+
+      <li><b>What is Grid's <code>--session-timeout</code>?</b><br>
+      It is the inactivity timeout after which a Grid node closes an idle or orphaned browser session if the test client crashed before calling <code>driver.quit()</code>.</li>
+
+      <li><b>What does <code>--drain-after-session-count</code> do on a Grid node?</b><br>
+      After serving the configured number of sessions, the node stops accepting new requests, lets running sessions finish, and shuts down cleanly so a fresh container replaces it.</li>
+
+      <li><b>What is test sharding in CI?</b><br>
+      Sharding splits one large test suite across <code>N</code> parallel CI runners so total wall-clock build time drops proportionally without running every test on one machine.</li>
+
+      <li><b>What is Longest Processing Time (LPT) shard balancing?</b><br>
+      It assigns tests sorted from longest historical runtime to shortest, placing each next class onto the shard with the lowest cumulative runtime so all shards finish close together.</li>
+
+      <li><b>What does Grid 4's <code>GET /status</code> endpoint report?</b><br>
+      It returns JSON containing <code>ready: true/false</code> and each registered node's capacity and active slots, allowing CI jobs to wait cleanly until Grid is ready before starting tests.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>How does Grid 4 GraphQL differ from <code>GET /status</code>?</b><br>
+      <code>/status</code> summarizes readiness and slot metadata, whereas <code>POST /graphql</code> exposes structured queries for queue length (<code>sessionQueueSize</code>), active session durations, and pending request capabilities—ideal for autoscalers like KEDA.</li>
+
+      <li><b>How does graceful node draining avoid killing running tests?</b><br>
+      Sending a drain signal (or reaching <code>--drain-after-session-count</code>) removes the node from Distributor scheduling while allowing active sessions on that node to complete before the node exits.</li>
+
+      <li><b>Why does OpenTelemetry tracing matter on a remote Selenium Grid?</b><br>
+      Distributed traces link client command timings with Hub routing and Node driver execution spans, proving whether a slow test spent time waiting in the New Session Queue, transferring commands, or rendering inside Chrome.</li>
+
+      <li><b>Why must Grid nodes size browser slots around CPU and RAM rather than setting <code>--max-sessions 20</code> on a 4-vCPU node?</b><br>
+      Each active Chrome instance consumes roughly 1–2 vCPUs and ~1–1.5 GB RAM under test load; oversubscribing slots starves CPU, causing every browser on that node to lag and hit wait timeouts together.</li>
+
+      <li><b>Why must a CI merge gate check expected shard count rather than only checking <code>failures == 0</code> in merged XML?</b><br>
+      If shard 3 of 4 crashed mid-run before emitting XML, merging only the 3 surviving XML files reports zero failures while silently skipping 25% of the suite.</li>
+
+      <li><b>How do Dynamic Grid and Kubernetes KEDA scale browser capacity?</b><br>
+      Dynamic Grid spins up an ephemeral Docker container per session and destroys it on <code>quit()</code>, while KEDA polls Grid's queue metrics to scale browser pods up on PR spikes and back down when idle.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>Four CI shards split tests alphabetically, and one shard takes 35 minutes while three finish in 9 minutes. How do you rebalance them?</b><br>
+      Collect test-class execution durations from recent JUnit/TestNG XML artifacts, sort classes descending by duration, and assign each class greedily to the lightest shard—converging all four shards near ~15–18 minutes.</li>
+
+      <li><b>On heavy PR bursts, Java tests throw <code>TimeoutException: java.util.concurrent.TimeoutException</code> at 180 seconds before a browser opens. Why?</b><br>
+      Selenium 4's default Java HTTP client read timeout is 3 minutes (180 s), whereas Grid's default <code>--session-request-timeout</code> is 5 minutes (300 s). Lowering Grid queue wait below client read timeout (or sizing Grid nodes/raising client timeout deliberately) avoids orphaned queued requests.</li>
+
+      <li><b>A Selenium Grid running long-lived Docker Chrome nodes becomes flaky after 6 hours due to stuck tabs and memory growth. How do you stabilize it?</b><br>
+      Set <code>--drain-after-session-count</code> (for example 25–50 sessions) with container restart policy or switch to ephemeral per-session Dynamic Grid containers so every browser starts with clean memory and <code>/tmp</code>.</li>
+
+      <li><b>During a release deploy, Ops restarts Grid browser nodes and 18 running tests fail with <code>NoSuchSessionException</code>. How do you prevent mid-test drops?</b><br>
+      Call Grid's node drain endpoint first (or Kubernetes termination grace periods longer than max test timeout) so active sessions finish cleanly before pod termination.</li>
+
+      <li><b>How do you verify a CI shard-completeness gate actually catches a dropped worker?</b><br>
+      Run a controlled gate check simulating 3 of 4 uploaded shard manifests and assert the aggregator fails red with a missing-shard error instead of reporting green.</li>
+
+      <li><b>Why does increasing TestNG <code>thread-count</code> from 4 to 24 make a 4-node Grid suite slower and flakier instead of 6x faster?</b><br>
+      Sending 24 parallel session requests into 8 total Grid slots leaves 16 tests queued waiting while extra test threads burn memory or time out in <code>ClientConfig</code> read waits. Match total runner threads across shards to available Grid slots.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>A test runner crashes with OutOfMemoryError before calling <code>driver.quit()</code>, leaving Grid slots permanently busy until restart. Which flag is missing?</b><br>
+      Ensure Grid nodes keep a bounded <code>--session-timeout</code> (default 300s; tune to match max step gaps) so abandoned sessions reap automatically.</li>
+
+      <li><b>CI tests start immediately after <code>docker compose up -d</code> and fail with <code>Connection refused</code> on port 4444. What fixes startup?</b><br>
+      Poll <code>GET http://hub:4444/status</code> with a bounded retry loop until <code>"ready": true</code> before launching Maven/Gradle tests.</li>
+
+      <li><b>Tests targeting <code>browserName: firefox</code> hang indefinitely in the Grid queue while Chrome nodes sit idle. Why?</b><br>
+      No registered node advertised Firefox slots matching the requested capabilities, so requests sit in the queue until <code>--session-request-timeout</code> expires. Enable strict queue timeouts and alert on unschedulable stereotypes.</li>
+
+      <li><b>Why did a Grid node drop off the Hub while executing a valid 4-minute file upload or step?</b><br>
+      Check node heartbeat timeouts, container memory limits (Chrome OOM-killed inside Docker <code>/dev/shm</code> when <code>shm_size</code> is the tiny 64 MB default—set <code>shm_size: 2gb</code>), and session idle timeouts.</li>
+
+      <li><b>Why did balanced sharding still produce one slow shard when a brand-new test file wasn't in yesterday's timing cache?</b><br>
+      Assign a sensible default fallback weight (such as the median or 75th-percentile class duration) to unseen test classes rather than 0 seconds so multiple new slow classes don't stack on shard 1.</li>
+
+      <li><b>Why do container browser crashes in Docker Grid often disappear when mounting <code>shm_size: 2gb</code>?</b><br>
+      Docker defaults <code>/dev/shm</code> shared memory to 64 MB, which modern Chrome exhausts quickly under multi-tab rendering, causing tab crashes (<code>session deleted as the browser has closed</code>).</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Design Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>How do you calculate optimal Grid node count and shard count for a 300-test suite targeting a 10-minute PR budget?</b><br>
+      Measure average test duration (e.g., 30 s) and per-session setup overhead: 300 tests &times; 30 s = 9,000 test-seconds (150 minutes sequential). Allowing headroom for retries and startup (~15% margin), 10 minutes needs ~18–20 active browser slots—for instance 4 CI shards &times; 5 threads against ~20 node slots with 1–2 vCPU per slot.</li>
+
+      <li><b>Compare persistent Docker Compose Grid nodes vs Dynamic Grid / ephemeral containers per session.</b><br>
+      Persistent nodes give instant warm browser startups (~1 s) at fixed capacity, needing <code>--drain-after-session-count</code> hygiene. Ephemeral containers add ~2–4 s startup overhead per session in exchange for complete OS/filesystem isolation and easy autoscaling.</li>
+
+      <li><b>What telemetry dashboards should an SDET team monitor weekly for Grid health?</b><br>
+      Track 1. session startup / queue wait p95, 2. session creation errors vs test assertion errors, 3. node CPU/memory saturation, 4. total retry rate and first-pass rate, and 5. shard duration imbalance.</li>
+
+      <li><b>Why keep TestNG <code>thread-count &times; shardCount</code> aligned with Grid slot capacity?</b><br>
+      Overcommitting client threads beyond Grid slots only moves waiting into client read-timeout hazards without increasing browser throughput.</li>
+
+      <li><b>How do you enforce shard-completeness and evidence quality inside a release quality gate?</b><br>
+      Require every expected shard ID to report non-zero tests, fail builds if any critical smoke test failed or lost its failure artifacts, and quarantine genuinely flaky non-critical specs with an owner and expiry ticket rather than ignoring red builds.</li>
+
+      <li><b>Why separate Grid observability (<code>/graphql</code>, OpenTelemetry) from individual test logs?</b><br>
+      Infrastructure metrics show fleet-wide trends across teams (node saturation, queue spikes, browser upgrades) without mixing container debugging into individual functional test reports.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-grid-observability-sharding.html"><span class="tag Selenium">Selenium</span>&larr; Back to S18.4 Concept Page</a></p>
+    <p><a href="interview-sel-18-3-qa.html">&larr; S18.3 Q&amp;A</a> &middot; <a href="interview-all.html">All Interview Questions &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

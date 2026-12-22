@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S7.6 StaleElementReferenceException &amp; Thread.sleep</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-stale-element-and-sleep.html">&larr; Back to Concept Page: S7.6 StaleElementReferenceException &amp; Thread.sleep</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S7.6 Question Bank: StaleElementReferenceException &amp; Thread.sleep (30 Questions)</h1>
+  <p>This bank covers why a <code>WebElement</code> goes stale, the patterns and wait conditions that deal with it, and how to replace <code>Thread.sleep</code> with waits that check the page. The Selenium examples were reviewed statically, not executed, and no output here is presented as execution evidence.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is <code>StaleElementReferenceException</code>?</b><br>
+      It is the exception Selenium throws when a test uses a <code>WebElement</code> whose element is no longer in the page. The Java object still exists, but the DOM object it points to was removed or replaced. It is in <code>org.openqa.selenium</code>, extends <code>WebDriverException</code>, and is unchecked. For example, a price label found before a page refresh throws it on the next <code>getText()</code>.</li>
+
+      <li><b>What does a <code>WebElement</code> actually hold?</b><br>
+      It holds only an ID string, which the W3C WebDriver standard calls a web element reference. The driver makes up that ID when <code>findElement</code> succeeds, and every later call sends it back. The driver then looks the ID up in the DOM as it is at that moment. If the exact object is gone, the driver answers "stale element reference" and Selenium raises the exception.</li>
+
+      <li><b>Why does a locator never go stale?</b><br>
+      A <code>By</code> object is only a description, such as <code>By.id("price")</code>. It holds no reference to any DOM object, so there is nothing that can disappear. Each <code>findElement(by)</code> searches the current page again. That is why I store locators in page objects, not elements.</li>
+
+      <li><b>What is the difference between <code>NoSuchElementException</code> and <code>StaleElementReferenceException</code>?</b><br>
+      <code>NoSuchElementException</code> means the search found nothing. <code>StaleElementReferenceException</code> means the search worked earlier, but that element has since left the page. So the first points me at the locator, the timing or the frame. The second points me at whatever redrew the page between my find and my action.</li>
+
+      <li><b>What does <code>Thread.sleep</code> do, and why does it force <code>throws InterruptedException</code>?</b><br>
+      It pauses the current Java thread for a fixed number of milliseconds and never checks the page. It throws <code>InterruptedException</code>, a checked exception, if another part of the program interrupts the sleeping thread. Without handling it, the compiler reports "unreported exception InterruptedException; must be caught or declared to be thrown". A test method ending in <code>throws InterruptedException</code> is often the first sign of a sleep.</li>
+
+      <li><b>Which page changes make a reference stale, and which do not?</b><br>
+      There are three that make it stale: 1. a page reload or navigation, 2. a script that redraws or removes the element, 3. a frame that reloads its content. A change of text, value, class or style keeps the reference valid. Moving the same element to a new position and hiding it with <code>display:none</code> also keep it valid. For example, a script that sets <code>textContent</code> keeps the reference, while one that sets the parent's <code>innerHTML</code> makes it stale.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>What does <code>WebDriverWait</code> do when its condition throws <code>StaleElementReferenceException</code>?</b><br>
+      It stops at once and passes the exception up, even if most of the timeout is left. By default <code>WebDriverWait</code> ignores only <code>NotFoundException</code>, which covers <code>NoSuchElementException</code>. The stale exception is not on that list. To make the wait poll again, I wrap the condition in <code>ExpectedConditions.refreshed(...)</code> or call <code>wait.ignoring(StaleElementReferenceException.class)</code>.</li>
+
+      <li><b>What exactly does <code>ExpectedConditions.refreshed(condition)</code> do?</b><br>
+      It runs the inner condition on each poll and turns a <code>StaleElementReferenceException</code> into <code>null</code>, which the wait reads as "not yet". It does not find anything again by itself. So it helps only when the inner condition calls <code>findElement</code> on every poll. Around a condition that holds an old <code>WebElement</code>, it ends in <code>TimeoutException</code> with a message ending "to be refreshed".</li>
+
+      <li><b>How does <code>stalenessOf(element)</code> work, and what does it prove?</b><br>
+      On each poll it makes a cheap call, <code>isEnabled()</code>, on the old element. If the call works, it returns <code>false</code>; if the call throws the stale exception, it returns <code>true</code>. That proves the old content left the DOM. It does not prove the new content arrived, so I follow it with a wait such as <code>numberOfElementsToBeMoreThan(ROWS, 0)</code>.</li>
+
+      <li><b>Which built-in conditions already handle staleness, and which do not?</b><br>
+      Conditions that take a <code>By</code>, such as <code>visibilityOfElementLocated</code>, <code>elementToBeClickable(By)</code> and <code>textToBePresentInElementLocated</code>, find the element on every poll and recover from a stale poll. Conditions that take a <code>WebElement</code> cannot find again. <code>visibilityOf(element)</code> lets the stale exception end the wait, and <code>textToBePresentInElement(element, text)</code> returns "not yet" until it times out. Neither recovers, so I prefer the <code>By</code> versions.</li>
+
+      <li><b>How does a PageFactory <code>@FindBy</code> field avoid staleness?</b><br>
+      <code>PageFactory.initElements</code> puts a proxy in the field, not a real element. On every method call, the proxy first calls <code>findElement</code> with the field's locator, then calls the method on the fresh element. So a redraw between two calls does no harm. The proxy does not retry, so a redraw between its own find and action can still throw, which is rare.</li>
+
+      <li><b>What changes when <code>@CacheLookup</code> is added?</b><br>
+      The proxy stores the first element it finds and reuses it on later calls. That saves one find message per call, but brings the stale problem back. After a redraw, every call on the field throws <code>StaleElementReferenceException</code>. I use it only for elements that are never redrawn, such as a static header.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A loop clicks each menu link, goes back, and fails on the second click with <code>StaleElementReferenceException</code>. How do you fix it?</b><br>
+      I save only the count, then find a fresh list on every pass and click item <code>i</code>. The original list was found once; the first click loaded a new page, and Back rebuilt the menu, so every old element is a removed object. The trade-off is one extra <code>findElements</code> per pass, which is cheap. I confirm the fix by waiting on <code>urlToBe(startUrl)</code> after Back and seeing every link visited. If the test only needs the addresses, I read each <code>href</code> into a string and use <code>driver.get(url)</code> instead.</li>
+
+      <li><b>A sort test passes, but a reviewer says it can never fail. What do you check?</b><br>
+      I check whether the test read the list during the empty moment after the old rows left and before the new rows arrived. An empty list counts as sorted, so the assertion passes by mistake. I add a wait for the new rows after <code>stalenessOf</code> and an <code>assertFalse(prices.isEmpty(), ...)</code>. The cost is one more wait. The evidence is that the test now fails when I point it at an unsorted list.</li>
+
+      <li><b>After clicking Sort, <code>stalenessOf</code> on the old first row times out, but the screen shows the new order. What is happening?</b><br>
+      The framework moved the same row elements into a new order instead of building new ones, so nothing went stale. React and Vue lists with keys often do this. I save the row texts before the click and wait until <code>texts(ROWS)</code> differs from that list. That works for both moved and rebuilt rows. The trade-off is that the data must not already be in the target order, or the wait times out. The evidence that rows were moved is that the old first-row reference still answers <code>getText()</code> after the sort, with a different value.</li>
+
+      <li><b>A stale error appears only in CI, never on a laptop. How do you diagnose it?</b><br>
+      I treat it as a missing wait for a redraw, not "CI is flaky". On a busy CI machine the redraw lands between the find and the action. First I read the <code>Element: [... -&gt; id: ...]</code> line in the exception message to see which element went stale. Then I add a wait for the redraw to finish before that step. The trade-off is a little extra wait time per run, which is better than a retry that hides the real cause. I also fix the window size with <code>--window-size=1920,1080</code>, because a small headless window can trigger a mobile layout and extra redraws.</li>
+
+      <li><b>A teammate fixes a flaky test with <code>Thread.sleep(5000)</code>. What do you say in review?</b><br>
+      I ask what the test is actually waiting for, and replace the sleep with a wait for that condition. The sleep wastes time when the page is fast and still fails when CI is slower than 5 seconds. If the answer is "the table loads", I would wait for the row count or for the spinner to go away. The evidence is the failure message: an explicit wait names its condition, while a short sleep fails one line later with a <code>NoSuchElementException</code> that says nothing about what the test was waiting for.</li>
+
+      <li><b>A product rule says a reset link expires after 30 minutes. How do you test it on a Grid?</b><br>
+      I ask developers for a short test setting, such as a few seconds, and use one named sleep for that length plus a small margin. A 30-minute sleep sends no commands, and a Grid node ends an idle session after its <code>--session-timeout</code>, 300 seconds by default. The trade-off is that the real 30-minute value must be checked another way, such as a unit or API test. A test-only API that expires the link at once is even better, because then no sleep is needed. The evidence is the expired-link message on the page after the short setting, with the session still alive.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>What does the stale message look like, and which line helps most?</b><br>
+      With current chromedriver it begins with a line such as "stale element reference: stale element not found in the current frame" or "stale element reference: stale element not found". Older drivers said "element is not attached to the page document". All mean the same thing. The most useful line is <code>Element: [[ChromeDriver: ...] -&gt; id: price]</code>, because it names the locator that originally found the element.</li>
+
+      <li><b>An element found on the main page throws <code>NoSuchElementException</code> after switching into an iframe. Why?</b><br>
+      A reference belongs to the frame where it was found. Inside the iframe the driver looks in a different DOM, so the lookup fails with "no such element: element not found". This is not a stale error, but it is the same mistake of using a reference outside where it lives. I switch back with <code>driver.switchTo().defaultContent()</code> or find the element again in the current frame.</li>
+
+      <li><b>A retry helper still fails with <code>TimeoutException</code> after 5 seconds. What do you look for?</b><br>
+      There are two usual causes: 1. the find sits outside the retried code, so every attempt reuses the same stale element, 2. the page keeps redrawing without end. I move the <code>findElement</code> inside the retried unit first. If it still fails, the cause of the <code>TimeoutException</code> is the last stale exception, and the retry log shows attempts on every run, which points at a page bug.</li>
+
+      <li><b>Why does a JavaScript click not fix a stale element?</b><br>
+      When a <code>WebElement</code> is passed as an argument to <code>executeScript</code>, the driver looks the reference up before the script runs. A stale reference fails that lookup, so <code>executeScript</code> throws <code>StaleElementReferenceException</code> too. A JavaScript click also skips the checks a real click makes. I find the element again instead.</li>
+
+      <li><b>A web component test throws <code>DetachedShadowRootException</code>. What happened, and what is the fix?</b><br>
+      The test kept a shadow root from <code>host.getShadowRoot()</code>, and the page later redrew the host. The shadow root left the page with its host, so any search inside it fails. The fix is the same re-find pattern: find the host again, then call <code>getShadowRoot()</code> again just before use.</li>
+
+      <li><b>A <code>@FindBy</code> field with a wrong locator does not fail in <code>initElements</code>. When does it fail?</b><br>
+      It fails with <code>NoSuchElementException</code> at the first method call on the field. <code>initElements</code> only places proxies and does not search the page. So the stack trace points at the action line, not at the page object constructor. I check the locator there, or wait for the element before using the field.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>How would you build stale handling into a framework so tests never think about it?</b><br>
+      I put it in the base page class. Page objects store only <code>By</code> locators. A <code>find(by)</code> helper returns a fresh element from <code>visibilityOfElementLocated</code>, and the shared <code>WebDriverWait</code> calls <code>ignoring(StaleElementReferenceException.class)</code> for custom conditions. Click and read helpers run one find and one action inside a short retry. The trade-off is one extra find per action. The evidence is that stale failures in the CI history drop, and any remaining retries show up in the log.</li>
+
+      <li><b>Why should a retry helper use a time limit with a pause instead of three quick attempts?</b><br>
+      Three attempts in a plain <code>for</code> loop run within a few milliseconds, so a redraw that takes 300 ms uses them all up. I build the helper on <code>FluentWait</code> with <code>withTimeout(Duration.ofSeconds(5))</code>, <code>pollingEvery(Duration.ofMillis(200))</code> and <code>ignoring(StaleElementReferenceException.class)</code>. That gives the page a real chance to settle and still stops quickly. The trade-off is that a real failure takes up to 5 seconds to report. When it gives up, the <code>TimeoutException</code> carries the last stale exception as its cause, which is the evidence I need.</li>
+
+      <li><b>A retry clicked Submit twice and created two orders. How do you redesign it?</b><br>
+      I split the unit: one unit clicks Submit, with the click as the last call, and a separate unit reads the order number after the confirmation page loads. The old unit retried the whole "click, then read" block when the read went stale, so it clicked again. A stale exception from <code>click()</code> itself means the click never happened, so a click as the last call is safe to retry. The trade-off is two small helpers instead of one. I confirm it by checking that the order list shows exactly one order after the test.</li>
+
+      <li><b>When is a fixed wait the correct choice?</b><br>
+      There are two cases: 1. a time rule of the app where nothing on the page changes when the time ends, such as an OTP that expires, 2. proving that something does not happen, such as no error toast after Save. For the first, I use one named helper that logs the reason and sleeps for the rule length plus a small margin. For the second, I use a short explicit wait that is expected to throw <code>TimeoutException</code>, not <code>Thread.sleep</code>. Animations, toasts and "Resend in 30 s" buttons are not these cases, because the page shows a sign I can wait for. The trade-off is fixed time added to every run, so I keep these tests few. The evidence is the log line from the helper, which names the rule behind each sleep.</li>
+
+      <li><b>How do you keep <code>Thread.sleep</code> out of a large suite over time?</b><br>
+      I allow exactly one sleep, inside the named time-rule helper, and add a CI step that fails the build when <code>Thread.sleep(</code> appears anywhere else. In that helper I catch <code>InterruptedException</code>, call <code>Thread.currentThread().interrupt()</code> to restore the flag, and throw <code>IllegalStateException</code> with the original as the cause. The trade-off is a small amount of build tooling. The evidence is a code search that returns one match.</li>
+
+      <li><b>How do you test a virtual grid that claims 1,000 rows but renders about 30?</b><br>
+      I never keep row elements across a scroll, and I find each row by its data, for example <code>By.cssSelector("[row-id='1042']")</code>. A virtual grid reuses the same row elements for new data, so no stale error appears and an old reference silently shows another row's values. For full coverage of 1,000 rows, I check the data through the app's API and use the UI test for a few rows only. The evidence is that each asserted row is located by its ID, so its position after scrolling does not matter.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-stale-element-and-sleep.html"><span class="tag Selenium">Selenium</span>&larr; Back to S7.6 Concept Page</a></p>
+    <p><a class="qa-chip" href="interview-sel-7-5-qa.html"><span class="tag Interview">Interview</span>&larr; Previous: S7.5 Question Bank</a> <a class="qa-chip" href="interview-sel-8-1-qa.html"><span class="tag Interview">Interview</span>Next: S8.1 Question Bank &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

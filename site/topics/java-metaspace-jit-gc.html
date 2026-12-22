@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
 <title>Java: Metaspace, static Memory &amp; Execution Engine (JIT + GC)</title>
-<link rel="stylesheet" href="../style.css?v=5.9.1">
+<link rel="stylesheet" href="../style.css?v=5.10.37">
 </head>
 <body>
 <div class="wrap">
@@ -16,85 +16,11 @@
   <span class="tag Java">Java</span>
   <h1>1.4 Metaspace, static Memory &amp; Execution Engine (JIT + GC)</h1>
 
-  <section><h2>1. Metaspace, static memory and the execution engine in one minute</h2>
-    <p class="def">Metaspace is the memory area where the JVM keeps the description of every loaded class. A static field belongs to the class, not to an object, so it exists once and lives as long as the class is loaded. The execution engine is the part of the JVM that runs the bytecode: an interpreter, a JIT compiler that turns frequently used code into machine code, and a garbage collector that frees objects the program can no longer reach.</p>
-    <p>Five facts identify the topic:</p>
-    <ol>
-      <li>The description of a class is stored once, however many objects of the class exist. Objects are on the heap. The description is in Metaspace.</li>
-      <li>Metaspace replaced an older area called PermGen in Java 8. It uses native memory, which is memory the JVM takes directly from the operating system, outside the heap.</li>
-      <li>A static field has one copy for the whole JVM. An instance field has one copy per object.</li>
-      <li>All code starts in the interpreter. The JIT (just-in-time) compiler compiles the parts that run often into machine code while the program is running.</li>
-      <li>The garbage collector (GC) removes an object only when it is unreachable. An object is unreachable when no chain of references leads to it from a running method or a static field.</li>
-    </ol>
-    <table>
-      <tr><th>Data</th><th>Where it is</th><th>How long it stays</th></tr>
-      <tr><td>Description of a class: its name, fields, methods and their bytecode</td><td>Metaspace</td><td>As long as the class is loaded. For the classes of a normal program that is until the JVM stops</td></tr>
-      <tr><td>Static field</td><td>Kept with its class, one copy</td><td>As long as the class is loaded</td></tr>
-      <tr><td>Object, with its instance fields</td><td>Heap</td><td>Until the garbage collector finds it unreachable</td></tr>
-      <tr><td>Local variable</td><td>Stack frame of its method call</td><td>Until the method returns</td></tr>
-      <tr><td>Machine code produced by the JIT compiler</td><td>Code cache, another area outside the heap</td><td>Until the JVM stops or the code is replaced</td></tr>
-    </table>
+  <section><h2>1. What are Metaspace, static memory and the execution engine?</h2>
+    <p class="def"><b>Metaspace</b> is the memory area where the JVM keeps the description of every loaded class: its fields, its methods and their bytecode. <b>Static memory</b> holds the <code>static</code> fields of a class. A static field belongs to the class, not to an object, so it has one copy that lives as long as the class is loaded. The <b>execution engine</b> runs the bytecode with three parts: an interpreter, a JIT compiler, and a garbage collector. The interpreter runs the bytecode first, and the JIT compiler turns code that runs often into machine code during the run. The garbage collector frees heap objects that the program can no longer reach. Anything a static field refers to stays reachable, so the garbage collector never frees it while the class is loaded. Metaspace is explained in section 2, static memory in section 3, the interpreter and the JIT compiler in section 4 and the garbage collector in section 5.</p>
   </section>
 
-  <section><h2>2. A complete program</h2>
-    <p>The class <code>TestCase</code> has one static field, which counts how many test cases were created, and one instance field, the name of each test case.</p>
-<pre data-file="TestCase.java" data-run="counter"><code>public class TestCase {
-
-    // Two kinds of field. The static one is stored once, together with the
-    // class description in Metaspace, and exists before any object does.
-    // The instance one is stored inside each object on the heap.
-    static int created = 0;     // static field: one copy, belongs to the class
-    String name;                // instance field: one copy inside every object
-
-    // The constructor runs once per new object. It fills in that object's own
-    // name and increments the single shared counter.
-    TestCase(String name) {
-        this.name = name;
-        created++;
-    }
-}</code></pre>
-<pre data-file="Main.java" data-run="counter"><code>public class Main {
-    public static void main(String[] args) {
-        // Reading TestCase.created makes the JVM load and initialize the class.
-        // The counter exists from this moment, although no object exists yet.
-        System.out.println("created before any object exists: " + TestCase.created);
-
-        // Two new objects on the heap, each with its own name field. The two
-        // constructor calls move the one shared counter from 0 to 2.
-        TestCase login = new TestCase("login");
-        TestCase cart = new TestCase("cart");
-        System.out.println("names: " + login.name + ", " + cart.name);
-        System.out.println("created: " + TestCase.created);
-
-        // Both objects were built from one class description.
-        // getClass() returns the Class object for TestCase. The class was
-        // loaded once, so both objects point at the same description.
-        System.out.println("same class: " + (login.getClass() == cart.getClass()));
-
-        // Drop the only reference to the first object.
-        // The object becomes unreachable and may be garbage collected later.
-        // The static counter is not stored inside the object, so it stays 2.
-        login = null;
-        System.out.println("created after dropping one object: " + TestCase.created);
-    }
-}</code></pre>
-    <p>What it prints:</p>
-<pre data-output="counter" data-main="Main"><code class="bash">created before any object exists: 0
-names: login, cart
-created: 2
-same class: true
-created after dropping one object: 2</code></pre>
-  </section>
-
-  <section><h2>3. Code details explained</h2>
-    <p>The comments inside the two files say what each block does. This section explains the ideas behind the program that the comments can only point at.</p>
-    <p><b>Three memory areas take part in this short program.</b> When <code>main</code> first mentions <code>TestCase</code>, the class loader reads <code>TestCase.class</code> and the JVM stores a description of the class in Metaspace, the native memory area that holds class information: field names, method bytecode and the static field <code>created</code>. Each <code>new TestCase(...)</code> then creates an object on the heap, the memory area for objects, and that object contains only its own field values, here one <code>name</code>. The local variables <code>login</code> and <code>cart</code> live in the stack frame of <code>main</code> and hold references, which are addresses of the two heap objects. Section 4 describes Metaspace in detail.</p>
-    <p><b>Why the counter exists before any object does.</b> A static field belongs to the class, not to an object, so it is created when the class is initialized and there is only ever one copy. The first output line reads <code>TestCase.created</code> through the class name without creating anything, and gets the initial value <code>0</code>. The constructor, the method that runs when an object is built, writes <code>this.name</code> into the new object and increments <code>created</code>, so two objects give the value <code>2</code>. A thousand objects would still share that single counter.</p>
-    <p><b>Why both objects report the same class.</b> <code>getClass()</code> returns the <code>Class</code> object that represents the class of an object. The JVM loads a class once and keeps one description in Metaspace, so every <code>TestCase</code> object refers to the same description and <code>==</code>, which compares references, gives <code>true</code>. This is also why an object does not carry a copy of its methods: the code is part of the single class description, and objects hold only data.</p>
-    <p><b>Why dropping an object does not change the counter.</b> The last output line is the one to notice. <code>login = null</code> removes the only reference to the first object. The object is now unreachable, and the garbage collector, the part of the JVM that frees unreachable heap objects, may remove it at some later time; the assignment itself does not delete anything. The static field is not stored in the object, so it is not affected when objects disappear, and it keeps its value until the JVM exits. In a Selenium project this is exactly how a static <code>WebDriver</code> or a static test counter behaves: it survives every test in the run, which is useful for sharing and dangerous for isolation, because state from one test leaks into the next.</p>
-  </section>
-
-  <section><h2>4. Metaspace: where class information lives</h2>
+  <section><h2>2. Metaspace: where class information lives</h2>
     <p>When the class loader loads a class, the JVM stores a description of it. The description contains:</p>
     <ul>
       <li>the name of the class, its parent class and the interfaces it implements,</li>
@@ -102,12 +28,12 @@ created after dropping one object: 2</code></pre>
       <li>every method and constructor, with its bytecode,</li>
       <li>the constant pool of the class, which is the table of names and constant values that its code uses.</li>
     </ul>
-    <p>This description exists once per loaded class. A thousand <code>TestCase</code> objects on the heap share one description in Metaspace. The methods are part of it, which is why an object on the heap holds only its field values and not a copy of the code.</p>
+    <p>This description exists once per loaded class. A thousand objects of one class share one description in Metaspace. The class <code>TestCase</code> of the full working example in section 10 is one such class. The methods are part of it, which is why an object on the heap holds only its field values and not a copy of the code.</p>
     <p>Three properties of Metaspace matter:</p>
     <ul>
-      <li><b>It is native memory.</b> It is not part of the heap, so the heap size setting <code>-Xmx</code> does not limit it.</li>
+      <li><b>It is native memory.</b> Native memory is memory that the JVM takes directly from the operating system, outside the heap. The heap size setting <code>-Xmx</code> does not limit it.</li>
       <li><b>It grows as classes are loaded.</b> By default it has no fixed maximum of its own. A limit can be set with the JVM option <code>-XX:MaxMetaspaceSize</code>.</li>
-      <li><b>It is freed only when classes are unloaded.</b> A class can be unloaded only when the class loader that loaded it is no longer in use. The classes loaded by the built-in class loaders, which includes your project and its libraries, stay until the JVM stops.</li>
+      <li><b>It is freed only when classes are unloaded.</b> A class can be unloaded only when the class loader that loaded it is no longer in use. The classes loaded by the built-in class loaders, which includes the project and its libraries, stay until the JVM stops.</li>
     </ul>
     <p>If Metaspace has a limit and class descriptions fill it, the JVM throws <code>java.lang.OutOfMemoryError: Metaspace</code>.</p>
 
@@ -121,10 +47,10 @@ created after dropping one object: 2</code></pre>
     </table>
 
     <h3>What is not in Metaspace</h3>
-    <p>Objects are never in Metaspace. That includes the <code>Class</code> object you get from <code>TestCase.class</code>, which is an ordinary object on the heap, and the pooled <code>String</code> objects of text written in quotes, which have been on the heap since Java 7 (see <a href="java-string-immutability-pool.html">3.1 String Immutability &amp; String Constant Pool</a>). The loading steps that fill Metaspace are described in <a href="java-jvm-architecture.html">1.2 JVM Architecture &amp; Class Loader Subsystem</a>.</p>
+    <p>Objects are never in Metaspace. That includes the <code>Class</code> object obtained from <code>TestCase.class</code>, which is an ordinary object on the heap, and the pooled <code>String</code> objects of text written in quotes, which have been on the heap since Java 7 (see <a href="java-string-immutability-pool.html">3.1 String Immutability &amp; String Constant Pool</a>). The loading steps that fill Metaspace are described in <a href="java-jvm-architecture.html">1.2 JVM Architecture &amp; Class Loader Subsystem</a>.</p>
   </section>
 
-  <section><h2>5. static memory</h2>
+  <section><h2>3. static memory</h2>
     <p>The keyword <code>static</code> on a field means: this field belongs to the class. The three kinds of variable differ in how many copies exist and how long they live.</p>
     <table>
       <tr><th></th><th>Static field</th><th>Instance field</th><th>Local variable</th></tr>
@@ -135,17 +61,18 @@ created after dropping one object: 2</code></pre>
       <tr><td>Reached through</td><td>The class name: <code>TestCase.created</code></td><td>An object: <code>login.name</code></td><td>Its name, inside the method only</td></tr>
       <tr><td>Shared between threads</td><td>Yes, always</td><td>Only if several threads have a reference to the object</td><td>No</td></tr>
     </table>
+    <p>The names in the table come from the full working example in section 10. There, <code>TestCase</code> has a static field <code>created</code> and an instance field <code>name</code>, and <code>login</code> is a variable that refers to one <code>TestCase</code> object.</p>
 
     <h3>Where a static field is stored</h3>
     <p>A static field is stored once, together with its class. In the HotSpot JVM of Java 7 and later, the values of static fields are kept with the <code>Class</code> object of the class, which is on the heap, while the description of the class is in Metaspace. Before that, they were in PermGen.</p>
     <p>Many books and interviewers say that static variables are stored in the method area, which is the name the JVM specification uses for the area of class information. That answer is accepted. The facts that matter are these: there is one copy, it belongs to the class, and it lives as long as the class is loaded. When a static field refers to an object, for example a static list, the object itself is on the heap like every other object.</p>
 
     <h3>Static fields keep objects alive</h3>
-    <p>Because a class stays loaded until the JVM stops, a static field keeps its value for the whole run. Whatever a static field refers to stays reachable for the whole run too, and the garbage collector will not free it. This is useful for data that is needed everywhere, such as configuration. It is harmful when a static collection keeps growing. Section 7 shows this with a program. The language rules of <code>static</code> are covered in <a href="java-keywords-static-final-this-super.html">4.4 Core Keywords: static, final, this, super &amp; instanceof</a>.</p>
+    <p>Because a class stays loaded until the JVM stops, a static field keeps its value for the whole run. Whatever a static field refers to stays reachable for the whole run too, and the garbage collector will not free it. This is useful for data that is needed everywhere, such as configuration. It is harmful when a static collection keeps growing. Section 5 shows this with a program. The language rules of <code>static</code> are covered in <a href="java-keywords-static-final-this-super.html">4.4 Core Keywords: static, final, this, super &amp; instanceof</a>.</p>
   </section>
 
-  <section><h2>6. The execution engine: interpreter and JIT compiler</h2>
-    <p>Bytecode is not machine code, so the processor cannot run it directly. The execution engine has two ways to run it.</p>
+  <section><h2>4. The execution engine: interpreter and JIT compiler</h2>
+    <p>Machine code is the set of instructions that the processor runs directly. Bytecode is not machine code, so the processor cannot run it. The execution engine has two ways to run bytecode: the interpreter and the JIT compiler. JIT stands for just-in-time: the compiling happens during the run.</p>
     <table>
       <tr><th></th><th>Interpreter</th><th>JIT compiler</th></tr>
       <tr><td>What it does</td><td>Reads one bytecode instruction, carries it out, moves to the next</td><td>Translates a whole method or loop into machine code and stores the result</td></tr>
@@ -158,7 +85,7 @@ created after dropping one object: 2</code></pre>
       <li>A method is called for the first time. The interpreter runs it.</li>
       <li>The JVM counts how often each method is called and how often each loop repeats.</li>
       <li>When a count passes a threshold, the JIT compiler compiles that code into machine code, in the background, while the program keeps running.</li>
-      <li>The machine code is stored in the code cache. Later calls use it instead of the interpreter.</li>
+      <li>The machine code is stored in the code cache, another area outside the heap. Later calls use it instead of the interpreter.</li>
     </ol>
     <p>The JVM does not compile everything at the start, because compiling takes time and most code in a program runs only a few times. Compiling only the hot code gives a quick start and good speed later. The result is called warm-up: a Java program is slower in its first moments than after it has run for a while. HotSpot contains two JIT compilers, named C1 and C2. C1 compiles quickly with light optimisation. C2 takes longer and produces faster code. Hot code moves from the interpreter to C1 and then to C2.</p>
     <p>The JIT compiler changes the speed of a program, never its result. The program below calls a small method a hundred thousand times, which makes it hot.</p>
@@ -193,8 +120,8 @@ java -Xint Main    # interpreter only</code></pre>
     </table>
   </section>
 
-  <section><h2>7. The garbage collector</h2>
-    <p>In Java you create objects with <code>new</code>, and you never delete them. The garbage collector does that. It is the third component of the execution engine. It runs inside the JVM, by itself, when the JVM decides that memory is needed.</p>
+  <section><h2>5. The garbage collector</h2>
+    <p>In Java, a program creates objects with <code>new</code> and never deletes them. The garbage collector (GC) does that. It is the third component of the execution engine. It runs inside the JVM, by itself, when the JVM decides that memory is needed.</p>
 
     <h3>Reachability</h3>
     <p>The collector does not ask whether an object will be used again. It cannot know that. It asks whether the object can still be reached. The search starts from the GC roots, which are the references that are always considered alive:</p>
@@ -266,13 +193,13 @@ screenshot collected after kept.clear(): true</code></pre>
     <h3>System.gc() and finalize()</h3>
     <table>
       <tr><th>Feature</th><th>What it is</th><th>What to do with it</th></tr>
-      <tr><td><code>System.gc()</code></td><td>A request to run the collector. There is no guarantee that it runs, and no way to force it</td><td>Do not call it in framework code. It does not fix a leak, because reachable objects stay</td></tr>
+      <tr><td><code>System.gc()</code></td><td>A request, as the caution above states. There is no way to force a collection</td><td>Do not call it in framework code. It does not fix a leak, because reachable objects stay</td></tr>
       <tr><td><code>finalize()</code></td><td>A method of <code>Object</code> that the collector may call before it frees an object. Deprecated since Java 9</td><td>Do not use it. Release files, connections and browsers explicitly, with <code>close()</code>, <code>quit()</code> or try-with-resources (see <a href="java-try-catch-finally-resources.html">6.2 try-catch-finally, throw vs throws &amp; try-with-resources</a>)</td></tr>
     </table>
   </section>
 
-  <section><h2>8. Static memory and garbage collection in a Selenium framework</h2>
-    <p>A test suite is a long-running Java program. It creates thousands of short-lived objects, which the collector handles without help, and a few long-lived ones, which you must manage. The code below shows a base class that takes a screenshot when a test fails, with a wrong and a right way to keep it.</p>
+  <section><h2>6. Static memory and garbage collection in a Selenium framework</h2>
+    <p>A test suite is a long-running Java program. It creates thousands of short-lived objects, which the collector handles without help, and a few long-lived ones, which the test code must manage. The code below shows a base class that takes a screenshot when a test fails, with a wrong and a right way to keep it.</p>
 <pre data-file="Screenshots.java" data-run="shots" data-stubs="selenium"><code>import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -357,9 +284,7 @@ public class LoginTest extends BaseTest {
     <table>
       <tr><th>Situation</th><th>Explanation</th></tr>
       <tr><td><code>public static WebDriver driver;</code> in a base class</td><td>One copy per JVM. It works when tests run one at a time. In a parallel run all threads use the same browser and disturb each other. Use one driver per thread; see <a href="java-multithreading-threadlocal.html">6.4 Multithreading &amp; ThreadLocal&lt;WebDriver&gt; for Parallel Tests</a></td></tr>
-      <tr><td>A static field that one test changes and the next test reads</td><td>The value survives from test to test, because static memory lives for the whole run. Tests then pass or fail depending on their order</td></tr>
       <tr><td>Configuration read once into a <code>static final</code> field</td><td>A good use of static memory: small, never changes, needed everywhere</td></tr>
-      <tr><td>A long suite slows down and then fails with <code>OutOfMemoryError: Java heap space</code></td><td>Something keeps objects reachable: a static list of screenshots, page sources or results. Find the holder before raising the heap size</td></tr>
       <tr><td>The first test of a run takes longer than the same test later</td><td>Classes are being loaded and the code still runs in the interpreter. Do not judge the speed of the application by the first test</td></tr>
       <tr><td>Browser processes left on the build machine after a run</td><td>A driver was dropped without <code>quit()</code>. Put <code>quit()</code> in an <code>@AfterMethod(alwaysRun = true)</code> method</td></tr>
     </table>
@@ -380,7 +305,20 @@ public class LoginTest extends BaseTest {
     <p>Raising <code>-Xmx</code> helps when the suite really needs more memory. It only delays the failure when there is a leak.</p>
   </section>
 
-  <section><h2>9. Common mistakes</h2>
+  <section><h2>7. Rules to remember</h2>
+    <ol>
+      <li>Class descriptions are in Metaspace, once per loaded class. Objects are on the heap.</li>
+      <li>A static field has one copy, belongs to the class, and lives as long as the class is loaded.</li>
+      <li>Whatever a static field refers to cannot be garbage collected.</li>
+      <li>Code starts in the interpreter. The JIT compiler compiles hot code to machine code while the program runs.</li>
+      <li>The garbage collector frees only unreachable objects. Reachable means: a path of references exists from a GC root.</li>
+      <li><code>System.gc()</code> is only a request. Setting a variable to <code>null</code> removes a reference, not an object.</li>
+      <li>The garbage collector does not close browsers, files or connections. The test code must release them explicitly.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
     <p>The most frequent mistake with static memory in test code is state that travels from one test to the next. The two checks below stand for two tests that use the same static field.</p>
 <pre data-file="Cart.java" data-run="shared"><code>public class Cart {
 
@@ -410,36 +348,16 @@ public class LoginTest extends BaseTest {
     <p>What it prints:</p>
 <pre data-output="shared" data-main="Main"><code class="bash">addOneItem: expected 1, actual 1 -&gt; PASS
 addTwoItems: expected 2, actual 3 -&gt; FAIL</code></pre>
-    <p>The second test is correct when it runs alone and fails when it runs after the first. The item added by the first test is still in the static field. The fix is to make <code>items</code> an instance field and create a new <code>Cart</code> for each test, or to reset the value before every test.</p>
+    <p>The second test is correct when it runs alone and fails when it runs after the first. The item added by the first test is still in the static field. The fix is to make <code>items</code> an instance field and create a new <code>Cart</code> for each test, or to reset the value before every test in a <code>@BeforeMethod</code> method.</p>
     <table>
       <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
-      <tr><td>Keeping test state in static fields</td><td>Values survive from test to test. Results depend on the order of the tests, as the output above shows</td><td>Use instance fields and fresh objects per test, or reset in <code>@BeforeMethod</code></td></tr>
-      <tr><td>A static collection that only grows: screenshots, logs, results</td><td>Everything in it stays reachable. Long suites end with <code>OutOfMemoryError: Java heap space</code></td><td>Write the data to disk, or remove entries when they are no longer needed</td></tr>
-      <tr><td>Believing that <code>object = null</code> deletes the object</td><td>It removes one reference. The object is freed later, and only if no other reference exists: <code>screenshot collected: false</code> in section 7</td><td>Make sure that no long-lived holder still refers to the object</td></tr>
-      <tr><td>Calling <code>System.gc()</code> to solve a memory problem</td><td>Reachable objects are not freed, so the leak stays. The call may also be ignored</td><td>Remove the reference that keeps the objects alive</td></tr>
-      <tr><td>Expecting the garbage collector to close the browser</td><td>The collector frees the Java object only. Browser and driver processes keep running</td><td>Call <code>driver.quit()</code> in a method that always runs</td></tr>
-      <tr><td>Relying on <code>finalize()</code> for clean-up</td><td>It may run late or never, and it is deprecated</td><td>Release resources explicitly: <code>quit()</code>, <code>close()</code>, try-with-resources</td></tr>
+      <tr><td>Believing that <code>object = null</code> deletes the object</td><td>It removes one reference. The object is freed later, and only if no other reference exists: <code>screenshot collected: false</code> in section 5</td><td>Make sure that no long-lived holder still refers to the object</td></tr>
       <tr><td>Raising <code>-Xmx</code> to cure <code>OutOfMemoryError: Metaspace</code></td><td>No effect. Metaspace is not part of the heap</td><td>Check whether <code>-XX:MaxMetaspaceSize</code> is set too low for the number of classes</td></tr>
-      <tr><td>A static <code>WebDriver</code> in a suite that runs in parallel</td><td>All threads share one browser. Tests click and navigate in each other's pages</td><td>One driver per thread with <code>ThreadLocal</code></td></tr>
     </table>
+    </div></details>
   </section>
 
-  <section><h2>10. Rules to remember</h2>
-    <ol>
-      <li>Class descriptions are in Metaspace, once per loaded class. Objects are on the heap.</li>
-      <li>Metaspace replaced PermGen in Java 8. It uses native memory and is not limited by <code>-Xmx</code>.</li>
-      <li>A static field has one copy, belongs to the class, and lives as long as the class is loaded.</li>
-      <li>Whatever a static field refers to cannot be garbage collected.</li>
-      <li>Code starts in the interpreter. The JIT compiler compiles hot code to machine code while the program runs.</li>
-      <li><code>javac</code> produces bytecode before the run. The JIT compiler produces machine code during the run.</li>
-      <li>The garbage collector frees only unreachable objects. Reachable means: a path of references exists from a GC root.</li>
-      <li>GC roots are the local variables of running threads and the static fields of loaded classes.</li>
-      <li><code>System.gc()</code> is only a request. Setting a variable to <code>null</code> removes a reference, not an object.</li>
-      <li>The garbage collector does not close browsers, files or connections. Release them yourself.</li>
-    </ol>
-  </section>
-
-  <section><h2>11. Interview questions</h2>
+  <section><h2>9. Interview questions</h2>
     <p><b>Q1. What is Metaspace?</b><br>Metaspace is the memory area where the JVM stores the description of each loaded class: its name, fields, methods with their bytecode, and its constant pool. It uses native memory outside the heap and grows as classes are loaded. It was introduced in Java 8.</p>
     <p><b>Q2. What is the difference between PermGen and Metaspace?</b><br>PermGen was the area for class information up to Java 7. It had a fixed maximum size, set with <code>-XX:MaxPermSize</code>, and failed with <code>OutOfMemoryError: PermGen space</code>. Metaspace replaced it in Java 8. It uses native memory, grows when needed, can be limited with <code>-XX:MaxMetaspaceSize</code>, and fails with <code>OutOfMemoryError: Metaspace</code>.</p>
     <p><b>Q3. Where are static variables stored, and how long do they live?</b><br>A static variable belongs to the class and is stored once, with the class, in the class area that the specification calls the method area. In current HotSpot versions the value is kept with the <code>Class</code> object on the heap, and the class description is in Metaspace. It is created when the class is initialized and lives until the class is unloaded, which normally means until the JVM stops.</p>
@@ -450,15 +368,77 @@ addTwoItems: expected 2, actual 3 -&gt; FAIL</code></pre>
     <p><b>Q8. What is garbage collection, and how does the JVM decide which objects to remove?</b><br>Garbage collection is the automatic freeing of heap memory. The collector starts from the GC roots, follows all references, and marks every object it reaches. Objects that were not reached are garbage and their memory is reclaimed. It does not matter how many references an object has, only whether a path from a root exists.</p>
     <p><b>Q9. What are GC roots?</b><br>The starting points of the reachability search: local variables and parameters in the stack frames of running threads, static fields of loaded classes, the running threads themselves, and references held by native code.</p>
     <p><b>Q10. When does an object become eligible for garbage collection?</b><br>When no reference path from a GC root leads to it. That happens when its last reference is set to <code>null</code> or assigned another object, when the method whose local variable held it returns, or when the object that held it becomes unreachable itself. Two objects that refer only to each other are also eligible.</p>
-    <p><b>Q11. Can you force garbage collection?</b><br>No. <code>System.gc()</code> only requests a collection, and the JVM may ignore it. Even when it runs, it frees only unreachable objects, so it cannot repair a memory leak.</p>
+    <p><b>Q11. Can garbage collection be forced?</b><br>No. <code>System.gc()</code> only requests a collection, and the JVM may ignore it. Even when it runs, it frees only unreachable objects, so it cannot repair a memory leak.</p>
     <p><b>Q12. What are the young and old generations? What is a minor GC?</b><br>The heap is divided by object age. New objects are created in the Eden part of the young generation. A minor GC collects only the young generation, which is fast because most new objects are already garbage. Objects that survive several minor GCs are promoted to the old generation, which is collected less often by a major GC.</p>
     <p><b>Q13. Java has a garbage collector. How can it still have a memory leak?</b><br>A leak in Java is an object that is no longer needed but still reachable, so the collector must keep it. The typical cause is a static collection or cache that only grows. In a test suite it is often a static list of screenshots or results, and the symptom is <code>OutOfMemoryError: Java heap space</code> late in the run.</p>
-    <p><b>Q14. Why should the WebDriver not be a static field, and how do you keep memory under control in a long suite?</b><br>A static driver is one field for the whole JVM, so parallel tests would share one browser, and the object stays reachable for the entire run. I keep the driver per test, or per thread with <code>ThreadLocal</code>, and call <code>quit()</code> in an <code>@AfterMethod(alwaysRun = true)</code> method, because the garbage collector does not close browsers. Screenshots and logs go to disk instead of static collections, and I use static fields only for small, unchanging data such as configuration.</p>
+    <p><b>Q14. Why should the WebDriver not be a static field, and how is memory kept under control in a long suite?</b><br>A static driver is one field for the whole JVM, so parallel tests would share one browser, and the object stays reachable for the entire run. I keep the driver per test, or per thread with <code>ThreadLocal</code>, and call <code>quit()</code> in an <code>@AfterMethod(alwaysRun = true)</code> method, because the garbage collector does not close browsers. Screenshots and logs go to disk instead of static collections, and I use static fields only for small, unchanging data such as configuration.</p>
     <p><a class="qa-chip" href="interview-j1-4-qa.html"><span class="tag Interview">Interview</span>J1.4 Question Bank (21 Questions) &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>10. Full working example: one static counter shared by all objects</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>The class <code>TestCase</code> has one static field, which counts how many test cases were created, and one instance field, the name of each test case.</p>
+<pre data-file="TestCase.java" data-run="counter"><code>public class TestCase {
+
+    // Two kinds of field. The static one is stored once, together with the
+    // class description in Metaspace, and exists before any object does.
+    // The instance one is stored inside each object on the heap.
+    static int created = 0;     // static field: one copy, belongs to the class
+    String name;                // instance field: one copy inside every object
+
+    // The constructor runs once per new object. It fills in that object's own
+    // name and increments the single shared counter.
+    TestCase(String name) {
+        this.name = name;
+        created++;
+    }
+}</code></pre>
+<pre data-file="Main.java" data-run="counter"><code>public class Main {
+    public static void main(String[] args) {
+        // Reading TestCase.created makes the JVM load and initialize the class.
+        // The counter exists from this moment, although no object exists yet.
+        System.out.println("created before any object exists: " + TestCase.created);
+
+        // Two new objects on the heap, each with its own name field. The two
+        // constructor calls move the one shared counter from 0 to 2.
+        TestCase login = new TestCase("login");
+        TestCase cart = new TestCase("cart");
+        System.out.println("names: " + login.name + ", " + cart.name);
+        System.out.println("created: " + TestCase.created);
+
+        // Both objects were built from one class description.
+        // getClass() returns the Class object for TestCase. The class was
+        // loaded once, so both objects point at the same description.
+        System.out.println("same class: " + (login.getClass() == cart.getClass()));
+
+        // Drop the only reference to the first object.
+        // The object becomes unreachable and may be garbage collected later.
+        // The static counter is not stored inside the object, so it stays 2.
+        login = null;
+        System.out.println("created after dropping one object: " + TestCase.created);
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="counter" data-main="Main"><code class="bash">created before any object exists: 0
+names: login, cart
+created: 2
+same class: true
+created after dropping one object: 2</code></pre>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>11. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <p>The comments inside the two files say what each block does. This section explains the ideas behind the program that the comments can only point at.</p>
+    <p><b>Three memory areas take part in this short program.</b> When <code>main</code> first mentions <code>TestCase</code>, the class loader reads <code>TestCase.class</code> and the JVM stores a description of the class in Metaspace. Each <code>new TestCase(...)</code> then creates an object on the heap, and that object contains only its own field values, here one <code>name</code>. The local variables <code>login</code> and <code>cart</code> live in the stack frame of <code>main</code> and hold references to the two heap objects. Section 2 describes Metaspace in detail.</p>
+    <p><b>Why the counter exists before any object does.</b> A static field belongs to the class, not to an object, so it is created when the class is initialized and there is only ever one copy. The first output line reads <code>TestCase.created</code> through the class name without creating anything, and gets the initial value <code>0</code>. The constructor, the method that runs when an object is built, writes <code>this.name</code> into the new object and increments <code>created</code>, so two objects give the value <code>2</code>. A thousand objects would still share that single counter.</p>
+    <p><b>Why both objects report the same class.</b> <code>getClass()</code> returns the <code>Class</code> object that represents the class of an object. The JVM loads a class once and keeps one description in Metaspace, so every <code>TestCase</code> object refers to the same description and <code>==</code>, which compares references, gives <code>true</code>.</p>
+    <p><b>Why dropping an object does not change the counter.</b> The last output line is the one to notice. <code>login = null</code> removes the only reference to the first object. The object is now unreachable, and the garbage collector may remove it at some later time; the assignment itself does not delete anything. The static field is not stored in the object, so it is not affected when objects disappear, and it keeps its value until the JVM exits.</p>
+    </div></details>
   </section>
 </article>
 </div>
 <footer>SDET Explainer</footer>
-<script src="../app.js?v=5.9.1"></script>
+<script src="../app.js?v=5.10.37"></script>
 </body>
 </html>

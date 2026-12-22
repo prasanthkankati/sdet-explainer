@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>18.1 Authentication, OAuth2/SSO, MFA &amp; Session Reuse | SDET Explainer</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body class="in-chapter" data-track="Selenium">
+<div class="wrap">
+<article>
+  <span class="tag Selenium">Selenium</span>
+  <h1>18.1 Authentication, OAuth2/SSO, MFA &amp; Session Reuse</h1>
+
+  <section><h2>1. What are authentication patterns and session reuse in Selenium?</h2>
+    <p class="def"><b>Authentication patterns</b> determine how automated tests sign in quickly and securely. Dedicated login specs exercise the browser login form, while functional suites skip repeating slow login screens by calling the application's HTTP login endpoint and writing session cookies or <code>localStorage</code> tokens before navigating. For HTTP 401 Basic or Digest browser prompts, Selenium 4 provides <code>HasAuthentication</code> scoped by a URI host check (predicate). For Multi-Factor Authentication (MFA) and <b>Single Sign-On (SSO)</b> (shared identity providers like Okta or Google), frameworks rely on staging test flags, test OAuth2 (token-based) endpoints, or RFC 6238 Time-based One-Time Passwords (6-digit TOTP codes from a shared secret). Reusing authenticated sessions works safely across parallel suites only when each parallel worker or test uses its own isolated user data and clears state cleanly.</p>
+    <p>Section 2 compares all five authentication approaches in order of speed. Section 3 explains OAuth2, SSO, MFA, and CAPTCHA boundaries. Section 4 covers session isolation vs reuse.</p>
+  </section>
+
+  <section><h2>2. Five ways to handle authentication in Selenium 4</h2>
+    <table>
+      <tr><th>Mechanism</th><th>How it works</th><th>When to use</th></tr>
+      <tr><td>1. API login + cookie / storage injection</td><td>Call login API over HTTP, open a non-redirecting same-origin asset, write cookie or <code>localStorage</code>, then navigate</td><td>Default for ~90% of regression tests once UI login specs cover the form separately.</td></tr>
+      <tr><td>2. <code>HasAuthentication</code></td><td><code>((HasAuthentication) driver).register(predicate, UsernameAndPassword.of(...))</code></td><td>HTTP 401 Basic/Digest staging prompts (not HTML login forms).</td></tr>
+      <tr><td>3. BiDi / CDP request header injection</td><td>Attach <code>Authorization: Bearer &lt;token&gt;</code> header strictly to allowlisted API hosts</td><td>When tokens stay in memory instead of cookies or storage.</td></tr>
+      <tr><td>4. Staging MFA via test hook or TOTP seed</td><td>Compute RFC 6238 6-digit OTP from staging Base32 secret + UTC 30s time window</td><td>Dedicated MFA integration specs in staging tenants.</td></tr>
+      <tr><td>5. Direct UI login</td><td>Fill form and submit via <code>new LoginPage(driver).loginAs(...)</code></td><td>Dedicated login, negative password, account lockout, and role-redirect tests.</td></tr>
+    </table>
+    <ol>
+      <li><b>1. API token + cookie / storage rules:</b> Fresh browser windows start at <code>about:blank</code> or <code>data:,</code>. Browsers allow adding cookies only for the active page domain&mdash;<code>driver.manage().addCookie(...)</code> throws <code>InvalidCookieDomainException</code> on <code>about:blank</code> or if a landing URL 302-redirects to an SSO domain, and <code>localStorage.setItem(...)</code> throws <code>JavascriptException: Access is denied</code>. Open a non-redirecting static asset (like <code>/robots.txt</code> or favicon), verify <code>URI.create(driver.getCurrentUrl()).getHost()</code> matches, then write cookies (<code>addCookie</code> can set <code>HttpOnly</code> cookies that JS <code>document.cookie</code> cannot write; verify <code>domain</code>, <code>sameSite</code>, <code>__Host-</code> prefix rules, CSRF companion cookies, and match <code>isSecure</code> to HTTPS vs local HTTP) or <code>localStorage</code> / <code>sessionStorage</code> (note <code>sessionStorage</code> clears when the tab closes, and OAuth2 PKCE SDKs store structured cache entries).</li>
+      <li><b>2. <code>HasAuthentication</code> &amp; <code>Augmenter</code>:</b> <code>WebDriver</code> does not declare <code>register</code> directly. It works directly on Chromium CDP drivers, on BiDi-enabled browsers via <code>Network.onAuthRequired</code>, and requires <code>driver = new Augmenter().augment(driver)</code> on <code>RemoteWebDriver</code> before casting to avoid <code>ClassCastException</code>. Scope BOTH scheme and host: <code>uri -&gt; "https".equalsIgnoreCase(uri.getScheme()) &amp;&amp; allowedHost.equalsIgnoreCase(uri.getHost())</code> (null-safe on <code>data:</code>/<code>about:blank</code>).</li>
+      <li><b>3. Header injection (BiDi <code>Network.addIntercept</code> / CDP <code>Network.setExtraHTTPHeaders</code>):</b> Pitfall: injecting <code>Authorization: Bearer</code> unconditionally leaks tokens to third-party scripts/CDNs, triggers CORS preflight failures, and adds WebSocket overhead per image request. Always filter strictly by first-party API host prefix.</li>
+      <li><b>4. Staging MFA TOTP pitfall:</b> Generating a TOTP near second <code>:28&ndash;:29</code> can expire before submission, and parallel tests sharing one seed produce identical codes rejected by single-use replay protection. Assign distinct accounts/seeds per thread and wait into the next 30s window if remaining validity is under 5 seconds.</li>
+      <li><b>5. Direct UI login:</b> Keep <code>new LoginPage(driver).loginAs(user, pass)</code> inside dedicated login, wrong-password, CSRF/HttpOnly cookie, and lockout tests.</li>
+    </ol>
+<pre><code>// API login extract + safe origin verify + RemoteWebDriver Augmenter + scheme/host guard:
+WebDriver augmented = new Augmenter().augment(remoteDriver);
+((HasAuthentication) augmented).register(
+    uri -&gt; "https".equalsIgnoreCase(uri.getScheme()) &amp;&amp; "staging.app".equalsIgnoreCase(uri.getHost()),
+    UsernameAndPassword.of(envRequired("QA_USER"), envRequired("QA_PASS")));</code></pre>
+  </section>
+
+  <section><h2>3. SSO, MFA, and CAPTCHA / anti-bot policy</h2>
+    <ol>
+      <li><b>OAuth2 &amp; Third-party SSO providers:</b> Never automate external identity provider (IdP) login screens (Google, Okta, Microsoft) across every regression test because UI selectors shift and anti-bot defenses trigger locks. Test the SSO redirect once in CI against a mock OIDC/SAML container (Keycloak, Dex, or MockServer) or QA tenant, and fetch OAuth2 access/ID tokens directly from the test token endpoint for all downstream suites.</li>
+      <li><b>CAPTCHA and bot challenges:</b> Automated suites must never attempt to solve, bypass, or defeat CAPTCHAs or anti-bot gates. Disable CAPTCHAs in staging via build config or require a non-production test configuration header, and keep manual checks for real CAPTCHA widgets.</li>
+      <li><b>Credential hygiene:</b> Read client secrets and staging passwords from CI secret vaults via environment variables (<code>System.getenv</code>) and fail fast if unset&mdash;never commit fallback demo passwords or real accounts in source or logs.</li>
+    </ol>
+  </section>
+
+  <section><h2>4. Session reuse vs fresh browser isolation</h2>
+    <p>Sharing one signed-in account or browser window across parallel tests causes data races (test A clears the cart while test B checks out, or a logout test invalidates the token globally). Two isolation strategies scale safely:</p>
+    <ul>
+      <li><b>Per-test fresh session + API token injection:</b> Each test launches a clean browser (or clean BiDi UserContext), provisions or checks out its own test user, injects the cookie/token in under 100 ms, and switches/clears state easily via <code>driver.manage().deleteAllCookies()</code> plus clearing <code>localStorage</code>/<code>sessionStorage</code>/IndexedDB.</li>
+      <li><b>Per-worker user pool (when SSO setup is slow):</b> Allocate a dedicated user per worker thread via a <code>BlockingQueue&lt;TestAccount&gt;</code> sized <code>&gt;= threadCount</code> (smaller pools deadlock), refresh expired JWTs lazily before expiry, reset server state between tests, and reserve fresh accounts for logout and RBAC tests. (Unlike Playwright <code>storageState</code>, Selenium requires serializing cookies + storage explicitly.)</li>
+    </ul>
+  </section>
+
+  <section><h2>5. Rules to remember</h2>
+    <ol>
+      <li>Use UI login only in login tests; seed authenticated sessions via API and cookies/storage for all other functional tests.</li>
+      <li>Navigate to a non-redirecting route on the exact target origin and assert its host before calling <code>addCookie</code> or writing browser storage.</li>
+      <li>Scope <code>HasAuthentication</code> with scheme + host checks (and wrap <code>RemoteWebDriver</code> with <code>Augmenter</code>).</li>
+      <li>Use per-worker isolated accounts, mock OIDC containers or TOTP step-guards in staging, and never automate CAPTCHAs or commit secrets.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>6. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><b>Embedding <code>https://user:pass@staging.app</code> in <code>driver.get()</code>:</b> Modern browsers strip URL credentials from subresource XHR/<code>fetch</code> API calls and expose secrets in logs. Use <code>HasAuthentication</code> with scheme + host checks instead.</li>
+      <li><b>Calling <code>addCookie</code> or <code>localStorage.setItem</code> on <code>data:,</code>, <code>about:blank</code>, or an SSO-redirected URL:</b> Throws <code>InvalidCookieDomainException</code> or <code>JavascriptException: Access is denied</code>. Open a non-redirecting same-origin URL and verify the URL host first.</li>
+      <li><b>Sharing one cached admin cookie across parallel threads:</b> Concurrent tests overwrite carts, logout state, and preferences. Give each worker thread a distinct seeded user from a pool.</li>
+    </ol>
+    </div></details>
+  </section>
+
+  <section><h2>7. Interview questions</h2>
+    <p><b>Q1. How can a team speed up a 500-test Selenium suite where every test wastes 6 seconds logging in through the UI?</b><br>I keep UI login only inside dedicated login, wrong-password, CSRF, and lockout specs. For all other tests, each test checks out an isolated user from an account pool (or creates one via setup API), logs in via HTTP to obtain cookies/JWT (refreshing before expiry), verifies the target host on a non-redirecting route, injects session state, and clears cookies/storage on teardown.</p>
+    <p><b>Q2. Why should <code>HasAuthentication.register</code> be scoped with a URI predicate instead of passing credentials globally?</b><br>An unscoped handler sends Basic Auth credentials to every 401 challenge including analytics or external third-party scripts and even unencrypted HTTP. Checking <code>uri -&gt; "https".equalsIgnoreCase(uri.getScheme()) &amp;&amp; expectedHost.equalsIgnoreCase(uri.getHost())</code> protects credentials from leaks and avoids <code>NullPointerException</code> when <code>uri.getHost()</code> is null.</p>
+    <p><b>Q3. A checkout flow in staging enables MFA and CAPTCHA. How should an automation team handle both?</b><br>For MFA in staging, tests run on dedicated per-thread test accounts configured with an RFC 6238 TOTP secret (guarding against the 30-second window boundary) or an internal test hook, never production SMS inboxes. For CAPTCHA, developers disable it or accept an environment-gated test header in staging&mdash;automated suites never try to defeat real CAPTCHAs.</p>
+    <p><b>Q4. Why does injecting an auth cookie occasionally still redirect to the login page?</b><br>Typical causes are a landing URL redirecting to an SSO domain before cookie injection (setting cookies on the wrong origin), wrong <code>Domain</code> / <code>Path</code> / <code>SameSite</code> attributes, setting <code>Secure</code> on plain local HTTP, missing companion CSRF cookies (like <code>XSRF-TOKEN</code>), attempting to set an <code>HttpOnly</code> cookie via JS instead of WebDriver <code>addCookie</code>, or the SPA expecting an OAuth token inside <code>sessionStorage</code> or <code>localStorage</code>.</p>
+    <p><a class="qa-chip" href="interview-sel-18-1-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Full working example: Host-scoped Basic Auth + fast cookie/storage session seeding</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Demonstrates scheme-and-host-scoped <code>HasAuthentication</code> (with <code>Augmenter</code> support for Grid) and verified same-origin cookie plus <code>localStorage</code> seeding from API-obtained tokens.</p>
+<pre><code>import java.net.URI;
+import java.util.Objects;
+import org.openqa.selenium.Cookie;
+import org.openqa.selenium.HasAuthentication;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.UsernameAndPassword;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.remote.Augmenter;
+
+public class AuthSessionDemo {
+    static String envRequired(String name) {
+        String val = System.getenv(name);
+        return Objects.requireNonNull(val, "Missing required env var: " + name);
+    }
+
+    public static void main(String[] args) {
+        WebDriver driver = new Augmenter().augment(new ChromeDriver());
+        try {
+            String baseUrl = "https://staging.example.test";
+            URI baseUri = URI.create(baseUrl);
+            String allowedHost = baseUri.getHost();
+            boolean https = "https".equalsIgnoreCase(baseUri.getScheme());
+
+            // 1. Scope Basic Auth strictly to HTTPS + expected staging host.
+            ((HasAuthentication) driver).register(
+                    uri -&gt; "https".equalsIgnoreCase(uri.getScheme())
+                            &amp;&amp; allowedHost.equalsIgnoreCase(uri.getHost()),
+                    UsernameAndPassword.of(
+                            envRequired("STAGING_BASIC_USER"),
+                            envRequired("STAGING_BASIC_PASS")));
+
+            // 2. Open lightweight non-redirecting origin URL first and confirm host stayed on staging.
+            driver.get(baseUrl + "/robots.txt");
+            if (!allowedHost.equalsIgnoreCase(URI.create(driver.getCurrentUrl()).getHost())) {
+                throw new IllegalStateException("Unexpected redirect before cookie injection: " + driver.getCurrentUrl());
+            }
+
+            // 3. Inject HttpOnly/Secure/SameSite cookie + token returned from an HTTP login API call.
+            Cookie sessionCookie = new Cookie.Builder("sid", envRequired("TEST_API_SID"))
+                    .path("/")
+                    .sameSite("Lax")
+                    .isHttpOnly(true)
+                    .isSecure(https)
+                    .build();
+            driver.manage().addCookie(sessionCookie);
+
+            ((JavascriptExecutor) driver).executeScript(
+                    "window.localStorage.setItem('auth_token', arguments[0]);",
+                    envRequired("TEST_API_JWT"));
+
+            // 4. Open protected page directly without repeating UI login, and verify route did not redirect.
+            driver.get(baseUrl + "/dashboard");
+            if (!driver.getCurrentUrl().contains("/dashboard")) {
+                throw new AssertionError("Auth seeding failed; redirected to " + driver.getCurrentUrl());
+            }
+        } finally {
+            driver.quit();
+        }
+    }
+}</code></pre>
+    <p><b>Verification status:</b> Reviewed statically against Selenium 4 APIs; requires a staging host and env credentials and was not executed against a live browser here.</p>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><code>new Augmenter().augment(...)</code> ensures both local and <code>RemoteWebDriver</code> instances support <code>HasAuthentication</code> without <code>ClassCastException</code>, and the lambda <code>uri -&gt; ...</code> sends credentials only over <code>https</code> to <code>allowedHost</code> while reading secrets safely via <code>System.getenv</code>.</li>
+      <li>Opening <code>/robots.txt</code> establishes the browser origin cleanly (verified via <code>URI.create(driver.getCurrentUrl()).getHost()</code>) so <code>Cookie.Builder</code> (setting <code>path</code>, <code>sameSite</code>, <code>isHttpOnly</code>, and scheme-matched <code>isSecure</code>) and <code>JavascriptExecutor</code> <code>arguments[0]</code> succeed without <code>InvalidCookieDomainException</code>.</li>
+      <li>Navigating to <code>/dashboard</code> validates that no redirect to <code>/login</code> occurred.</li>
+    </ol>
+    </div></details>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S10.4 Emulation</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-cdp-emulation.html">&larr; Back to Concept Page: S10.4 Emulation</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S10.4 Question Bank: Emulation (30 Questions)</h1>
+  <p>This bank covers emulation in Chrome and Edge with Selenium 4: geolocation, device and mobile, network throttling, time zone and locale, performance metrics, and download behaviour, plus how a framework sets and clears these overrides safely. The Selenium examples were reviewed statically and were not executed, so no output here is presented as run evidence.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is emulation in Selenium testing?</b><br>
+      Emulation means making the browser give the page different answers about its environment, chosen by the test. In Chrome and Edge the test sends Chrome DevTools Protocol (CDP) commands that set an override, such as a location or a time zone. The real machine, network and clock stay the same. For example, I set <code>Emulation.setTimezoneOverride</code> to <code>Asia/Tokyo</code> so the page formats dates in Tokyo time on a CI machine that runs in UTC.</li>
+
+      <li><b>What is CDP, and which browsers support it?</b><br>
+      CDP is the command language that Chrome's own DevTools uses to control the page. It works only in Chromium browsers, which means Chrome and Edge. Firefox no longer supports it, and Safari never did. For Firefox I would use WebDriver BiDi <code>Emulation</code>, and for Safari I would use real devices or a device cloud.</li>
+
+      <li><b>What is <code>HasCdp</code>, and who implements it?</b><br>
+      <code>HasCdp</code> is a Selenium interface in <code>org.openqa.selenium.chromium</code> with one method, <code>executeCdpCommand(String commandName, Map&lt;String, Object&gt; parameters)</code>. <code>ChromiumDriver</code> implements it, and <code>ChromeDriver</code> and <code>EdgeDriver</code> extend <code>ChromiumDriver</code>. So a variable typed as <code>WebDriver</code> needs a cast: <code>((HasCdp) driver).executeCdpCommand(...)</code>. <code>RemoteWebDriver</code> does not implement it, so on Grid the cast fails until the driver is augmented.</li>
+
+      <li><b>Name the six emulation areas and the main CDP command for each.</b><br>
+      There are six: 1. Location, with <code>Emulation.setGeolocationOverride</code>. 2. Device and screen, with <code>Emulation.setDeviceMetricsOverride</code> or the <code>mobileEmulation</code> option. 3. Network speed, with <code>Network.emulateNetworkConditions</code>. 4. Time zone, with <code>Emulation.setTimezoneOverride</code>. 5. Performance numbers, with <code>Performance.getMetrics</code>. 6. Downloads, with <code>Browser.setDownloadBehavior</code>. Only the fifth reads data instead of setting an override.</li>
+
+      <li><b>What does "override" mean, and how long does one last?</b><br>
+      An override is a value set by the test that replaces the real one. It stays until the test clears it or the browser closes. That is why a test that forgets to clear a Tokyo time zone can break the next test in the same browser. Each one has its own way back; for example, <code>Emulation.setTimezoneOverride</code> with an empty <code>timezoneId</code> restores the real zone.</li>
+
+      <li><b>Which commands reach one tab, and which reach the whole browser?</b><br>
+      Commands whose names start with <code>Emulation.</code> or <code>Network.</code> belong to the current tab. They survive a reload in that tab, but a new tab does not get them. Commands starting with <code>Browser.</code>, such as <code>Browser.setPermission</code> and <code>Browser.setDownloadBehavior</code>, reach every tab. For example, a time zone override set before a link opens in a new tab is missing in that new tab.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>What happens on the wire when <code>executeCdpCommand</code> is called?</b><br>
+      Selenium sends an HTTP POST to chromedriver at <code>/session/{sessionId}/goog/cdp/execute</code>, or <code>/ms/cdp/execute</code> for Edge. The JSON body has <code>cmd</code> with the command name and <code>params</code> with the parameters. chromedriver passes the command to Chrome for the selected tab and returns Chrome's answer as a Java <code>Map</code>. This endpoint is a vendor extension, not part of the W3C WebDriver standard.</li>
+
+      <li><b>Why does a location override sometimes have no effect even though the command succeeded?</b><br>
+      The page must pass two gates first. 1. It must be a secure context, meaning <code>https</code>, <code>localhost</code> or <code>127.0.0.1</code>. 2. Its origin must have the <code>geolocation</code> permission. So I always send <code>Browser.grantPermissions</code> with the page's origin and <code>List.of("geolocation")</code> before the override, and both before <code>driver.get</code>.</li>
+
+      <li><b>What does <code>Emulation.setDeviceMetricsOverride</code> need, and what does it not change?</b><br>
+      It needs four parameters: <code>width</code>, <code>height</code>, <code>deviceScaleFactor</code> and <code>mobile</code>. Width and height must be whole numbers; a value such as 375.5 gives <code>InvalidArgumentException</code>. It does not change the user agent or turn on touch. For a full phone identity I also send <code>Emulation.setTouchEmulationEnabled</code> and <code>Emulation.setUserAgentOverride</code>.</li>
+
+      <li><b>How do <code>latency</code> and throughput work in <code>Network.emulateNetworkConditions</code>?</b><br>
+      <code>latency</code> adds a delay in milliseconds before each response starts. <code>downloadThroughput</code> and <code>uploadThroughput</code> are in bytes per second, and <code>-1</code> means no limit. All four parameters, including <code>offline</code>, are required. For example, a 96 KB file at 32 KB per second with 200 ms latency takes about 3.2 seconds.</li>
+
+      <li><b>Why must <code>Performance.enable</code> come before <code>Performance.getMetrics</code>?</b><br>
+      <code>Performance.enable</code> tells Chrome to start collecting metrics for the tab. Without it, <code>getMetrics</code> returns an empty list and does not throw, so the mistake is silent. The answer is a list of maps with <code>name</code> and <code>value</code>, and values arrive as <code>Long</code> or <code>Double</code>. I cast each value to <code>Number</code> and call <code>doubleValue()</code>.</li>
+
+      <li><b>How does <code>Browser.setDownloadBehavior</code> work, and how does the test know the file is finished?</b><br>
+      It takes a <code>behavior</code> of <code>allow</code>, <code>allowAndName</code>, <code>deny</code> or <code>default</code>, and the first two need an absolute <code>downloadPath</code>. <code>executeCdpCommand</code> cannot receive download events, so the test watches the folder. It skips names ending in <code>.crdownload</code> and hidden names starting with a dot. It returns a file only when its size is above 0 and unchanged at the next check.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A store-finder test passes locally but on CI the page shows "location unavailable". What would you do?</b><br>
+      I would grant <code>geolocation</code> for the exact origin with <code>Browser.grantPermissions</code> and set <code>Emulation.setGeolocationOverride</code>, both before <code>driver.get</code>. A CI browser may have a different permission state than a local one, and a page that asks for the location during load misses a later override. The trade-off is two extra setup calls per test, which is cheap. The evidence is a read-back with <code>executeAsyncScript</code> calling <code>getCurrentPosition</code>, which must return the coordinates I set.</li>
+
+      <li><b>The phone-layout test sets an iPhone user agent, but the server still sends the desktop site. Why, and what is the fix?</b><br>
+      <code>setUserAgentOverride</code> with only a <code>userAgent</code> string does not change client hints, so <code>navigator.userAgentData.mobile</code> stays <code>false</code> and the <code>Sec-CH-UA-Mobile</code> header still says desktop. I would switch to the <code>mobileEmulation</code> option with a <code>deviceName</code>, which sets the hints and applies from the first request. The trade-off is that the device is fixed for the whole session. The evidence is reading <code>navigator.userAgentData.mobile</code> as <code>true</code> and seeing the phone layout.</li>
+
+      <li><b>How would you catch a double-submit bug on the Pay button?</b><br>
+      I would add about 2 seconds of latency with <code>Network.emulateNetworkConditions</code> just before clicking Pay, then remove it. On a fast network the second click never lands in time, so the bug stays hidden. The trade-off is a slower test, so I throttle only around that one action. The evidence is that the button is disabled at once and the backend shows exactly one order.</li>
+
+      <li><b>The whole checkout runs throttled, and a <code>WebDriverWait</code> now throws <code>TimeoutException</code>. What would you change?</b><br>
+      I would throttle only around the action under test and read wait times from configuration, so throttled runs can use longer waits. The trade-off is one more configuration value to maintain, but raising every wait in the suite would slow down all the normal runs. If an <code>executeAsyncScript</code> fails with <code>ScriptTimeoutException</code>, I would raise the script timeout for that throttled step. The evidence is the test passing with throttling active only during the click, and the slow request visible in the timing.</li>
+
+      <li><b>An order-history date check fails only between 00:00 and 09:00 UTC with the zone set to Tokyo. What is wrong?</b><br>
+      The test computes the expected date with <code>LocalDate.now()</code>, which uses the JVM's zone, usually UTC on CI. During those hours the Tokyo date is already one day ahead. I would compute the expected value from the order time returned by the API: <code>ZonedDateTime.ofInstant(Instant.parse(createdAt), ZoneId.of("Asia/Tokyo")).toLocalDate()</code>. The trade-off is that the test now depends on the API answer for the order time, which I already have because the order is created through the API. The evidence is that the test gives the same result at any hour of the day.</li>
+
+      <li><b>An export test passes locally but on Grid fails with "No finished file". How do you handle it?</b><br>
+      <code>downloadPath</code> is a folder on the machine running the browser, which on Grid is the node, not the test machine. I would set the capability <code>se:downloadsEnabled</code> to <code>true</code> and fetch the file through <code>HasDownloads</code>. The trade-off is depending on Grid's managed downloads, which the Grid must allow. The evidence is the downloaded file appearing in the managed list for that session and matching the table on screen.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>When do you get <code>ClassCastException</code> on <code>(HasCdp) driver</code>, and how do you fix it?</b><br>
+      It happens when the driver is a <code>RemoteWebDriver</code> on Grid, or a non-Chromium driver such as Firefox. A plain remote driver does not implement <code>HasCdp</code>. On Grid with Chrome I use <code>new Augmenter().augment(driver)</code>, which returns a driver that also implements <code>HasCdp</code>. On Firefox I use WebDriver BiDi or skip the test with TestNG's <code>SkipException</code>.</li>
+
+      <li><b>What does <code>UnsupportedCommandException</code> mean from <code>executeCdpCommand</code>?</b><br>
+      The command name is wrong, or the Chrome version does not have that command. The message looks like <code>unknown command: 'Emulation.setWeather' wasn't found</code>. Selenium does not check the name before sending, so a typo shows up only at run time. I check the spelling and domain against the CDP documentation for that Chrome version.</li>
+
+      <li><b>What causes <code>InvalidArgumentException: invalid argument: Invalid parameters</code>?</b><br>
+      A parameter has the wrong type or name. Typical cases are a decimal where a whole number is needed, such as <code>width</code> 375.5, or a wrong-case name such as <code>"Latency"</code> instead of <code>"latency"</code>. I fix the value or the name to match the CDP documentation. Keeping these commands in one helper means the fix happens in one place.</li>
+
+      <li><b>An invalid time zone ID did not throw, but the page kept the old zone. How is that possible?</b><br>
+      With no override active, an invalid ID throws <code>InvalidArgumentException</code> with <code>invalid argument: Invalid timezone id</code>. While another override is already active, Chrome can accept an invalid ID silently and keep the old zone. So a missing exception proves nothing. I validate the ID in Java with <code>ZoneId.of</code>, which throws <code>ZoneRulesException</code>, and read <code>new Date(0).getTimezoneOffset()</code> back from the page.</li>
+
+      <li><b>Chrome fails to start with <code>SessionNotCreatedException</code> ending in <code>'Pixel 99' must be a valid device</code>. How do you read it?</b><br>
+      The message is a chain of causes, so I read it from the bottom up. The top line says <code>entry 0 of 'firstMatch' is invalid</code>, and the lines below narrow it to <code>goog:chromeOptions</code>, then <code>mobileEmulation</code>. The bottom line is the real cause: the <code>deviceName</code> is not in Chrome's device list. I copy the exact name from the DevTools device list, or use <code>deviceMetrics</code> with explicit numbers.</li>
+
+      <li><b>A test passes alone but fails when it runs after another test in the suite. How do you diagnose it?</b><br>
+      I suspect a leaked override, because overrides last until cleared or the browser closes. For example, a previous test set Tokyo and did not clear it, so the next test sees Tokyo dates instead of UTC. I confirm it by reading the page's time zone offset at the start of the failing test. The fix is an <code>@AfterMethod(alwaysRun = true)</code> that resets every override, or a new browser per test.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Design Choices for a 6+ Year SDET (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>How would you design an emulation helper for a parallel TestNG suite?</b><br>
+      I would put every CDP string in one <code>Emulator</code> class and create one instance per driver, stored in a <code>ThreadLocal</code> next to the driver. A <code>static</code> shared instance would send commands to another thread's browser. The constructor augments a remote driver if needed and saves the real user agent from <code>Browser.getVersion</code>, because there is no "clear" command for the user agent. The trade-off is one extra object per thread and a <code>ThreadLocal</code> that I must clean up when the driver quits. The evidence is that two parallel tests with different time zones each read their own offset back.</li>
+
+      <li><b>How should the reset in <code>@AfterMethod</code> behave if one reset command fails?</b><br>
+      I would run each reset in its own <code>try</code> and <code>catch</code>, collect the failures, and return the list instead of throwing. If an <code>@AfterMethod</code> throws, TestNG reports a configuration failure and skips the tests that follow. When the list is not empty, I quit that browser and remove it from the <code>ThreadLocal</code> so the next test starts fresh. The trade-off is a few seconds of browser start-up after a failed reset, which is cheaper than a polluted browser. The evidence is that one crashed browser causes one restart, not a run of skipped tests.</li>
+
+      <li><b>Would you reset overrides on a shared browser or start a new browser per test?</b><br>
+      My default is a new browser per test, because nothing can leak between tests. Resetting a shared browser saves start-up time, but the reset must cover every override kind: time zone, locale, location, device, touch, user agent, network, permissions and downloads. I choose resets only when start-up time really matters. The evidence for either choice is that the order-dependent failures disappear when tests run in a shuffled order.</li>
+
+      <li><b>When would you use the <code>mobileEmulation</code> option instead of CDP device commands?</b><br>
+      I use <code>mobileEmulation</code> when the whole session is a phone, because it applies from the first request, covers every tab and sets client hints. I use the CDP commands when the device must change during the test, such as a desktop-to-phone layout check. The trade-off is that the option cannot switch mid-test, and the CDP override reaches only the current tab. The evidence is reading <code>window.innerWidth</code> and <code>navigator.userAgentData.mobile</code> in a new tab.</li>
+
+      <li><b>Would you build new emulation code on CDP or on WebDriver BiDi?</b><br>
+      For a new framework I would use BiDi <code>Emulation</code> where it covers the need, because it is a W3C standard and works across Chrome, Edge and Firefox as browsers add commands. I would keep <code>executeCdpCommand</code> for gaps such as locale, throughput limits, CPU throttling, performance metrics and download control. The trade-off is two APIs behind one helper. The evidence is a per-browser check that each BiDi command is supported, with a clear skip where it is not.</li>
+
+      <li><b>A team wants to fail builds when <code>Performance.getMetrics</code> timings exceed a limit. What would you advise?</b><br>
+      I would not fail functional UI tests on timing numbers from shared CI machines, because they vary from run to run. I would record them and watch the trend. The trade-off is that a slowdown is not blocked automatically at first, but the build does not fail on noise. For leak checks I compare counts before and after, such as <code>Nodes</code> and <code>JSEventListeners</code> after opening and closing a dialog many times. If <code>Nodes</code> grows by about the same amount each cycle, I report it with the numbers and only make it a hard rule once the numbers are stable on our CI. The evidence for that step is the recorded history of the metric across many runs.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-cdp-emulation.html"><span class="tag Selenium">Selenium</span>&larr; Back to S10.4 Concept Page</a></p>
+    <p><a class="qa-chip" href="interview-sel-10-3-qa.html"><span class="tag Interview">Interview</span>&larr; Previous: S10.3 Question Bank</a> <a class="qa-chip" href="interview-sel-11-1-qa.html"><span class="tag Interview">Interview</span>Next: S11.1 Question Bank &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

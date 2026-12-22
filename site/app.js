@@ -82,15 +82,28 @@
     initCheatFilter();
   }
 
-  // Cheat book pages: filter box that hides the cards (and empty chapters/sections) that do not match
+  // Cheat book pages: filter box, revision mode (hide/reveal answers), and per-card revised progress
   function initCheatFilter() {
     const input = document.getElementById("cs-filter-input");
     const book = document.querySelector("article.cheatbook");
     if (!input || !book) return;
     const countEl = document.getElementById("cs-filter-count");
     const emptyEl = document.getElementById("cs-empty");
+    const filterBox = input.closest(".cs-filter") || input.parentElement;
+
+    const storageKey = "sdet_cs_revised_" + (location.pathname.split("/").pop() || "book");
+    let revised = new Set();
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) revised = new Set(JSON.parse(raw));
+    } catch (_) {}
+    const saveRevised = () => {
+      try { localStorage.setItem(storageKey, JSON.stringify([...revised])); } catch (_) {}
+    };
+
+    let cardSeq = 0;
+    const allCards = [];
     const sections = Array.from(book.querySelectorAll("section.cs-section")).map(sec => {
-      // Group the cards of a section under the chapter label that precedes them
       const groups = [];
       let current = null;
       Array.from(sec.children).forEach(el => {
@@ -99,12 +112,107 @@
           groups.push(current);
         } else if (el.classList.contains("cs-card")) {
           if (!current) { current = { label: null, cards: [] }; groups.push(current); }
-          current.cards.push({ el, text: (el.textContent + " " + (current.label ? current.label.textContent : "")).toLowerCase() });
+          cardSeq += 1;
+          const key = el.id || ("card-" + cardSeq);
+          const item = { el, key, text: (el.textContent + " " + (current.label ? current.label.textContent : "")).toLowerCase() };
+          current.cards.push(item);
+          allCards.push(item);
         }
       });
       return { el: sec, groups };
     });
-    const total = sections.reduce((n, s) => n + s.groups.reduce((m, g) => m + g.cards.length, 0), 0);
+    const total = allCards.length;
+
+    let revControls = null;
+    let revBtn = null;
+    let unrevBtn = null;
+    let showAllBtn = null;
+    let resetBtn = null;
+    let progEl = null;
+    let revising = false;
+    let unrevisedOnly = false;
+    let allRevealed = false;
+
+    const updateProgress = () => {
+      const doneCount = allCards.filter(c => revised.has(c.key)).length;
+      if (progEl) progEl.textContent = `Revised: ${doneCount} / ${total}`;
+    };
+
+    if (filterBox) {
+      revControls = document.createElement("div");
+      revControls.className = "cs-rev-controls";
+      revBtn = document.createElement("button");
+      revBtn.type = "button";
+      revBtn.className = "cs-rev-btn";
+      revBtn.id = "cs-rev-toggle";
+      revBtn.setAttribute("aria-pressed", "false");
+      revBtn.textContent = "Revision Mode";
+
+      unrevBtn = document.createElement("button");
+      unrevBtn.type = "button";
+      unrevBtn.className = "cs-rev-btn";
+      unrevBtn.id = "cs-unrev-toggle";
+      unrevBtn.setAttribute("aria-pressed", "false");
+      unrevBtn.textContent = "Unrevised Only";
+
+      showAllBtn = document.createElement("button");
+      showAllBtn.type = "button";
+      showAllBtn.className = "cs-rev-btn";
+      showAllBtn.textContent = "Reveal All";
+      showAllBtn.hidden = true;
+
+      resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "cs-rev-btn";
+      resetBtn.textContent = "Reset Progress";
+
+      progEl = document.createElement("span");
+      progEl.className = "cs-rev-progress";
+      revControls.append(revBtn, unrevBtn, showAllBtn, resetBtn, progEl);
+      filterBox.appendChild(revControls);
+    }
+
+    allCards.forEach(c => {
+      if (revised.has(c.key)) c.el.classList.add("is-revised");
+      const textBox = c.el.querySelector(".cs-text");
+      if (!textBox) return;
+      const moreLink = textBox.querySelector(".cs-more");
+      const actions = document.createElement("div");
+      actions.className = "cs-card-actions";
+
+      const revCardBtn = document.createElement("button");
+      revCardBtn.type = "button";
+      revCardBtn.className = "cs-card-btn cs-reveal-btn";
+      revCardBtn.textContent = "Reveal answer";
+
+      const doneCardBtn = document.createElement("button");
+      doneCardBtn.type = "button";
+      doneCardBtn.className = "cs-card-btn cs-done-btn";
+      const syncDoneLabel = () => {
+        const isDone = revised.has(c.key);
+        c.el.classList.toggle("is-revised", isDone);
+        doneCardBtn.textContent = isDone ? "Revised \u2713" : "Mark revised";
+      };
+      syncDoneLabel();
+
+      revCardBtn.addEventListener("click", () => {
+        const open = c.el.classList.toggle("is-revealed");
+        revCardBtn.textContent = open ? "Hide answer" : "Reveal answer";
+      });
+      doneCardBtn.addEventListener("click", () => {
+        if (revised.has(c.key)) revised.delete(c.key);
+        else revised.add(c.key);
+        saveRevised();
+        syncDoneLabel();
+        updateProgress();
+        if (unrevisedOnly) apply();
+      });
+
+      actions.append(revCardBtn, doneCardBtn);
+      if (moreLink) textBox.insertBefore(actions, moreLink);
+      else textBox.appendChild(actions);
+    });
+    updateProgress();
 
     const apply = () => {
       const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -114,19 +222,71 @@
         s.groups.forEach(g => {
           let groupShown = 0;
           g.cards.forEach(c => {
-            const ok = words.every(w => c.text.includes(w));
+            const matchText = words.every(w => c.text.includes(w));
+            const matchRev = !unrevisedOnly || !revised.has(c.key);
+            const ok = matchText && matchRev;
             c.el.hidden = !ok;
             if (ok) groupShown++;
           });
           if (g.label) g.label.hidden = groupShown === 0;
           secShown += groupShown;
         });
-        s.el.hidden = secShown === 0;
+        s.el.hidden = secShown === 0 && (words.length > 0 || unrevisedOnly);
         shown += secShown;
       });
-      if (countEl) countEl.textContent = words.length ? `${shown} of ${total} cards` : "";
+      if (countEl) countEl.textContent = (words.length || unrevisedOnly) ? `${shown} of ${total} cards` : "";
       if (emptyEl) emptyEl.hidden = shown !== 0;
     };
+
+    if (revBtn) {
+      revBtn.addEventListener("click", () => {
+        revising = !revising;
+        book.classList.toggle("cs-revising", revising);
+        revBtn.setAttribute("aria-pressed", String(revising));
+        if (showAllBtn) showAllBtn.hidden = !revising;
+        if (!revising) {
+          allRevealed = false;
+          if (showAllBtn) showAllBtn.textContent = "Reveal All";
+          allCards.forEach(c => {
+            c.el.classList.remove("is-revealed");
+            const b = c.el.querySelector(".cs-reveal-btn");
+            if (b) b.textContent = "Reveal answer";
+          });
+        }
+      });
+    }
+    if (unrevBtn) {
+      unrevBtn.addEventListener("click", () => {
+        unrevisedOnly = !unrevisedOnly;
+        unrevBtn.setAttribute("aria-pressed", String(unrevisedOnly));
+        apply();
+      });
+    }
+    if (showAllBtn) {
+      showAllBtn.addEventListener("click", () => {
+        allRevealed = !allRevealed;
+        showAllBtn.textContent = allRevealed ? "Hide All" : "Reveal All";
+        allCards.forEach(c => {
+          c.el.classList.toggle("is-revealed", allRevealed);
+          const b = c.el.querySelector(".cs-reveal-btn");
+          if (b) b.textContent = allRevealed ? "Hide answer" : "Reveal answer";
+        });
+      });
+    }
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        revised.clear();
+        saveRevised();
+        allCards.forEach(c => {
+          c.el.classList.remove("is-revised");
+          const b = c.el.querySelector(".cs-done-btn");
+          if (b) b.textContent = "Mark revised";
+        });
+        updateProgress();
+        if (unrevisedOnly) apply();
+      });
+    }
+
     input.addEventListener("input", apply);
     input.addEventListener("keydown", e => {
       if (e.key === "Escape" && input.value) { input.value = ""; apply(); e.stopPropagation(); }
@@ -262,6 +422,10 @@
       navThemeBtn.onclick = toggleTheme;
       setTheme(root.getAttribute("data-theme") || "dark");
     }
+    const activeNavChip = navbar.querySelector(".se-track-chip.active");
+    if (activeNavChip && activeNavChip.scrollIntoView) {
+      try { activeNavChip.scrollIntoView({ inline: "center", block: "nearest" }); } catch (e) {}
+    }
 
     // 2. Ensure .se-layout wrapper exists around sidebar, main article, and right TOC
     let layout = document.querySelector(".se-layout");
@@ -372,7 +536,7 @@
         <div class="se-mob-chapter-inner">
           <span class="se-mob-chapter-badge">${esc(track)} (${currentNum})</span>
           <select class="se-mob-chapter-select" aria-label="Switch Chapter">
-            ${trackTopics.map((t, i) => `<option value="${t.file}" ${t.file === filename ? "selected" : ""}>${i + 1}. ${esc(t.title)}</option>`).join("")}
+            ${trackTopics.map((t, i) => `<option value="${t.file}" ${t.file === filename ? "selected" : ""}>${/^\d/.test(t.title) ? "" : `${i + 1}. `}${esc(t.title)}</option>`).join("")}
           </select>
         </div>
       `;
@@ -1285,4 +1449,81 @@ function highlight(src) {
     const a = e.target.closest && e.target.closest("a[href]");
     if (a && /(^|\/)index\.html(\?|#|$)/.test(a.getAttribute("href"))) mark();
   }, true);
+})();
+
+/* ============================================================
+   v5.10.37 Collapsed "Code details explained" sections
+   The section sits at the end of a chapter inside a closed
+   <details class="code-details">. A link to a heading inside it
+   (the On this page list, or a #hash in the address) opens it first.
+   ============================================================ */
+(function () {
+  function openFor(hash) {
+    if (!hash || hash.length < 2) return;
+    let target = null;
+    try { target = document.getElementById(decodeURIComponent(hash.slice(1))); } catch (e) { return; }
+    const box = target && (target.matches("details") ? target : target.closest("details.code-details"));
+    if (box && !box.open) {
+      box.open = true;
+      target.scrollIntoView();
+    }
+  }
+  document.addEventListener("click", e => {
+    const a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (a) openFor(a.getAttribute("href"));
+  }, true);
+  window.addEventListener("hashchange", () => openFor(location.hash));
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => openFor(location.hash));
+  } else {
+    openFor(location.hash);
+  }
+})();
+
+/* ============================================================
+   v5.10.37 Interview hub links
+   A chapter's interview section and each question bank get a button that
+   opens the Interview track page of that track, at that chapter's block.
+   ============================================================ */
+(function () {
+  const m = location.pathname.replace(/\\/g, "/").match(/\/topics\/([^\/]+)\.html$/);
+  if (!m) return;
+  const stem = m[1];
+  const HUB = {
+    Java: ["java", "Java"], Selenium: ["selenium", "Selenium"], TestNG: ["testng", "TestNG"],
+    Playwright: ["playwright", "Playwright"], Manual: ["manual", "Manual Testing"], TypeScript: ["typescript", "JS / TS"]
+  };
+  function chip(track, chapterStem) {
+    const p = document.createElement("p");
+    const a = document.createElement("a");
+    a.className = "qa-chip iq-hub-link";
+    a.href = `interview-${HUB[track][0]}-all.html#${chapterStem}`;
+    a.textContent = `All ${HUB[track][1]} interview questions \u2192`;
+    p.appendChild(a);
+    return p;
+  }
+  function run() {
+    const article = document.querySelector("article");
+    if (!article || article.querySelector(".iq-hub-link") || article.classList.contains("iq-hub")) return;
+    const topic = TOPICS.find(t => t.file === stem + ".html");
+    if (topic && HUB[topic.track] && topic.kind !== "cheatsheet") {
+      const h2 = Array.from(article.querySelectorAll("h2")).find(h => /interview|^\s*(\d+\.\s*)?Q&A\s*$/i.test(h.textContent));
+      const host = h2 && (h2.closest("section") || h2.parentElement);
+      if (host) host.appendChild(chip(topic.track, stem));
+      return;
+    }
+    if (/^interview-.*-qa$/.test(stem)) {
+      const back = Array.from(document.querySelectorAll('a[href$=".html"]')).find(a => /Back to/.test(a.textContent));
+      const file = back && back.getAttribute("href");
+      const chapter = file && TOPICS.find(t => t.file === file);
+      const h1 = article.querySelector("h1");
+      if (chapter && HUB[chapter.track] && h1) h1.insertAdjacentElement("afterend", chip(chapter.track, file.replace(/\.html$/, "")));
+    }
+  }
+  // topics.js is loaded by app.js after this script, so wait for TOPICS (up to 6 s).
+  let tries = 0;
+  (function waitForTopics() {
+    if (typeof TOPICS !== "undefined" && document.readyState !== "loading") return run();
+    if (++tries < 60) setTimeout(waitForTopics, 100);
+  })();
 })();

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Java 7.2: Generics Deep Dive — Bounds, Wildcards (PECS) &amp; Class&lt;T&gt; Tokens</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a></p>
+<article>
+  <span class="tag Java">Java</span>
+  <h1>7.2 Generics Deep Dive: Bounds, Wildcards (PECS) &amp; Class&lt;T&gt; Tokens</h1>
+
+  <section><h2>1. What are bounded generics, wildcards, and type tokens?</h2>
+    <p class="def"><b>Bounded generics</b>, <b>wildcards</b>, and <b>type tokens</b> let reusable helper methods work across related classes while preserving compile-time type checks. Even though <code>LoginPage</code> extends <code>BasePage</code>, Java does not treat a <code>List&lt;LoginPage&gt;</code> as a <code>List&lt;BasePage&gt;</code> (a rule called <b>invariance</b>). A bounded type parameter such as <code>&lt;T extends BasePage&gt;</code> restricts type placeholder <code>T</code> to <code>BasePage</code> itself or any child class (and <code>extends</code> is also used for interfaces). A wildcard (<code>?</code>) expresses <b>variance</b> (whether subtype compatibility between element types carries over to collections): <code>? extends T</code> accepts read-only producers, while <code>? super T</code> accepts write-into consumers. Because Java removes <code>&lt;...&gt;</code> type arguments during compilation (<b>type erasure</b>), passing a runtime <code>Class&lt;T&gt;</code> token (such as <code>LoginPage.class</code>) lets a helper check casts or deserialize JSON text into Java objects at run time.</p>
+    <p>Chapter 5.1 introduced basic generic lists and invariance. Section 2 explains bounded type parameters and the PECS wildcard rule. Section 3 covers type erasure boundaries and <code>Class&lt;T&gt;</code> tokens.</p>
+  </section>
+
+  <section><h2>2. Bounded type parameters and the PECS rule</h2>
+    <p>A <b>wildcard</b> (<code>?</code>) stands for an unknown type inside a generic argument such as <code>List&lt;?&gt;</code>. The <b>PECS rule</b> stands for <b>Producer Extends, Consumer Super</b> and decides which form a method parameter needs:</p>
+    <table>
+      <tr><th>Form</th><th>Role of the collection</th><th>What the method can do safely</th><th>Example in an SDET helper</th></tr>
+      <tr><td>1. <code>&lt;T extends BasePage&gt;</code></td><td>Named type bound</td><td>Call <code>BasePage</code> methods on <code>T</code> and return <code>T</code></td><td><code>&lt;T extends BasePage&gt; T openPage(Class&lt;T&gt; type)</code></td></tr>
+      <tr><td>2. <code>List&lt;? extends T&gt;</code></td><td>Producer (reads items out)</td><td>Read elements as <code>T</code>; cannot add elements (except <code>null</code>, which fits any reference type)</td><td>Collect page names from <code>List&lt;LoginPage&gt;</code> or <code>List&lt;CartPage&gt;</code></td></tr>
+      <tr><td>3. <code>List&lt;? super T&gt;</code></td><td>Consumer (adds items in)</td><td>Add <code>T</code> or any subtype of <code>T</code> (plus <code>null</code>); elements read out return as <code>Object</code></td><td>Append <code>LoginPage</code> objects into a shared <code>List&lt;BasePage&gt;</code></td></tr>
+      <tr><td>4. <code>List&lt;?&gt;</code></td><td>Unknown element type (not immutable)</td><td>Read elements as <code>Object</code> and call size/empty/clear/remove checks; blocks non-null writes</td><td>Print counts of any list regardless of element type</td></tr>
+    </table>
+    <ol>
+      <li><b>Named <code>&lt;T extends BasePage&gt;</code> vs wildcard <code>? extends BasePage</code>:</b> Put <code>&lt;T extends BasePage&gt;</code> before the return type when <code>T</code> ties two parameters together or returns the exact subtype (for example returning <code>T</code> from <code>Class&lt;T&gt;</code>, explained in Section 3). When a parameter only needs read access, <code>List&lt;? extends BasePage&gt;</code> is simpler.</li>
+      <li><b>Why <code>List&lt;? extends T&gt;</code> blocks <code>add()</code>:</b> The caller might pass a <code>List&lt;CartPage&gt;</code>. Allowing <code>list.add(new LoginPage())</code> would corrupt a list meant only for <code>CartPage</code> objects, causing a runtime <code>ClassCastException</code> (an incompatible-cast error). Only <code>null</code> is accepted because <code>null</code> fits every reference type.</li>
+      <li><b>Why <code>List&lt;? super T&gt;</code> accepts supertypes and reads <code>Object</code>:</b> Here <code>super</code> means &ldquo;<code>T</code> or any parent type of <code>T</code>&rdquo; (unlike calling a parent constructor). A <code>List&lt;? super LoginPage&gt;</code> might actually be a <code>List&lt;Object&gt;</code>, so adding a <code>LoginPage</code> is always safe, while reading an item back can only guarantee <code>Object</code>. Named bounds never support <code>&lt;T super X&gt;</code>.</li>
+      <li><b><code>List&lt;?&gt;</code> vs <code>List&lt;Object&gt;</code> vs immutability:</b> <code>List&lt;Object&gt;</code> rejects <code>List&lt;String&gt;</code> (invariance), whereas <code>List&lt;?&gt;</code> accepts any parameterized list, and raw <code>List</code> disables compiler type checks. Wildcards do not make a list immutable or thread-safe: callers can still call <code>clear()</code> or <code>remove(0)</code>, so wrap shared inputs with <code>List.copyOf(...)</code>. If a method both reads and writes the same collection, use an exact invariant type (<code>List&lt;T&gt;</code>).</li>
+      <li><b>Multiple bounds:</b> Combine bounds with <code>&amp;</code> placing at most one class first (matching Java's single-class inheritance), followed by interfaces: <code>&lt;T extends BasePage &amp; TakesScreenshot&gt;</code> (<code>TakesScreenshot</code> is Selenium's screenshot interface). Wildcards (<code>?</code>) cannot have <code>&amp;</code> bounds.</li>
+    </ol>
+  </section>
+
+  <section><h2>3. Type erasure boundaries and Class&lt;T&gt; tokens</h2>
+    <p>Java implements generics using <b>type erasure</b>: the compiler checks types during compilation, inserts hidden <code>(Type)</code> casts into compiled bytecode (<code>.class</code> instructions), and replaces unbounded <code>&lt;T&gt;</code> with <code>Object</code> (or the first bound such as <code>BasePage</code> for <code>&lt;T extends BasePage&gt;</code>).</p>
+    <ol>
+      <li><b>What is erased (and the legal fixes):</b> At run time, <code>new ArrayList&lt;String&gt;()</code> is plain <code>ArrayList</code>. Calling <code>obj instanceof List&lt;String&gt;</code> fails to compile (use <code>obj instanceof List&lt;?&gt;</code>), <code>new T()</code> fails (pass a <code>Supplier&lt;T&gt;</code> or call <code>type.getDeclaredConstructor().newInstance()</code> via reflection), and <code>new T[10]</code> fails (use <code>List&lt;T&gt;</code> or <code>Array.newInstance</code>). Two overloaded methods like <code>m(List&lt;String&gt;)</code> and <code>m(List&lt;Integer&gt;)</code> in the same class also fail to compile because both erase to <code>m(List)</code>.</li>
+      <li><b>What remains in class files:</b> Generic signatures on fields, method parameters, and superclasses remain in bytecode metadata so libraries such as Jackson read <code>ParameterizedType</code> via <b>reflection</b> (inspecting class metadata at run time). Because <code>List&lt;OrderDto&gt;.class</code> does not compile, writing <code>new TypeReference&lt;List&lt;OrderDto&gt;&gt;() {}</code> creates an anonymous subclass whose superclass signature preserves <code>List&lt;OrderDto&gt;</code> for the JSON parser.</li>
+      <li><b>How <code>Class&lt;T&gt;</code> tokens solve erasure:</b> Passing a class literal such as <code>LoginPage.class</code> supplies a real runtime <code>Class&lt;LoginPage&gt;</code> object. A helper can call <code>expectedType.isInstance(actual)</code> and <code>expectedType.cast(actual)</code> (checked at run time, unlike <code>(T) actual</code> which erases to <code>(BasePage)</code> or <code>(Object)</code> and triggers an &ldquo;unchecked cast&rdquo; compiler warning). HTTP/JSON test clients like REST Assured also accept class tokens such as <code>response.as(UserDto.class)</code> for flat DTOs, or REST Assured's <code>TypeRef</code> for generic lists.</li>
+      <li><b>Heap pollution &amp; raw types:</b> <b>Heap pollution</b> occurs when a variable of a parameterized type (such as <code>List&lt;String&gt;</code>) ends up holding an incompatible runtime object (like an <code>Integer</code>), delaying a <code>ClassCastException</code> until an unrelated read. Common causes are using raw types (writing <code>List</code> without <code>&lt;...&gt;</code>) or unsafe generic varargs (<code>T...</code>, which compiles to an erased <code>Object[]</code> array).</li>
+    </ol>
+<pre><code>static &lt;T&gt; void badVarargs(T... items) {
+    Object[] alias = items;          // compiles, but shares the erased array!
+    alias[0] = 42;                   // corrupts caller's String[] or throws ArrayStoreException
+}</code></pre>
+  </section>
+
+  <section><h2>4. Senior automation design choices</h2>
+    <ul>
+      <li><b>Typed API client wrapper:</b> Accept <code>Class&lt;T&gt; responseType</code> for simple flat DTOs (single data classes), and a type-token wrapper (such as Jackson's <code>TypeReference&lt;List&lt;OrderDto&gt;&gt;</code>) when deserializing nested generic collections.</li>
+      <li><b>Generic Page transitions:</b> Prefer returning explicit page types from page actions (<code>LoginPage.submitValid()</code> returns <code>ProductsPage</code>). Use <code>&lt;T extends BasePage&gt; T navigateTo(Class&lt;T&gt;)</code> only in shared navigation bars or factories: reflective instantiation via <code>getDeclaredConstructor().newInstance(...)</code> bypasses compile-time constructor checks and fails at run time if constructor parameters change, so explicit returns or a factory lambda (<code>Function&lt;WebDriver, T&gt;</code>) are safer.</li>
+      <li><b>Keep return types concrete:</b> Use wildcards on method <em>parameters</em> for flexibility, and return concrete types such as <code>List&lt;BasePage&gt;</code> rather than <code>List&lt;? extends BasePage&gt;</code>, because returning a wildcard forces callers to propagate wildcards and prevents callers from adding items.</li>
+      <li><b>Thread-safe <code>Class&lt;?&gt;</code> registries:</b> Back shared <code>Map&lt;Class&lt;?&gt;, Object&gt;</code> service registries with <code>ConcurrentHashMap</code>, and never store <code>WebDriver</code>-bound page instances in a cross-thread cache.</li>
+    </ul>
+  </section>
+
+  <section><h2>5. Rules to remember</h2>
+    <ol>
+      <li>Use <code>? extends T</code> when a method reads from a collection, <code>? super T</code> when a method writes <code>T</code> into a collection (PECS), and exact <code>List&lt;T&gt;</code> when doing both.</li>
+      <li>Never use raw types (<code>List</code> instead of <code>List&lt;String&gt;</code>); raw types disable compile-time checking and cause heap pollution.</li>
+      <li>Pass a <code>Class&lt;T&gt;</code> token for flat runtime checks/JSON binding and <code>TypeReference</code>/<code>TypeRef</code> for parameterized types like <code>List&lt;UserDto&gt;</code>.</li>
+      <li>Avoid wildcards in method return types; return concrete generic types instead.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>6. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><b>Declaring a helper parameter as <code>List&lt;BasePage&gt;</code>:</b> Callers holding <code>List&lt;LoginPage&gt;</code> fail to compile. Change the parameter to <code>List&lt;? extends BasePage&gt;</code> if the method only reads pages.</li>
+      <li><b>Unchecked cast <code>(T) response</code> without checking:</b> Erasure turns the cast into the bound (<code>BasePage</code>, or <code>Object</code> when unbounded) inside the helper, delaying a <code>ClassCastException</code> until the caller reads fields. Check <code>type.isInstance(obj)</code> and call <code>type.cast(obj)</code>.</li>
+      <li><b>Annotating unsafe varargs with <code>@SafeVarargs</code>:</b> Storing the varargs array in a field, exposing it, or returning it leaks an untyped <code>Object[]</code> alias and corrupts caller arrays. Mark a <code>static</code>, <code>final</code>, or <code>private</code> varargs method (or constructor) <code>@SafeVarargs</code> only when it neither stores incompatible types into, exposes, nor returns the varargs array.</li>
+    </ol>
+    </div></details>
+  </section>
+
+  <section><h2>7. Interview questions</h2>
+    <p><b>Q1. Why does <code>List&lt;BasePage&gt; pages = new ArrayList&lt;LoginPage&gt;();</code> fail to compile even though <code>LoginPage</code> extends <code>BasePage</code>?</b><br>Java generics are invariant. If that assignment compiled, code could add a <code>CartPage</code> through the <code>BasePage</code> variable into a list that only allows <code>LoginPage</code>, breaking type safety.</p>
+    <p><b>Q2. Explain PECS with a test framework example.</b><br>PECS means Producer Extends, Consumer Super. A reporting helper that reads page titles from any list of pages uses <code>List&lt;? extends BasePage&gt;</code> because the list produces pages. A collector method that appends <code>LoginPage</code> objects into a caller's broader history list uses <code>List&lt;? super LoginPage&gt;</code> because that list consumes login pages. If a method both reads and writes the same list, I use an invariant <code>List&lt;T&gt;</code>.</p>
+    <p><b>Q3. What does type erasure erase, and how do frameworks deserialize <code>List&lt;User&gt;</code> if types are erased?</b><br>Type erasure removes type arguments from runtime instances, so an <code>ArrayList&lt;User&gt;</code> object does not know <code>User</code>. However, declared generic signatures on fields, method parameters, and anonymous subclasses remain in class-file metadata, which JSON libraries read via reflection using a token such as <code>new TypeReference&lt;List&lt;User&gt;&gt;() {}</code>.</p>
+    <p><b>Q4. Why pass <code>Class&lt;T&gt;</code> into a generic API or page factory helper?</b><br>Because <code>T</code> is erased at run time, the helper cannot check <code>instanceof T</code> or call <code>T.class</code> directly. Passing <code>Class&lt;T&gt; expectedType</code> gives the helper runtime access to <code>isInstance</code>, <code>cast</code>, and constructor or JSON binding metadata. However, <code>Class&lt;T&gt;</code> cannot carry nested generics like <code>List&lt;User&gt;</code> (use <code>TypeReference</code>), and reflective instantiation trades compile-time constructor checking for runtime failures.</p>
+    <p><b>Q5. What is heap pollution and where does it occur in test code?</b><br>Heap pollution happens when a variable of a parameterized type points to an object of an incompatible type, usually from raw types, unchecked casts, or unsafe generic varargs (<code>@SafeVarargs</code> misuse). It causes a delayed <code>ClassCastException</code> far from the bug, so I forbid raw types and enforce <code>-Xlint:unchecked</code> in CI builds.</p>
+    <p><a class="qa-chip" href="interview-j7-2-qa.html">Open the 30-question bank &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Full working example: Bounded read, super write, and Class&lt;T&gt; token cast</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
+    <p>Save as <code>GenericsPecsDemo.java</code> and run with JDK 17 or later.</p>
+<pre data-file="GenericsPecsDemo.java" data-run="all"><code>import java.util.ArrayList;
+import java.util.List;
+
+public class GenericsPecsDemo {
+    static class BasePage {
+        private final String name;
+        BasePage(String name) { this.name = name; }
+        String pageName() { return name; }
+    }
+
+    static class LoginPage extends BasePage {
+        LoginPage() { super("LoginPage"); }
+        String loginTitle() { return "Sign in"; }
+    }
+
+    static class CartPage extends BasePage {
+        CartPage() { super("CartPage"); }
+    }
+
+    // 1. Producer Extends (? extends BasePage): reads any BasePage or child-class list.
+    static List&lt;String&gt; readNames(List&lt;? extends BasePage&gt; pages) {
+        List&lt;String&gt; names = new ArrayList&lt;&gt;();
+        for (BasePage page : pages) {
+            names.add(page.pageName());
+        }
+        return names;
+    }
+
+    // 2. Consumer Super (? super LoginPage): accepts List&lt;LoginPage&gt;, List&lt;BasePage&gt;, or List&lt;Object&gt;.
+    static void addDefaultLogins(List&lt;? super LoginPage&gt; target, int count) {
+        for (int i = 1; i &lt;= count; i++) {
+            target.add(new LoginPage());
+        }
+    }
+
+    // 3. Class&lt;T&gt; token: runtime type check instead of erasing T.
+    static &lt;T extends BasePage&gt; T expectPage(BasePage actual, Class&lt;T&gt; expectedType) {
+        if (!expectedType.isInstance(actual)) {
+            throw new IllegalStateException("Expected " + expectedType.getSimpleName()
+                    + " but got " + actual.getClass().getSimpleName());
+        }
+        return expectedType.cast(actual);
+    }
+
+    public static void main(String[] args) {
+        List&lt;LoginPage&gt; loginPages = List.of(new LoginPage());
+        List&lt;CartPage&gt; cartPages = List.of(new CartPage());
+
+        // Producer Extends lets one helper read from both LoginPage and CartPage lists.
+        System.out.println("Login list: " + readNames(loginPages));
+        System.out.println("Cart list: " + readNames(cartPages));
+
+        // Consumer Super writes LoginPage instances into a broader BasePage list.
+        // new ArrayList&lt;&gt;(cartPages) copies the unmodifiable List.of(...) list so addDefaultLogins can mutate it.
+        List&lt;BasePage&gt; visited = new ArrayList&lt;&gt;(cartPages);
+        addDefaultLogins(visited, 2);
+        System.out.println("Visited count: " + visited.size() + " -&gt; " + readNames(visited));
+
+        BasePage current = new LoginPage();
+        LoginPage typed = expectPage(current, LoginPage.class);
+        System.out.println("Typed page title: " + typed.loginTitle());
+
+        try {
+            expectPage(new CartPage(), LoginPage.class);
+        } catch (IllegalStateException e) {
+            System.out.println("Type mismatch caught: " + e.getMessage());
+        }
+    }
+}</code></pre>
+    <p>What it prints:</p>
+<pre data-output="all" data-main="GenericsPecsDemo"><code class="bash">Login list: [LoginPage]
+Cart list: [CartPage]
+Visited count: 3 -&gt; [CartPage, LoginPage, LoginPage]
+Typed page title: Sign in
+Type mismatch caught: Expected LoginPage but got CartPage</code></pre>
+    </div></details>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>9. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <ol>
+      <li><code>BasePage</code>, <code>LoginPage</code>, and <code>CartPage</code> are <code>static</code> nested classes so <code>main</code> can instantiate them without an outer <code>GenericsPecsDemo</code> instance. The diamond operator <code>&lt;&gt;</code> infers the element type on <code>new ArrayList&lt;&gt;()</code>.</li>
+      <li><code>readNames</code> accepts both <code>List&lt;LoginPage&gt;</code> and <code>List&lt;CartPage&gt;</code> because its parameter uses <code>List&lt;? extends BasePage&gt;</code> (Producer Extends).</li>
+      <li><code>addDefaultLogins</code> writes two <code>LoginPage</code> instances into a mutable copy of <code>visited</code> (copied via <code>new ArrayList&lt;&gt;(cartPages)</code> because <code>List.of(...)</code> is unmodifiable) using <code>List&lt;? super LoginPage&gt;</code>.</li>
+      <li><code>expectPage</code> declares <code>&lt;T extends BasePage&gt;</code> before its return type <code>T</code> so it can return the exact subtype, calling <code>getClass().getSimpleName()</code> and <code>getSimpleName()</code> to reject a <code>CartPage</code> explicitly instead of hiding an erasure cast failure until later.</li>
+    </ol>
+    </div></details>
+  </section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

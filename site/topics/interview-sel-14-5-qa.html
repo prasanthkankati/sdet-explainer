@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S14.5 Execution &amp; Test Environments</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-execution-environments.html">&larr; Back to Concept Page: S14.5 Execution &amp; Test Environments</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S14.5 Question Bank: Execution &amp; Test Environments (30 Questions)</h1>
+  <p>The questions cover separating execution environments from test environments, config lookup precedence, per-environment test data, secrets rules, headless and Docker/cloud execution, and startup diagnostics. The chapter's Java suite ran against local, headless, and standalone Grid targets; Docker Compose and cloud grid configurations were reviewed statically.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is the difference between an execution environment and a test environment?</b><br>
+      The execution environment is where the browser runs: local headed, local headless, a Selenium Grid, a Docker container, or a cloud grid. The test environment is the deployed copy of the application that the browser opens, such as <code>dev</code>, <code>qa</code>, or <code>stage</code>. Because both choices are independent settings loaded at startup, any execution environment can test any application environment without editing test code.</li>
+
+      <li><b>What are the four standard test environments, and how do test scope and data differ across them?</b><br>
+      <code>dev</code> receives frequent developer merges and runs only a small, fast set of checks on throw-away data. <code>qa</code> holds prepared test users and products for the nightly full regression suite, whereas <code>stage</code> mirrors production configuration with anonymized data and runs critical pre-release flows with longer timeouts. <code>prod</code> serves real customers, so normal regression suites must block it and allow at most dedicated, explicitly triggered read-only smoke checks.</li>
+
+      <li><b>What is the difference between a <code>-D</code> system property, an OS environment variable, and a classpath properties file?</b><br>
+      A <code>-D</code> system property (such as <code>-Denv=qa</code>) is passed on the Java command line with no space after <code>-D</code> and read via <code>System.getProperty</code>. An OS environment variable (such as <code>EXEC=headless</code>) is stored by the operating system for child processes and read via <code>System.getenv</code>. A classpath properties file (such as <code>src/main/resources/config/qa.properties</code>) holds committed <code>key=value</code> defaults loaded via <code>getResourceAsStream</code> so no machine-specific disk paths appear in code.</li>
+
+      <li><b>What is headless mode in Chrome, and how can a test verify headless execution at run time?</b><br>
+      Headless mode runs Chrome without opening a visible desktop window while still loading pages, executing JavaScript, rendering layouts in memory, and capturing screenshots. Frameworks enable it via <code>ChromeOptions.addArguments("--headless=new", "--window-size=1366,768")</code> rather than the removed <code>setHeadless(true)</code> method. To confirm the active mode, a framework can evaluate <code>navigator.userAgent</code> via <code>JavascriptExecutor</code> and check whether it contains <code>HeadlessChrome</code>.</li>
+
+      <li><b>What are vendor capabilities and a cloud tunnel when running against a hosted cloud grid?</b><br>
+      Vendor capabilities are W3C extension keys containing a colon—such as <code>bstack:options</code>, <code>sauce:options</code>, or <code>LT:Options</code>—that pass operating system targets, build names, credentials, and routing flags to BrowserStack, Sauce Labs, or LambdaTest. A cloud tunnel is a vendor binary started inside a private corporate network and enabled in capabilities (such as <code>local: true</code>). It lets hosted cloud browsers reach internal <code>qa</code> or <code>stage</code> URLs inaccessible from the public internet.</li>
+
+      <li><b>What are Xvfb and noVNC, and where is each used in Selenium infrastructure?</b><br>
+      Xvfb is a Linux virtual display server that emulates a screen in memory so headed browsers wrapped in <code>xvfb-run -a</code> can open windows on headless build machines. noVNC is a browser-based VNC client bundled inside official Selenium Docker images on port <code>7900</code> (default password <code>secret</code>). Engineers open that web endpoint to watch live browser execution inside running containers without installing a desktop VNC client.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>Why does identical test code run on a local <code>ChromeDriver</code> and a remote Grid, Docker, or cloud browser?</b><br>
+      Both local and remote runs speak the W3C WebDriver HTTP protocol. <code>ChromeDriver</code> is a subclass of <code>RemoteWebDriver</code> whose extra step is starting <code>chromedriver</code> on a free local port and pointing commands to <code>localhost</code>, whereas <code>RemoteWebDriver</code> sends the exact same <code>POST /session</code> and element requests to a remote Grid URL. Because tests depend only on the <code>WebDriver</code> interface, switching execution targets changes only the target address and capabilities in the driver factory.</li>
+
+      <li><b>In what lookup order should a configuration loader resolve settings, and why must <code>env</code> resolve first?</b><br>
+      The loader resolves <code>env</code> independently first—checking <code>-Denv</code>, then <code>ENV</code>, then defaulting to <code>dev</code>, normalizing case, and checking an allowlist such as <code>[dev, qa, stage]</code>—so it knows which properties file to open. For all other non-secret keys, it checks <code>-D</code> system properties first, OS environment variables second (dots become underscores in uppercase, like <code>GRID_URL</code>), and <code>/config/&lt;env&gt;.properties</code> third. Treating blank strings as missing stops empty CI parameters from overriding defaults.</li>
+
+      <li><b>How do Maven Surefire and Gradle differ when passing <code>-D</code> flags to the test JVM?</b><br>
+      Maven Surefire copies command-line <code>-D</code> user properties into the forked test JVM automatically so <code>System.getProperty</code> reads them without extra wiring. When using Maven's exec plugin, <code>-Dexec.mainClass</code> selects the main class and stays separate from a framework property such as <code>-Dexec=headless</code>. Gradle passes <code>-D</code> properties only to its own JVM, so the Gradle <code>test</code> task must explicitly forward properties such as <code>systemProperty "env", System.getProperty("env")</code>.</li>
+
+      <li><b>How does a centralized <code>DriverFactory</code> construct and switch between local, headless, and remote drivers?</b><br>
+      A <code>final</code> <code>DriverFactory</code> class with a private constructor creates shared <code>ChromeOptions</code> with a fixed <code>--window-size=1366,768</code> inside one <code>create(Config)</code> method. It adds <code>--headless=new</code> when <code>exec</code> is <code>"headless"</code> or when <code>exec</code> is <code>"remote"</code> and <code>remote.headless</code> parses to <code>true</code>. A <code>switch</code> expression then returns <code>new ChromeDriver(options)</code> for local/headless or <code>new RemoteWebDriver(URI.create(gridUrl).toURL(), options)</code> for remote, throwing <code>IllegalArgumentException</code> for unknown modes or invalid URLs.</li>
+
+      <li><b>How does a framework's secrets helper load credentials securely and fail fast before browser startup?</b><br>
+      Committed config files store only the environment variable name—such as <code>password.var=APP_PASSWORD_QA</code>—while <code>Secrets.require</code> reads exclusively from <code>System.getenv</code>, bypassing <code>-D</code> flags and files. Checking required secrets before calling <code>DriverFactory.create</code> throws <code>IllegalStateException</code> naming the missing variable in one second rather than waiting for a browser to launch. Whenever logs record secret status, <code>Secrets.mask</code> prints a fixed eight-asterisk mask (<code>********</code>) rather than revealing prefixes or password length.</li>
+
+      <li><b>How do GitHub Actions and Jenkins supply environment parameters and secrets without changing test code?</b><br>
+      GitHub Actions uses a <code>matrix</code> over <code>[qa, stage]</code> to run <code>mvn -B test -Denv=${{ matrix.env }} -Dexec=headless</code> while mapping <code>${{ secrets.APP_PASSWORD_QA }}</code> into the step's <code>env:</code> block so the runner masks exact matches in logs. Jenkins achieves the same with the Credentials Binding plugin's <code>withCredentials([string(...)])</code> wrapper around the <code>sh</code> command. Both CI servers inject secrets solely as OS environment variables that the framework's <code>Secrets.require</code> reads identically to local runs.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>How should an automation repository organize test data that differs across <code>dev</code>, <code>qa</code>, and <code>stage</code>?</b><br>
+      Keep one data folder per environment on the classpath—such as <code>testdata/dev/users.properties</code>, <code>testdata/qa/users.properties</code>, and <code>testdata/stage/users.properties</code>—so usernames, product IDs, and expected greetings always match that environment's database. Data that never varies across environments, such as invalid-email test inputs, can stay in one shared file. Never place passwords inside data files because those files are committed to Git.</li>
+
+      <li><b>An engineer exported <code>ENV=stage</code> earlier in the terminal and later ran a destructive suite thinking it targeted <code>qa</code>. What framework safeguards prevent this?</b><br>
+      First, log the resolved environment, execution target, and exact config source at startup (for example, <code>[config] env=stage (from OS env var ENV)</code>) so stale shell exports stand out immediately. Second, enforce an environment guard at the start of each test that checks a page banner, the host of <code>driver.getCurrentUrl()</code>, or a health endpoint against <code>config.env()</code> before entering data. Any mismatch throws <code>AssertionError</code> before mutations occur.</li>
+
+      <li><b>Tests running against a Docker Grid container fail to load an application running locally on host port <code>8080</code>. How is networking configured?</b><br>
+      Inside a Docker container, <code>localhost</code> resolves to the container itself rather than the host workstation, producing <code>net::ERR_CONNECTION_REFUSED</code>. Point the test at <code>http://host.docker.internal:8080</code> on Docker Desktop, or add <code>extra_hosts: ["host.docker.internal:host-gateway"]</code> to the Compose service on Linux. Alternatively, run the application inside the same <code>docker-compose.yml</code> network and open it by its Compose service name, such as <code>http://shop:8080</code>.</li>
+
+      <li><b>A team deploys a temporary preview URL such as <code>https://pr-482.preview.example.com</code> for every pull request. How does the suite run against it without adding per-PR files?</b><br>
+      Keep <code>-Denv=qa</code> so the framework still loads the QA test data files and reads <code>APP_PASSWORD_QA</code> from the environment. Override only the target address on the CLI with <code>-Dbase.url=https://pr-482.preview.example.com</code> or <code>BASE_URL=...</code>. Because <code>-D</code> properties and OS variables take precedence over <code>config/qa.properties</code>, the suite targets the preview server with zero repository edits.</li>
+
+      <li><b>Ten parallel threads running against <code>stage</code> log in as the same <code>stage_buyer</code> user and fail randomly with wrong cart items. How does an SDET resolve this?</b><br>
+      Sharing one account across concurrent sessions causes threads to overwrite the same server-side cart state. Assign each parallel thread its own distinct test user from the environment's data set, or create a fresh user through the application's API before each test begins. Pairing isolated backend accounts with <code>ThreadLocal&lt;WebDriver&gt;</code> removes both browser and server-state collisions.</li>
+
+      <li><b>A developer committed a real <code>stage</code> password into <code>config/stage.properties</code> and pushed it. What steps are required to remediate it?</b><br>
+      Rotate the exposed password immediately by generating a new credential and disabling the old one, because Git retains committed values in repository history even after a fix commit. Replace the password in the file with a variable name pointer such as <code>password.var=APP_PASSWORD_STAGE</code>, move the real value to the CI secret store or a <code>.gitignore</code>-d local <code>.env</code> file, and enable secret scanning in the pipeline.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>A UI suite passes locally in a visible Chrome window, yet fails in headless CI with missing controls. What are the likeliest causes and fixes?</b><br>
+      Most often, no <code>--window-size</code> was set, causing headless Chrome's small default window to trigger a mobile layout; setting <code>--window-size=1366,768</code> inside <code>DriverFactory</code> keeps layouts identical across all modes. Secondary causes are slower CI machines hitting timing races without explicit <code>WebDriverWait</code> checks, or the CI job loading an unintended environment or override visible in the startup <code>[config]</code> log line.</li>
+
+      <li><b>Tests targeting a healthy Grid hang for minutes and fail with <code>SessionNotCreatedException</code> mentioning a request timeout. What is wrong?</b><br>
+      Previous failed tests likely terminated without calling <code>driver.quit()</code>, leaving orphaned browser sessions occupying Grid slots until the default 300-second timeout expires. Open <code>http://&lt;grid&gt;:4444/ui</code> to inspect active sessions, wrap teardown with <code>driver.quit()</code> inside a <code>finally</code> block or <code>@AfterMethod(alwaysRun = true)</code>, and lower <code>--session-timeout</code> on the Grid so leaked sessions reclaim faster.</li>
+
+      <li><b>Chrome tabs crash mid-test inside Docker Grid containers with <code>WebDriverException: session deleted because of page crash</code>. How is this fixed?</b><br>
+      Docker allocates only 64 MB to <code>/dev/shm</code> shared memory by default, which Chrome exceeds when rendering heavy pages inside a container. Configure <code>shm_size: 2gb</code> in <code>docker-compose.yml</code> or pass <code>--shm-size="2g"</code> to <code>docker run</code>. Additionally, pin a fixed Selenium Docker image tag in CI rather than <code>:latest</code> so an overnight browser release cannot destabilize builds.</li>
+
+      <li><b><code>new RemoteWebDriver(...)</code> throws <code>SessionNotCreatedException</code> with either <code>Connection refused</code> or <code>Unable to find provider for session</code>. How does an engineer diagnose each?</b><br>
+      <code>Connection refused (connect failed)</code> means nothing is listening at <code>grid.url</code> because the Grid is stopped or the host or port is wrong; checking <code>&lt;grid.url&gt;/status</code> verifies readiness. <code>Unable to find provider for session</code> means the Grid is running, yet no registered node matches the requested <code>browserName</code>, <code>browserVersion</code>, or <code>platformName</code>; fix the requested capabilities or register a matching node.</li>
+
+      <li><b>A run stops immediately with <code>IllegalStateException: Secret APP_PASSWORD_STAGE is not set</code> or <code>IllegalArgumentException: Unknown env 'prod'</code>. Why did no browser open?</b><br>
+      <code>Config.load()</code> and <code>Secrets.require()</code> execute before <code>DriverFactory.create()</code> so invalid environments and missing secrets fail in one second without paying browser startup cost. The <code>IllegalStateException</code> occurs when the secret variable is not exported locally or mapped in CI's <code>env:</code> block. The <code>IllegalArgumentException</code> indicates the allowlist check blocked <code>prod</code> or an environment typo such as <code>qaa</code>.</li>
+
+      <li><b>Where can secrets leak even after masking framework logs, and how is each leak closed?</b><br>
+      Secrets leak through test report listeners logging <code>sendKeys</code> values, screenshots or page sources capturing plain-text inputs, <code>SessionNotCreatedException</code> messages echoing cloud capability maps, and <code>-Dpassword=...</code> flags exposed in process lists or CI logs. Close those paths by adding a masked <code>typeSecret(By, String)</code> helper, skipping <code>type="password"</code> inputs in listeners, and reading credentials strictly from environment variables with <code>Secrets.mask</code>. Also avoid printing raw capability maps or URL-encoded password forms that evade CI log masking.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Architecture &amp; Framework Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>How should a TestNG <code>BaseTest</code> combine <code>Config</code>, <code>DriverFactory</code>, <code>Secrets</code>, and <code>ThreadLocal&lt;WebDriver&gt;</code>?</b><br>
+      Load <code>protected static final Config CONFIG = Config.load()</code> once for the run so any bad environment name fails immediately. Maintain one driver per thread via <code>private static final ThreadLocal&lt;WebDriver&gt; DRIVER = new ThreadLocal&lt;&gt;()</code>, initialize it in <code>@BeforeMethod</code> via <code>DriverFactory.create(CONFIG)</code> opening <code>base.url</code>, and quit plus call <code>DRIVER.remove()</code> in <code>@AfterMethod(alwaysRun = true)</code>. Exposing <code>driver()</code> and <code>password()</code> helpers keeps test classes focused purely on workflows and assertions.</li>
+
+      <li><b>Why should the standard framework config loader reject <code>prod</code> explicitly rather than treating it like <code>qa</code> or <code>stage</code>?</b><br>
+      Automated regression suites place orders, alter accounts, and reset state, which would corrupt real customer data and transactions if triggered against production by a misconfigured parameter. Rejecting <code>prod</code> inside <code>Config.KNOWN_ENVS</code> stops accidental execution at the first line of startup. Any authorized production verification should be an isolated, read-only smoke suite invoked intentionally by its own job and dedicated accounts.</li>
+
+      <li><b>How should a team choose among local headless, a JAR-launched Grid, Docker Grid, and a cloud grid in CI?</b><br>
+      Use local headless for fast single-host PR verification, and a JAR-based Grid (passing <code>--selenium-manager false --detect-drivers true</code> when internet access is blocked) when managing dedicated VMs with pre-installed browsers. Choose Docker Grid containers when developer laptops and CI agents need identical pinned Chrome and chromedriver versions without host browser installs. Reserve cloud grids for Safari, diverse OS matrices, or real mobile devices where slower startup, vendor concurrency limits, and network tunnels are acceptable trade-offs.</li>
+
+      <li><b>When using HashiCorp Vault, AWS Secrets Manager, or Google Secret Manager, why should fetching happen in the CI pipeline rather than in Java tests?</b><br>
+      Having the CI pipeline authenticate to the secret manager and export retrieved credentials as OS environment variables keeps test code decoupled from vendor SDKs and vault credentials. Developers run the exact same code locally using <code>read -s</code> or a <code>.gitignore</code>-d <code>.env</code> file (documented via <code>.env.example</code>) without needing vault access. Meanwhile, the framework enforces one uniform contract through <code>Secrets.require</code>.</li>
+
+      <li><b>Why is passing passwords via <code>-Dpassword=...</code> rejected even when no secret is committed to Git?</b><br>
+      System property arguments passed on the CLI remain visible in the operating system process list to other users on the machine and are frequently echoed verbatim in CI execution logs. Build plugins can also serialize system properties into test reports. Passing credentials strictly as masked OS environment variables from the CI secret store keeps them out of command strings and artifacts.</li>
+
+      <li><b>When teams combine Maven profiles, TestNG <code>&lt;parameter&gt;</code> tags, <code>-D</code> flags, and config files, how should an architect prevent drift?</b><br>
+      Feed every source into a single centralized <code>Config</code> class with one documented precedence order rather than reading raw properties or XML parameters directly inside tests. Keep default per-environment values in <code>config/&lt;env&gt;.properties</code>, forward TestNG suite parameters or Maven profile properties into that same lookup chain, and note that a misspelled Maven <code>-P</code> profile only warns and falls back to defaults. Pair that single lookup order with startup source logging and fail-fast validation so misconfigurations surface immediately.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <nav class="qa-nav" aria-label="Question bank navigation">
+      <p><a class="qa-chip" href="selenium-execution-environments.html"><span class="tag Selenium">Selenium</span>&larr; Back to S14.5 Concept Page</a></p>
+      <p><a href="interview-sel-14-4-qa.html">&larr; S14.4 Q&amp;A</a> &middot; <a href="interview-sel-15-1-qa.html">S15.1 Q&amp;A &rarr;</a></p>
+    </nav></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>

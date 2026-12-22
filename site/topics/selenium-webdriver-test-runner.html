@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0B0D10">
 <title>Selenium 2.6: Test Runners — TestNG &amp; JUnit 5</title>
-<link rel="stylesheet" href="../style.css?v=5.9.1">
+<link rel="stylesheet" href="../style.css?v=5.10.37">
 </head>
 <body>
 <div class="wrap">
@@ -16,19 +16,151 @@
   <span class="tag Selenium">Selenium</span>
   <h1>2.6 Running with a Test Runner: TestNG &amp; JUnit 5</h1>
 
-  <section><h2>1. Test runners in one minute</h2>
-    <p class="def">A test runner is a library that owns the <code>main()</code> method for you: it finds classes that contain test methods, runs setup code before each one, runs the test, records whether an assertion failed, runs cleanup afterwards, and writes a report. Selenium drives the browser; the runner decides what a test is, when it runs, and what "pass" means. In Java the two runners are TestNG and JUnit 5, and this track uses TestNG.</p>
-    <p>The script from Chapter 2.5 becomes a test by moving its eight steps into three annotated methods:</p>
-    <table>
-      <tr><th>Chapter 2.5 step</th><th>TestNG</th><th>JUnit 5</th></tr>
-      <tr><td>Configure + create the driver</td><td><code>@BeforeMethod</code></td><td><code>@BeforeEach</code></td></tr>
-      <tr><td>Navigate, find, act, read, check</td><td><code>@Test</code> with <code>Assert.assertEquals</code></td><td><code>@Test</code> with <code>Assertions.assertEquals</code></td></tr>
-      <tr><td><code>finally { driver.quit(); }</code></td><td><code>@AfterMethod(alwaysRun = true)</code></td><td><code>@AfterEach</code></td></tr>
-    </table>
-    <p>Industry use: every Selenium framework runs under one of the two. TestNG dominates in dedicated QA automation teams because of its suite XML, groups, parameters and built-in parallel execution. JUnit 5 dominates where developers own the UI tests alongside unit tests, and in Spring Boot projects where it is already present.</p>
+  <section><h2>1. What is a test runner?</h2>
+    <p class="def">A <b>test runner</b> is a library that finds test methods and runs them, so a test class needs no <code>main()</code> method. Annotations mark each method's role: setup before each test, the test itself, and cleanup after each test. The runner calls them in that order, records whether each test passed or failed, and writes a report. When an assertion does not match, it throws an <code>AssertionError</code>, the runner marks the test failed, and the Maven build fails. In Java the two main runners are TestNG and JUnit 5; this track uses TestNG (compared in Section 5).</p>
+    <p>An <b>annotation</b> is a marker that starts with <code>@</code>, such as <code>@Test</code>, written above a method. An <b>assertion</b> is a one-line check, such as <code>Assert.assertEquals(actual, expected)</code>, that compares two values. Selenium drives the browser. The runner decides what a test is, when it runs, and what "pass" means.</p>
+    <p>The script from Chapter 2.5 becomes a test by splitting its steps into three annotated methods: setup in <code>@BeforeMethod</code> (<code>@BeforeEach</code> in JUnit 5), browser actions and <code>Assert.assertEquals</code> (<code>Assertions.assertEquals</code>) in <code>@Test</code>, and <code>driver.quit()</code> in <code>@AfterMethod(alwaysRun = true)</code> (<code>@AfterEach</code>).</p>
+    <p>Industry use: TestNG dominates dedicated QA automation teams because of its suite XML, groups, parameters, and built-in parallel execution. JUnit 5 dominates where developers own UI tests alongside unit tests and in Spring Boot projects where it is already present.</p>
   </section>
 
-  <section><h2>2. A complete program</h2>
+  <section><h2>2. How Surefire discovers and runs tests</h2>
+    <p>Surefire is the Maven plugin bound to the <code>test</code> phase. It does four things in order.</p>
+    <ol>
+      <li><b>Pick a provider.</b> It inspects the test classpath. If <code>junit-jupiter-engine</code> (or <code>junit-platform-launcher</code>) is present it uses the JUnit Platform provider; else if <code>testng</code> is present it uses the TestNG provider; else JUnit 4. The log line <code>Using auto detected provider ...TestNGProvider</code> confirms the choice. With both on the classpath, as in the full working example in Section 10, the JUnit Platform provider is selected and runs TestNG classes through the platform as well. That is why both classes run in that example. Real projects keep one runner to avoid this ambiguity.</li>
+      <li><b>Select classes.</b> By default it scans <code>target/test-classes</code> for classes whose simple name matches <code>**/Test*.java</code>, <code>**/*Test.java</code>, <code>**/*Tests.java</code> or <code>**/*TestCase.java</code>. <code>LoginTest</code> and <code>LoginJUnitTest</code>, the two classes of the full working example in Section 10, match; a class named <code>LoginSpec</code> would be silently ignored. The pattern can be changed with <code>&lt;includes&gt;</code>, and a <code>testng.xml</code> suite file replaces scanning entirely (Section 3.3).</li>
+      <li><b>Fork a JVM.</b> Surefire starts a new JVM process (<code>forkCount=1</code> by default) with the test classpath and runs the provider there. This is why JVM arguments for tests go in <code>&lt;argLine&gt;</code>, not on the <code>mvn</code> command line, and why <code>-Dkey=value</code> given to Maven is passed through to tests only because Surefire copies system properties into the fork.</li>
+      <li><b>Report.</b> Per class it writes <code>target/surefire-reports/TEST-LoginTest.xml</code> (JUnit XML format, read by Jenkins, GitLab, Azure DevOps) and <code>LoginTest.txt</code>. TestNG additionally writes <code>target/surefire-reports/testng-results.xml</code> and an HTML report under <code>index.html</code> in the same folder. The console summary at the end is derived from these files.</li>
+    </ol>
+    <p>Two commands used daily:</p>
+<pre><code class="bash">mvn test -Dtest=LoginTest                                   # one class
+mvn test -Dtest=LoginTest#standardUserReachesProductsPage   # one method
+mvn test -Dsurefire.failIfNoSpecifiedTests=false -Dtest=Smoke*   # pattern, tolerate no match
+mvn -DskipTests package                                     # compile tests, do not run them</code></pre>
+    <p>Chapter 2.2 covers the plugin's configuration block in full; Chapter 13.3 covers parallel forks and thread counts.</p>
+  </section>
+
+  <section><h2>3. Running from the IDE, from Maven, and from testng.xml</h2>
+    <h3>3.1 From the IDE</h3>
+    <p>IntelliJ IDEA detects both runners from the dependencies. A green arrow appears next to the class name (runs every test in the class) and next to each <code>@Test</code> method (runs that one). The Run tool window shows a tree: class &rarr; methods, green or red, with the assertion message and a stack trace on click, and a link that opens <code>LoginTest.java:39</code>. Eclipse: <b>Run As &rarr; TestNG Test</b> (needs the TestNG plug-in) or <b>Run As &rarr; JUnit Test</b> (built in). The IDE runs the class directly through the runner's API, bypassing Surefire; configuration that lives only in the Surefire block of <code>pom.xml</code> therefore does not apply to IDE runs, which is a common source of "works in Maven, not in the IDE".</p>
+
+    <h3>3.2 From Maven</h3>
+    <p><code>mvn test</code> runs the lifecycle up to the <code>test</code> phase: validate, compile, test-compile, test. <code>mvn clean test</code> deletes <code>target</code> first, which is what CI uses so that stale class files cannot run. <code>mvn verify</code> or <code>mvn install</code> also run the tests, because <code>test</code> precedes them. The exit code of <code>mvn</code> is non-zero when any test fails, and that exit code is what a CI pipeline turns into a red build.</p>
+
+    <h3>3.3 From a testng.xml suite</h3>
+    <p>A suite file is TestNG's own way of saying which classes run, in which groups, with which parameters, and with how many threads. It is the reason TestNG is preferred for large UI suites. A minimal file at the project root:</p>
+<pre><code class="xml">&lt;!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd"&gt;
+&lt;suite name="Smoke suite" verbose="1"&gt;
+  &lt;test name="Login"&gt;
+    &lt;classes&gt;
+      &lt;class name="LoginTest"/&gt;
+    &lt;/classes&gt;
+  &lt;/test&gt;
+&lt;/suite&gt;</code></pre>
+    <p>Point Surefire at it, and scanning by name pattern is replaced by the file's content:</p>
+<pre><code class="xml">&lt;plugin&gt;
+  &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
+  &lt;artifactId&gt;maven-surefire-plugin&lt;/artifactId&gt;
+  &lt;version&gt;3.5.2&lt;/version&gt;
+  &lt;configuration&gt;
+    &lt;suiteXmlFiles&gt;
+      &lt;suiteXmlFile&gt;testng.xml&lt;/suiteXmlFile&gt;
+    &lt;/suiteXmlFiles&gt;
+  &lt;/configuration&gt;
+&lt;/plugin&gt;</code></pre>
+<pre><code class="bash">mvn test                                      # runs testng.xml
+mvn test -DsuiteXmlFile=regression.xml        # if the pom reads ${suiteXmlFile}</code></pre>
+    <p>In IntelliJ, right-click <code>testng.xml</code> and choose <b>Run</b>. JUnit 5 has no suite file; it uses <code>@Suite</code> with <code>@SelectPackages</code>/<code>@IncludeTags</code> from <code>junit-platform-suite</code>, or Surefire's <code>&lt;groups&gt;</code> to filter by <code>@Tag</code>. Chapter 13.1 covers suite files in depth.</p>
+
+    <h3>3.4 Reading the output</h3>
+    <p>Surefire's per-class line is the one to read first: <code>Tests run: 2, Failures: 1, Errors: 0, Skipped: 0</code>. <b>Failure</b> means an assertion threw <code>AssertionError</code>: the application did something unexpected. <b>Error</b> means any other throwable escaped the test &mdash; <code>NoSuchElementException</code>, <code>NullPointerException</code>, a timeout: the test itself could not finish. <b>Skipped</b> means the test never ran: its setup failed, it depended on a failed test, or it was excluded. TestNG itself reports failures and errors together as "Failures" in its own summary; the distinction appears in Surefire's and in JUnit's reports. Triage order on a red build: errors first (often one broken locator failing twenty tests), then failures, then skips.</p>
+  </section>
+
+  <section><h2>4. Why runners matter</h2>
+    <p>Each capability below is something the <code>main()</code> script of Chapter 2.5 could not do without custom boilerplate code.</p>
+    <table>
+      <tr><th>Capability</th><th>What the runner provides</th></tr>
+      <tr><td>Lifecycle</td><td>Guaranteed setup and teardown around each test, class, and suite, so a browser always closes and a failed test never affects the next</td></tr>
+      <tr><td>Assertions</td><td>One line that compares values, formats a mismatch message, fails the test, and stops execution (or collects grouped checks via soft assertions)</td></tr>
+      <tr><td>Reports</td><td>Machine-readable XML for CI and an HTML summary per method, with duration, stack trace, and listener/watcher hooks for failure screenshots</td></tr>
+      <tr><td>Parallel execution</td><td>Running several browsers concurrently across methods, classes, or tests to cut suite duration</td></tr>
+      <tr><td>Grouping</td><td>Selecting subsets such as smoke or regression, or excluding slow tests, without editing test code</td></tr>
+      <tr><td>Data-driven tests</td><td>Running one test method repeatedly against multiple data rows</td></tr>
+      <tr><td>Ordering and dependencies</td><td>Controlling test order when needed, or skipping downstream tests when a prerequisite fails</td></tr>
+      <tr><td>Retry</td><td>Re-running a flaky UI test a bounded number of times</td></tr>
+    </table>
+    <p>Parallel execution with a shared <code>WebDriver</code> field is the first thing that breaks: two threads writing the same field drive each other's browser. The fix is a <code>ThreadLocal&lt;WebDriver&gt;</code> in the driver factory, covered in Chapter 3.6 and Chapter 13.3. Do not enable parallelism until that is in place.</p>
+  </section>
+
+  <section><h2>5. TestNG versus JUnit 5: comparison and recommendation</h2>
+    <table>
+      <tr><th>Aspect</th><th>TestNG 7.10</th><th>JUnit 5.11</th></tr>
+      <tr><td>Maven artifact</td><td><code>org.testng:testng</code></td><td><code>org.junit.jupiter:junit-jupiter</code> (+ <code>junit-bom</code>)</td></tr>
+      <tr><td>Per-test setup / teardown</td><td><code>@BeforeMethod</code> / <code>@AfterMethod(alwaysRun = true)</code></td><td><code>@BeforeEach</code> / <code>@AfterEach</code></td></tr>
+      <tr><td>Per-class setup / teardown</td><td><code>@BeforeClass</code> / <code>@AfterClass</code> (instance methods)</td><td><code>@BeforeAll</code> / <code>@AfterAll</code> (must be <code>static</code> unless <code>PER_CLASS</code>)</td></tr>
+      <tr><td>Suite-level hooks</td><td><code>@BeforeSuite</code>, <code>@BeforeTest</code> and <code>@After*</code></td><td>None built in; extensions or a <code>@Suite</code> class</td></tr>
+      <tr><td>Test instance</td><td>One per class, shared by all methods</td><td>One per method (default)</td></tr>
+      <tr><td>Assertions &amp; order</td><td><code>Assert.assertEquals(actual, expected)</code>; <code>SoftAssert</code> + <code>assertAll()</code></td><td><code>Assertions.assertEquals(expected, actual)</code>; <code>Assertions.assertAll(executables)</code></td></tr>
+      <tr><td>Visibility rules</td><td>Classes and methods <code>public</code></td><td>Package-private allowed</td></tr>
+      <tr><td>Suite definition</td><td><code>testng.xml</code>: classes, groups, parameters, parallel, listeners</td><td>Annotations and <code>junit-platform.properties</code>; <code>@Suite</code> optional</td></tr>
+      <tr><td>Grouping</td><td><code>@Test(groups = "smoke")</code> and <code>&lt;groups&gt;</code> in <code>testng.xml</code></td><td><code>@Tag("smoke")</code> and Surefire <code>&lt;groups&gt;smoke&lt;/groups&gt;</code></td></tr>
+      <tr><td>Data-driven tests</td><td><code>@DataProvider</code></td><td><code>@ParameterizedTest</code> with <code>@CsvSource</code>, <code>@MethodSource</code></td></tr>
+      <tr><td>Parameters from outside</td><td><code>@Parameters</code> from <code>testng.xml</code></td><td>System properties or <code>@ParameterizedTest</code> sources</td></tr>
+      <tr><td>Parallel execution</td><td><code>parallel="methods|classes|tests"</code> and <code>thread-count</code> in <code>testng.xml</code></td><td><code>junit.jupiter.execution.parallel.enabled=true</code> in <code>junit-platform.properties</code>, plus <code>@Execution(CONCURRENT)</code></td></tr>
+      <tr><td>Ordering and dependencies</td><td><code>priority</code>, <code>dependsOnMethods</code>, <code>dependsOnGroups</code></td><td><code>@Order</code> with <code>@TestMethodOrder</code>; dependencies deliberately absent</td></tr>
+      <tr><td>Retry</td><td><code>IRetryAnalyzer</code> built in</td><td>Not built in; <code>junit-pioneer</code>'s <code>@RetryingTest</code> or Surefire <code>rerunFailingTestsCount</code></td></tr>
+      <tr><td>Reports &amp; extensions</td><td><code>testng-results.xml</code>, <code>emailable-report.html</code>; listeners (<code>ITestListener</code>, <code>IAnnotationTransformer</code>)</td><td>JUnit XML via Surefire; <code>Extension</code> API (<code>BeforeEachCallback</code>, <code>TestWatcher</code>, <code>ParameterResolver</code>)</td></tr>
+      <tr><td>Typical home</td><td>QA automation frameworks, Cucumber-TestNG, enterprise regression suites</td><td>Developer-owned tests, Spring Boot, Gradle-first projects, Selenide</td></tr>
+    </table>
+    <p><b>Recommendation, and the track's default: TestNG.</b> First, UI suites are organised by <em>what to run where</em> &mdash; smoke on every commit, regression nightly, one browser per environment &mdash; and <code>testng.xml</code> expresses groups, parameters, parallelism and listeners in one file without code changes. Second, <code>@BeforeSuite</code>/<code>@AfterSuite</code>, <code>SoftAssert</code>, <code>IRetryAnalyzer</code> and <code>dependsOnMethods</code> cover needs that UI tests have and unit tests do not, with no extra libraries. Third, most SDET job descriptions and interviews assume TestNG. JUnit 5 fits when the team already runs unit tests on it, when the project is Spring Boot or Gradle-centred, or when a team wants the richer extension model; nothing in Selenium prefers one over the other, and everything in this track translates by renaming the annotations in the table.</p>
+  </section>
+
+  <section><h2>6. Test runners in a framework</h2>
+    <p>In a framework the two lifecycle methods leave the test class and move into a <code>BaseTest</code> class that every test extends. <code>@BeforeMethod</code> asks a driver factory (Chapter 3.6) for a <code>WebDriver</code> built from configuration &mdash; browser, headless, remote URL &mdash; and <code>@AfterMethod(alwaysRun = true)</code> captures a screenshot on failure via <code>ITestResult</code> and quits. Test classes then contain only <code>@Test</code> methods that call page objects and assert. A <code>testng.xml</code> per purpose (<code>smoke.xml</code>, <code>regression.xml</code>) lists groups and thread counts, and CI runs <code>mvn clean test -DsuiteXmlFile=smoke.xml</code>. Reports move from Surefire's defaults to Allure or ExtentReports through a listener, without touching the tests. The TestNG class in the full working example (Section 10) is the seed of all of this: same annotations, same order, same assertion, different file layout.</p>
+  </section>
+
+  <section><h2>7. Rules to remember</h2>
+    <ol>
+      <li>The runner owns <code>main()</code>; the test class declares annotated methods, and the runner calls them through reflection.</li>
+      <li>Fresh driver per test: <code>@BeforeMethod</code>/<code>@BeforeEach</code> creates, <code>@AfterMethod(alwaysRun = true)</code>/<code>@AfterEach</code> quits.</li>
+      <li>TestNG asserts <code>(actual, expected)</code>; JUnit 5 asserts <code>(expected, actual)</code>.</li>
+      <li>An assertion failure is an <code>AssertionError</code>; it stops the method, is recorded as failed, and still triggers teardown.</li>
+      <li>Surefire runs only classes in <code>src/test/java</code> whose names match <code>*Test</code>, <code>Test*</code>, <code>*Tests</code>, <code>*TestCase</code>, unless a <code>testng.xml</code> is configured.</li>
+      <li>Failure = assertion; Error = any other exception; Skipped = never ran. Triage errors first.</li>
+      <li>One runner per project. TestNG is this track's default for its suite XML, groups, parameters, built-in parallelism and retry.</li>
+    </ol>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>8. Common mistakes</h2><span class="code-details-hint">Optional. Mistakes seen in real test code, and how to fix them.</span></summary>
+    <div class="code-details-body">
+    <ul>
+      <li>Swapping assertion arguments: the test still fails, but the message reports expected and actual backwards; match TestNG <code>(actual, expected)</code> or JUnit 5 <code>(expected, actual)</code>.</li>
+      <li>Omitting <code>alwaysRun = true</code> on TestNG's <code>@AfterMethod</code>: a failing <code>@BeforeMethod</code> skips teardown and leaks a browser; always set <code>alwaysRun = true</code>.</li>
+      <li>Having both <code>testng</code> and <code>junit-jupiter</code> on the classpath: Surefire picks the JUnit Platform provider and ignores TestNG settings like <code>suiteXmlFiles</code>; keep one runner in <code>pom.xml</code>.</li>
+      <li>Using <code>@BeforeClass</code> for the driver with parallel methods: tests share one browser and collide; create the driver per method with <code>ThreadLocal&lt;WebDriver&gt;</code>.</li>
+      <li>Catching exceptions inside a test and printing them: the runner records a pass; let exceptions propagate or assert on them.</li>
+      <li>Mixing JUnit 4 (<code>org.junit.Test</code>) and JUnit 5 (<code>org.junit.jupiter.api.Test</code>) imports: JUnit 4 annotations are ignored by the Jupiter engine; import <code>org.junit.jupiter.api.Test</code>.</li>
+    </ul>
+    </div></details>
+  </section>
+
+  <section><h2>9. Interview questions</h2>
+    <p><b>Q1. What does a test runner do that Selenium does not?</b><br>Discovers tests, runs setup and teardown in a guaranteed order, provides assertions that fail a test, produces reports, and runs tests in parallel or by group. Selenium only drives the browser.</p>
+    <p><b>Q2. Map the TestNG lifecycle annotations to JUnit 5.</b><br><code>@BeforeSuite</code>/<code>@BeforeTest</code> have no direct equivalent; <code>@BeforeClass</code> is <code>@BeforeAll</code>; <code>@BeforeMethod</code> is <code>@BeforeEach</code>; <code>@AfterMethod</code> is <code>@AfterEach</code>; <code>@AfterClass</code> is <code>@AfterAll</code>.</p>
+    <p><b>Q3. Why create the driver in <code>@BeforeMethod</code> rather than <code>@BeforeClass</code>?</b><br>Isolation: each test starts from a known state, and a failure cannot leak into the next test. The cost is a few seconds per test, recovered by parallel execution.</p>
+    <p><b>Q4. What does <code>alwaysRun = true</code> do?</b><br>Makes a TestNG configuration method run even when the test was skipped because an earlier configuration method failed, which is how <code>driver.quit()</code> is guaranteed.</p>
+    <p><b>Q5. What is the difference between a failure and an error in the Surefire report?</b><br>A failure is an <code>AssertionError</code> from an assertion; an error is any other throwable, such as <code>NoSuchElementException</code>, meaning the test could not complete.</p>
+    <p><b>Q6. How does Surefire decide which classes are tests?</b><br>It scans <code>target/test-classes</code> for names matching <code>Test*</code>, <code>*Test</code>, <code>*Tests</code>, <code>*TestCase</code>, or it reads the classes listed in a configured <code>testng.xml</code>.</p>
+    <p><b>Q7. How does Surefire choose between TestNG and JUnit?</b><br>By the test classpath: JUnit Platform engine present wins, then TestNG, then JUnit 4. The log line <code>Using auto detected provider</code> shows the result.</p>
+    <p><b>Q8. What is the argument order of <code>assertEquals</code> in TestNG and in JUnit 5, and why does it matter?</b><br>TestNG <code>(actual, expected)</code>, JUnit <code>(expected, actual)</code>. The order only affects the failure message, but a swapped message misleads whoever triages the report.</p>
+    <p><b>Q9. How is a single test method run from Maven?</b><br><code>mvn test -Dtest=LoginTest#standardUserReachesProductsPage</code>.</p>
+    <p><b>Q10. What is <code>testng.xml</code> for?</b><br>It defines the suite: which classes or packages run, which groups are included, parameters, listeners, and parallel mode with thread count, all without changing code.</p>
+    <p><b>Q11. Why does a QA team choose TestNG instead of JUnit 5?</b><br>Suite XML with groups, parameters and parallelism, suite-level hooks, built-in <code>SoftAssert</code>, retry analyzers and test dependencies fit UI regression suites; JUnit 5 would need extensions or extra libraries for several of these.</p>
+    <p><b>Q12. A test passes in IntelliJ but <code>mvn test</code> runs zero tests. What should be checked?</b><br>The class name against Surefire's include patterns, that the file is under <code>src/test/java</code>, that the runner dependency has test scope and is present, and whether a <code>testng.xml</code> is configured that does not list the class.</p>
+    <p><a class="qa-chip" href="interview-sel-2-6-qa.html"><span class="tag Interview">Interview</span>S2.6 Question Bank (30 Questions) &rarr;</a></p>
+  </section>
+
+  <section class="code-details-section"><details class="code-details"><summary><h2>10. Full working example: one login test in TestNG and in JUnit 5</h2><span class="code-details-hint">Optional. The full program and its output.</span></summary>
+    <div class="code-details-body">
     <p>The same login test twice. Both files live under <code>src/test/java</code>, because test sources are compiled separately and never packaged with the application. First the TestNG version, the track's default.</p>
 <pre data-file="LoginTest.java" data-run="testng-login"><code>import org.openqa.selenium.By;
 import org.openqa.selenium.WebDriver;
@@ -237,153 +369,23 @@ java.lang.AssertionError: Heading after login expected [Product] but found [Prod
 [INFO] ------------------------------------------------------------------------
 [INFO] BUILD FAILURE
 [INFO] ------------------------------------------------------------------------</code></pre>
+    </div></details>
   </section>
 
-  <section><h2>3. Code details explained</h2>
-    <p><b>There is no <code>main()</code>, so who calls the methods?</b> When you run <code>mvn test</code>, the Surefire plugin starts a separate JVM whose main class belongs to Surefire itself. It loads the runner (TestNG or the JUnit Platform), hands it the list of test classes, and the runner creates instances, reads the annotations with Java reflection &mdash; the ability of a program to inspect its own classes and methods at run time &mdash; and invokes the methods in the lifecycle order. In the IDE the same happens, except the IDE's own small launcher starts the runner. Your class only declares <em>what</em> to do; the runner decides <em>when</em>.</p>
-    <p><b>The lifecycle order for the TestNG class</b>, exactly as executed: <code>openBrowser</code> &rarr; <code>standardUserReachesProductsPage</code> &rarr; <code>closeBrowser</code> &rarr; <code>openBrowser</code> &rarr; <code>lockedOutUserSeesErrorMessage</code> &rarr; <code>closeBrowser</code>. Two tests, two browsers, four extra seconds. The alternative, one browser for the whole class with <code>@BeforeClass</code>/<code>@AfterClass</code>, is faster but lets one test's leftover state (logged in, items in cart) change the next test's result. The industry default is a fresh driver per test method; Section 6 explains when to break that rule.</p>
-    <p><b>Instance per class versus instance per method.</b> TestNG constructs <code>LoginTest</code> once and reuses it; the <code>driver</code> field is overwritten by each <code>@BeforeMethod</code>. JUnit 5 constructs a new <code>LoginJUnitTest</code> for every test method, so the field is naturally fresh. The practical consequence: in TestNG, a field that is <em>not</em> reset in <code>@BeforeMethod</code> carries values from test to test; in JUnit 5 it does not, unless you opt in with <code>@TestInstance(Lifecycle.PER_CLASS)</code>.</p>
-    <p><b>Assertion argument order.</b> TestNG: <code>assertEquals(actual, expected, message)</code>. JUnit 5: <code>assertEquals(expected, actual, message)</code>. Both pass or fail identically whichever way you write them, but the failure message reads <code>expected [X] but found [Y]</code>, and swapped arguments produce a message that points the reader at the wrong value. Reviewers check this.</p>
+  <section class="code-details-section"><details class="code-details"><summary><h2>11. How the full example works</h2><span class="code-details-hint">Optional. The comments in the program explain each step.</span></summary>
+    <div class="code-details-body">
+    <p><b>There is no <code>main()</code>, so who calls the methods?</b> When <code>mvn test</code> runs, the Surefire plugin starts a separate JVM whose main class belongs to Surefire itself. It loads the runner (TestNG or the JUnit Platform), hands it the list of test classes, and the runner creates instances, reads the annotations with Java reflection &mdash; the ability of a program to inspect its own classes and methods at run time &mdash; and invokes the methods in the lifecycle order. In the IDE the same happens, except the IDE's own small launcher starts the runner. The test class only declares <em>what</em> to do; the runner decides <em>when</em>.</p>
+    <p><b>The lifecycle order for the TestNG class</b>, exactly as executed: <code>openBrowser</code> &rarr; <code>standardUserReachesProductsPage</code> &rarr; <code>closeBrowser</code> &rarr; <code>openBrowser</code> &rarr; <code>lockedOutUserSeesErrorMessage</code> &rarr; <code>closeBrowser</code>. Two tests, two browsers, four extra seconds. The alternative, one browser for the whole class with <code>@BeforeClass</code>/<code>@AfterClass</code>, is faster but lets one test's leftover state (logged in, items in cart) change the next test's result. The industry default is a fresh driver per test method; Section 4 explains when to break that rule.</p>
+    <p><b>Instance per class versus instance per method.</b> TestNG constructs <code>LoginTest</code> once and reuses it; the <code>driver</code> field is overwritten by each <code>@BeforeMethod</code>. JUnit 5 constructs a new <code>LoginJUnitTest</code> for every test method, so the field is naturally fresh. The practical consequence: in TestNG, a field that is <em>not</em> reset in <code>@BeforeMethod</code> carries values from test to test; in JUnit 5 it does not, unless the class opts in with <code>@TestInstance(Lifecycle.PER_CLASS)</code>.</p>
+    <p><b>Assertion argument order.</b> TestNG: <code>assertEquals(actual, expected, message)</code>. JUnit 5: <code>assertEquals(expected, actual, message)</code>. Both pass or fail identically regardless of argument order, but the failure message reads <code>expected [X] but found [Y]</code>, and swapped arguments produce a message that points the reader at the wrong value. Reviewers check this.</p>
     <p><b>What an assertion actually is.</b> <code>Assert.assertEquals</code> compares with <code>equals()</code> and, on mismatch, throws <code>java.lang.AssertionError</code> with a message built from both values. An <code>AssertionError</code> is an <code>Error</code>, not an <code>Exception</code>, so ordinary <code>catch (Exception e)</code> blocks do not swallow it. The runner catches it, records the method as <b>failed</b>, and still runs the after-method. Any other throwable, such as <code>NoSuchElementException</code>, is recorded the same way by TestNG (as a failure) and by JUnit (as an error in Surefire's count). Statements after a failed assertion never run.</p>
     <p><b><code>alwaysRun = true</code>.</b> By default TestNG skips <code>@AfterMethod</code> when the test it belongs to was skipped, and a test is skipped when its <code>@BeforeMethod</code> threw. If <code>new ChromeDriver()</code> succeeded but <code>driver.get()</code> threw inside <code>@BeforeMethod</code>, the browser would be left open. <code>alwaysRun = true</code> makes the teardown unconditional. The <code>if (driver != null)</code> guard covers the case where the constructor itself threw. JUnit 5 runs <code>@AfterEach</code> unconditionally, so it needs only the null check.</p>
     <p><b>Why both classes are in <code>src/test/java</code>.</b> Maven compiles test sources with the test classpath (main classes + compile dependencies + test dependencies) into <code>target/test-classes</code>, and Surefire scans only that folder. A test class placed in <code>src/main/java</code> compiles only if TestNG has compile scope, is never discovered by Surefire, and ships inside the application jar.</p>
-  </section>
-
-  <section><h2>4. How Surefire discovers and runs tests</h2>
-    <p>Surefire is the Maven plugin bound to the <code>test</code> phase. It does four things in order.</p>
-    <ol>
-      <li><b>Pick a provider.</b> It inspects the test classpath. If <code>junit-jupiter-engine</code> (or <code>junit-platform-launcher</code>) is present it uses the JUnit Platform provider; else if <code>testng</code> is present it uses the TestNG provider; else JUnit 4. The log line <code>Using auto detected provider ...TestNGProvider</code> confirms the choice. With both on the classpath, as in Section 2, the JUnit Platform provider is selected and runs TestNG classes through the platform as well, which is why both classes executed above. Real projects keep one runner to avoid this ambiguity.</li>
-      <li><b>Select classes.</b> By default it scans <code>target/test-classes</code> for classes whose simple name matches <code>**/Test*.java</code>, <code>**/*Test.java</code>, <code>**/*Tests.java</code> or <code>**/*TestCase.java</code>. <code>LoginTest</code> and <code>LoginJUnitTest</code> match; a class named <code>LoginSpec</code> would be silently ignored. The pattern can be changed with <code>&lt;includes&gt;</code>, and a <code>testng.xml</code> suite file replaces scanning entirely (Section 5.3).</li>
-      <li><b>Fork a JVM.</b> Surefire starts a new JVM process (<code>forkCount=1</code> by default) with the test classpath and runs the provider there. This is why JVM arguments for tests go in <code>&lt;argLine&gt;</code>, not on the <code>mvn</code> command line, and why <code>-Dkey=value</code> given to Maven is passed through to tests only because Surefire copies system properties into the fork.</li>
-      <li><b>Report.</b> Per class it writes <code>target/surefire-reports/TEST-LoginTest.xml</code> (JUnit XML format, read by Jenkins, GitLab, Azure DevOps) and <code>LoginTest.txt</code>. TestNG additionally writes <code>target/surefire-reports/testng-results.xml</code> and an HTML report under <code>index.html</code> in the same folder. The console summary at the end is derived from these files.</li>
-    </ol>
-    <p>Two commands used daily:</p>
-<pre><code class="bash">mvn test -Dtest=LoginTest                                   # one class
-mvn test -Dtest=LoginTest#standardUserReachesProductsPage   # one method
-mvn test -Dsurefire.failIfNoSpecifiedTests=false -Dtest=Smoke*   # pattern, tolerate no match
-mvn -DskipTests package                                     # compile tests, do not run them</code></pre>
-    <p>Chapter 2.2 covers the plugin's configuration block in full; Chapter 13.3 covers parallel forks and thread counts.</p>
-  </section>
-
-  <section><h2>5. Running from the IDE, from Maven, and from testng.xml</h2>
-    <h3>5.1 From the IDE</h3>
-    <p>IntelliJ IDEA detects both runners from the dependencies. A green arrow appears next to the class name (runs every test in the class) and next to each <code>@Test</code> method (runs that one). The Run tool window shows a tree: class &rarr; methods, green or red, with the assertion message and a stack trace on click, and a link that opens <code>LoginTest.java:39</code>. Eclipse: <b>Run As &rarr; TestNG Test</b> (needs the TestNG plug-in) or <b>Run As &rarr; JUnit Test</b> (built in). The IDE runs the class directly through the runner's API, bypassing Surefire; configuration that lives only in the Surefire block of <code>pom.xml</code> therefore does not apply to IDE runs, which is a common source of "works in Maven, not in the IDE".</p>
-
-    <h3>5.2 From Maven</h3>
-    <p><code>mvn test</code> runs the lifecycle up to the <code>test</code> phase: validate, compile, test-compile, test. <code>mvn clean test</code> deletes <code>target</code> first, which is what CI uses so that stale class files cannot run. <code>mvn verify</code> or <code>mvn install</code> also run the tests, because <code>test</code> precedes them. The exit code of <code>mvn</code> is non-zero when any test fails, and that exit code is what a CI pipeline turns into a red build.</p>
-
-    <h3>5.3 From a testng.xml suite</h3>
-    <p>A suite file is TestNG's own way of saying which classes run, in which groups, with which parameters, and with how many threads. It is the reason TestNG is preferred for large UI suites. A minimal file at the project root:</p>
-<pre><code class="xml">&lt;!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd"&gt;
-&lt;suite name="Smoke suite" verbose="1"&gt;
-  &lt;test name="Login"&gt;
-    &lt;classes&gt;
-      &lt;class name="LoginTest"/&gt;
-    &lt;/classes&gt;
-  &lt;/test&gt;
-&lt;/suite&gt;</code></pre>
-    <p>Point Surefire at it, and scanning by name pattern is replaced by the file's content:</p>
-<pre><code class="xml">&lt;plugin&gt;
-  &lt;groupId&gt;org.apache.maven.plugins&lt;/groupId&gt;
-  &lt;artifactId&gt;maven-surefire-plugin&lt;/artifactId&gt;
-  &lt;version&gt;3.5.2&lt;/version&gt;
-  &lt;configuration&gt;
-    &lt;suiteXmlFiles&gt;
-      &lt;suiteXmlFile&gt;testng.xml&lt;/suiteXmlFile&gt;
-    &lt;/suiteXmlFiles&gt;
-  &lt;/configuration&gt;
-&lt;/plugin&gt;</code></pre>
-<pre><code class="bash">mvn test                                      # runs testng.xml
-mvn test -DsuiteXmlFile=regression.xml        # if the pom reads ${suiteXmlFile}</code></pre>
-    <p>In IntelliJ, right-click <code>testng.xml</code> and choose <b>Run</b>. JUnit 5 has no suite file; it uses <code>@Suite</code> with <code>@SelectPackages</code>/<code>@IncludeTags</code> from <code>junit-platform-suite</code>, or Surefire's <code>&lt;groups&gt;</code> to filter by <code>@Tag</code>. Chapter 13.1 covers suite files in depth.</p>
-
-    <h3>5.4 Reading the output</h3>
-    <p>Surefire's per-class line is the one to read first: <code>Tests run: 2, Failures: 1, Errors: 0, Skipped: 0</code>. <b>Failure</b> means an assertion threw <code>AssertionError</code>: the application did something unexpected. <b>Error</b> means any other throwable escaped the test &mdash; <code>NoSuchElementException</code>, <code>NullPointerException</code>, a timeout: the test itself could not finish. <b>Skipped</b> means the test never ran: its setup failed, it depended on a failed test, or it was excluded. TestNG itself reports failures and errors together as "Failures" in its own summary; the distinction appears in Surefire's and in JUnit's reports. Triage order on a red build: errors first (often one broken locator failing twenty tests), then failures, then skips.</p>
-  </section>
-
-  <section><h2>6. Why runners matter</h2>
-    <p>Each capability below is something the <code>main()</code> script of Chapter 2.5 could not do without you writing it by hand.</p>
-    <table>
-      <tr><th>Capability</th><th>What the runner provides</th><th>TestNG</th><th>JUnit 5</th></tr>
-      <tr><td>Lifecycle</td><td>Guaranteed setup and teardown around each test, each class, and the whole suite, so a browser is always closed and a failed test never affects the next</td><td><code>@BeforeSuite/@BeforeTest/@BeforeClass/@BeforeMethod</code> and the <code>@After*</code> set</td><td><code>@BeforeAll/@BeforeEach</code>, <code>@AfterEach/@AfterAll</code>; suite-level via extensions</td></tr>
-      <tr><td>Assertions</td><td>One line that compares, builds a message with both values, fails the test, and stops it</td><td><code>Assert</code>, plus <code>SoftAssert</code> to collect several failures and report them together</td><td><code>Assertions</code>, plus <code>assertAll</code> for grouped checks</td></tr>
-      <tr><td>Reports</td><td>Machine-readable XML for CI and an HTML summary, per method, with duration and stack trace</td><td><code>testng-results.xml</code>, <code>emailable-report.html</code>, listeners (<code>ITestListener</code>) for screenshots on failure</td><td>JUnit XML via Surefire; extensions (<code>TestWatcher</code>) for screenshots</td></tr>
-      <tr><td>Parallel execution</td><td>Running several browsers at once to cut suite time</td><td>Built in: <code>parallel="methods|classes|tests"</code> and <code>thread-count</code> in <code>testng.xml</code></td><td><code>junit.jupiter.execution.parallel.enabled=true</code> in <code>junit-platform.properties</code>, plus <code>@Execution(CONCURRENT)</code></td></tr>
-      <tr><td>Grouping</td><td>Running only smoke, only regression, or everything except slow tests</td><td><code>@Test(groups = "smoke")</code> and <code>&lt;groups&gt;</code> in the suite file</td><td><code>@Tag("smoke")</code> and Surefire <code>&lt;groups&gt;smoke&lt;/groups&gt;</code></td></tr>
-      <tr><td>Data-driven tests</td><td>One method, many data rows</td><td><code>@DataProvider</code></td><td><code>@ParameterizedTest</code> with <code>@CsvSource</code>, <code>@MethodSource</code></td></tr>
-      <tr><td>Ordering and dependencies</td><td>Controlling order when it genuinely matters</td><td><code>priority</code>, <code>dependsOnMethods</code>, <code>dependsOnGroups</code></td><td><code>@Order</code> with <code>@TestMethodOrder</code>; no dependencies by design</td></tr>
-      <tr><td>Retry</td><td>Re-running a flaky UI test a limited number of times</td><td><code>IRetryAnalyzer</code> built in</td><td>Not built in; <code>junit-pioneer</code>'s <code>@RetryingTest</code> or Surefire <code>rerunFailingTestsCount</code></td></tr>
-    </table>
-    <p>Parallel execution with a shared <code>WebDriver</code> field is the first thing that breaks: two threads writing the same field drive each other's browser. The fix is a <code>ThreadLocal&lt;WebDriver&gt;</code> in the driver factory, covered in Chapter 3.6 and Chapter 13.3. Do not enable parallelism until that is in place.</p>
-  </section>
-
-  <section><h2>7. TestNG versus JUnit 5: comparison and recommendation</h2>
-    <table>
-      <tr><th>Aspect</th><th>TestNG 7.10</th><th>JUnit 5.11</th></tr>
-      <tr><td>Maven artifact</td><td><code>org.testng:testng</code></td><td><code>org.junit.jupiter:junit-jupiter</code> (+ <code>junit-bom</code>)</td></tr>
-      <tr><td>Per-test setup / teardown</td><td><code>@BeforeMethod</code> / <code>@AfterMethod</code></td><td><code>@BeforeEach</code> / <code>@AfterEach</code></td></tr>
-      <tr><td>Per-class setup / teardown</td><td><code>@BeforeClass</code> / <code>@AfterClass</code> (instance methods)</td><td><code>@BeforeAll</code> / <code>@AfterAll</code> (must be <code>static</code> unless <code>PER_CLASS</code>)</td></tr>
-      <tr><td>Suite-level hooks</td><td><code>@BeforeSuite</code>, <code>@BeforeTest</code></td><td>None built in; extensions or a <code>@Suite</code> class</td></tr>
-      <tr><td>Test instance</td><td>One per class, shared by all methods</td><td>One per method (default)</td></tr>
-      <tr><td>Assertion order</td><td><code>(actual, expected)</code></td><td><code>(expected, actual)</code></td></tr>
-      <tr><td>Soft assertions</td><td><code>SoftAssert</code> + <code>assertAll()</code></td><td><code>Assertions.assertAll(executables)</code></td></tr>
-      <tr><td>Visibility rules</td><td>Classes and methods <code>public</code></td><td>Package-private allowed</td></tr>
-      <tr><td>Suite definition</td><td><code>testng.xml</code>: classes, groups, parameters, parallel, listeners</td><td>Annotations and <code>junit-platform.properties</code>; <code>@Suite</code> optional</td></tr>
-      <tr><td>Parameters from outside</td><td><code>@Parameters</code> from <code>testng.xml</code></td><td>System properties or <code>@ParameterizedTest</code> sources</td></tr>
-      <tr><td>Parallel</td><td>Suite XML attribute, per methods/classes/tests</td><td>Platform properties, per class or method</td></tr>
-      <tr><td>Dependencies between tests</td><td><code>dependsOnMethods</code>, <code>dependsOnGroups</code></td><td>Deliberately absent</td></tr>
-      <tr><td>Extension model</td><td>Listeners: <code>ITestListener</code>, <code>IRetryAnalyzer</code>, <code>IAnnotationTransformer</code></td><td><code>Extension</code> API: <code>BeforeEachCallback</code>, <code>TestWatcher</code>, <code>ParameterResolver</code></td></tr>
-      <tr><td>Typical home</td><td>QA automation frameworks, Cucumber-TestNG, enterprise regression suites</td><td>Developer-owned tests, Spring Boot, Gradle-first projects, Selenide</td></tr>
-    </table>
-    <p><b>Recommendation, and the track's default: TestNG.</b> Three reasons. First, UI suites are organised by <em>what to run where</em> &mdash; smoke on every commit, regression nightly, one browser per environment &mdash; and <code>testng.xml</code> expresses groups, parameters, parallelism and listeners in one file without code changes. Second, <code>@BeforeSuite</code>/<code>@AfterSuite</code>, <code>SoftAssert</code>, <code>IRetryAnalyzer</code> and <code>dependsOnMethods</code> cover needs that UI tests have and unit tests do not, with no extra libraries. Third, it is what most SDET job descriptions and interviews assume. JUnit 5 is the right choice when the team already runs its unit tests on it, when the project is Spring Boot or Gradle-centred, or when you want the richer extension model; nothing in Selenium itself prefers one over the other, and everything in this track translates by renaming the annotations as in the table.</p>
-  </section>
-
-  <section><h2>8. Test runners in a framework</h2>
-    <p>In a framework the two lifecycle methods leave the test class and move into a <code>BaseTest</code> class that every test extends. <code>@BeforeMethod</code> asks a driver factory (Chapter 3.6) for a <code>WebDriver</code> built from configuration &mdash; browser, headless, remote URL &mdash; and <code>@AfterMethod(alwaysRun = true)</code> captures a screenshot on failure via <code>ITestResult</code> and quits. Test classes then contain only <code>@Test</code> methods that call page objects and assert. A <code>testng.xml</code> per purpose (<code>smoke.xml</code>, <code>regression.xml</code>) lists groups and thread counts, and CI runs <code>mvn clean test -DsuiteXmlFile=smoke.xml</code>. Reports move from Surefire's defaults to Allure or ExtentReports through a listener, without touching the tests. The class in Section 2 is the seed of all of this: same annotations, same order, same assertion, different file layout.</p>
-  </section>
-
-  <section><h2>9. Common mistakes</h2>
-    <ul>
-      <li>Naming a class <code>LoginSpec</code> or <code>Login</code>: Surefire's default patterns do not match, so <code>mvn test</code> reports <code>Tests run: 0</code> while the IDE runs it fine.</li>
-      <li>Swapping assertion arguments: the test still fails correctly, but the message says <code>expected [Products] but found [Product]</code>, misdirecting whoever reads the report.</li>
-      <li>Omitting <code>alwaysRun = true</code> on TestNG's <code>@AfterMethod</code>: a failing <code>@BeforeMethod</code> leaves a browser running.</li>
-      <li>Having both <code>testng</code> and <code>junit-jupiter</code> on the classpath: Surefire picks the JUnit Platform provider, and TestNG-specific Surefire settings such as <code>suiteXmlFiles</code> are ignored.</li>
-      <li>Using <code>@BeforeClass</code> for the driver to save time, then enabling parallel methods: tests share one browser and interfere.</li>
-      <li>Catching exceptions inside a test and printing them: the runner sees a pass. Let them propagate or assert on them.</li>
-      <li>Mixing JUnit 4 (<code>org.junit.Test</code>) and JUnit 5 (<code>org.junit.jupiter.api.Test</code>) imports: JUnit 4 annotations are silently ignored by the Jupiter engine unless the vintage engine is added.</li>
-    </ul>
-  </section>
-
-  <section><h2>10. Rules to remember</h2>
-    <ol>
-      <li>The runner owns <code>main()</code>; your class declares annotated methods, and the runner calls them through reflection.</li>
-      <li>Fresh driver per test: <code>@BeforeMethod</code>/<code>@BeforeEach</code> creates, <code>@AfterMethod(alwaysRun = true)</code>/<code>@AfterEach</code> quits.</li>
-      <li>TestNG asserts <code>(actual, expected)</code>; JUnit 5 asserts <code>(expected, actual)</code>.</li>
-      <li>An assertion failure is an <code>AssertionError</code>; it stops the method, is recorded as failed, and still triggers teardown.</li>
-      <li>Surefire runs only classes in <code>src/test/java</code> whose names match <code>*Test</code>, <code>Test*</code>, <code>*Tests</code>, <code>*TestCase</code>, unless a <code>testng.xml</code> is configured.</li>
-      <li>Failure = assertion; Error = any other exception; Skipped = never ran. Triage errors first.</li>
-      <li>One runner per project. TestNG is this track's default for its suite XML, groups, parameters, built-in parallelism and retry.</li>
-    </ol>
-  </section>
-
-  <section><h2>11. Interview questions</h2>
-    <p><b>Q1. What does a test runner do that Selenium does not?</b><br>Discovers tests, runs setup and teardown in a guaranteed order, provides assertions that fail a test, produces reports, and runs tests in parallel or by group. Selenium only drives the browser.</p>
-    <p><b>Q2. Map the TestNG lifecycle annotations to JUnit 5.</b><br><code>@BeforeSuite</code>/<code>@BeforeTest</code> have no direct equivalent; <code>@BeforeClass</code> is <code>@BeforeAll</code>; <code>@BeforeMethod</code> is <code>@BeforeEach</code>; <code>@AfterMethod</code> is <code>@AfterEach</code>; <code>@AfterClass</code> is <code>@AfterAll</code>.</p>
-    <p><b>Q3. Why create the driver in <code>@BeforeMethod</code> rather than <code>@BeforeClass</code>?</b><br>Isolation: each test starts from a known state, and a failure cannot leak into the next test. The cost is a few seconds per test, recovered by parallel execution.</p>
-    <p><b>Q4. What does <code>alwaysRun = true</code> do?</b><br>Makes a TestNG configuration method run even when the test was skipped because an earlier configuration method failed, which is how <code>driver.quit()</code> is guaranteed.</p>
-    <p><b>Q5. What is the difference between a failure and an error in the Surefire report?</b><br>A failure is an <code>AssertionError</code> from an assertion; an error is any other throwable, such as <code>NoSuchElementException</code>, meaning the test could not complete.</p>
-    <p><b>Q6. How does Surefire decide which classes are tests?</b><br>It scans <code>target/test-classes</code> for names matching <code>Test*</code>, <code>*Test</code>, <code>*Tests</code>, <code>*TestCase</code>, or it reads the classes listed in a configured <code>testng.xml</code>.</p>
-    <p><b>Q7. How does Surefire choose between TestNG and JUnit?</b><br>By the test classpath: JUnit Platform engine present wins, then TestNG, then JUnit 4. The log line <code>Using auto detected provider</code> shows the result.</p>
-    <p><b>Q8. What is the argument order of <code>assertEquals</code> in TestNG and in JUnit 5, and why does it matter?</b><br>TestNG <code>(actual, expected)</code>, JUnit <code>(expected, actual)</code>. The order only affects the failure message, but a swapped message misleads whoever triages the report.</p>
-    <p><b>Q9. How do you run a single test method from Maven?</b><br><code>mvn test -Dtest=LoginTest#standardUserReachesProductsPage</code>.</p>
-    <p><b>Q10. What is <code>testng.xml</code> for?</b><br>It defines the suite: which classes or packages run, which groups are included, parameters, listeners, and parallel mode with thread count, all without changing code.</p>
-    <p><b>Q11. Why does your team use TestNG instead of JUnit 5?</b><br>Suite XML with groups, parameters and parallelism, suite-level hooks, built-in <code>SoftAssert</code>, retry analyzers and test dependencies fit UI regression suites; JUnit 5 would need extensions or extra libraries for several of these.</p>
-    <p><b>Q12. A test passes in IntelliJ but <code>mvn test</code> runs zero tests. What do you check?</b><br>The class name against Surefire's include patterns, that the file is under <code>src/test/java</code>, that the runner dependency has test scope and is present, and whether a <code>testng.xml</code> is configured that does not list the class.</p>
-    <p><a class="qa-chip" href="interview-sel-2-6-qa.html"><span class="tag Interview">Interview</span>S2.6 Question Bank (30 Questions) &rarr;</a></p>
+    </div></details>
   </section>
 </article>
 </div>
 <footer>SDET Explainer</footer>
-<script src="../app.js?v=5.9.1"></script>
+<script src="../app.js?v=5.10.37"></script>
 </body>
 </html>

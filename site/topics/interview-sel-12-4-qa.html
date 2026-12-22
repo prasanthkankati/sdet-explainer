@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0D10">
+<title>Interview Q&amp;A: S12.4 Framework Configuration</title>
+<link rel="stylesheet" href="../style.css?v=5.10.37">
+</head>
+<body>
+<div class="wrap">
+<p><a href="../index.html">&larr; All topics</a> &middot; <a href="selenium-framework-configuration.html">&larr; Back to Concept Page: S12.4 Framework Configuration</a></p>
+<article>
+  <span class="tag Interview">Interview</span>
+  <h1>S12.4 Question Bank: Framework Configuration (30 Questions)</h1>
+  <p>The questions cover external configuration formats (.properties, YAML, JSON), environment variables, -D system properties, Maven profiles, the Owner library, precedence layers, typed config validation, and secret masking. Facts and outputs follow the verified Java 27 and Maven 3.9.9 examples on the concept page.</p>
+
+  <section><h2>Tier 1: Core Definitions (Q1&ndash;Q6)</h2>
+    <ol>
+      <li><b>What is framework configuration, and which values belong in it versus inside code?</b><br>
+      Configuration is the set of run-varying settings—such as environment name, base URL, browser, headless mode, timeouts, Grid URL, and secrets—stored outside Java code so one compiled build runs anywhere. Locators and test steps belong in code, while reusable test data such as usernames and products lives in its own test-data layer. Keeping settings external prevents risky per-run code edits and stops secrets from entering Git history.</li>
+
+      <li><b>What is the difference between an environment variable and a <code>-D</code> system property?</b><br>
+      An environment variable belongs to the operating system process, is set before launch, is copied automatically to child processes, and is read with <code>System.getenv()</code>. A <code>-D</code> system property belongs only to one JVM, is passed on the <code>java</code> or <code>mvn</code> command line, is read with <code>System.getProperty()</code>, and is not inherited by child processes. Code can mutate system properties with <code>System.setProperty()</code>, whereas <code>System.getenv()</code> is read-only.</li>
+
+      <li><b>What is configuration precedence, and what seven-layer order is recommended from weakest to strongest?</b><br>
+      Precedence is the deterministic rule deciding which value wins when multiple sources define the same key, following the principle that later and more specific sources override earlier ones. From weakest to strongest, the seven layers are code defaults, <code>config.properties</code>, <code>profile.properties</code> from Maven, <code>config-&lt;env&gt;.yaml</code>, unversioned <code>local.json</code>, prefixed environment variables, and <code>-D</code> system properties. Tracking the winning source alongside each value makes misconfigurations easy to trace.</li>
+
+      <li><b>What is a typed configuration class, and what problems does it eliminate?</b><br>
+      A typed configuration class, such as an immutable Java <code>record</code> like <code>TestConfig</code>, holds validated fields with real Java types including <code>URI</code>, <code>Duration</code>, <code>boolean</code>, and <code>Optional&lt;String&gt;</code>. Building it once at startup eliminates duplicated string-parsing logic across tests and prevents late mid-suite <code>NumberFormatException</code> failures. It also closes silent coercion bugs such as <code>Boolean.parseBoolean("yes")</code> returning <code>false</code> by rejecting invalid text up front.</li>
+
+      <li><b>What is a Maven profile, and how do its properties reach test code?</b><br>
+      A Maven profile is a named <code>&lt;profile&gt;</code> block in <code>pom.xml</code>, activated with <code>-P&lt;id&gt;</code>, that sets build-time Maven properties such as <code>env</code>. Because Maven properties exist only during the build and are invisible to Java at runtime, they must be transferred either via resource filtering—replacing <code>${env}</code> inside a classpath file such as <code>profile.properties</code>—or via Surefire's <code>systemPropertyVariables</code> configuration. Note that a <code>-D</code> flag on the <code>mvn</code> command overrides matching Maven properties in <code>pom.xml</code>.</li>
+
+      <li><b>What is the Owner configuration library, and how does <code>LoadType.MERGE</code> differ from its default policy?</b><br>
+      Owner lets a framework declare a Java interface extending <code>Config</code> with <code>@Sources</code>, <code>@Key</code>, and <code>@DefaultValue</code> annotations while generating a runtime proxy to read and convert values. With <code>@LoadPolicy(LoadType.MERGE)</code>, Owner checks every listed source in order and picks the first source containing each requested key. Without <code>MERGE</code>, Owner defaults to <code>LoadType.FIRST</code>, reading only the very first existing source—such as <code>system:properties</code>—and ignoring all subsequent files.</li>
+    </ol></section>
+
+  <section><h2>Tier 2: How It Works (Q7&ndash;Q12)</h2>
+    <ol start="7">
+      <li><b>How does <code>mvn test -Dbrowser=firefox</code> reach a Selenium test when Maven runs Surefire?</b><br>
+      Running <code>mvn test</code> does not execute tests inside Maven's own JVM; the <code>maven-surefire-plugin</code> forks a separate child JVM for the test run. Surefire intentionally copies <code>-D</code> arguments from the <code>mvn</code> invocation into that child JVM as system properties. Inside the test process, <code>System.getProperty("browser")</code> then returns <code>"firefox"</code>.</li>
+
+      <li><b>Why must the environment name (<code>env</code>) be resolved before loading all seven configuration layers?</b><br>
+      Layer 4 loads an environment-specific file such as <code>config-qa.yaml</code> or <code>config-staging.yaml</code>, so the loader cannot pick which YAML file to open until <code>env</code> is known. The loader resolves <code>env</code> first by checking <code>-Denv</code>, then <code>TEST_ENV</code>, and finally layers 1 through 3 (<code>defaults</code>, <code>config.properties</code>, and <code>profile.properties</code>). Once <code>env</code> is determined, it loads the matching YAML file—failing fast if missing—and then applies <code>local.json</code>, environment variables, and <code>-D</code> properties.</li>
+
+      <li><b>How does the holder pattern load configuration exactly once across parallel threads without explicit locks?</b><br>
+      The <code>Settings</code> class places <code>static final TestConfig CONFIG = load();</code> inside a private nested static class named <code>Holder</code>. The JVM guarantees lazy, thread-safe initialization of <code>Holder</code> only on the first call to <code>Settings.get()</code>, running <code>load()</code> once even if multiple threads call <code>get()</code> simultaneously. Returning an immutable <code>TestConfig</code> record makes subsequent concurrent reads completely safe.</li>
+
+      <li><b>Why should a framework read <code>.properties</code> files using a UTF-8 <code>InputStreamReader</code> and trim values?</b><br>
+      Calling <code>Properties.load(InputStream)</code> uses the legacy ISO-8859-1 encoding, which garbles non-Western European characters; passing an <code>InputStreamReader</code> configured with <code>StandardCharsets.UTF_8</code> decodes all text accurately. In addition, <code>java.util.Properties</code> preserves trailing spaces on values—turning <code>"30 "</code> into a <code>NumberFormatException</code> during integer parsing—so trimming every loaded value prevents subtle failures.</li>
+
+      <li><b>How does Jackson record binding detect typos and bad types compared to loading YAML or JSON into a generic <code>Map</code>?</b><br>
+      When Jackson's <code>ObjectMapper</code> binds a file directly into a typed record such as <code>EnvSettings.class</code>, it validates field names and types automatically during deserialization. An unknown key throws <code>UnrecognizedPropertyException</code> (under the default <code>FAIL_ON_UNKNOWN_PROPERTIES</code> setting), and a string in an integer field throws <code>InvalidFormatException</code>. By contrast, a flat <code>Map</code>-based loader only catches unknown keys if it explicitly checks every entry against a known <code>KEYS</code> allowlist.</li>
+
+      <li><b>How can a framework combine TestNG XML <code>&lt;parameter&gt;</code> values with global <code>TestConfig</code> without losing precedence or validation?</b><br>
+      A <code>BaseTest</code> <code>@BeforeMethod</code> accepts <code>@Optional("") String browserParam</code> via <code>@Parameters("browser")</code> and uses that parameter only when it is non-blank, falling back to <code>config.browser()</code> otherwise. Because TestNG XML parameters bypass <code>TestConfig</code>, <code>BaseTest</code> trims, lowercases, and validates the XML value against <code>TestConfig.BROWSERS</code> directly before calling <code>DriverManager.start()</code>. Leaving <code>&lt;parameter name="browser"&gt;</code> out of <code>testng.xml</code> when CI should choose the browser allows <code>-Dbrowser</code> and <code>TEST_BROWSER</code> to take effect.</li>
+    </ol></section>
+
+  <section><h2>Tier 3: Real Test Scenarios (Q13&ndash;Q18)</h2>
+    <ol start="13">
+      <li><b>A CI pipeline hit the wrong environment URL and nobody knows which of seven sources supplied it. How can a framework make this clear immediately?</b><br>
+      At startup, <code>Settings</code> should log a single resolved configuration table showing every key, its winning value (with secrets masked), and the exact layer name that won—for example <code>base.url = https://staging.shop.example &lt;- env var</code>. Logging loader notes alongside the table also surfaces skipped unknown keys and the full normalized path checked for <code>local.json</code>. Engineers then inspect only the named winning source, such as an exported <code>TEST_BASE_URL</code> in the shell or job.</li>
+
+      <li><b>A Jenkins job leaves an optional <code>TEST_BROWSER</code> string parameter blank, and the browser fails to start. Why does that happen and how is it fixed?</b><br>
+      CI tools often inject unfilled parameters as empty strings (<code>""</code>), so a naive loader treats <code>TEST_BROWSER=""</code> as an override that erases the default <code>"chrome"</code> from lower layers. Treating null or blank values (<code>value.isBlank()</code>) as unset in both environment variable and <code>-D</code> property readers preserves the value from weaker layers. The loader should apply the same rule when flattening YAML keys that have empty values.</li>
+
+      <li><b>How should a framework handle API tokens and passwords locally, in CI, and in test logs or error messages?</b><br>
+      Secrets must never be committed to Git or passed on the command line via <code>-D</code>, where they appear in process lists and CI logs. CI pipelines inject them from secret stores—such as GitHub Actions <code>${{ secrets.API_TOKEN }}</code> or Jenkins <code>withCredentials</code>—as prefixed environment variables such as <code>TEST_API_TOKEN</code>, while developers export them in their local shell. All printing, <code>TestConfig.toString()</code>, and <code>describe()</code> error messages route values through a single masking helper that hides any key listed in <code>SECRET_KEYS</code> or containing <code>token</code>, <code>password</code>, or <code>secret</code>.</li>
+
+      <li><b>A developer adds <code>"headless": false</code> to <code>local.json</code> for local debugging, yet CI later picks up that file or an IDE run ignores it. How should the loader guard <code>local.json</code>?</b><br>
+      First, <code>local.json</code> must be listed in <code>.gitignore</code> so personal overrides never enter version control, and if <code>CI=true</code> is detected when <code>local.json</code> exists, the loader must throw <code>ConfigException</code> immediately. Second, because <code>local.json</code> is resolved relative to the working directory rather than the classpath, an IDE started from a multi-module parent folder misses it. Always logging the full normalized path checked makes a missing or misplaced <code>local.json</code> obvious at a glance.</li>
+
+      <li><b>A CI team runs <code>mvn -B test -Pstagin</code> with a typo in the profile name, and Maven reports a green build against QA. How is this prevented?</b><br>
+      Maven 3 prints only a warning for an unknown <code>-P</code> profile and leaves any <code>&lt;activeByDefault&gt;true&lt;/activeByDefault&gt;</code> profile enabled, quietly building for QA. To prevent silent false runs, teams log the resolved <code>env</code> value for pipeline verification, remove <code>activeByDefault</code>, and add the Maven Enforcer plugin's <code>requireActiveProfile</code> rule so missing or invalid profiles fail the build. Upgrading to Maven 4 also halts builds automatically on unknown profile IDs unless <code>-P?id</code> is requested.</li>
+
+      <li><b>An API token accidentally leaks into a generated test report in CI. What immediate and long-term actions are required?</b><br>
+      First, the team must immediately rotate and revoke the leaked token because copies of the build log or report artifact may already be cached or mirrored elsewhere, and then delete the exposed report. Second, raw dumps such as printing <code>System.getenv()</code> must be removed and replaced with a central masking function such as <code>ConfigLoader.shown()</code>. Matching both an explicit <code>SECRET_KEYS</code> list and substrings such as <code>token</code>, <code>password</code>, and <code>secret</code> ensures future secret keys are masked automatically.</li>
+    </ol></section>
+
+  <section><h2>Tier 4: Troubleshooting &amp; Exceptions (Q19&ndash;Q24)</h2>
+    <ol start="19">
+      <li><b>A parallel suite throws <code>NoClassDefFoundError: Could not initialize class com.example.config.Settings$Holder</code> on every test. What is the real cause?</b><br>
+      <code>NoClassDefFoundError</code> here does not mean a missing JAR; it happens because <code>Holder</code> static initialization failed once on an invalid config and the JVM refuses to re-initialize a failed class. Scrolling up to the very first failure reveals an <code>ExceptionInInitializerError</code> wrapping the original <code>ConfigException</code> with the invalid key, value, and source. Calling <code>Settings.get()</code> inside <code>@BeforeSuite(alwaysRun = true)</code> instead of a field initializer ensures TestNG fails cleanly once before any test starts.</li>
+
+      <li><b>Tests pass with <code>mvn test</code>, yet running from the IDE fails with <code>No file config-${env}.yaml on the classpath</code>. What happened?</b><br>
+      The IDE compiled and copied resources without executing Maven's resource-filtering phase, leaving the literal placeholder <code>env=${env}</code> inside <code>profile.properties</code>. Teams resolve this by delegating IDE builds to Maven, passing <code>-Denv=qa</code> in the IDE run configuration, or updating the loader to treat unresolved <code>${...}</code> strings as unset so the safe default applies. Also verify <code>&lt;testResources&gt;</code> is configured if config files live under <code>src/test/resources</code> rather than <code>src/main/resources</code>.</li>
+
+      <li><b>Why do YAML configuration files throw SnakeYAML <code>ScannerException</code> or <code>ParserException</code>, or parse values such as <code>country: NO</code> as <code>false</code>?</b><br>
+      YAML forbids tab characters for indentation—causing <code>ScannerException: found character '\t(TAB)' that cannot start any token</code>—and requires strict column alignment inside nested blocks or SnakeYAML throws <code>ParserException</code> or <code>mapping values are not allowed here</code>. Furthermore, SnakeYAML implements YAML 1.1 type guessing, turning unquoted <code>NO</code>, <code>no</code>, <code>yes</code>, <code>on</code>, and <code>off</code> into booleans and <code>1.10</code> into <code>1.1</code>. Indenting strictly with spaces and quoting string literals such as <code>country: "NO"</code> eliminates all three traps.</li>
+
+      <li><b>Why does <code>Boolean.getBoolean("true")</code> return <code>false</code>, and how can <code>ConfigLoader</code> or <code>TestConfig</code> catch <code>headless=yes</code> safely?</b><br>
+      <code>Boolean.getBoolean("true")</code> does not parse the literal text <code>"true"</code>; like <code>Integer.getInteger(...)</code>, it looks up a JVM system property named <code>"true"</code>, which is unset and therefore returns <code>false</code>. Similarly, <code>Boolean.parseBoolean("yes")</code> silently returns <code>false</code>, causing <code>headless=yes</code> to open a visible browser without warning. <code>TestConfig</code> solves this by explicitly comparing strings only against <code>"true"</code> and <code>"false"</code> and adding a clear <code>ConfigException</code> error for any other input.</li>
+
+      <li><b>Tests running inside a Docker container ignore <code>TEST_BASE_URL</code> exported on the host machine. Why, and how is it fixed?</b><br>
+      A Docker container runs in an isolated process environment and does not automatically inherit environment variables from the host shell that launched it. Each variable must be passed explicitly using <code>-e TEST_BASE_URL=...</code> on <code>docker run</code> or declared inside the container job's <code>env</code> block. Checking the resolved source table in the container log confirms whether the expected variable arrived.</li>
+
+      <li><b>Why did <code>Owner</code> ignore <code>TEST_BASE_URL</code> in a run while picking up <code>-Dbrowser=edge</code> properly?</b><br>
+      Owner matches <code>system:env</code> variables using the exact <code>@Key</code> string unless custom mapping is added, so a key declared as <code>@Key("base.url")</code> looks for an environment variable literally named <code>base.url</code> instead of <code>TEST_BASE_URL</code>. Meanwhile, <code>-Dbrowser=edge</code> matched <code>@Key("browser")</code> directly in <code>system:properties</code>. Aligning Owner <code>@Key</code> names with uppercase environment names such as <code>TEST_BROWSER</code>, or using a custom <code>ConfigLoader</code> with <code>toEnvName()</code>, resolves the mismatch.</li>
+    </ol></section>
+
+  <section><h2>Tier 5: Senior Design Choices (Q25&ndash;Q30)</h2>
+    <ol start="25">
+      <li><b>When should a team choose <code>.properties</code>, YAML, or JSON for framework configuration?</b><br>
+      <code>.properties</code> fits teams that want flat key-value settings with zero third-party dependencies, provided files are loaded via UTF-8 <code>Reader</code> and values are trimmed. YAML fits growing suites needing grouped keys, native lists, and explanatory comments, as long as teams enforce spaces-only indentation and quote ambiguous strings. JSON is best saved for machine-generated override files or teams already standardized on JSON, since the lack of comments and strict trailing-comma rules make hand editing error-prone.</li>
+
+      <li><b>How do teams decide between writing a lightweight custom loader plus <code>TestConfig</code> versus adopting the Owner library?</b><br>
+      Owner saves boilerplate when a small suite only needs <code>.properties</code> files and matching key names, especially when cached once with <code>ConfigCache.getOrCreate()</code>. However, Owner lacks built-in YAML or JSON support, cannot map dotted keys to prefixed <code>TEST_*</code> environment variables automatically, does not track winning sources, and converts types lazily per method call rather than failing fast at startup. A ~300-line custom loader paired with a validated <code>TestConfig</code> record gives full precedence visibility, fail-fast checks, and active team ownership.</li>
+
+      <li><b>Why should a typed configuration loader aggregate all validation errors and check <code>PRODUCTION_HOSTS</code> before launching a single browser?</b><br>
+      Collecting every missing or invalid key into one <code>ConfigException</code>—naming each key, masked value, and winning layer—lets engineers fix every setup mistake in one pass instead of hitting errors one rerun at a time. Blocking <code>PRODUCTION_HOSTS</code> unless an explicit opt-in flag is present stops accidental pipeline misconfigurations from placing destructive test orders against live customer systems. Failing before browser startup also saves minutes of grid allocation and test skips.</li>
+
+      <li><b>Why should configuration avoid <code>System.setProperty()</code> during parallel cross-browser runs, and what is the clean alternative?</b><br>
+      Because all parallel threads share one JVM, calling <code>System.setProperty("browser", ...)</code> in one test class races with and overwrites another class's browser choice unpredictably. Global <code>TestConfig</code> should remain immutable after startup, while per-test browser differences should be supplied per <code>&lt;test&gt;</code> block via TestNG XML <code>&lt;parameter&gt;</code> arguments validated against <code>TestConfig.BROWSERS</code>. Each thread then starts and stores its own <code>WebDriver</code> inside a <code>ThreadLocal</code> <code>DriverManager</code> with <code>remove()</code> in <code>finally</code>.</li>
+
+      <li><b>How should a framework test and verify its own configuration precedence and secret masking?</b><br>
+      The loader constructor should accept injected <code>envVars</code>, <code>systemProps</code>, and <code>localFile</code> parameters so fast unit tests can verify blank-value skipping, unknown-key warnings, <code>CI=true</code> blocking, and multi-error <code>TestConfig</code> validation without mutating the host environment. To prove real OS environment variable and <code>-D</code> interaction end to end, a test can launch a child JVM with <code>ProcessBuilder</code>, set <code>pb.environment()</code> and <code>-D</code> arguments, and assert on the child's printed winning sources while verifying raw secrets never appear in stdout.</li>
+
+      <li><b>What configuration architecture rules keep a multi-environment Selenium framework maintainable over time?</b><br>
+      First, no page object, helper, or test class below <code>BaseTest</code> should ever call <code>System.getenv()</code>, <code>System.getProperty()</code>, or file readers directly; every run setting must flow through <code>TestConfig</code>. Second, narrow Maven resource filtering exclusively to <code>profile.properties</code> using <code>&lt;resources&gt;</code> or <code>&lt;testResources&gt;</code> so <code>${...}</code> tokens inside YAML or JSON templates are never corrupted. Third, require every new setting to be registered in the known <code>KEYS</code> list, validated in <code>TestConfig</code>, documented with its env var and <code>-D</code> key, and covered by <code>isSecret()</code> masking if sensitive.</li>
+    </ol></section>
+
+  <section><h2>Navigation</h2>
+    <p><a class="qa-chip" href="selenium-framework-configuration.html"><span class="tag Selenium">Selenium</span>&larr; Back to S12.4 Concept Page</a></p>
+    <p><a href="interview-sel-12-3-qa.html">&larr; Prev Q&amp;A</a> &middot; <a href="interview-sel-12-5-qa.html">Next Q&amp;A &rarr;</a></p></section>
+</article>
+</div>
+<footer>SDET Explainer</footer>
+<script src="../app.js?v=5.10.37"></script>
+</body>
+</html>
