@@ -1012,7 +1012,7 @@ const TOPICS = [
     order: 2,
     title: "7.2 Implicit Wait: Scope, Cost, the Mixing Problem & the Duration API",
     file: "selenium-webdriver-waits-implicit.html",
-    summary: "How implicit wait affects every findElement, why it slows negative checks, why mixing with explicit waits is forbidden.",
+    summary: "A spoken interview answer and a browser demo covering missing versus hidden elements, search costs, and why not to mix waits.",
     keywords: "implicitlyWait, Duration, implicit vs explicit, timeouts",
     status: "done",
     date: "2026-11-25"
