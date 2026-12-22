@@ -168,6 +168,8 @@ Every feature change, UI improvement, or syllabus chapter build is tracked with 
 | **v5.10.33** | 2026-12-21 | Selenium 6.4 Alerts Interview Bank | 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed. | `site/topics/interview-sel-6-4-qa.html`, `site/topics/selenium-alerts.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 | **v5.10.34** | 2026-12-21 | Selenium 6.6 Screenshots & PDF Interview Bank | 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed. | `site/topics/interview-sel-6-6-qa.html`, `site/topics/selenium-webdriver-screenshots-pdf.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
 
+| **v5.10.35** | 2026-12-22 | Java 4.4 Core Keywords rewrite | Added a spoken interview answer, simplified the explanations, and clarified parallel browser ownership. Four reviews applied; verified program output and compiler diagnostics. | `site/topics/java-keywords-static-final-this-super.html`, `site/topics.js`, `PROGRESS.md`, `VERSIONS.md` |
+
 ---
 
 ## How to Inspect or Roll Back Versions (Git SVM)

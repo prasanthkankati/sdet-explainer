@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.10.34`)
+﻿# Progress Tracker (Current Version: `v5.10.35`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -67,6 +67,7 @@ The S1–S17 concept syllabus in `site/topics.js` is complete, from Selenium fun
 ---
 
 ## Feature & Build Version Log
+- **2026-12-22 (`v5.10.35`):** Rewrote Java 4.4 Core Keywords with a spoken interview answer, one runnable example, and driver ownership scenarios. Four read-only reviews applied; all eight output lines and five compiler diagnostics reproduced. This is a chapter rewrite, not a full-track sign-off.
 - **2026-12-21 (`v5.10.34`):** Selenium 6.6 Screenshots & PDF Interview Bank. 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed.
 - **2026-12-21 (`v5.10.33`):** Selenium 6.4 Alerts Interview Bank. 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed.
 - **2026-12-21 (`v5.10.32`):** Selenium 6.3 Frames Interview Bank. 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed.

@@ -390,7 +390,7 @@ const TOPICS = [
     order: 4,
     title: "4.4 Core Keywords: static, final, this, super & instanceof",
     file: "java-keywords-static-final-this-super.html",
-    summary: "Why static WebDriver breaks parallel runs, final variable/method/class, final vs finally vs finalize, this vs super.",
+    summary: "Interview-ready definitions and one verified Java program: shared class state, final references, constructor calls, type checks, and per-test browser sessions.",
     keywords: "static, final, finally, finalize, this, super, instanceof, ClassCastException",
     status: "done",
     date: "2026-11-15"
