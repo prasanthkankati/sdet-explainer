@@ -110,6 +110,8 @@
         if (el.classList.contains("cs-chapter")) {
           current = { label: el, cards: [] };
           groups.push(current);
+        } else if (el.classList.contains("cs-heart")) {
+          if (current) current.heart = el;
         } else if (el.classList.contains("cs-card")) {
           if (!current) { current = { label: null, cards: [] }; groups.push(current); }
           cardSeq += 1;
@@ -229,6 +231,7 @@
             if (ok) groupShown++;
           });
           if (g.label) g.label.hidden = groupShown === 0;
+          if (g.heart) g.heart.hidden = groupShown === 0;
           secShown += groupShown;
         });
         s.el.hidden = secShown === 0 && (words.length > 0 || unrevisedOnly);

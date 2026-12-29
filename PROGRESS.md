@@ -1,4 +1,4 @@
-﻿# Progress Tracker (Current Version: `v5.10.37`)
+﻿# Progress Tracker (Current Version: `v5.10.38`)
 
 See [VERSIONS.md](VERSIONS.md) for the full Source Version Management (SVM) release ledger and Git tags.
 
@@ -81,6 +81,7 @@ The S1–S18 concept syllabus in `site/topics.js` is complete, from Selenium fun
 ---
 
 ## Feature & Build Version Log
+- **2026-12-29 (`v5.10.38`):** **Heart rule, cheat sheet hearts, launch animation.** Section 1 of every chapter (the heart) no longer holds navigation pointers: section and chapter numbers moved into one italic last line of section 1 in 121 chapters (30 Java, 88 Selenium, 1 TestNG, 2 Playwright; Manual needed none). Java 1.1: step chain "Write > Compile > Load > Run" and the three-forms table rewritten as text. Java cheat sheet shows each chapter heart once under the chapter title (36 hearts; hidden in Revision Mode and by the filter). Launch animation: load line removed, underscore cycles through brand and track colours. Four read-only reviews applied (facts restored to 13 hearts, wrong section pointers corrected, reading notes moved back to normal text). Checked by script: changes only inside section 1, no pointer left in a heart outside the italic line. Intro and cheat sheet rendered in headless Chrome; the cheat sheet filter and Revision Mode were not tested by hand. No program code changed, so no program was re-run.
 - **2026-12-22 (`v5.10.36`):** Rewrote Selenium 7.2 Implicit Waits with a spoken interview answer, a self-contained browser example, and CI timing diagnosis. Four read-only reviews applied. Verified local links and embedded JavaScript syntax; the Selenium browser program was not run. No new question bank was added.
 - **2026-12-22 (`v5.10.35`):** Rewrote Java 4.4 Core Keywords with a spoken interview answer, one runnable example, and driver ownership scenarios. Four read-only reviews applied; all eight output lines and five compiler diagnostics reproduced. This is a chapter rewrite, not a full-track sign-off.
 - **2026-12-21 (`v5.10.34`):** Selenium 6.6 Screenshots & PDF Interview Bank. 30 reviewed questions in five tiers. Added reciprocal navigation. No browser execution claimed.
