@@ -11,6 +11,8 @@
     }
     const found = TOPICS.find(t => t.track === tr && t.file);
     const prefix = inTopicsDir ? "" : "topics/";
+    // A track opens on its question bank (all chapters); the cheat sheet entry marks tracks that have one.
+    if (found && found.kind === "cheatsheet") return prefix + "interview-" + tr.toLowerCase() + "-all.html";
     return found ? prefix + found.file : (inTopicsDir ? "../index.html" : "index.html");
   }
 
@@ -356,7 +358,10 @@
     const currentTopic = TOPICS.find(t => t.file === currentFile);
     const tagEl = article.querySelector(".tag");
     const rawTag = tagEl ? tagEl.textContent.replace(/[\[\]]/g, "").trim() : "";
-    const currentTrack = (currentTopic && currentTopic.track) ||
+    // A track's all-chapters question page belongs to that track, so its chip and doc tree stay on the track.
+    const hubOf = currentFile.match(/^interview-(java|selenium|testng|playwright|manual)-all\.html$/);
+    const currentTrack = (hubOf && { java: "Java", selenium: "Selenium", testng: "TestNG", playwright: "Playwright", manual: "Manual" }[hubOf[1]]) ||
+      (currentTopic && currentTopic.track) ||
       rawTag ||
       (currentFile.startsWith("playwright-") ? "Playwright" :
        currentFile.startsWith("testng-") ? "TestNG" :
@@ -936,7 +941,7 @@
         const sections = new Set(all.map(t => t.section)).size;
         liveTotal += live.length; planTotal += Math.max(all.length, live.length);
         if (live.length) liveTracks++;
-        const first = live.length ? "topics/" + live[0].file : "#";
+        const first = live.length ? (live[0].kind === "cheatsheet" ? "topics/interview-" + tr.toLowerCase() + "-all.html" : "topics/" + live[0].file) : "#";
         const queued = live.length === 0;
         const unit = "pages";
         const idx = String(i + 1).padStart(2, "0");
