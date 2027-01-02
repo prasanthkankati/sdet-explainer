@@ -401,9 +401,21 @@
 
     const navTracks = ["Manual", "Java", "Selenium", "TestNG", "TypeScript", "Playwright", "Interview"];
     // Cheat book of the current track (topics.js entry with kind "cheatsheet"), shown as a navbar button
-    const cheatTopic = TOPICS.find(t => t.track === currentTrack && t.kind === "cheatsheet" && t.file);
+    // On question bank pages (track hubs and chapter banks) the button points to the cheat sheet of the track the bank belongs to.
+    const bankTrack = (() => {
+      const hub = currentFile.match(/^interview-(java|selenium|testng|playwright|manual)-all\.html$/);
+      if (hub) return { java: "Java", selenium: "Selenium", testng: "TestNG", playwright: "Playwright", manual: "Manual" }[hub[1]];
+      if (/^interview-j\d/.test(currentFile)) return "Java";
+      if (/^interview-(sel-|s\d)/.test(currentFile)) return "Selenium";
+      if (/^interview-m\d/.test(currentFile)) return "Manual";
+      if (/^interview-p\d/.test(currentFile)) return "Playwright";
+      if (/^interview-t\d/.test(currentFile)) return "TestNG";
+      return null;
+    })();
+    const cheatTrack = bankTrack || currentTrack;
+    const cheatTopic = TOPICS.find(t => t.track === cheatTrack && t.kind === "cheatsheet" && t.file);
     const cheatBtnHtml = cheatTopic ? `
-        <a href="${cheatTopic.file}" class="icon-btn se-cheat-btn ${cheatTopic.file === currentFile ? "active" : ""}" id="nav-cheat-btn" title="${esc(currentTrack)} cheat sheet: every concept on one page" ${cheatTopic.file === currentFile ? 'aria-current="page"' : ""}>
+        <a href="${cheatTopic.file}" class="icon-btn se-cheat-btn ${cheatTopic.file === currentFile ? "active" : ""}" id="nav-cheat-btn" title="${esc(cheatTrack)} cheat sheet: every concept on one page" ${cheatTopic.file === currentFile ? 'aria-current="page"' : ""}>
           <span class="cheat-long">Cheat sheet</span><span class="cheat-short" aria-hidden="true">Cheat</span>
         </a>` : "";
     navbar.innerHTML = `
@@ -612,8 +624,14 @@
     let treeHtml = `<div class="se-sidebar-hdr"><span>${esc(targetTrack)} DocTree (${doneCount}/${trackTopics.length})</span><button type="button" class="se-sidebar-close" id="se-sidebar-close-btn" aria-label="Close Navigation Drawer">&times;</button></div>${trackPillsHtml}<ul class="se-tree">`;
     secGroups.forEach((items, secName) => {
       items.sort((a, b) => (a.order || 99) - (b.order || 99));
-      treeHtml += `<li><span class="se-sec-label">${esc(secName)}</span><ul>`;
+      treeHtml += `<li><span class="se-sec-label">${esc(items.some(i => i.kind === "cheatsheet") ? "Question Bank" : secName)}</span><ul>`;
       items.forEach(item => {
+        // The first entry of a track is its question bank (all chapters). The cheat sheet stays reachable from the navbar button.
+        if (item.kind === "cheatsheet") {
+          const hubFile = "interview-" + targetTrack.toLowerCase() + "-all.html";
+          treeHtml += `<li><a href="${hubFile}" class="${hubFile === activeFile ? "active" : ""}">${esc(targetTrack)} Question Bank (all chapters)</a></li>`;
+          return;
+        }
         const isActive = item.file === activeFile;
         if (item.file) {
           treeHtml += `<li><a href="${item.file}" class="${isActive ? "active" : ""}">${esc(item.title)}</a></li>`;
