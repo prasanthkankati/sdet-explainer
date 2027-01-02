@@ -42,7 +42,18 @@
   }
 
   const updateMetaThemeColor = (theme) => {
-    const color = theme === "light" ? "#ffffff" : "#000000";
+    // The phone status bar takes this colour, so it must equal the colour at the very top of the page.
+    const fallback = theme === "light" ? "#F7F7F5" : "#000000";
+    const opaque = c => c && c !== "transparent" && !/rgba\([^)]*,\s*0\)$/.test(c);
+    const pick = () => {
+      const els = [document.querySelector(".se-navbar"), document.body, root];
+      for (const el of els) { if (!el) continue; const c = getComputedStyle(el).backgroundColor; if (opaque(c)) return c; }
+      return fallback;
+    };
+    const color = pick();
+    // Colours fade for 0.2s on a theme switch; read again when the fade is over.
+    clearTimeout(updateMetaThemeColor.t);
+    updateMetaThemeColor.t = setTimeout(() => { const m = document.querySelector('meta[name="theme-color"]:not([media])'); if (m) m.setAttribute("content", pick()); }, 320);
     let meta = document.querySelector('meta[name="theme-color"]:not([media])');
     if (!meta) {
       meta = document.createElement("meta");
